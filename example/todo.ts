@@ -12,4 +12,5 @@ export const cli = createCli({
   commands: { add, list, done, remove },
 });
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await cli.main();
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(entry).href) await cli.main();
