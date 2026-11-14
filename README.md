@@ -69,7 +69,7 @@ Dry-run, pagination helpers, shell completion, MCP export and a scaffolding comm
 
 ```sh
 npm install
-npm test            # node:test via tsx
+npm test            # vitest
 npm run example -- add "Buy milk"
 npm run build       # emits dist/
 ```
