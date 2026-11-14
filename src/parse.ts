@@ -1,0 +1,248 @@
+import { z } from "zod";
+import { isCommand, type AnyCommand, type CommandTree } from "./command.js";
+import { UsageError } from "./errors.js";
+import { camel, kebab, suggest } from "./util.js";
+
+export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
+
+export interface FieldSpec {
+  key: string;
+  flag: string;
+  kind: Kind;
+  itemKind: Kind;
+  required: boolean;
+  description?: string;
+  default?: unknown;
+  enum?: unknown[];
+}
+
+type JsonSchema = Record<string, any>;
+
+/** Flags the framework owns. Input schemas may not use these keys. */
+export const GLOBAL_FLAGS = {
+  help: { takesValue: false, description: "Show help for the CLI or a command" },
+  schema: { takesValue: false, description: "Print commands with input/output JSON Schema" },
+  json: { takesValue: false, description: "Force the JSON envelope (default when stdout is not a TTY)" },
+  input: { takesValue: true, description: "Whole input as JSON: inline, @file, or - for stdin. Flags override it" },
+  fields: { takesValue: true, description: "Comma-separated dot-paths to keep in the result" },
+  yes: { takesValue: false, description: "Confirm a destructive command" },
+  version: { takesValue: false, description: "Print the version" },
+} as const;
+
+export type GlobalName = keyof typeof GLOBAL_FLAGS;
+
+export interface Globals {
+  help: boolean;
+  schema: boolean;
+  json: boolean;
+  yes: boolean;
+  version: boolean;
+  input?: string;
+  fields?: string[];
+}
+
+export function toJsonSchema(schema: z.ZodType, io: "input" | "output"): JsonSchema {
+  const { $schema: _, ...rest } = z.toJSONSchema(schema, { io, unrepresentable: "any" }) as JsonSchema;
+  return rest;
+}
+
+function kindOf(schema: JsonSchema | undefined): Kind {
+  if (!schema) return "json";
+  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
+  if (variants?.length === 1) return kindOf(variants[0]);
+  switch (schema.type) {
+    case "string":
+    case "boolean":
+    case "array":
+    case "object":
+      return schema.type;
+    case "number":
+    case "integer":
+      return "number";
+    default:
+      return schema.enum?.every((v: unknown) => typeof v === "string") ? "string" : "json";
+  }
+}
+
+function unwrapNullable(schema: JsonSchema): JsonSchema {
+  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
+  return variants?.length === 1 ? { ...schema, ...variants[0] } : schema;
+}
+
+const fieldCache = new WeakMap<AnyCommand, FieldSpec[]>();
+
+/** The flags of a command, derived from its input schema. */
+export function fieldsOf(command: AnyCommand): FieldSpec[] {
+  let fields = fieldCache.get(command);
+  if (!fields) {
+    const schema = toJsonSchema(command.input, "input");
+    const required = new Set<string>(schema.required ?? []);
+    fields = Object.entries<JsonSchema>(schema.properties ?? {}).map(([key, raw]) => {
+      const prop = unwrapNullable(raw);
+      return {
+        key,
+        flag: `--${kebab(key)}`,
+        kind: kindOf(prop),
+        itemKind: kindOf(prop.items),
+        required: required.has(key),
+        description: raw.description,
+        default: raw.default,
+        enum: prop.enum ?? prop.items?.enum,
+      };
+    });
+    fieldCache.set(command, fields);
+  }
+  return fields;
+}
+
+export interface Resolved {
+  path: string[];
+  node: AnyCommand | CommandTree;
+  rest: string[];
+}
+
+/** Walk the command tree. Flags seen before the command name are kept in `rest`. */
+export function resolve(tree: CommandTree, argv: string[]): Resolved {
+  const path: string[] = [];
+  const rest: string[] = [];
+  let node: AnyCommand | CommandTree = tree;
+  let i = 0;
+  for (; i < argv.length && !isCommand(node); i++) {
+    const token = argv[i]!;
+    if (token.startsWith("-")) {
+      rest.push(token);
+      const global = GLOBAL_FLAGS[token.slice(2) as GlobalName];
+      if (global?.takesValue && i + 1 < argv.length) rest.push(argv[++i]!);
+      continue;
+    }
+    const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, token) ? node[token] : undefined;
+    if (!next) {
+      const names = Object.keys(node);
+      const guess = suggest(token, names);
+      throw new UsageError("UNKNOWN_COMMAND", `Unknown command "${[...path, token].join(" ")}".`, {
+        hint: guess ? `Did you mean "${[...path, guess].join(" ")}"?` : `Available: ${names.join(", ")}.`,
+        details: { available: names },
+      });
+    }
+    path.push(token);
+    node = next;
+  }
+  return { path, node, rest: [...rest, ...argv.slice(i)] };
+}
+
+function coerce(kind: Kind, raw: string, flag: string): unknown {
+  switch (kind) {
+    case "number":
+      return raw.trim() !== "" && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
+    case "boolean":
+      return raw === "true" ? true : raw === "false" ? false : raw;
+    case "object":
+    case "json":
+      try {
+        return JSON.parse(raw);
+      } catch {
+        if (kind === "json") return raw;
+        throw new UsageError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`);
+      }
+    default:
+      return raw;
+  }
+}
+
+function assign(target: Record<string, unknown>, field: FieldSpec, raw: string): void {
+  if (field.kind !== "array") {
+    target[field.key] = coerce(field.kind, raw, field.flag);
+    return;
+  }
+  const list = (target[field.key] ??= []) as unknown[];
+  if (raw.trimStart().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) return void list.push(...parsed);
+    } catch {
+      // not JSON: treat as a single item
+    }
+  }
+  list.push(coerce(field.itemKind, raw, field.flag));
+}
+
+export interface Parsed {
+  globals: Globals;
+  values: Record<string, unknown>;
+}
+
+/** Parse flags and positionals for one command (or globals only, when `fields` is empty). */
+export function parseArgs(rest: string[], fields: FieldSpec[], positionals: string[], label: string): Parsed {
+  const globals: Globals = { help: false, schema: false, json: false, yes: false, version: false };
+  const values: Record<string, unknown> = {};
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const loose: string[] = [];
+
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i]!;
+    if (token === "--") {
+      loose.push(...rest.slice(i + 1));
+      break;
+    }
+    if (token === "-h") {
+      globals.help = true;
+      continue;
+    }
+    if (!token.startsWith("--")) {
+      loose.push(token);
+      continue;
+    }
+
+    const eq = token.indexOf("=");
+    const name = token.slice(2, eq === -1 ? undefined : eq);
+    const inline = eq === -1 ? undefined : token.slice(eq + 1);
+    const take = (): string => {
+      if (inline !== undefined) return inline;
+      if (i + 1 >= rest.length) throw new UsageError("MISSING_VALUE", `--${name} expects a value.`);
+      return rest[++i]!;
+    };
+
+    const field = byKey.get(camel(name)) ?? byKey.get(name);
+    if (field) {
+      if (field.kind === "boolean") values[field.key] = inline === undefined ? true : coerce("boolean", inline, token);
+      else assign(values, field, take());
+      continue;
+    }
+
+    const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
+    if (negated?.kind === "boolean") {
+      values[negated.key] = false;
+      continue;
+    }
+
+    if (Object.hasOwn(GLOBAL_FLAGS, name)) {
+      const global = name as GlobalName;
+      if (global === "input") globals.input = take();
+      else if (global === "fields") globals.fields = take().split(",").map((s) => s.trim()).filter(Boolean);
+      else globals[global] = inline === undefined ? true : inline !== "false";
+      continue;
+    }
+
+    const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${g}`)];
+    const guess = suggest(`--${name}`, valid);
+    throw new UsageError("UNKNOWN_FLAG", `Unknown flag --${name} for "${label}".`, {
+      hint: guess ? `Did you mean ${guess}?` : `Valid flags: ${valid.join(", ")}.`,
+      details: { valid },
+    });
+  }
+
+  for (const [index, raw] of loose.entries()) {
+    const key = positionals[Math.min(index, positionals.length - 1)];
+    const field = key === undefined ? undefined : byKey.get(key);
+    if (!field || (index >= positionals.length && field.kind !== "array")) {
+      throw new UsageError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
+        hint: positionals.length
+          ? `"${label}" takes ${positionals.length} positional argument(s): ${positionals.join(", ")}. Quote values containing spaces.`
+          : `"${label}" takes no positional arguments; pass values as flags.`,
+      });
+    }
+    assign(values, field, raw);
+  }
+
+  return { globals, values };
+}
