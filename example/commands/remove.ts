@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CliError, defineCommand } from "../../src/index.js";
+import { CliError, defineCommand, ExitCode } from "../../src/index.js";
 import { load, save } from "../store.js";
 
 export const remove = defineCommand({
@@ -7,14 +7,20 @@ export const remove = defineCommand({
   input: z.object({ id: z.number().int().describe("Todo id, from `todo list`") }),
   output: z.object({ removed: z.number().int() }),
   positionals: ["id"],
-  destructive: true,
+  effect: "destructive",
   examples: [{ input: { id: 3 } }],
-  async run({ id }, ctx) {
-    const todos = await load(ctx.env);
-    if (!todos.some((t) => t.id === id)) {
-      throw new CliError("NOT_FOUND", `No todo with id ${id}.`, { hint: "Run `todo list --all` to see valid ids." });
+  async plan({ id }, ctx) {
+    const todo = (await load(ctx.env)).find((t) => t.id === id);
+    if (!todo) {
+      throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
+        hint: "Run `todo list --all` to see valid ids.",
+        exitCode: ExitCode.notFound,
+      });
     }
-    await save(ctx.env, todos.filter((t) => t.id !== id));
-    return { removed: id };
+    return { remove: todo };
+  },
+  async apply({ remove }, ctx) {
+    await save(ctx.env, (await load(ctx.env)).filter((t) => t.id !== remove.id));
+    return { removed: remove.id };
   },
 });

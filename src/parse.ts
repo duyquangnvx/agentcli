@@ -26,6 +26,7 @@ export const GLOBAL_FLAGS = {
   input: { takesValue: true, description: "Whole input as JSON: inline, @file, or - for stdin. Flags override it" },
   fields: { takesValue: true, description: "Comma-separated dot-paths to keep in the result" },
   yes: { takesValue: false, description: "Confirm a destructive command" },
+  dryRun: { takesValue: false, description: "Show what a write or destructive command would change, without changing it" },
   version: { takesValue: false, description: "Print the version" },
 } as const;
 
@@ -36,6 +37,7 @@ export interface Globals {
   schema: boolean;
   json: boolean;
   yes: boolean;
+  dryRun: boolean;
   version: boolean;
   input?: string;
   fields?: string[];
@@ -111,7 +113,7 @@ export function resolve(tree: CommandTree, argv: string[]): Resolved {
     const token = argv[i]!;
     if (token.startsWith("-")) {
       rest.push(token);
-      const global = GLOBAL_FLAGS[token.slice(2) as GlobalName];
+      const global = GLOBAL_FLAGS[camel(token.slice(2)) as GlobalName];
       if (global?.takesValue && i + 1 < argv.length) rest.push(argv[++i]!);
       continue;
     }
@@ -173,7 +175,7 @@ export interface Parsed {
 
 /** Parse flags and positionals for one command (or globals only, when `fields` is empty). */
 export function parseArgs(rest: string[], fields: FieldSpec[], positionals: string[], label: string): Parsed {
-  const globals: Globals = { help: false, schema: false, json: false, yes: false, version: false };
+  const globals: Globals = { help: false, schema: false, json: false, yes: false, dryRun: false, version: false };
   const values: Record<string, unknown> = {};
   const byKey = new Map(fields.map((f) => [f.key, f]));
   const loose: string[] = [];
@@ -215,15 +217,16 @@ export function parseArgs(rest: string[], fields: FieldSpec[], positionals: stri
       continue;
     }
 
-    if (Object.hasOwn(GLOBAL_FLAGS, name)) {
-      const global = name as GlobalName;
+    const globalName = camel(name);
+    if (Object.hasOwn(GLOBAL_FLAGS, globalName)) {
+      const global = globalName as GlobalName;
       if (global === "input") globals.input = take();
       else if (global === "fields") globals.fields = take().split(",").map((s) => s.trim()).filter(Boolean);
       else globals[global] = inline === undefined ? true : inline !== "false";
       continue;
     }
 
-    const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${g}`)];
+    const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${kebab(g)}`)];
     const guess = suggest(`--${name}`, valid);
     throw new UsageError("UNKNOWN_FLAG", `Unknown flag --${name} for "${label}".`, {
       hint: guess ? `Did you mean ${guess}?` : `Valid flags: ${valid.join(", ")}.`,

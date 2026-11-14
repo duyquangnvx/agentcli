@@ -1,0 +1,37 @@
+# agentcli
+
+A framework for command-line tools whose authors and callers are both coding agents.
+
+## Language
+
+**Command**:
+One invocable operation of a CLI, defined by its input, optional output, examples and effect.
+_Avoid_: subcommand, action, handler
+
+**Command Tree**:
+The nested naming of all commands in a CLI; its path is what the caller types.
+_Avoid_: router, registry
+
+**Effect**:
+What a command does to the world: `read` changes nothing, `write` changes state, `destructive` deletes or irreversibly changes state.
+_Avoid_: mutating, side effect, dangerous
+
+**Envelope**:
+The single JSON object a call prints to stdout, carrying either the result or an error.
+_Avoid_: response, payload, wrapper
+
+**Exit Class**:
+The category of a call's outcome, encoded as its process exit code so a caller can branch before parsing: ok, failure, usage, not found, retryable, permission.
+_Avoid_: status, error type
+
+**Usage Error**:
+A failure caused by how the command was called; the same call with corrected arguments can succeed.
+_Avoid_: validation error, bad request
+
+**Dry Run**:
+A call of a `write` or `destructive` command that reports what would change without changing it.
+_Avoid_: preview, simulation, plan mode
+
+**Truncation**:
+A result that holds only part of what matched, together with how to fetch the rest.
+_Avoid_: pagination, partial result

@@ -16,31 +16,42 @@ export const add = defineCommand({
   output: Todo,
   positionals: ["title"],
   examples: [{ input: { title: "Buy milk", priority: "high" } }],
-  async run(input, ctx) {
+  effect: "write",
+  async plan(input, ctx) {
+    return { create: { id: await nextId(ctx.env), ...input } }; // --dry-run stops here
+  },
+  async apply({ create }, ctx) {
     ctx.log("saving"); // stderr
-    return createTodo(input);
+    return saveTodo(create);
   },
 });
 
 // todo.ts
 import { createCli } from "agentcli";
-export const cli = createCli({ name: "todo", version: "0.1.0", commands: { add, issue: { list } } });
+export const cli = createCli({
+  name: "todo",
+  version: "0.1.0",
+  env: { TODO_FILE: "Path to the JSON store" },
+  commands: { add, issue: { list } },
+});
 await cli.main();
 ```
 
-A full example lives in [`example/`](example); [`test/cli.test.ts`](test/cli.test.ts) shows every behavior below.
+A full example lives in [`example/`](example); the files in [`test/`](test) show every behavior below.
 
 ## What the calling agent gets
 
 | Behavior | Detail |
 | --- | --- |
-| One parseable channel | When stdout is not a TTY (or with `--json`), stdout is exactly one JSON line: `{"ok":true,"data":…}` or `{"ok":false,"error":{code,message,hint,details}}`. Logs go to stderr. |
-| Stable exit codes | `0` ok, `1` the command failed, `2` the call was wrong and can be retried with fixed arguments. |
-| Discovery in one call | `todo` lists every command, nested ones included. `todo add --help` shows flags, defaults and examples. `--schema` returns input/output JSON Schema for one command or all. |
+| One parseable channel | When stdout is not a TTY (or with `--json`), stdout is exactly one JSON line: `{"ok":true,"data":…}` or `{"ok":false,"error":{code,message,hint,details,retryable}}`. Logs go to stderr. |
+| Stable exit codes | `0` ok, `1` the command failed, `2` the call was wrong and can be retried with fixed arguments, `3` not found, `4` retryable later, `5` permission denied. |
+| Discovery in one call | `todo` lists every command, nested ones included, and the environment variables the CLI reads. `todo add --help` shows flags, defaults and examples. `--schema` returns input/output JSON Schema and each command's `effect`. |
+| Safe to try | `write` and `destructive` commands take `--dry-run`, which returns `{"ok":true,"dryRun":true,"data":<changes>}` and changes nothing. |
+| Partial results say so | A command that returns part of what matched adds `"next":{"input":…,"command":"todo list --offset 50"}`; on a TTY that line goes to stderr. |
 | Errors that say what to do | Validation reports every bad flag at once. Unknown commands and flags get a "did you mean". Every usage error has a `hint`. |
 | No shell-quoting traps | `--input '<json>'`, `--input @file.json` or `--input -` (stdin) passes the whole input as one object. Flags override it. |
 | Token control | `--fields todos.id,total` keeps only those paths of the result. |
-| Never blocks | No prompts. Commands marked `destructive` fail with `CONFIRMATION_REQUIRED` until re-run with `--yes`. |
+| Never blocks | No prompts. `--input -` without piped stdin fails with `STDIN_IS_TTY`. `destructive` commands fail with `CONFIRMATION_REQUIRED` until re-run with `--yes` (a dry run needs none). |
 
 Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag for arrays, JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.
 
@@ -50,9 +61,11 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag
 - **Nothing to keep in sync.** Flags, types, help text and `--schema` all derive from `input`. Examples are typed input objects that help renders as command lines, so they cannot drift from the schema.
 - **A feedback loop.** `cli.lint()` reports missing descriptions, undocumented fields, missing or invalid examples, bad positionals and flags that collide with global ones. Assert it is empty in a test.
 - **In-process tests.** `await cli.run(["add", "x"], { env, stdin })` returns `{ exitCode, stdout, stderr, envelope }` without spawning a process.
-- **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller.
+- **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller. So does a `next` input that fails the input schema.
+- **The effect picks the shape.** `effect: "read"` (the default) defines `run`; `"write"` and `"destructive"` define `plan` and `apply`, and mixing them is a type error. See [ADR 0001](docs/adr/0001-dry-run-via-plan-apply.md).
+- **Truncation is typed.** In `run`, return `ctx.truncated(data, nextInput)`; `nextInput` is checked against the command's input type.
 
-Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list --all`." })` for expected failures. Any other thrown error is reported as `INTERNAL`.
+Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list --all`.", exitCode: ExitCode.notFound })` for expected failures; `retryable` in the error follows from `ExitCode.retryable`. Any other thrown error is reported as `INTERNAL`.
 
 ## Design choices
 
@@ -63,7 +76,7 @@ Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list -
 
 ## Not included
 
-Dry-run, pagination helpers, shell completion, MCP export and a scaffolding command.
+Pagination helpers beyond `next`, NDJSON streaming, environment or config-file fallbacks for flags, shell completion, MCP export and a scaffolding command.
 
 ## Develop
 

@@ -8,15 +8,18 @@ export const list = defineCommand({
     all: z.boolean().default(false).describe("Include completed todos"),
     tag: z.string().optional().describe("Only todos carrying this tag"),
     limit: z.number().int().positive().default(50).describe("Maximum number of todos to return"),
+    offset: z.number().int().min(0).default(0).describe("Number of matching todos to skip"),
   }),
   output: z.object({ todos: z.array(Todo), total: z.number().int() }),
   examples: [
     { input: {} },
     { description: "Everything tagged work, including done", input: { all: true, tag: "work" } },
   ],
-  async run({ all, tag, limit }, ctx) {
+  async run({ all, tag, limit, offset }, ctx) {
     const matching = (await load(ctx.env)).filter((t) => (all || !t.done) && (!tag || t.tags.includes(tag)));
-    return { todos: matching.slice(0, limit), total: matching.length };
+    const page = { todos: matching.slice(offset, offset + limit), total: matching.length };
+    if (offset + limit >= matching.length) return page;
+    return ctx.truncated(page, { ...(all && { all }), ...(tag && { tag }), limit, offset: offset + limit });
   },
   render: ({ todos }) => todos.map((t) => `${t.done ? "[x]" : "[ ]"} #${t.id} ${t.title} (${t.priority})`).join("\n") || "No todos.",
 });

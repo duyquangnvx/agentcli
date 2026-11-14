@@ -1,16 +1,20 @@
-import { flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
+import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
 import { fieldsOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./parse.js";
-import { shellQuote } from "./util.js";
+import { kebab, shellQuote } from "./util.js";
 
 export interface CliMeta {
   name: string;
   version: string;
   description?: string;
+  /** Environment variables the CLI reads, by name, with what each one does. */
+  env?: Record<string, string>;
 }
 
 const OUTPUT_CONTRACT =
   'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
-  '{"ok":false,"error":{"code","message","hint"}}. Logs go to stderr. Exit codes: 0 ok, 1 failure, 2 usage error.';
+  '{"ok":false,"error":{"code","message","hint","retryable"}}. A partial result adds "next" with the ' +
+  'command that fetches the rest; a --dry-run result adds "dryRun":true. Logs go to stderr. ' +
+  "Exit codes: 0 ok, 1 failure, 2 usage error, 3 not found, 4 retryable, 5 permission.";
 
 function table(rows: [string, string][]): string {
   const width = Math.max(...rows.map(([left]) => left.length));
@@ -50,12 +54,13 @@ export function exampleLine(name: string, path: string[], command: AnyCommand, i
     else if (Array.isArray(value)) for (const item of value) parts.push(field.flag, text(item));
     else parts.push(field.flag, text(value));
   }
-  if (command.destructive) parts.push("--yes");
+  if (effectOf(command) === "destructive") parts.push("--yes");
   return parts.join(" ");
 }
 
 export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand): string {
   const positionals: string[] = command.positionals ?? [];
+  const effect = effectOf(command);
   const flags = fieldsOf(command).map((field): [string, string] => {
     const notes = [
       field.required ? "required" : field.default !== undefined ? `default: ${JSON.stringify(field.default)}` : "optional",
@@ -69,10 +74,11 @@ export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand):
   );
   return [
     `Usage: ${usageLine(meta.name, path, command)}`,
-    command.description + (command.destructive ? "\nDestructive: requires --yes." : ""),
+    command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     examples.length ? `Examples:\n${examples.join("\n")}` : "",
-    `Also: --input <json|@file|-> passes all flags as one JSON object. --schema prints input/output JSON Schema.`,
+    `Also: --input <json|@file|-> passes all flags as one JSON object. --schema prints input/output JSON Schema.` +
+      (effect === "read" ? "" : " --dry-run shows what would change without changing it."),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -81,10 +87,10 @@ export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand):
 export function groupHelp(meta: CliMeta, path: string[], tree: CommandTree): string {
   const commands = flatten(tree, path).map(({ path: p, command }): [string, string] => [
     p.join(" "),
-    command.description + (command.destructive ? " (destructive)" : ""),
+    command.description + (effectOf(command) === "destructive" ? " (destructive)" : ""),
   ]);
   const globals = Object.entries(GLOBAL_FLAGS).map(([name, flag]): [string, string] => [
-    `--${name}${flag.takesValue ? " <value>" : ""}`,
+    `--${kebab(name)}${flag.takesValue ? " <value>" : ""}`,
     flag.description,
   ]);
   return [
@@ -92,6 +98,7 @@ export function groupHelp(meta: CliMeta, path: string[], tree: CommandTree): str
     `Usage: ${[meta.name, ...path].join(" ")} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
+    !path.length && meta.env ? `Environment:\n${table(Object.entries(meta.env))}` : "",
     `Run "${meta.name} <command> --help" for a command's flags and examples.`,
     OUTPUT_CONTRACT,
   ]
@@ -104,7 +111,7 @@ function describeCommand(meta: CliMeta, path: string[], command: AnyCommand) {
     command: path.join(" "),
     description: command.description,
     usage: usageLine(meta.name, path, command),
-    ...(command.destructive && { destructive: true }),
+    effect: effectOf(command),
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
@@ -123,7 +130,8 @@ export function describe(meta: CliMeta, path: string[], node: AnyCommand | Comma
     name: meta.name,
     version: meta.version,
     ...(meta.description && { description: meta.description }),
-    globalFlags: Object.fromEntries(Object.entries(GLOBAL_FLAGS).map(([k, v]) => [`--${k}`, v.description])),
+    ...(meta.env && { env: meta.env }),
+    globalFlags: Object.fromEntries(Object.entries(GLOBAL_FLAGS).map(([k, v]) => [`--${kebab(k)}`, v.description])),
     commands: flatten(node, path).map((entry) => describeCommand(meta, entry.path, entry.command)),
   };
 }

@@ -42,6 +42,13 @@ test("--input takes inline JSON, stdin and @file; flags override it", async () =
   expect(bad.envelope?.error?.code).toBe("UNKNOWN_FLAG");
 });
 
+test("--input - without piped stdin fails fast instead of waiting", async () => {
+  const r = await cli.run(["add", "--input", "-"], { env });
+  expect(r.exitCode).toBe(2);
+  expect(r.envelope?.error?.code).toBe("STDIN_IS_TTY");
+  expect(r.envelope?.error?.hint).toMatch(/@file/);
+});
+
 test("--fields projects the result", async () => {
   await run(["add", "A"]);
   const r = await run(["list", "--fields", "todos.id,total"]);
@@ -71,12 +78,17 @@ test("unquoted multi-word positional is rejected with a hint", async () => {
   expect(r.envelope?.error?.code).toBe("UNEXPECTED_ARGUMENT");
 });
 
-test("domain errors carry code and hint, exit 1", async () => {
+test("domain errors carry code and hint; a missing todo exits 3", async () => {
   const r = await run(["done", "99"]);
-  expect(r.exitCode).toBe(1);
+  expect(r.exitCode).toBe(3);
   expect(r.envelope).toEqual({
     ok: false,
-    error: { code: "NOT_FOUND", message: "No todo with id 99.", hint: "Run `todo list --all` to see valid ids." },
+    error: {
+      code: "NOT_FOUND",
+      message: "No todo with id 99.",
+      hint: "Run `todo list --all` to see valid ids.",
+      retryable: false,
+    },
   });
 });
 
@@ -96,6 +108,13 @@ test("help is plain text; examples are generated from typed inputs", async () =>
   expect(add.stdout).toMatch(/--priority <low\|medium\|high>\s+Urgency \(default: "medium"\)/);
   expect(add.stdout).toMatch(/todo add 'File taxes' --priority high --tags money --tags q4/);
   expect((await run(["remove", "--help"])).stdout).toMatch(/todo remove 3 --yes/);
+});
+
+test("root help and --schema document the environment variables the CLI reads", async () => {
+  expect((await run([])).stdout).toMatch(/Environment:\n {2}TODO_FILE {2}Path to the JSON store/);
+  expect((await run(["--schema"])).envelope?.data.env).toEqual({
+    TODO_FILE: "Path to the JSON store (default .todos.json)",
+  });
 });
 
 test("--schema exposes JSON Schema for one command or all", async () => {
