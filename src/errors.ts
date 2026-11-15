@@ -1,17 +1,6 @@
 /** Stable process exit codes. Agents branch on these before parsing output. */
 export const ExitCode = { ok: 0, failure: 1, usage: 2, notFound: 3, retryable: 4, permission: 5 } as const;
 
-export interface ErrorBody {
-  /** Stable machine-readable code, e.g. `NOT_FOUND`. */
-  code: string;
-  message: string;
-  /** What the caller should do next. */
-  hint?: string;
-  details?: unknown;
-  /** The same call may succeed later without changes. Derived from the exit code. */
-  retryable: boolean;
-}
-
 export type ExitClass = (typeof ExitCode)[keyof typeof ExitCode];
 
 export interface ErrorOptions {
@@ -36,16 +25,6 @@ export class CliError extends Error {
     this.hint = options.hint;
     this.details = options.details;
     this.exitCode = options.exitCode ?? ExitCode.failure;
-  }
-
-  toBody(): ErrorBody {
-    return {
-      code: this.code,
-      message: this.message,
-      ...(this.hint !== undefined && { hint: this.hint }),
-      ...(this.details !== undefined && { details: this.details }),
-      retryable: this.exitCode === ExitCode.retryable,
-    };
   }
 }
 

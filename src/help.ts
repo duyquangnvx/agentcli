@@ -1,6 +1,6 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
 import { OUTPUT_CONTRACT } from "./output.js";
-import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, toShell, type FieldSpec } from "./command-line.js";
+import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./command-line.js";
 import { kebab } from "./util.js";
 
 export interface CliMeta {
@@ -22,10 +22,9 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-const exampleLine = (name: string, path: readonly string[], command: AnyCommand, input: Readonly<Record<string, unknown>>): string =>
-  toShell([name, ...path, ...commandLineOf(command).render(input)]);
+const prefixOf = (meta: CliMeta, path: readonly string[]): string[] => [meta.name, ...path];
 
-export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand): string {
+export function commandHelp(meta: CliMeta, path: readonly string[], command: AnyCommand): string {
   const { fields, positionals } = commandLineOf(command);
   const effect = effectOf(command);
   const flags = fields.map((field): [string, string] => {
@@ -37,10 +36,10 @@ export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand):
   });
   const examples = (command.examples ?? []).map(
     (ex: { description?: string; input: Record<string, unknown> }) =>
-      `${ex.description ? `  # ${ex.description}\n` : ""}  ${exampleLine(meta.name, path, command, ex.input)}`,
+      `${ex.description ? `  # ${ex.description}\n` : ""}  ${commandLineOf(command).show(prefixOf(meta, path), ex.input)}`,
   );
   return [
-    `Usage: ${commandLineOf(command).usage([meta.name, ...path])}`,
+    `Usage: ${commandLineOf(command).usage(prefixOf(meta, path))}`,
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     examples.length ? `Examples:\n${examples.join("\n")}` : "",
@@ -51,7 +50,7 @@ export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand):
     .join("\n\n");
 }
 
-export function groupHelp(meta: CliMeta, path: string[], tree: CommandTree): string {
+export function groupHelp(meta: CliMeta, path: readonly string[], tree: CommandTree): string {
   const commands = flatten(tree, path).map(({ path: p, command }): [string, string] => [
     p.join(" "),
     command.description + (effectOf(command) === "destructive" ? " (destructive)" : ""),
@@ -62,7 +61,7 @@ export function groupHelp(meta: CliMeta, path: string[], tree: CommandTree): str
   ]);
   return [
     path.length ? "" : `${meta.name} ${meta.version}${meta.description ? ` — ${meta.description}` : ""}`,
-    `Usage: ${[meta.name, ...path].join(" ")} <command> [flags]`,
+    `Usage: ${prefixOf(meta, path).join(" ")} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
     !path.length && meta.env ? `Environment:\n${table(Object.entries(meta.env))}` : "",
@@ -73,25 +72,25 @@ export function groupHelp(meta: CliMeta, path: string[], tree: CommandTree): str
     .join("\n\n");
 }
 
-function describeCommand(meta: CliMeta, path: string[], command: AnyCommand) {
+function describeCommand(meta: CliMeta, path: readonly string[], command: AnyCommand) {
   return {
     command: path.join(" "),
     description: command.description,
-    usage: commandLineOf(command).usage([meta.name, ...path]),
+    usage: commandLineOf(command).usage(prefixOf(meta, path)),
     effect: effectOf(command),
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.examples?.length && {
       examples: command.examples.map((ex: { input: Record<string, unknown> }) =>
-        exampleLine(meta.name, path, command, ex.input),
+        commandLineOf(command).show(prefixOf(meta, path), ex.input),
       ),
     }),
   };
 }
 
 /** Machine-readable description of a command or a whole subtree. */
-export function describe(meta: CliMeta, path: string[], node: AnyCommand | CommandTree) {
+export function describe(meta: CliMeta, path: readonly string[], node: AnyCommand | CommandTree) {
   if (isCommand(node)) return describeCommand(meta, path, node);
   return {
     name: meta.name,

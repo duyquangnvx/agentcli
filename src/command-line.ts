@@ -285,7 +285,6 @@ function parseArgs(
   return { globals, values };
 }
 
-/** How a command's input is spelled on its Command Line. */
 export interface CommandLine {
   readonly fields: readonly FieldSpec[];
   readonly positionals: readonly string[];
@@ -295,6 +294,8 @@ export interface CommandLine {
   render(input: Readonly<Record<string, unknown>>): string[];
   /** `prefix` is the CLI name followed by the command path. */
   usage(prefix: readonly string[]): string;
+  /** The whole Command Line for `input`, shell-quoted for display. */
+  show(prefix: readonly string[], input: Readonly<Record<string, unknown>>): string;
   /** The flag an input key is spelled as, or the key itself when it is not a field. */
   flagOf(key: string): string;
 }
@@ -306,7 +307,6 @@ const isDefault = (field: FieldSpec, value: unknown): boolean =>
 const text = (kind: Kind, value: unknown): string =>
   typeof value === "string" && kind !== "json" ? value : JSON.stringify(value);
 
-/** The values one field takes on the Command Line, each passed as its own argument. */
 function spell(field: FieldSpec, value: unknown): string[] {
   if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
@@ -356,10 +356,10 @@ function build(fields: readonly FieldSpec[], positionals: readonly string[], des
       return [...prefix, ...args, "[flags]"].join(" ");
     },
     flagOf: (key) => byKey.get(key)?.flag ?? key,
+    show: (prefix, input) => [...prefix, ...render(input)].map(shellQuote).join(" "),
   };
 }
 
-/** The Command Line of a group: global flags only. */
 export const GROUP_LINE: CommandLine = build([], [], false);
 
 const cache = new WeakMap<AnyCommand, CommandLine>();
@@ -372,8 +372,6 @@ export function commandLineOf(command: AnyCommand): CommandLine {
   }
   return line;
 }
-
-export const toShell = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");
 
 /** Read without failing, so an error in the Command Line can still be shown as an Envelope. */
 export function wantsJson(tree: CommandTree, argv: readonly string[]): boolean {

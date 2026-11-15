@@ -8,7 +8,7 @@ import { commandLineOf } from "./command-line.js";
 export type Stdin = string | (() => Promise<string>) | undefined;
 
 /** Parse the value of `--input`: inline JSON, `@file` or `-` for stdin. */
-export async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unknown>> {
+async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unknown>> {
   let text: string;
   if (spec === "-") {
     if (stdin === undefined) {
@@ -38,8 +38,8 @@ export async function readInput(spec: string, stdin: Stdin): Promise<Record<stri
   return parsed as Record<string, unknown>;
 }
 
-/** Check the merged flags and --input against the schema, naming every bad flag at once. */
-export function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown>>): unknown {
+/** Checks against the schema, naming every bad flag at once. */
+function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown>>): unknown {
   const line = commandLineOf(command);
   const known = new Set(line.fields.map((f) => f.key));
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
@@ -64,4 +64,15 @@ export function validateInput(command: AnyCommand, raw: Readonly<Record<string, 
     `Invalid input: ${issues.map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`).join("; ")}.`,
     { details: { issues } },
   );
+}
+
+/** Merges `--input` under the flags, which override it, and validates the result. */
+export async function collectInput(
+  command: AnyCommand,
+  spec: string | undefined,
+  values: Readonly<Record<string, unknown>>,
+  stdin: Stdin,
+): Promise<unknown> {
+  const fromInput = spec === undefined ? {} : await readInput(spec, stdin);
+  return validateInput(command, { ...fromInput, ...values });
 }

@@ -92,7 +92,7 @@ export function isCommand(node: AnyCommand | CommandTree): node is AnyCommand {
 }
 
 /** All leaf commands with their full path, depth-first in declaration order. */
-export function flatten(tree: CommandTree, prefix: string[] = []): { path: string[]; command: AnyCommand }[] {
+export function flatten(tree: CommandTree, prefix: readonly string[] = []): { path: string[]; command: AnyCommand }[] {
   return Object.entries(tree).flatMap(([name, node]) =>
     isCommand(node) ? [{ path: [...prefix, name], command: node }] : flatten(node, [...prefix, name]),
   );

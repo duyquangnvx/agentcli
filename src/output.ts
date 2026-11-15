@@ -1,6 +1,17 @@
-import { CliError, ExitCode, type ErrorBody } from "./errors.js";
+import { CliError, ExitCode } from "./errors.js";
 import type { Outcome } from "./invoke.js";
 import { kebab, project } from "./util.js";
+
+export interface ErrorBody {
+  /** Stable machine-readable code, e.g. `NOT_FOUND`. */
+  code: string;
+  message: string;
+  /** What the caller should do next. */
+  hint?: string;
+  details?: unknown;
+  /** The same call may succeed later without changes. Derived from the exit code. */
+  retryable: boolean;
+}
 
 /** The input and command line that fetch the rest of a truncated result. */
 export interface Next {
@@ -8,7 +19,6 @@ export interface Next {
   command: string;
 }
 
-/** Fields a successful envelope may carry besides `data`. */
 export interface SuccessExtras {
   dryRun?: true;
   next?: Next;
@@ -24,7 +34,11 @@ export const OUTPUT_CONTRACT =
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
 
-export type Result = Outcome | { kind: "error"; error: unknown; /** The command as typed so far, for the usage hint. */ label: string };
+/** `text` is help, printed as is in both modes. */
+export type Result =
+  | Outcome
+  | { kind: "text"; text: string }
+  | { kind: "error"; error: unknown; /** The command as typed so far, for the usage hint. */ label: string };
 
 export interface Mode {
   json: boolean;
@@ -33,7 +47,7 @@ export interface Mode {
   render?(data: unknown): string;
 }
 
-export interface Written {
+export interface Output {
   stdout: string[];
   stderr: string[];
   exitCode: number;
@@ -45,13 +59,20 @@ function errorBody(error: unknown, label: string): { body: ErrorBody; exitCode: 
     error instanceof CliError
       ? error
       : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
-  const body = known.toBody();
-  if (known.exitCode === ExitCode.usage && !body.hint) body.hint = `Run "${label} --help" for usage.`;
+  const hint = known.hint ?? (known.exitCode === ExitCode.usage ? `Run "${label} --help" for usage.` : undefined);
+  const body: ErrorBody = {
+    code: known.code,
+    message: known.message,
+    ...(hint !== undefined && { hint }),
+    ...(known.details !== undefined && { details: known.details }),
+    retryable: known.exitCode === ExitCode.retryable,
+  };
   return { body, exitCode: known.exitCode };
 }
 
-/** Turn the result of a call into what it prints and its exit code. */
-export function write(result: Readonly<Result>, mode: Readonly<Mode>): Written {
+export function toOutput(result: Readonly<Result>, mode: Readonly<Mode>): Output {
+  if (result.kind === "text") return { stdout: [result.text], stderr: [], exitCode: ExitCode.ok };
+
   if (result.kind === "error") {
     const { body, exitCode } = errorBody(result.error, result.label);
     if (!mode.json) {
