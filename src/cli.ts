@@ -1,10 +1,5 @@
 import { text } from "node:stream/consumers";
-import {
-  type AnyCommand,
-  type CommandTree,
-  type Context,
-  isCommand,
-} from "./command.js";
+import { type AnyCommand, type CommandTree, isCommand } from "./command.js";
 import {
   type CommandPath,
   commandLineOf,
@@ -14,6 +9,7 @@ import {
   resolve,
   wantsJson,
 } from "./command-line.js";
+import type { EnvSource } from "./env.js";
 import { checkFields } from "./fields.js";
 import { type CliMeta, commandHelp, describe, groupHelp } from "./help.js";
 import { collectInput, type Stdin } from "./input.js";
@@ -38,7 +34,7 @@ export interface CliConfig extends CliMeta {
 export interface RunOptions {
   /** Content for `--input -`. Leave unset when stdin is a terminal, so `--input -` fails instead of waiting. */
   readonly stdin?: Stdin;
-  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly env?: EnvSource;
   /** Human-readable output instead of the JSON envelope. Default false. */
   readonly isTTY?: boolean;
 }
@@ -77,8 +73,8 @@ export function createCli(config: CliConfig): Cli {
     at: CommandPath,
     node: AnyCommand | CommandTree,
     { globals, values }: Parsed,
-    ctx: Context,
-    stdin: Stdin,
+    io: Io,
+    options: RunOptions,
   ): Promise<Reply> {
     const { path } = at;
     if (globals.version) {
@@ -108,12 +104,13 @@ export function createCli(config: CliConfig): Cli {
     const outcome = await invoke(
       {
         command: node,
-        input: await collectInput(node, globals.input, values, stdin),
+        input: await collectInput(node, globals.input, values, options.stdin),
         at,
         dryRun: globals.dryRun,
         yes: globals.yes,
       },
-      ctx,
+      io.err,
+      options.env ?? {},
     );
     return { result: outcome, fields: globals.fields, render: node.render };
   }
@@ -133,17 +130,7 @@ export function createCli(config: CliConfig): Cli {
       const line = isCommand(node) ? commandLineOf(node) : undefined;
       hint = usageHint(at.label, line?.usage(at.prefix));
       const parsed = (line ?? GROUP_LINE).parse(rest, at.label);
-      const ctx: Context = {
-        log: (message) => io.err(message),
-        env: options.env ?? {},
-      };
-      const { result, ...mode } = await reply(
-        at,
-        node,
-        parsed,
-        ctx,
-        options.stdin,
-      );
+      const { result, ...mode } = await reply(at, node, parsed, io, options);
       output = toOutput(result, { json, ...mode });
     } catch (error) {
       output = toOutput({ kind: "error", error, usageHint: hint }, { json });

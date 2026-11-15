@@ -13,6 +13,7 @@ import {
   type GlobalName,
   isGlobalName,
 } from "./command-line.js";
+import { envFields } from "./env.js";
 import { OUTPUT_CONTRACT } from "./output.js";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.js";
 import { kebab } from "./util.js";
@@ -21,8 +22,6 @@ export interface CliMeta {
   readonly name: string;
   readonly version: string;
   readonly description?: string;
-  /** Environment variables the CLI reads, by name, with what each one does. */
-  readonly env?: Readonly<Record<string, string>>;
 }
 
 function table(rows: readonly (readonly [string, string])[]): string {
@@ -50,6 +49,60 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
+const presence = (field: FieldSpec): string =>
+  field.required
+    ? "required"
+    : field.default !== undefined
+      ? `default: ${JSON.stringify(field.default)}`
+      : "optional";
+
+function envSection(
+  rows: readonly (readonly [string, string | undefined, string])[],
+): string {
+  if (!rows.length) return "";
+  const lines = rows.map(([name, description, note]): [string, string] => [
+    name,
+    `${description ?? ""} (${note})`.trim(),
+  ]);
+  return `Environment:\n${table(lines)}`;
+}
+
+const commandEnv = (command: AnyCommand): string =>
+  envSection(
+    envFields(command).map((v) => [v.key, v.description, presence(v)] as const),
+  );
+
+function treeEnv(path: readonly string[], tree: CommandTree): string {
+  const byName = new Map<
+    string,
+    { description?: string; required: string[]; read: string[] }
+  >();
+  for (const entry of flatten(tree, path)) {
+    const commandName = entry.path.join(" ");
+    for (const variable of envFields(entry.command)) {
+      const known = byName.get(variable.key) ?? {
+        description: variable.description,
+        required: [],
+        read: [],
+      };
+      const role = variable.required ? "required" : "read";
+      byName.set(variable.key, {
+        ...known,
+        [role]: [...known[role], commandName],
+      });
+    }
+  }
+  return envSection(
+    [...byName].map(([name, { description, required, read }]) => {
+      const users = [
+        required.length ? `required by ${required.join(", ")}` : "",
+        read.length ? `read by ${read.join(", ")}` : "",
+      ].filter(Boolean);
+      return [name, description, users.join("; ")] as const;
+    }),
+  );
+}
+
 const alsoFlags = (effect: Effect): GlobalName[] =>
   effect === "read"
     ? ["input", "fields", "schema"]
@@ -66,11 +119,7 @@ export function commandHelp(
   const effect = effectOf(command);
   const flags = fields.map((field): [string, string] => {
     const notes = [
-      field.required
-        ? "required"
-        : field.default !== undefined
-          ? `default: ${JSON.stringify(field.default)}`
-          : "optional",
+      presence(field),
       positionals.includes(field.key)
         ? `positional ${positionals.indexOf(field.key) + 1}`
         : "",
@@ -89,6 +138,7 @@ export function commandHelp(
     command.description +
       (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
+    commandEnv(command),
     `Examples:\n${examples.join("\n")}`,
     `Also:
 ${table(alsoFlags(effect).map(globalRow))}`,
@@ -118,9 +168,7 @@ export function groupHelp(
     `Usage: ${commandPath(meta.name, path).label} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
-    !path.length && meta.env
-      ? `Environment:\n${table(Object.entries(meta.env))}`
-      : "",
+    treeEnv(path, tree),
     `Run "${meta.name} <command> --help" for a command's flags and examples.`,
     OUTPUT_CONTRACT,
   ]
@@ -136,6 +184,7 @@ export interface CommandDescription {
   positionals?: string[];
   input: JsonSchema;
   output?: JsonSchema;
+  env?: JsonSchema;
   examples: string[];
 }
 
@@ -159,6 +208,7 @@ function describeCommand(
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
+    ...(command.env && { env: toJsonSchema(command.env, "input") }),
     examples: command.examples.map((ex) => line.show(prefix, ex.input)),
   };
 }
@@ -174,7 +224,6 @@ export function describe(
     name: meta.name,
     version: meta.version,
     ...(meta.description && { description: meta.description }),
-    ...(meta.env && { env: meta.env }),
     globalFlags: Object.fromEntries(
       Object.entries(GLOBAL_FLAGS).map(([k, v]) => [
         `--${kebab(k)}`,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineCommand } from "../../src/index.js";
-import { load, save, Todo } from "../store.js";
+import { load, save, storeEnv, Todo } from "../store.js";
 
 export const add = defineCommand({
   description: "Create a todo and return it with its new id.",
@@ -14,6 +14,7 @@ export const add = defineCommand({
   }),
   output: Todo,
   positionals: ["title"],
+  env: storeEnv,
   examples: [
     { input: { title: "Buy milk" } },
     {

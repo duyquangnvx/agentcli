@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineCommand } from "../../src/index.js";
-import { load, Todo } from "../store.js";
+import { load, storeEnv, Todo } from "../store.js";
 
 export const list = defineCommand({
   description: "List todos, open ones only unless --all is set.",
@@ -21,6 +21,7 @@ export const list = defineCommand({
       .describe("Number of matching todos to skip"),
   }),
   output: z.object({ todos: z.array(Todo), total: z.number().int() }),
+  env: storeEnv,
   examples: [
     { input: {} },
     {

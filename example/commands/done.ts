@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineCommand } from "../../src/index.js";
-import { findTodo, load, save, Todo } from "../store.js";
+import { findTodo, load, save, storeEnv, Todo } from "../store.js";
 
 export const done = defineCommand({
   description: "Mark a todo as completed.",
@@ -10,6 +10,7 @@ export const done = defineCommand({
   output: Todo,
   positionals: ["id"],
   effect: "write",
+  env: storeEnv,
   examples: [{ input: { id: 3 } }],
   plan: async ({ id }, ctx) => ({
     update: { ...(await findTodo(ctx.env, id)), done: true },

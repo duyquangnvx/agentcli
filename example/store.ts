@@ -1,8 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
-import { CliError, type Context, ExitCode } from "../src/index.js";
+import { CliError, ExitCode } from "../src/index.js";
 
-type Env = Context["env"];
+export const storeEnv = z.object({
+  TODO_FILE: z
+    .string()
+    .default(".todos.json")
+    .describe("Path to the JSON store"),
+});
+type Env = z.output<typeof storeEnv>;
 
 export const Todo = z.object({
   id: z.number().int(),
@@ -13,7 +19,7 @@ export const Todo = z.object({
 });
 export type Todo = z.infer<typeof Todo>;
 
-const file = (env: Env) => env.TODO_FILE ?? ".todos.json";
+const file = (env: Env) => env.TODO_FILE;
 
 export async function load(env: Env): Promise<Todo[]> {
   try {

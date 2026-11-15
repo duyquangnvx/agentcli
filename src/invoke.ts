@@ -8,6 +8,7 @@ import {
   Truncated,
 } from "./command.js";
 import { type CommandPath, commandLineOf } from "./command-line.js";
+import { type EnvSource, readEnv } from "./env.js";
 import { CliError, UsageError } from "./errors.js";
 import type { Next } from "./output.js";
 
@@ -57,12 +58,17 @@ function checkGates({ command, dryRun, yes }: Call, label: string): void {
   }
 }
 
-/** Run one validated call: enforce its effect, run or plan/apply it, and check what it returns. */
-export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
+/** Run one validated call: check its environment, enforce its effect, run or plan/apply it, and check what it returns. */
+export async function invoke(
+  call: Call,
+  log: Context["log"],
+  source: EnvSource,
+): Promise<Outcome> {
   const { command, input, at } = call;
   const { label } = at;
+  const ctx: Context<unknown> = { log, env: readEnv(command.env, source) };
   checkGates(call, label);
-  const readCtx: ReadContext<unknown> = {
+  const readCtx: ReadContext<unknown, unknown> = {
     ...ctx,
     truncated: (data, next) => new Truncated(data, next),
   };

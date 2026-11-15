@@ -70,3 +70,85 @@ test("createCli lists every issue across nested commands at once", () => {
     ),
   );
 });
+
+test("env fields need a description, an UPPER_SNAKE name and a type a string can satisfy", () => {
+  const serve = defineCommand({
+    description: "Serve.",
+    input: z.object({}),
+    env: z.object({
+      PORT: z.number().describe("Port"),
+      apiHost: z.string().describe("Host"),
+      LOG_LEVEL: z.enum(["info", "debug"]).optional(),
+      WORKERS: z.coerce.number().default(1).describe("Worker count"),
+      VERBOSE: z.stringbool().default(false).describe("Log more"),
+      FLAG: z.union([z.number(), z.boolean()]).describe("Never a string"),
+      HOME_URL: z
+        .string()
+        .transform((s) => new URL(s))
+        .describe("Parsed URL"),
+      CONFIG: z
+        .string()
+        .transform((s) => JSON.parse(s))
+        .pipe(z.object({ a: z.number() }))
+        .describe("JSON config"),
+    }),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ serve })).toThrow(
+    new Error(
+      [
+        "Invalid command definitions:",
+        '  serve: Env variable "PORT" rejects every string; use z.coerce or z.stringbool.',
+        '  serve: Env variable "apiHost" is not UPPER_SNAKE_CASE.',
+        '  serve: Env variable "LOG_LEVEL" has no .describe().',
+        '  serve: Env variable "FLAG" rejects every string; use z.coerce or z.stringbool.',
+      ].join("\n"),
+    ),
+  );
+});
+
+test("one env variable described differently by two commands fails createCli", () => {
+  const command = (description: string) =>
+    defineCommand({
+      description: "Do it.",
+      input: z.object({}),
+      env: z.object({ TOKEN: z.string().describe(description) }),
+      examples: [{ input: {} }],
+      run: () => null,
+    });
+  expect(
+    creatingCliWith({ a: command("API token"), b: { c: command("CI token") } }),
+  ).toThrow(
+    'b c: Env variable "TOKEN" is described differently in "a"; export one schema and reuse it.',
+  );
+});
+
+test("input fields named like credentials fail createCli, cursors and token limits do not", () => {
+  const login = defineCommand({
+    description: "Log in.",
+    input: z.object({
+      password: z.string().describe("Password"),
+      clientSecret: z.string().describe("Secret"),
+      apiKey: z.string().describe("Key"),
+      APIKey: z.string().optional().describe("Shouted key"),
+      PASSWORD: z.string().optional().describe("Shouted password"),
+      pageToken: z.string().optional().describe("Cursor"),
+      maxTokens: z.number().optional().describe("Limit"),
+    }),
+    examples: [{ input: { password: "p", clientSecret: "s", apiKey: "k" } }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ login })).toThrow(
+    new Error(
+      [
+        "Invalid command definitions:",
+        '  login: Input field "password" looks like a credential; read it from env so it stays out of shell history and agent context.',
+        '  login: Input field "clientSecret" looks like a credential; read it from env so it stays out of shell history and agent context.',
+        '  login: Input field "apiKey" looks like a credential; read it from env so it stays out of shell history and agent context.',
+        '  login: Input field "APIKey" looks like a credential; read it from env so it stays out of shell history and agent context.',
+        '  login: Input field "PASSWORD" looks like a credential; read it from env so it stays out of shell history and agent context.',
+      ].join("\n"),
+    ),
+  );
+});

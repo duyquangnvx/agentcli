@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineCommand } from "../../src/index.js";
-import { findTodo, load, save } from "../store.js";
+import { findTodo, load, save, storeEnv } from "../store.js";
 
 export const remove = defineCommand({
   description: "Permanently delete a todo.",
@@ -10,6 +10,7 @@ export const remove = defineCommand({
   output: z.object({ removed: z.number().int() }),
   positionals: ["id"],
   effect: "destructive",
+  env: storeEnv,
   examples: [{ input: { id: 3 } }],
   plan: async ({ id }, ctx) => ({ remove: await findTodo(ctx.env, id) }),
   async apply({ remove }, ctx) {

@@ -1,9 +1,10 @@
 import type { z } from "zod";
 
-export interface Context {
+export interface Context<E = z.output<NoEnv>> {
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /** Only the variables the command declares in `env`, parsed. */
+  readonly env: E;
 }
 
 export class Truncated<T, I> {
@@ -13,7 +14,7 @@ export class Truncated<T, I> {
   ) {}
 }
 
-export interface ReadContext<I> extends Context {
+export interface ReadContext<I, E = z.output<NoEnv>> extends Context<E> {
   /** Return this instead of `data` when it holds only part of what matched; `next` is the input that fetches the rest. */
   truncated<T>(data: T, next: I): Truncated<T, I>;
 }
@@ -24,6 +25,8 @@ export interface Example<I extends z.ZodObject> {
   input: z.input<I>;
 }
 
+type NoEnv = z.ZodObject<Record<never, never>>;
+
 export type Effect = "read" | "write" | "destructive";
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
@@ -31,13 +34,19 @@ type MaybeTruncated<O extends z.ZodType, I extends z.ZodObject> =
   | z.input<O>
   | Truncated<z.input<O>, z.input<I>>;
 
-interface BaseDef<I extends z.ZodObject, O extends z.ZodType> {
+interface BaseDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  E extends z.ZodObject,
+> {
   /** One line: what the command does and when to use it. */
   description: string;
   /** Every key becomes a `--kebab-case` flag. `.describe()` each field. */
   input: I;
   /** When set, the result is validated and published in `--schema`. */
   output?: O;
+  /** Environment variables the command reads; keys are the variable names. Checked before `run` or `plan`; secrets belong here, not in `input`. */
+  env?: E;
   /** Input keys that may also be passed positionally, in order. */
   positionals?: (keyof z.input<I> & string)[];
   examples: [Example<I>, ...Example<I>[]];
@@ -45,24 +54,31 @@ interface BaseDef<I extends z.ZodObject, O extends z.ZodType> {
   render?(data: z.output<O>): string;
 }
 
-export interface ReadDef<I extends z.ZodObject, O extends z.ZodType>
-  extends BaseDef<I, O> {
+export interface ReadDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  E extends z.ZodObject = NoEnv,
+> extends BaseDef<I, O, E> {
   effect?: "read";
   run(
     input: z.output<I>,
-    ctx: ReadContext<z.input<I>>,
+    ctx: ReadContext<z.input<I>, z.output<E>>,
   ): MaybeTruncated<O, I> | Promise<MaybeTruncated<O, I>>;
   plan?: never;
   apply?: never;
 }
 
 /** `destructive` also requires `--yes`. A dry run calls only `plan`; see docs/adr/0001-dry-run-via-plan-apply.md. */
-export interface WriteDef<I extends z.ZodObject, O extends z.ZodType, C>
-  extends BaseDef<I, O> {
+export interface WriteDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  C,
+  E extends z.ZodObject = NoEnv,
+> extends BaseDef<I, O, E> {
   effect: "write" | "destructive";
   /** Read state and return everything `apply` will do, without changing anything. */
-  plan(input: z.output<I>, ctx: Context): C | Promise<C>;
-  apply(changes: C, ctx: Context): Result<O>;
+  plan(input: z.output<I>, ctx: Context<z.output<E>>): C | Promise<C>;
+  apply(changes: C, ctx: Context<z.output<E>>): Result<O>;
   run?: never;
 }
 
@@ -70,16 +86,18 @@ export type CommandDef<
   I extends z.ZodObject,
   O extends z.ZodType,
   C = unknown,
-> = ReadDef<I, O> | WriteDef<I, O, C>;
+  E extends z.ZodObject = NoEnv,
+> = ReadDef<I, O, E> | WriteDef<I, O, C, E>;
 
 export type Command<
   I extends z.ZodObject = z.ZodObject,
   O extends z.ZodType = z.ZodType,
   C = unknown,
-> = CommandDef<I, O, C> & { readonly kind: "command" };
+  E extends z.ZodObject = NoEnv,
+> = CommandDef<I, O, C, E> & { readonly kind: "command" };
 
 // biome-ignore lint/suspicious/noExplicitAny: commands are invariant in their type parameters, so a tree mixing commands needs `any`.
-export type AnyCommand = Command<any, any, any>;
+export type AnyCommand = Command<any, any, any, any>;
 
 export const effectOf = (command: AnyCommand): Effect =>
   command.effect ?? "read";
@@ -87,7 +105,7 @@ export const effectOf = (command: AnyCommand): Effect =>
 export const isRead = (
   command: AnyCommand,
   // biome-ignore lint/suspicious/noExplicitAny: the same invariance as AnyCommand.
-): command is ReadDef<any, any> & { readonly kind: "command" } =>
+): command is ReadDef<any, any, any> & { readonly kind: "command" } =>
   effectOf(command) === "read";
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
@@ -99,7 +117,8 @@ export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodType = z.ZodUnknown,
   C = unknown,
->(def: CommandDef<I, O, C>): Command<I, O, C> {
+  E extends z.ZodObject = NoEnv,
+>(def: CommandDef<I, O, C, E>): Command<I, O, C, E> {
   return { ...def, kind: "command" };
 }
 

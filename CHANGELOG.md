@@ -9,9 +9,11 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - The first release: a TypeScript framework for CLIs that agents write and agents call.
 - An unexpected error writes its stack to stderr; the Envelope is unchanged.
 - `CliError` takes a `cause` option.
+- A command declares the environment variables it reads as an `env` Zod object. They are checked before the command runs: a missing one fails with usage error `MISSING_ENV`, a malformed one with `ENV_INVALID`. Command help, root help and each command in `--schema` show them. `createCli` requires each variable to have a `.describe()`, an UPPER_SNAKE name, a type a string can satisfy, and one description across commands.
 
 ### Changed
 
+- **Breaking:** `createCli` rejects an input field named like a credential, such as `password` or `apiKey`. Authors read it from the command's `env` instead.
 - **Breaking:** `createCli` throws when a command definition has an issue `cli.lint()` used to report, listing every issue in one error. Authors fix the listed commands.
 - **Breaking:** `examples` is required and must hold at least one example. Authors add an example to every command.
 - **Breaking:** A short flag such as `-v` is an `UNKNOWN_FLAG` error instead of a positional value. Callers pass a value that starts with a dash after `--`.
@@ -25,5 +27,6 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Removed
 
+- **Breaking:** `env` on `createCli` and the top-level `env` map in root `--schema`. Declare `env` on each command that reads a variable; `ctx.env` holds only the declared variables, parsed.
 - **Breaking:** `cli.lint()` and the `LintIssue` type.
 - **Breaking:** `CliError.toBody()`. The framework builds the error Envelope itself; read `code`, `message`, `hint`, `details` and `exitCode` from the error instead.

@@ -17,6 +17,9 @@ export const add = defineCommand({
       .describe("Urgency"),
   }),
   output: Todo,
+  env: z.object({
+    TODO_FILE: z.string().default(".todos.json").describe("Path to the JSON store"),
+  }),
   positionals: ["title"],
   examples: [{ input: { title: "Buy milk", priority: "high" } }],
   effect: "write",
@@ -34,7 +37,6 @@ import { createCli } from "agentcli";
 export const cli = createCli({
   name: "todo",
   version: "0.1.0",
-  env: { TODO_FILE: "Path to the JSON store" },
   commands: { add, issue: { list } },
 });
 
@@ -50,13 +52,14 @@ A full example lives in [`example/`](example); the files in [`test/`](test) show
 | Behavior                   | Detail                                                                                                                                                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | One parseable channel      | When stdout is not a TTY (or with `--json`), stdout is exactly one JSON line: `{"ok":true,"data":…}` or `{"ok":false,"error":{code,message,hint,details,retryable}}`. Logs go to stderr.                                      |
-| Stable exit codes          | `0` ok, `1` the command failed, `2` the call was wrong and can be retried with fixed arguments, `3` not found, `4` retryable later, `5` permission denied.                                                                    |
-| Discovery in one call      | `todo` lists every command, nested ones included, and the environment variables the CLI reads. `todo add --help` shows flags, defaults and examples. `--schema` returns input/output JSON Schema and each command's `effect`. |
+| Stable exit codes          | `0` ok, `1` the command failed, `2` the call was wrong and can be retried with fixed arguments or environment, `3` not found, `4` retryable later, `5` permission denied.                                                                    |
+| Discovery in one call      | `todo` lists every command, nested ones included, and the environment variables each one reads. `todo add --help` shows flags, environment, defaults and examples. `--schema` returns input/output/env JSON Schema and each command's `effect`. |
 | Safe to try                | `write` and `destructive` commands take `--dry-run`, which returns `{"ok":true,"dryRun":true,"data":<changes>}` and changes nothing.                                                                                          |
 | Partial results say so     | A command that returns part of what matched adds `"next":{"input":…,"command":"todo list --offset 50"}`; on a TTY that line goes to stderr.                                                                                   |
 | Errors that say what to do | Validation reports every bad flag at once. Unknown commands and flags get a "did you mean". Every usage error has a `hint`.                                                                                                   |
 | No shell-quoting traps     | `--input '<json>'`, `--input @file.json` or `--input -` (stdin) passes the whole input as one object. Flags override it.                                                                                                      |
 | Token control              | `--fields todos.id,total` keeps only those paths of the result. A path the `output` schema rules out fails with `UNKNOWN_FIELD` before the command runs.                                                                      |
+| Environment checked first  | A command's `env` schema is checked before it runs: a missing variable fails with `MISSING_ENV` (an empty value counts as missing), a malformed one with `ENV_INVALID`, both naming every variable and never echoing a value. |
 | Never blocks               | No prompts. `--input -` without piped stdin fails with `STDIN_IS_TTY`. `destructive` commands fail with `CONFIRMATION_REQUIRED` until re-run with `--yes` (a dry run needs none).                                             |
 
 Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag for arrays, JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.

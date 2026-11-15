@@ -237,15 +237,6 @@ test("command help names --fields and points to the output contract", async () =
   );
 });
 
-test("root help and --schema document the environment variables the CLI reads", async () => {
-  expect((await run([])).stdout).toMatch(
-    /Environment:\n {2}TODO_FILE {2}Path to the JSON store/,
-  );
-  expect((await run(["--schema"])).envelope?.data.env).toEqual({
-    TODO_FILE: "Path to the JSON store (default .todos.json)",
-  });
-});
-
 test("--schema exposes JSON Schema for one command or all", async () => {
   const one = (await run(["add", "--schema"])).envelope?.data;
   expect(one.input.required).toEqual(["title"]);

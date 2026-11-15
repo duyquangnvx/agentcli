@@ -29,7 +29,7 @@ The category of a call's outcome, encoded as its process exit code so a caller c
 _Avoid_: status, error type
 
 **Usage Error**:
-A failure caused by how the command was called; the same call with corrected arguments can succeed.
+A failure caused by how the command was called; the same call with corrected arguments or environment can succeed.
 _Avoid_: validation error, bad request
 
 **Dry Run**:
