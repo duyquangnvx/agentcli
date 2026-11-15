@@ -181,3 +181,23 @@ test("--json=false keeps human output on a TTY", async () => {
   const r = await run(["add", "A", "--json=false"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: A");
 });
+
+test("a render that throws is reported as an internal error", async () => {
+  const broken = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      show: defineCommand({
+        description: "Show.",
+        input: z.object({}),
+        run: () => ({}),
+        render: () => {
+          throw new Error("render bug");
+        },
+      }),
+    },
+  });
+  const r = await broken.run(["show"], { isTTY: true });
+  expect(r.exitCode).toBe(1);
+  expect(r.stderr).toMatch(/error \[INTERNAL\]: render bug/);
+});
