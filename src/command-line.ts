@@ -269,7 +269,7 @@ const text = (kind: Kind, value: unknown): string =>
 
 /** The values one field takes on the Command Line, each passed as its own argument. */
 function spell(field: FieldSpec, value: unknown): string[] {
-  if (!Array.isArray(value)) return [text(field.kind, value)];
+  if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
   // Parsing spreads a value that reads as a JSON array, and an empty array would otherwise leave no argument, so both are passed whole as one.
   const whole = items.length === 0 || items.some((item) => item.trimStart().startsWith("["));

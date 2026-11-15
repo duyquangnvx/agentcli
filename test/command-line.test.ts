@@ -69,3 +69,5 @@ test("an empty array round-trips as empty, not missing", () => roundTrips(tagged
 test("a plain array still renders as repeated flags", () => {
   expect(commandLineOf(tagged).render({ tags: ["a", "b"] })).toEqual(["--tags", "a", "--tags", "b"]);
 });
+
+test("a json field holding an array round-trips whole", () => roundTrips(tagged, { meta: [1, 2] }));
