@@ -49,3 +49,23 @@ test.each([
 test("render puts a positional in place and leaves defaults out", () => {
   expect(commandLineOf(todo).render({ title: "Buy milk", count: 1, urgent: true })).toEqual(["Buy milk", "--urgent"]);
 });
+
+const tagged = defineCommand({
+  description: "Tag.",
+  input: z.object({
+    meta: z.unknown().optional().describe("Anything"),
+    tags: z.array(z.string()).optional().describe("Tags"),
+  }),
+  run: (input) => input,
+});
+
+test("a json field holding a string round-trips as a string", () => roundTrips(tagged, { meta: "123" }));
+
+test("an array item that looks like a JSON array round-trips unchanged", () =>
+  roundTrips(tagged, { tags: ["[wip]", '["a"]'] }));
+
+test("an empty array round-trips as empty, not missing", () => roundTrips(tagged, { tags: [] }));
+
+test("a plain array still renders as repeated flags", () => {
+  expect(commandLineOf(tagged).render({ tags: ["a", "b"] })).toEqual(["--tags", "a", "--tags", "b"]);
+});

@@ -263,7 +263,18 @@ export interface CommandLine {
 const isDefault = (field: FieldSpec, value: unknown): boolean =>
   field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
 
-const text = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
+// A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.
+const text = (kind: Kind, value: unknown): string =>
+  typeof value === "string" && kind !== "json" ? value : JSON.stringify(value);
+
+/** The values one field takes on the Command Line, each passed as its own argument. */
+function spell(field: FieldSpec, value: unknown): string[] {
+  if (!Array.isArray(value)) return [text(field.kind, value)];
+  const items = value.map((item) => text(field.itemKind, item));
+  // Parsing spreads a value that reads as a JSON array, and an empty array would otherwise leave no argument, so both are passed whole as one.
+  const whole = items.length === 0 || items.some((item) => item.trimStart().startsWith("["));
+  return whole ? [JSON.stringify(value)] : items;
+}
 
 function build(fields: readonly FieldSpec[], positionals: readonly string[], destructive: boolean): CommandLine {
   const byKey = new Map(fields.map((f) => [f.key, f]));
@@ -274,7 +285,9 @@ function build(fields: readonly FieldSpec[], positionals: readonly string[], des
     for (const key of positionals) {
       const value = input[key];
       if (value === undefined) break;
-      const items = Array.isArray(value) ? value.map(text) : [text(value)];
+      const field = byKey.get(key);
+      if (!field) break;
+      const items = spell(field, value);
       // Parsing reads a leading dash as a flag, so from here on values go in flag form.
       if (items.some((item) => item.startsWith("-"))) break;
       argv.push(...items);
@@ -284,8 +297,7 @@ function build(fields: readonly FieldSpec[], positionals: readonly string[], des
       const value = input[field.key];
       if (value === undefined || placed.has(field.key) || isDefault(field, value)) continue;
       if (typeof value === "boolean") argv.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
-      else if (Array.isArray(value)) for (const item of value) argv.push(field.flag, text(item));
-      else argv.push(field.flag, text(value));
+      else for (const item of spell(field, value)) argv.push(field.flag, item);
     }
     if (destructive) argv.push("--yes");
     return argv;
