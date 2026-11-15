@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
-import type { z } from "zod";
-import { effectOf, isCommand, isRead, Truncated, type AnyCommand, type CommandTree, type ReadContext } from "./command.js";
-import { CliError, ExitCode, UsageError, type ErrorBody, type SuccessExtras } from "./errors.js";
+import { isCommand, type CommandTree } from "./command.js";
+import { CliError, ExitCode, type ErrorBody, type SuccessExtras } from "./errors.js";
 import { commandHelp, describe, exampleLine, groupHelp, type CliMeta } from "./help.js";
+import { readInput, validateInput, type Stdin } from "./input.js";
+import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
-import { fieldsOf, parseArgs, resolve, type FieldSpec } from "./parse.js";
+import { fieldsOf, parseArgs, resolve } from "./parse.js";
 import { project } from "./util.js";
 
 export interface CliConfig extends CliMeta {
@@ -13,7 +13,7 @@ export interface CliConfig extends CliMeta {
 
 export interface RunOptions {
   /** Content for `--input -`. Leave unset when stdin is a terminal, so `--input -` fails instead of waiting. */
-  stdin?: string | (() => Promise<string>);
+  stdin?: Stdin;
   env?: Record<string, string | undefined>;
   /** Human-readable output instead of the JSON envelope. Default false. */
   isTTY?: boolean;
@@ -42,72 +42,6 @@ interface Io {
   err(text: string): void;
 }
 
-async function readInput(spec: string, options: RunOptions): Promise<Record<string, unknown>> {
-  let text: string;
-  if (spec === "-") {
-    if (options.stdin === undefined) {
-      throw new UsageError("STDIN_IS_TTY", "--input - needs piped stdin, but none is available.", {
-        hint: "Pipe JSON into the command, pass it inline, or use --input @file.json.",
-      });
-    }
-    text = typeof options.stdin === "function" ? await options.stdin() : options.stdin;
-  } else if (spec.startsWith("@")) {
-    text = await readFile(spec.slice(1), "utf8").catch(() => {
-      throw new UsageError("INVALID_INPUT", `--input file not found: ${spec.slice(1)}`);
-    });
-  } else {
-    text = spec;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new UsageError("INVALID_JSON", "--input is not valid JSON.", {
-      hint: "Pass a JSON object inline, @path/to/file.json, or - to read stdin.",
-    });
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new UsageError("INVALID_INPUT", "--input must be a JSON object.");
-  }
-  return parsed as Record<string, unknown>;
-}
-
-function validateInput(command: AnyCommand, fields: FieldSpec[], raw: Record<string, unknown>): unknown {
-  const known = new Set(fields.map((f) => f.key));
-  const unknown = Object.keys(raw).filter((key) => !known.has(key));
-  if (unknown.length) {
-    throw new UsageError("UNKNOWN_FLAG", `Unknown input field(s): ${unknown.join(", ")}.`, {
-      hint: `Valid fields: ${[...known].join(", ")}.`,
-    });
-  }
-  const result = (command.input as z.ZodObject).safeParse(raw);
-  if (result.success) return result.data;
-  const issues = result.error.issues.map((issue) => {
-    const key = String(issue.path[0] ?? "");
-    const field = fields.find((f) => f.key === key);
-    const missing = issue.path.length === 1 && raw[key] === undefined;
-    return {
-      flag: field?.flag ?? key,
-      path: issue.path.join("."),
-      message: missing ? "required" : issue.message,
-    };
-  });
-  throw new UsageError(
-    "INVALID_INPUT",
-    `Invalid input: ${issues.map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`).join("; ")}.`,
-    { details: { issues } },
-  );
-}
-
-function conform(schema: z.ZodType, value: unknown, message: string): unknown {
-  const checked = schema.safeParse(value);
-  if (checked.success) return checked.data;
-  const first = checked.error.issues[0];
-  throw new CliError("OUTPUT_INVALID", message, {
-    hint: "This is a bug in the CLI, not in how it was called.",
-    details: { path: first?.path.join("."), message: first?.message },
-  });
-}
 
 function toBody(error: unknown): { body: ErrorBody; exitCode: number } {
   const known = error instanceof CliError ? error : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
@@ -138,54 +72,28 @@ export function createCli(config: CliConfig): Cli {
       if (!command) return io.out(groupHelp(meta, path, node as CommandTree)), ExitCode.ok;
       if (globals.help) return io.out(commandHelp(meta, path, command)), ExitCode.ok;
 
-      const raw = { ...(globals.input === undefined ? {} : await readInput(globals.input, options)), ...values };
-      const input = validateInput(command, fields, raw);
-      const effect = effectOf(command);
-      if (globals.dryRun && effect === "read") {
-        throw new UsageError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
-          hint: "Run it without --dry-run; it changes nothing.",
-        });
-      }
-      if (effect === "destructive" && !globals.yes && !globals.dryRun) {
-        throw new UsageError("CONFIRMATION_REQUIRED", `"${label}" is destructive and needs confirmation.`, {
-          hint: "Re-run with --yes to proceed, or with --dry-run to see what would change.",
-        });
-      }
-
-      const ctx: ReadContext<unknown> = {
-        log: (message) => io.err(message),
-        env: options.env ?? {},
-        truncated: (data, next) => new Truncated(data, next),
-      };
-      let result: unknown;
-      // Branch on the effect, not on which functions exist, so an untyped command declaring `write` with only `run` fails instead of writing during a dry run.
-      if (isRead(command)) {
-        result = await command.run(input, ctx);
-      } else {
-        const changes: unknown = await command.plan(input, ctx);
-        if (globals.dryRun) {
-          if (!json) io.err("dry run: nothing was changed");
-          emit(globals.fields ? project(changes, globals.fields) : changes, undefined, { dryRun: true });
-          return ExitCode.ok;
-        }
-        result = await command.apply(changes, ctx);
-      }
-
-      const extra: SuccessExtras = {};
-      let data = result instanceof Truncated ? result.data : result;
-      if (result instanceof Truncated) {
-        conform(command.input, result.next, `"${label}" returned a next input that fails its input schema.`);
-        // Validated above; rendered from the raw value so defaults the command left out stay out of the command line.
-        const line = exampleLine(meta.name, path, command, result.next as Record<string, unknown>);
-        extra.next = { input: result.next, command: line };
-      }
-      if (command.output) data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
-      if (!json && extra.next) io.err(`more: ${extra.next.command}`);
-      emit(
-        globals.fields ? project(data, globals.fields) : data,
-        command.render && !globals.fields ? () => command.render!(data) : undefined,
-        extra,
+      const raw = { ...(globals.input === undefined ? {} : await readInput(globals.input, options.stdin)), ...values };
+      const outcome = await invoke(
+        {
+          command,
+          input: validateInput(command, fields, raw),
+          label,
+          dryRun: globals.dryRun,
+          yes: globals.yes,
+          commandLine: (input) => exampleLine(meta.name, path, command, input),
+        },
+        { log: (message) => io.err(message), env: options.env ?? {} },
       );
+      const keep = (value: unknown) => (globals.fields ? project(value, globals.fields) : value);
+
+      if (outcome.kind === "dryRun") {
+        if (!json) io.err("dry run: nothing was changed");
+        emit(keep(outcome.changes), undefined, { dryRun: true });
+        return ExitCode.ok;
+      }
+      const { data, next } = outcome;
+      if (!json && next) io.err(`more: ${next.command}`);
+      emit(keep(data), command.render && !globals.fields ? () => command.render!(data) : undefined, next && { next });
       return ExitCode.ok;
     } catch (error) {
       const { body, exitCode } = toBody(error);

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
+import { CliError, ExitCode } from "../src/index.js";
 
 export const Todo = z.object({
   id: z.number().int(),
@@ -21,5 +22,16 @@ export async function load(env: Record<string, string | undefined>): Promise<Tod
   }
 }
 
-export const save = (env: Record<string, string | undefined>, todos: Todo[]) =>
+export async function findTodo(env: Record<string, string | undefined>, id: number): Promise<Todo> {
+  const todo = (await load(env)).find((t) => t.id === id);
+  if (!todo) {
+    throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
+      hint: "Run `todo list --all` to see valid ids.",
+      exitCode: ExitCode.notFound,
+    });
+  }
+  return todo;
+}
+
+export const save =(env: Record<string, string | undefined>, todos: Todo[]) =>
   writeFile(file(env), JSON.stringify(todos, null, 2));

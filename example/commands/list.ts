@@ -15,11 +15,12 @@ export const list = defineCommand({
     { input: {} },
     { description: "Everything tagged work, including done", input: { all: true, tag: "work" } },
   ],
-  async run({ all, tag, limit, offset }, ctx) {
+  async run(input, ctx) {
+    const { all, tag, limit, offset } = input;
     const matching = (await load(ctx.env)).filter((t) => (all || !t.done) && (!tag || t.tags.includes(tag)));
     const page = { todos: matching.slice(offset, offset + limit), total: matching.length };
     if (offset + limit >= matching.length) return page;
-    return ctx.truncated(page, { ...(all && { all }), ...(tag && { tag }), limit, offset: offset + limit });
+    return ctx.truncated(page, { ...input, offset: offset + limit });
   },
   render: ({ todos }) => todos.map((t) => `${t.done ? "[x]" : "[ ]"} #${t.id} ${t.title} (${t.priority})`).join("\n") || "No todos.",
 });

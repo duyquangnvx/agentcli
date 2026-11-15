@@ -1,4 +1,5 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
+import { ExitCode } from "./errors.js";
 import { fieldsOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./parse.js";
 import { kebab, shellQuote } from "./util.js";
 
@@ -14,7 +15,9 @@ const OUTPUT_CONTRACT =
   'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
   '{"ok":false,"error":{"code","message","hint","retryable"}}. A partial result adds "next" with the ' +
   'command that fetches the rest; a --dry-run result adds "dryRun":true. Logs go to stderr. ' +
-  "Exit codes: 0 ok, 1 failure, 2 usage error, 3 not found, 4 retryable, 5 permission.";
+  `Exit codes: ${Object.entries(ExitCode)
+    .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
+    .join(", ")}.`;
 
 function table(rows: [string, string][]): string {
   const width = Math.max(...rows.map(([left]) => left.length));
@@ -37,7 +40,10 @@ function usageLine(name: string, path: string[], command: AnyCommand): string {
   return [name, ...path, ...positionals, "[flags]"].join(" ");
 }
 
-/** Render an example's input object as the command line that produces it. */
+const isDefault = (field: FieldSpec, value: unknown): boolean =>
+  field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
+
+/** Render an input object as the shortest command line that produces it; flags equal to their default are left out. */
 export function exampleLine(name: string, path: string[], command: AnyCommand, input: Record<string, unknown>): string {
   const positionals: string[] = command.positionals ?? [];
   const parts = [name, ...path];
@@ -49,7 +55,7 @@ export function exampleLine(name: string, path: string[], command: AnyCommand, i
   }
   for (const field of fieldsOf(command)) {
     const value = input[field.key];
-    if (value === undefined || positionals.includes(field.key)) continue;
+    if (value === undefined || positionals.includes(field.key) || isDefault(field, value)) continue;
     if (typeof value === "boolean") parts.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
     else if (Array.isArray(value)) for (const item of value) parts.push(field.flag, text(item));
     else parts.push(field.flag, text(value));
