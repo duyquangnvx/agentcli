@@ -50,7 +50,7 @@ A full example lives in [`example/`](example); the files in [`test/`](test) show
 | Partial results say so | A command that returns part of what matched adds `"next":{"input":…,"command":"todo list --offset 50"}`; on a TTY that line goes to stderr. |
 | Errors that say what to do | Validation reports every bad flag at once. Unknown commands and flags get a "did you mean". Every usage error has a `hint`. |
 | No shell-quoting traps | `--input '<json>'`, `--input @file.json` or `--input -` (stdin) passes the whole input as one object. Flags override it. |
-| Token control | `--fields todos.id,total` keeps only those paths of the result. |
+| Token control | `--fields todos.id,total` keeps only those paths of the result. A path the `output` schema rules out fails with `UNKNOWN_FIELD` before the command runs. |
 | Never blocks | No prompts. `--input -` without piped stdin fails with `STDIN_IS_TTY`. `destructive` commands fail with `CONFIRMATION_REQUIRED` until re-run with `--yes` (a dry run needs none). |
 
 Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag for arrays, JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.
@@ -59,7 +59,7 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag
 
 - **One shape to learn.** A command is one `defineCommand` call in one file. The command tree is a plain object passed to `createCli`, so the whole CLI is greppable with no file-system conventions.
 - **Nothing to keep in sync.** Flags, types, help text and `--schema` all derive from `input`. Examples are typed input objects that help renders as command lines, so they cannot drift from the schema.
-- **A feedback loop.** `cli.lint()` reports missing descriptions, undocumented fields, missing or invalid examples, bad positionals and flags that collide with global ones. Assert it is empty in a test.
+- **A feedback loop.** `cli.lint()` reports missing descriptions, undocumented fields, missing or invalid examples, positionals that are unknown, repeated or unreachable, and flags that collide with global ones. Assert it is empty in a test.
 - **In-process tests.** `await cli.run(["add", "x"], { env, stdin })` returns `{ exitCode, stdout, stderr, envelope }` without spawning a process.
 - **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller. So does a `next` input that fails the input schema.
 - **The effect picks the shape.** `effect: "read"` (the default) defines `run`; `"write"` and `"destructive"` define `plan` and `apply`, and mixing them is a type error. See [ADR 0001](docs/adr/0001-dry-run-via-plan-apply.md).
@@ -72,7 +72,8 @@ Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list -
 - **Errors go to stdout in JSON mode**, so the caller parses one stream and branches on `ok`. On a TTY they go to stderr as text.
 - **Help is plain text, not JSON.** It is cheaper in tokens to read; `--schema` is the structured form.
 - **Strict parsing.** Unknown flags and extra positionals are errors, never ignored, so a typo cannot silently change behavior.
-- **Only long flags** (plus `-h`). Short aliases add a second spelling for an agent to guess between.
+- **Only long flags** (plus `-h`). Short aliases add a second spelling for an agent to guess between; a guessed `-y` is an `UNKNOWN_FLAG` error. A negative number is still a value, and `--` passes anything after it as positionals.
+- **An unexpected error's stack goes to stderr**, so the Envelope stays stable while the author can still find the bug.
 
 ## Not included
 

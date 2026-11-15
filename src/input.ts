@@ -18,8 +18,11 @@ async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unk
     }
     text = typeof stdin === "function" ? await stdin() : stdin;
   } else if (spec.startsWith("@")) {
-    text = await readFile(spec.slice(1), "utf8").catch(() => {
-      throw new UsageError("INVALID_INPUT", `--input file not found: ${spec.slice(1)}`);
+    const path = spec.slice(1);
+    text = await readFile(path, "utf8").catch((error: unknown) => {
+      const code = error instanceof Error && "code" in error ? String(error.code) : String(error);
+      const reason = code === "ENOENT" ? "not found" : `unreadable (${code})`;
+      throw new UsageError("INVALID_INPUT", `--input file ${reason}: ${path}`, { cause: error });
     });
   } else {
     text = spec;

@@ -1,7 +1,8 @@
 import { isCommand, type AnyCommand, type CommandTree, type Context } from "./command.js";
-import { commandLineOf, commandPath, GROUP_LINE, resolve, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
+import { commandLineOf, commandPath, GROUP_LINE, resolve, toJsonSchema, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
 import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { collectInput, type Stdin } from "./input.js";
+import { checkFields } from "./fields.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
 import { toOutput, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";
@@ -61,6 +62,10 @@ export function createCli(config: CliConfig): Cli {
     if (globals.schema) return { result: { kind: "done", data: describe(meta, path, node) } };
     if (!isCommand(node)) return { result: { kind: "text", text: groupHelp(meta, path, node) } };
     if (globals.help) return { result: { kind: "text", text: commandHelp(meta, path, node) } };
+    // A dry run shows the changes, which have no schema to check against.
+    if (globals.fields && node.output && !globals.dryRun) {
+      checkFields(toJsonSchema(node.output, "output"), globals.fields, at.label);
+    }
 
     const outcome = await invoke(
       {

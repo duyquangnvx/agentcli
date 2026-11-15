@@ -36,6 +36,16 @@ test("non-retryable errors carry retryable: false", async () => {
   expect(crash.envelope?.error).toEqual({ code: "INTERNAL", message: "boom", retryable: false });
 });
 
+test("an unexpected error's stack goes to stderr so the author can find it", async () => {
+  const thrower = failing(new Error("boom"));
+  for (const isTTY of [false, true]) {
+    const r = await thrower.run(["go"], { isTTY });
+    expect(r.stderr).toMatch(/Error: boom\n\s+at /);
+  }
+  const expected = await failing(new CliError("NOPE", "No.")).run(["go"]);
+  expect(expected.stderr).toBe("");
+});
+
 test("help documents every exit class", async () => {
   const help = (await failing(null).run([])).stdout;
   expect(help).toMatch(/3 not found, 4 retryable, 5 permission/);

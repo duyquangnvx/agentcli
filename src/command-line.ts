@@ -194,7 +194,11 @@ type Token =
   | { type: "global"; name: GlobalName; raw: string; on: boolean }
   | { type: "loose"; raw: string }
   | { type: "missingValue"; name: string }
+  | { type: "short"; raw: string }
   | { type: "unknown"; name: string };
+
+// A negative number such as -3 stays a positional value.
+const SHORT_FLAG = /^-[A-Za-z]/;
 
 /** Classifies tokens without failing, so the parser and the JSON-mode check read flags the same way. */
 function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>): Token[] {
@@ -207,6 +211,10 @@ function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>
     }
     if (token === "-h") {
       tokens.push({ type: "global", name: "help", raw: "", on: true });
+      continue;
+    }
+    if (SHORT_FLAG.test(token)) {
+      tokens.push({ type: "short", raw: token });
       continue;
     }
     if (!token.startsWith("--")) {
@@ -242,6 +250,16 @@ function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>
   return tokens;
 }
 
+const validFlags = (fields: readonly FieldSpec[]): string[] => [
+  ...fields.map((f) => f.flag),
+  ...Object.keys(GLOBAL_FLAGS).map((g) => `--${kebab(g)}`),
+];
+
+function unknownFlag(message: string, guesses: readonly string[], valid: readonly string[], more = ""): UsageError {
+  const hint = guesses.length ? `Did you mean ${guesses.join(" or ")}?` : `Valid flags: ${valid.join(", ")}.`;
+  return new UsageError("UNKNOWN_FLAG", message, { hint: hint + more, details: { valid } });
+}
+
 function parseArgs(
   rest: readonly string[],
   fields: readonly FieldSpec[],
@@ -271,13 +289,20 @@ function parseArgs(
         break;
       case "missingValue":
         throw new UsageError("MISSING_VALUE", `--${token.name} expects a value.`);
+      case "short": {
+        const valid = validFlags(fields);
+        const initial = `--${token.raw[1]!.toLowerCase()}`;
+        throw unknownFlag(
+          `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
+          valid.filter((flag) => flag.startsWith(initial)),
+          valid,
+          " To pass a value that starts with a dash, put it after --.",
+        );
+      }
       case "unknown": {
-        const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${kebab(g)}`)];
+        const valid = validFlags(fields);
         const guess = suggest(`--${token.name}`, valid);
-        throw new UsageError("UNKNOWN_FLAG", `Unknown flag --${token.name} for "${label}".`, {
-          hint: guess ? `Did you mean ${guess}?` : `Valid flags: ${valid.join(", ")}.`,
-          details: { valid },
-        });
+        throw unknownFlag(`Unknown flag --${token.name} for "${label}".`, guess ? [guess] : [], valid);
       }
     }
   }

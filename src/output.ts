@@ -70,16 +70,21 @@ function errorBody(error: unknown, label: string): { body: ErrorBody; exitCode: 
   return { body, exitCode: known.exitCode };
 }
 
+// An unexpected error is a bug in the CLI, and its stack is what the author needs to find it.
+const stackOf = (error: unknown): string[] =>
+  !(error instanceof CliError) && error instanceof Error && error.stack ? [error.stack] : [];
+
 export function toOutput(result: Readonly<Result>, mode: Readonly<Mode>): Output {
   if (result.kind === "text") return { stdout: [result.text], stderr: [], exitCode: ExitCode.ok };
 
   if (result.kind === "error") {
     const { body, exitCode } = errorBody(result.error, result.label);
+    const stack = stackOf(result.error);
     if (!mode.json) {
-      return { stdout: [], stderr: [`error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`], exitCode };
+      return { stdout: [], stderr: [`error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`, ...stack], exitCode };
     }
     const envelope: Envelope = { ok: false, error: body };
-    return { stdout: [JSON.stringify(envelope)], stderr: [], exitCode, envelope };
+    return { stdout: [JSON.stringify(envelope)], stderr: stack, exitCode, envelope };
   }
 
   const shown = result.kind === "dryRun" ? result.changes : result.data;

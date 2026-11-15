@@ -7,6 +7,18 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Added
 
 - The first release: a TypeScript framework for CLIs that agents write and agents call.
+- `cli.lint()` reports an optional positional listed before a required one, and a positional listed twice.
+- An unexpected error writes its stack to stderr; the Envelope is unchanged.
+- `CliError` takes a `cause` option.
+
+### Changed
+
+- **Breaking:** A short flag such as `-v` is an `UNKNOWN_FLAG` error instead of a positional value. Callers pass a value that starts with a dash after `--`.
+- **Breaking:** `--fields` naming a path outside the command's `output` schema fails with `UNKNOWN_FIELD` before the command runs, instead of returning `{}`. Callers fix the path from the valid ones the hint lists.
+
+### Fixed
+
+- `--input @file` says why the file could not be read instead of always reporting "not found".
 
 ### Removed
 

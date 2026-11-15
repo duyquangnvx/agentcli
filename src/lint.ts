@@ -17,7 +17,7 @@ export function lint(tree: CommandTree): LintIssue[] {
     const name = path.join(" ");
     const add = (rule: LintIssue["rule"], message: string) => issues.push({ command: name, rule, message });
     const { fields, positionals } = commandLineOf(command);
-    const keys = new Set(fields.map((f) => f.key));
+    const byKey = new Map(fields.map((f) => [f.key, f]));
 
     if (!command.description?.trim()) add("description", "Command has no description.");
 
@@ -35,10 +35,18 @@ export function lint(tree: CommandTree): LintIssue[] {
     }
 
     for (const [index, key] of positionals.entries()) {
-      const field = fields.find((f) => f.key === key);
-      if (!keys.has(key)) add("positional", `Positional "${key}" is not an input field.`);
-      else if (field?.kind === "array" && index !== positionals.length - 1) {
+      const field = byKey.get(key);
+      if (positionals.indexOf(key) !== index) {
+        add("positional", `Positional "${key}" is listed more than once.`);
+        continue;
+      }
+      if (!field) add("positional", `Positional "${key}" is not an input field.`);
+      else if (field.kind === "array" && index !== positionals.length - 1) {
         add("positional", `Array positional "${key}" must be last.`);
+      }
+      const optional = positionals.slice(0, index).find((earlier) => byKey.get(earlier)?.required === false);
+      if (field?.required && optional) {
+        add("positional", `Optional positional "${optional}" comes before required "${key}", so "${key}" cannot be passed positionally alone.`);
       }
     }
 

@@ -42,6 +42,16 @@ test("--input takes inline JSON, stdin and @file; flags override it", async () =
   expect(bad.envelope?.error?.code).toBe("UNKNOWN_FLAG");
 });
 
+test("--input @file names why the file could not be read", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "input-"));
+  const missing = await run(["add", "--input", `@${join(dir, "nope.json")}`]);
+  expect(missing.envelope?.error?.message).toMatch(/not found/);
+  const directory = await run(["add", "--input", `@${dir}`]);
+  expect(directory.exitCode).toBe(2);
+  expect(directory.envelope?.error?.message).not.toMatch(/not found/);
+  expect(directory.envelope?.error?.message).toMatch(/EISDIR/);
+});
+
 test("--input - without piped stdin fails fast instead of waiting", async () => {
   const r = await cli.run(["add", "--input", "-"], { env });
   expect(r.exitCode).toBe(2);
@@ -53,6 +63,40 @@ test("--fields projects the result", async () => {
   await run(["add", "A"]);
   const r = await run(["list", "--fields", "todos.id,total"]);
   expect(r.envelope?.data).toEqual({ todos: [{ id: 1 }], total: 1 });
+});
+
+test("--fields naming a path outside the output schema fails before the command runs", async () => {
+  const r = await run(["add", "A", "--fields", "titel"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.envelope?.error?.code).toBe("UNKNOWN_FIELD");
+  expect(r.envelope?.error?.hint).toMatch(/title/);
+  expect((await run(["list", "--fields", "todo.id"])).envelope?.error?.code).toBe("UNKNOWN_FIELD");
+  expect((await run(["list", "--fields", "todos.idd"])).envelope?.error?.hint).toMatch(/todos\.id\b/);
+  expect((await run(["list"])).envelope?.data.total).toBe(0);
+  expect((await run(["list", "--fields", "total.x"])).envelope?.error?.code).toBe("UNKNOWN_FIELD");
+});
+
+test("--fields leaves paths under an open part of the output schema unchecked", async () => {
+  const open = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      union: defineCommand({
+        description: "Union.",
+        input: z.object({}),
+        output: z.union([z.object({ a: z.number() }), z.record(z.string(), z.number())]),
+        run: () => ({ b: 1 }),
+      }),
+      loose: defineCommand({
+        description: "Loose.",
+        input: z.object({}),
+        output: z.looseObject({ a: z.number() }),
+        run: () => ({ a: 1, b: 2 }),
+      }),
+    },
+  });
+  expect((await open.run(["union", "--fields", "b"])).envelope?.data).toEqual({ b: 1 });
+  expect((await open.run(["loose", "--fields", "b"])).envelope?.data).toEqual({ b: 2 });
 });
 
 test("invalid input names every bad flag and exits 2", async () => {
@@ -76,6 +120,21 @@ test("typos get a suggestion", async () => {
 test("unquoted multi-word positional is rejected with a hint", async () => {
   const r = await run(["add", "Buy", "milk"]);
   expect(r.envelope?.error?.code).toBe("UNEXPECTED_ARGUMENT");
+});
+
+test("a short flag is an unknown flag, not a positional value", async () => {
+  const r = await run(["add", "-y"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.envelope?.error?.code).toBe("UNKNOWN_FLAG");
+  expect(r.envelope?.error?.hint).toMatch(/--yes/);
+  expect(r.envelope?.error?.hint).toMatch(/after --/);
+  expect((await run(["add", "-Y"])).envelope?.error?.hint).toMatch(/--yes/);
+  expect((await run(["list", "--all"])).envelope?.data.total).toBe(0);
+});
+
+test("a negative number and a dashed value after -- are still positionals", async () => {
+  expect((await run(["done", "-3"])).envelope?.error?.code).toBe("NOT_FOUND");
+  expect((await run(["add", "--", "-y"])).envelope?.data.title).toBe("-y");
 });
 
 test("domain errors carry code and hint; a missing todo exits 3", async () => {
@@ -205,6 +264,29 @@ test("a render that throws is reported as an internal error", async () => {
 test("--json as the value of a flag does not switch a TTY to the envelope", async () => {
   const r = await run(["add", "--title", "--json"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: --json");
+});
+
+test("lint flags an optional positional before a required one, and a repeated positional", () => {
+  const tagged = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      tag: defineCommand({
+        description: "Tag.",
+        input: z.object({
+          label: z.string().optional().describe("Label"),
+          id: z.string().describe("Id"),
+        }),
+        positionals: ["label", "id", "id"],
+        examples: [{ input: { id: "a" } }],
+        run: () => null,
+      }),
+    },
+  });
+  expect(tagged.lint()).toEqual([
+    { command: "tag", rule: "positional", message: 'Optional positional "label" comes before required "id", so "id" cannot be passed positionally alone.' },
+    { command: "tag", rule: "positional", message: 'Positional "id" is listed more than once.' },
+  ]);
 });
 
 test("lint flags a field whose flag is another boolean's negation", () => {

@@ -7,6 +7,7 @@ export interface ErrorOptions {
   hint?: string;
   details?: unknown;
   exitCode?: ExitClass;
+  cause?: unknown;
 }
 
 /** Throw from a command for any expected failure. Exit code 1 by default. */
@@ -20,7 +21,7 @@ export class CliError extends Error {
     message: string,
     options: ErrorOptions = {},
   ) {
-    super(message);
+    super(message, { cause: options.cause });
     this.name = "CliError";
     this.hint = options.hint;
     this.details = options.details;
