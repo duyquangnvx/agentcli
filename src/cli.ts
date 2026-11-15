@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 import { type AnyCommand, type CommandTree, isCommand } from "./command.js";
 import {
@@ -9,7 +10,7 @@ import {
   resolve,
   wantsJson,
 } from "./command-line.js";
-import type { EnvSource } from "./env.js";
+import { type EnvSource, envFilePath } from "./env.js";
 import { checkFields } from "./fields.js";
 import { type CliMeta, commandHelp, describe, groupHelp } from "./help.js";
 import { collectInput, type Stdin } from "./input.js";
@@ -37,6 +38,10 @@ export interface RunOptions {
   readonly env?: EnvSource;
   /** Human-readable output instead of the JSON envelope. Default false. */
   readonly isTTY?: boolean;
+  /** A `.env` file a command that declares `env` also reads; the environment wins. Unset, no file is read. */
+  readonly envFile?: string;
+  /** What `ctx.fetch` sends through. Default the global `fetch`. */
+  readonly fetch?: typeof fetch;
 }
 
 export interface RunResult {
@@ -89,9 +94,19 @@ export function createCli(config: CliConfig): Cli {
     if (globals.schema)
       return { result: { kind: "done", data: describe(meta, path, node) } };
     if (!isCommand(node))
-      return { result: { kind: "text", text: groupHelp(meta, path, node) } };
+      return {
+        result: {
+          kind: "text",
+          text: groupHelp(meta, path, node, options.envFile),
+        },
+      };
     if (globals.help)
-      return { result: { kind: "text", text: commandHelp(meta, path, node) } };
+      return {
+        result: {
+          kind: "text",
+          text: commandHelp(meta, path, node, options.envFile),
+        },
+      };
     // A dry run shows the changes, which have no schema to check against.
     if (globals.fields && node.output && !globals.dryRun) {
       checkFields(
@@ -109,8 +124,12 @@ export function createCli(config: CliConfig): Cli {
         dryRun: globals.dryRun,
         yes: globals.yes,
       },
-      io.err,
-      options.env ?? {},
+      {
+        log: io.err,
+        env: options.env ?? {},
+        envFile: options.envFile,
+        fetch: options.fetch ?? fetch,
+      },
     );
     return { result: outcome, fields: globals.fields, render: node.render };
   }
@@ -167,6 +186,7 @@ export function createCli(config: CliConfig): Cli {
         },
         {
           env: process.env,
+          envFile: envFilePath(meta.name, process.env, homedir()),
           isTTY: Boolean(process.stdout.isTTY),
           stdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
         },

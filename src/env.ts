@@ -1,17 +1,62 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.js";
-import { UsageError } from "./errors.js";
+import { CliError, ExitCode, UsageError } from "./errors.js";
 import { type FieldSpec, fieldsFrom } from "./schema.js";
+import { isErrnoException } from "./util.js";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
+
+const isSet = (value: string | undefined): value is string =>
+  value !== undefined && value !== "";
+
+async function contentOf(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "ENOENT") return "";
+    throw new CliError(
+      "ENV_FILE_UNREADABLE",
+      `Cannot read the env file ${path}${isErrnoException(error) ? ` (${error.code})` : ""}.`,
+      {
+        hint: `Make ${path} a readable file, or remove it and set the variables in the environment.`,
+        exitCode: ExitCode.permission,
+        cause: error,
+      },
+    );
+  }
+}
+
+export function envFilePath(
+  name: string,
+  source: EnvSource,
+  home: string,
+): string {
+  const { XDG_CONFIG_HOME } = source;
+  const base = isSet(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : join(home, ".config");
+  return join(base, name, ".env");
+}
+
+/** The file's variables under the process environment, which wins; an empty process value falls through to the file. */
+export async function envFromFile(
+  path: string,
+  source: EnvSource,
+): Promise<EnvSource> {
+  const file = parseEnv(await contentOf(path));
+  const set = Object.entries(source).filter(([, value]) => isSet(value));
+  return { ...file, ...Object.fromEntries(set) };
+}
 
 export const envFields = (command: AnyCommand): FieldSpec[] =>
   command.env ? fieldsFrom(command.env) : [];
 
-/** Parse the declared variables out of the process environment, failing as a Usage Error that names every bad one but never shows a value. */
+/** Parse the declared variables out of the source, failing as a Usage Error that names every bad one but never shows a value. */
 export function readEnv(
   schema: z.ZodObject | undefined,
   source: EnvSource,
+  envFile?: string,
 ): unknown {
   if (!schema) return {};
   const fields = fieldsFrom(schema);
@@ -19,7 +64,7 @@ export function readEnv(
   const declared = Object.fromEntries(
     fields
       .map((field) => [field.key, source[field.key]] as const)
-      .filter(([, value]) => value !== undefined && value !== ""),
+      .filter(([, value]) => isSet(value)),
   );
   const parsed = schema.safeParse(declared);
   if (parsed.success) return parsed.data;
@@ -48,6 +93,9 @@ export function readEnv(
   throw new UsageError(
     code,
     `${adjective} environment ${list.length === 1 ? "variable" : "variables"}: ${list.join(", ")}.`,
-    { hint: `${verb} ${withDescriptions(list)} and re-run.`, details },
+    {
+      hint: `${verb} ${withDescriptions(list)}${envFile ? ` in the environment or in ${envFile}` : ""} and re-run.`,
+      details,
+    },
   );
 }

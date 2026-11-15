@@ -14,4 +14,5 @@ export type {
 } from "./command.js";
 export { defineCommand } from "./command.js";
 export { CliError, ExitCode, UsageError } from "./errors.js";
+export type { CtxFetch, FetchInit } from "./fetch.js";
 export type { Envelope, ErrorBody } from "./output.js";

@@ -8,8 +8,10 @@ import {
   Truncated,
 } from "./command.js";
 import { type CommandPath, commandLineOf } from "./command-line.js";
-import { type EnvSource, readEnv } from "./env.js";
+import { type EnvSource, envFromFile, readEnv } from "./env.js";
 import { CliError, UsageError } from "./errors.js";
+import { createFetch } from "./fetch.js";
+import { openFile } from "./files.js";
 import type { Next } from "./output.js";
 
 export interface Call {
@@ -58,15 +60,28 @@ function checkGates({ command, dryRun, yes }: Call, label: string): void {
   }
 }
 
+export interface Runtime {
+  readonly log: Context["log"];
+  readonly env: EnvSource;
+  /** Read only for a command that declares `env`, so an unreadable file blocks nothing else. */
+  readonly envFile?: string;
+  readonly fetch: typeof fetch;
+}
+
 /** Run one validated call: check its environment, enforce its effect, run or plan/apply it, and check what it returns. */
-export async function invoke(
-  call: Call,
-  log: Context["log"],
-  source: EnvSource,
-): Promise<Outcome> {
+export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   const { command, input, at } = call;
   const { label } = at;
-  const ctx: Context<unknown> = { log, env: readEnv(command.env, source) };
+  const source =
+    command.env && runtime.envFile
+      ? await envFromFile(runtime.envFile, runtime.env)
+      : runtime.env;
+  const ctx: Context<unknown> = {
+    log: runtime.log,
+    env: readEnv(command.env, source, runtime.envFile),
+    fetch: createFetch(runtime.fetch),
+    openFile,
+  };
   checkGates(call, label);
   const readCtx: ReadContext<unknown, unknown> = {
     ...ctx,

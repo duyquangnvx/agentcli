@@ -39,3 +39,7 @@ _Avoid_: preview, simulation, plan mode
 **Truncation**:
 A result that holds only part of what matched, together with how to fetch the rest.
 _Avoid_: pagination, partial result
+
+**Unanswered Request**:
+A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
+_Avoid_: failed request, lost request

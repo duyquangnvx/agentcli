@@ -1,10 +1,15 @@
 import type { z } from "zod";
+import type { CtxFetch } from "./fetch.js";
 
 export interface Context<E = z.output<NoEnv>> {
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
   /** Only the variables the command declares in `env`, parsed. */
   readonly env: E;
+  /** `fetch` that sends once under a deadline and fails what the server did not answer; see docs/adr/0004-the-rerun-is-the-retry.md. */
+  readonly fetch: CtxFetch;
+  /** A file to send as a `fetch` body or `FormData` part. A bad path fails before anything is sent. */
+  openFile(path: string): Promise<File>;
 }
 
 export class Truncated<T, I> {

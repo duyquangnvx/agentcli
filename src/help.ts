@@ -58,21 +58,30 @@ const presence = (field: FieldSpec): string =>
 
 function envSection(
   rows: readonly (readonly [string, string | undefined, string])[],
+  envFile: string | undefined,
 ): string {
   if (!rows.length) return "";
   const lines = rows.map(([name, description, note]): [string, string] => [
     name,
     `${description ?? ""} (${note})`.trim(),
   ]);
-  return `Environment:\n${table(lines)}`;
+  const file = envFile
+    ? `\n  Also read from ${envFile}; the environment wins.`
+    : "";
+  return `Environment:\n${table(lines)}${file}`;
 }
 
-const commandEnv = (command: AnyCommand): string =>
+const commandEnv = (command: AnyCommand, envFile?: string): string =>
   envSection(
     envFields(command).map((v) => [v.key, v.description, presence(v)] as const),
+    envFile,
   );
 
-function treeEnv(path: readonly string[], tree: CommandTree): string {
+function treeEnv(
+  path: readonly string[],
+  tree: CommandTree,
+  envFile: string | undefined,
+): string {
   const byName = new Map<
     string,
     { description?: string; required: string[]; read: string[] }
@@ -100,6 +109,7 @@ function treeEnv(path: readonly string[], tree: CommandTree): string {
       ].filter(Boolean);
       return [name, description, users.join("; ")] as const;
     }),
+    envFile,
   );
 }
 
@@ -112,6 +122,7 @@ export function commandHelp(
   meta: CliMeta,
   path: readonly string[],
   command: AnyCommand,
+  envFile?: string,
 ): string {
   const line = commandLineOf(command);
   const { fields, positionals } = line;
@@ -138,7 +149,7 @@ export function commandHelp(
     command.description +
       (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
-    commandEnv(command),
+    commandEnv(command, envFile),
     `Examples:\n${examples.join("\n")}`,
     `Also:
 ${table(alsoFlags(effect).map(globalRow))}`,
@@ -152,6 +163,7 @@ export function groupHelp(
   meta: CliMeta,
   path: readonly string[],
   tree: CommandTree,
+  envFile?: string,
 ): string {
   const commands = flatten(tree, path).map(
     ({ path: p, command }): [string, string] => [
@@ -168,7 +180,7 @@ export function groupHelp(
     `Usage: ${commandPath(meta.name, path).label} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
-    treeEnv(path, tree),
+    treeEnv(path, tree, envFile),
     `Run "${meta.name} <command> --help" for a command's flags and examples.`,
     OUTPUT_CONTRACT,
   ]

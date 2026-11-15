@@ -63,3 +63,8 @@ function pick(data: unknown, paths: readonly (readonly string[])[]): unknown {
   }
   return out;
 }
+
+export const isErrnoException = (
+  error: unknown,
+): error is NodeJS.ErrnoException =>
+  error instanceof Error && "code" in error && typeof error.code === "string";

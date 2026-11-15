@@ -59,7 +59,8 @@ A full example lives in [`example/`](example); the files in [`test/`](test) show
 | Errors that say what to do | Validation reports every bad flag at once. Unknown commands and flags get a "did you mean". Every usage error has a `hint`.                                                                                                   |
 | No shell-quoting traps     | `--input '<json>'`, `--input @file.json` or `--input -` (stdin) passes the whole input as one object. Flags override it.                                                                                                      |
 | Token control              | `--fields todos.id,total` keeps only those paths of the result. A path the `output` schema rules out fails with `UNKNOWN_FIELD` before the command runs.                                                                      |
-| Environment checked first  | A command's `env` schema is checked before it runs: a missing variable fails with `MISSING_ENV` (an empty value counts as missing), a malformed one with `ENV_INVALID`, both naming every variable and never echoing a value. |
+| Environment checked first  | A command's `env` schema is checked before it runs: a missing variable fails with `MISSING_ENV` (an empty value counts as missing), a malformed one with `ENV_INVALID`, both naming every variable and never echoing a value. A variable may also be set in `~/.config/<cli>/.env`; the environment wins ([ADR 0005](docs/adr/0005-env-file-under-the-environment.md)). |
+| Network failures classified | `ctx.fetch` sends each request once under a deadline. What the server did not answer fails as retryable `UNAVAILABLE` when a re-run is safe, or as `UNANSWERED`, exit 1, when a write may have taken effect. Errors name the method and path, never the query. See [ADR 0004](docs/adr/0004-the-rerun-is-the-retry.md). |
 | Never blocks               | No prompts. `--input -` without piped stdin fails with `STDIN_IS_TTY`. `destructive` commands fail with `CONFIRMATION_REQUIRED` until re-run with `--yes` (a dry run needs none).                                             |
 
 Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag for arrays, JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.
@@ -73,6 +74,7 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag
 - **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller. So does a `next` input that fails the input schema.
 - **The effect picks the shape.** `effect: "read"` (the default) defines `run`; `"write"` and `"destructive"` define `plan` and `apply`, and mixing them is a type error. See [ADR 0001](docs/adr/0001-dry-run-via-plan-apply.md).
 - **Truncation is typed.** In `run`, return `ctx.truncated(data, nextInput)`; `nextInput` is checked against the command's input type.
+- **HTTP without the traps.** Send requests through `ctx.fetch`; `RunOptions.fetch` fakes the server in tests. `ctx.openFile(path)` returns a `File` for a body or `FormData` part, read as it is sent; a bad path fails as a usage error before anything is sent, so a dry run that opens it in `plan` catches it too.
 
 Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list --all`.", exitCode: ExitCode.notFound })` for expected failures; `retryable` in the error follows from `ExitCode.retryable`. Any other thrown error is reported as `INTERNAL`.
 
@@ -86,7 +88,7 @@ Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list -
 
 ## Not included
 
-Pagination helpers beyond `next`, NDJSON streaming, environment or config-file fallbacks for flags, shell completion, MCP export and a scaffolding command.
+Pagination helpers beyond `next`, NDJSON streaming, config-file fallbacks for flags, shell completion, MCP export and a scaffolding command.
 
 ## Develop
 
@@ -97,4 +99,4 @@ pnpm example add "Buy milk"
 pnpm build          # emits dist/
 ```
 
-Requires Node 20+ and Zod 4.
+Requires Node 22+ and Zod 4.
