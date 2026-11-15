@@ -14,20 +14,6 @@ export interface ErrorBody {
 
 export type ExitClass = (typeof ExitCode)[keyof typeof ExitCode];
 
-/** The input and command line that fetch the rest of a truncated result. */
-export interface Next {
-  input: unknown;
-  command: string;
-}
-
-/** Fields a successful envelope may carry besides `data`. */
-export interface SuccessExtras {
-  dryRun?: true;
-  next?: Next;
-}
-
-export type Envelope<T = unknown> = ({ ok: true; data: T } & SuccessExtras) | { ok: false; error: ErrorBody };
-
 export interface ErrorOptions {
   hint?: string;
   details?: unknown;

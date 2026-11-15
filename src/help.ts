@@ -1,5 +1,5 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
-import { ExitCode } from "./errors.js";
+import { OUTPUT_CONTRACT } from "./output.js";
 import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, toShell, type FieldSpec } from "./command-line.js";
 import { kebab } from "./util.js";
 
@@ -10,14 +10,6 @@ export interface CliMeta {
   /** Environment variables the CLI reads, by name, with what each one does. */
   env?: Record<string, string>;
 }
-
-const OUTPUT_CONTRACT =
-  'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
-  '{"ok":false,"error":{"code","message","hint","retryable"}}. A partial result adds "next" with the ' +
-  'command that fetches the rest; a --dry-run result adds "dryRun":true. Logs go to stderr. ' +
-  `Exit codes: ${Object.entries(ExitCode)
-    .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
-    .join(", ")}.`;
 
 function table(rows: [string, string][]): string {
   const width = Math.max(...rows.map(([left]) => left.length));

@@ -1,11 +1,11 @@
 import { isCommand, type CommandTree } from "./command.js";
-import { CliError, ExitCode, type ErrorBody, type SuccessExtras } from "./errors.js";
+import { ExitCode, type ErrorBody } from "./errors.js";
 import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { readInput, validateInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
 import { commandLineOf, GROUP_LINE, resolve, wantsJson } from "./command-line.js";
-import { project } from "./util.js";
+import { write, type Envelope, type Mode, type Result, type SuccessExtras } from "./output.js";
 
 export interface CliConfig extends CliMeta {
   commands: CommandTree;
@@ -42,83 +42,59 @@ interface Io {
   err(text: string): void;
 }
 
-
-function toBody(error: unknown): { body: ErrorBody; exitCode: number } {
-  const known = error instanceof CliError ? error : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
-  return { body: known.toBody(), exitCode: known.exitCode };
-}
-
 export function createCli(config: CliConfig): Cli {
   const { commands: _commands, ...meta } = config;
 
-  async function execute(argv: string[], io: Io, options: RunOptions): Promise<number> {
+  async function execute(argv: string[], io: Io, options: RunOptions): Promise<{ exitCode: number; envelope?: Envelope }> {
     const json = !options.isTTY || wantsJson(argv);
     let label = meta.name;
-    const emit = (data: unknown, text?: () => string, extra: SuccessExtras = {}) =>
-      io.out(
-        json ? JSON.stringify({ ok: true, ...extra, data: data ?? null }) : (text?.() ?? JSON.stringify(data, null, 2)),
-      );
+    let result: Result;
+    let mode: Mode = { json };
 
     try {
       const { path, node, rest } = resolve(config.commands, argv);
       label = [meta.name, ...path].join(" ");
       const command = isCommand(node) ? node : undefined;
       const { globals, values } = (command ? commandLineOf(command) : GROUP_LINE).parse(rest, label);
+      const text = (help: string) => (io.out(help), { exitCode: ExitCode.ok });
 
-      if (globals.version) return emit({ name: meta.name, version: meta.version }, () => meta.version), ExitCode.ok;
-      if (globals.schema) return emit(describe(meta, path, node)), ExitCode.ok;
-      if (!command) return io.out(groupHelp(meta, path, node as CommandTree)), ExitCode.ok;
-      if (globals.help) return io.out(commandHelp(meta, path, command)), ExitCode.ok;
-
-      const raw = { ...(globals.input === undefined ? {} : await readInput(globals.input, options.stdin)), ...values };
-      const outcome = await invoke(
-        {
-          command,
-          input: validateInput(command, raw),
-          prefix: [meta.name, ...path],
-          dryRun: globals.dryRun,
-          yes: globals.yes,
-        },
-        { log: (message) => io.err(message), env: options.env ?? {} },
-      );
-      const keep = (value: unknown) => (globals.fields ? project(value, globals.fields) : value);
-
-      if (outcome.kind === "dryRun") {
-        if (!json) io.err("dry run: nothing was changed");
-        emit(keep(outcome.changes), undefined, { dryRun: true });
-        return ExitCode.ok;
+      if (globals.version) {
+        result = { kind: "done", data: { name: meta.name, version: meta.version } };
+        mode = { json, render: () => meta.version };
+      } else if (globals.schema) {
+        result = { kind: "done", data: describe(meta, path, node) };
+      } else if (!command) {
+        return text(groupHelp(meta, path, node as CommandTree));
+      } else if (globals.help) {
+        return text(commandHelp(meta, path, command));
+      } else {
+        const raw = { ...(globals.input === undefined ? {} : await readInput(globals.input, options.stdin)), ...values };
+        result = await invoke(
+          { command, input: validateInput(command, raw), prefix: [meta.name, ...path], dryRun: globals.dryRun, yes: globals.yes },
+          { log: (message) => io.err(message), env: options.env ?? {} },
+        );
+        mode = { json, fields: globals.fields, render: command.render };
       }
-      const { data, next } = outcome;
-      if (!json && next) io.err(`more: ${next.command}`);
-      emit(keep(data), command.render && !globals.fields ? () => command.render!(data) : undefined, next && { next });
-      return ExitCode.ok;
     } catch (error) {
-      const { body, exitCode } = toBody(error);
-      if (exitCode === ExitCode.usage && !body.hint) body.hint = `Run "${label} --help" for usage.`;
-      if (json) io.out(JSON.stringify({ ok: false, error: body }));
-      else io.err(`error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`);
-      return exitCode;
+      result = { kind: "error", error, label };
     }
+
+    const written = write(result, mode);
+    written.stderr.forEach(io.err);
+    written.stdout.forEach(io.out);
+    return { exitCode: written.exitCode, envelope: written.envelope };
   }
 
   return {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const exitCode = await execute(argv, { out: (t) => out.push(t), err: (t) => err.push(t) }, options);
-      const stdout = out.join("\n");
-      let envelope: RunResult["envelope"];
-      try {
-        const parsed = JSON.parse(stdout);
-        if (parsed && typeof parsed.ok === "boolean") envelope = parsed;
-      } catch {
-        // help text or human output
-      }
-      return { exitCode, stdout, stderr: err.join("\n"), envelope };
+      const { exitCode, envelope } = await execute(argv, { out: (t) => out.push(t), err: (t) => err.push(t) }, options);
+      return { exitCode, stdout: out.join("\n"), stderr: err.join("\n"), envelope };
     },
 
     async main(argv = process.argv.slice(2)) {
-      process.exitCode = await execute(
+      ({ exitCode: process.exitCode } = await execute(
         argv,
         { out: (t) => process.stdout.write(`${t}\n`), err: (t) => process.stderr.write(`${t}\n`) },
         {
@@ -132,7 +108,7 @@ export function createCli(config: CliConfig): Cli {
                 return Buffer.concat(chunks).toString("utf8");
               },
         },
-      );
+      ));
     },
 
     lint: () => lint(config.commands),

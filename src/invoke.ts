@@ -1,7 +1,8 @@
 import type { z } from "zod";
 import { effectOf, isRead, Truncated, type AnyCommand, type Context, type ReadContext } from "./command.js";
 import { commandLineOf, toShell } from "./command-line.js";
-import { CliError, UsageError, type Next } from "./errors.js";
+import { CliError, UsageError } from "./errors.js";
+import type { Next } from "./output.js";
 
 export interface Call {
   command: AnyCommand;
