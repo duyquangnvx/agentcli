@@ -1,8 +1,9 @@
 import { isCommand, type AnyCommand, type CommandTree, type Context } from "./command.js";
-import { commandLineOf, commandPath, GROUP_LINE, resolve, toJsonSchema, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
+import { commandLineOf, commandPath, GROUP_LINE, resolve, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
 import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { collectInput, type Stdin } from "./input.js";
 import { checkFields } from "./fields.js";
+import { toJsonSchema } from "./schema.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
 import { toOutput, usageHint, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";

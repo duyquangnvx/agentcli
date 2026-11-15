@@ -1,4 +1,4 @@
-import type { JsonSchema } from "./command-line.js";
+import type { JsonSchema } from "./schema.js";
 import { UsageError } from "./errors.js";
 
 // A scalar is closed with no properties; an open shape (a record, a loose object, a $ref, unknown) cannot be checked below.

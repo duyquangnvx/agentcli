@@ -1,6 +1,7 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree, type Effect } from "./command.js";
 import { OUTPUT_CONTRACT } from "./output.js";
-import { commandLineOf, commandPath, GLOBAL_FLAGS, toJsonSchema, type FieldSpec, type GlobalName, type JsonSchema } from "./command-line.js";
+import { commandLineOf, commandPath, GLOBAL_FLAGS, type GlobalName } from "./command-line.js";
+import { toJsonSchema, type FieldSpec, type JsonSchema } from "./schema.js";
 import { kebab } from "./util.js";
 
 export interface CliMeta {
