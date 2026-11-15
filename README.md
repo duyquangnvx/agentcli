@@ -62,7 +62,7 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag
 
 - **One shape to learn.** A command is one `defineCommand` call in one file. The command tree is a plain object passed to `createCli`, so the whole CLI is greppable with no file-system conventions.
 - **Nothing to keep in sync.** Flags, types, help text and `--schema` all derive from `input`. Examples are typed input objects that help renders as command lines, so they cannot drift from the schema.
-- **A feedback loop.** `cli.lint()` reports missing descriptions, undocumented fields, missing or invalid examples, positionals that are unknown, repeated or unreachable, and flags that collide with global ones. Assert it is empty in a test.
+- **Feedback on the first run.** A command without examples is a type error. `createCli` throws one error listing every empty description, undocumented field, example that fails the input schema, positional that is unknown, repeated or unreachable, and flag that collides with a global one. See [ADR 0002](docs/adr/0002-validate-commands-in-createcli.md).
 - **In-process tests.** `await cli.run(["add", "x"], { env, stdin })` returns `{ exitCode, stdout, stderr, envelope }` without spawning a process.
 - **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller. So does a `next` input that fails the input schema.
 - **The effect picks the shape.** `effect: "read"` (the default) defines `run`; `"write"` and `"destructive"` define `plan` and `apply`, and mixing them is a type error. See [ADR 0001](docs/adr/0001-dry-run-via-plan-apply.md).

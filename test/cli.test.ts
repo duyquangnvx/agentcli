@@ -12,10 +12,6 @@ beforeEach(async () => {
 });
 const run = (argv: string[], extra = {}) => cli.run(argv, { env, ...extra });
 
-test("example CLI passes lint", () => {
-  expect(cli.lint()).toEqual([]);
-});
-
 test("success is a one-line JSON envelope with defaults applied", async () => {
   const r = await run(["add", "Buy milk", "--tags", "home", "--tags", "food"]);
   expect(r.exitCode).toBe(0);
@@ -91,12 +87,14 @@ test("--fields leaves paths under an open part of the output schema unchecked", 
         description: "Union.",
         input: z.object({}),
         output: z.union([z.object({ a: z.number() }), z.record(z.string(), z.number())]),
+        examples: [{ input: {} }],
         run: () => ({ b: 1 }),
       }),
       loose: defineCommand({
         description: "Loose.",
         input: z.object({}),
         output: z.looseObject({ a: z.number() }),
+        examples: [{ input: {} }],
         run: () => ({ a: 1, b: 2 }),
       }),
     },
@@ -205,7 +203,7 @@ test("TTY mode renders for humans and sends errors to stderr", async () => {
   expect(bad.stderr).toMatch(/error \[NOT_FOUND\]: No todo with id 9\.\n {2}hint:/);
 });
 
-test("nested groups, logs on stderr, object flags, output validation, lint", async () => {
+test("nested groups, logs on stderr, object flags, output validation", async () => {
   const nested = createCli({
     name: "x",
     version: "1.0.0",
@@ -213,14 +211,15 @@ test("nested groups, logs on stderr, object flags, output validation, lint", asy
       issue: {
         create: defineCommand({
           description: "Create an issue.",
-          input: z.object({ meta: z.object({ a: z.number() }).describe("Metadata"), json: z.string().optional() }),
-          positionals: ["nope" as "meta"],
+          input: z.object({ meta: z.object({ a: z.number() }).describe("Metadata") }),
+          examples: [{ input: { meta: { a: 1 } } }],
           run: ({ meta }, ctx) => (ctx.log("working"), meta),
         }),
         broken: defineCommand({
-          description: "",
+          description: "Broken.",
           input: z.object({}),
           output: z.object({ id: z.number() }),
+          examples: [{ input: {} }],
           run: () => ({ id: "1" as unknown as number }),
         }),
       },
@@ -233,14 +232,6 @@ test("nested groups, logs on stderr, object flags, output validation, lint", asy
   const broken = await nested.run(["issue", "broken"]);
   expect(broken.exitCode).toBe(1);
   expect(broken.envelope?.error?.code).toBe("OUTPUT_INVALID");
-  expect(nested.lint().map((i) => `${i.command}:${i.rule}`)).toEqual([
-    "issue create:field-description",
-    "issue create:reserved-flag",
-    "issue create:positional",
-    "issue create:examples",
-    "issue broken:description",
-    "issue broken:examples",
-  ]);
 });
 
 test("--json=true selects the envelope even when the command is unknown", async () => {
@@ -262,6 +253,7 @@ test("a render that throws is reported as an internal error", async () => {
       show: defineCommand({
         description: "Show.",
         input: z.object({}),
+        examples: [{ input: {} }],
         run: () => ({}),
         render: () => {
           throw new Error("render bug");
@@ -277,48 +269,4 @@ test("a render that throws is reported as an internal error", async () => {
 test("--json as the value of a flag does not switch a TTY to the envelope", async () => {
   const r = await run(["add", "--title", "--json"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: --json");
-});
-
-test("lint flags an optional positional before a required one, and a repeated positional", () => {
-  const tagged = createCli({
-    name: "x",
-    version: "1.0.0",
-    commands: {
-      tag: defineCommand({
-        description: "Tag.",
-        input: z.object({
-          label: z.string().optional().describe("Label"),
-          id: z.string().describe("Id"),
-        }),
-        positionals: ["label", "id", "id"],
-        examples: [{ input: { id: "a" } }],
-        run: () => null,
-      }),
-    },
-  });
-  expect(tagged.lint()).toEqual([
-    { command: "tag", rule: "positional", message: 'Optional positional "label" comes before required "id", so "id" cannot be passed positionally alone.' },
-    { command: "tag", rule: "positional", message: 'Positional "id" is listed more than once.' },
-  ]);
-});
-
-test("lint flags a field whose flag is another boolean's negation", () => {
-  const clash = createCli({
-    name: "x",
-    version: "1.0.0",
-    commands: {
-      sync: defineCommand({
-        description: "Sync.",
-        input: z.object({
-          cache: z.boolean().default(true).describe("Use the cache"),
-          noCache: z.string().optional().describe("Something else"),
-        }),
-        examples: [{ input: {} }],
-        run: () => null,
-      }),
-    },
-  });
-  expect(clash.lint()).toEqual([
-    { command: "sync", rule: "reserved-flag", message: 'Input field "noCache" is spelled --no-cache, which negates "cache".' },
-  ]);
 });

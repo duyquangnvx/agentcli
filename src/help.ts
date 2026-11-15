@@ -43,15 +43,14 @@ export function commandHelp(meta: CliMeta, path: readonly string[], command: Any
     ].filter(Boolean);
     return [`${field.flag}${typeLabel(field)}`, `${field.description ?? ""} (${notes.join(", ")})`.trim()];
   });
-  const examples = (command.examples ?? []).map(
-    (ex: { description?: string; input: Record<string, unknown> }) =>
-      `${ex.description ? `  # ${ex.description}\n` : ""}  ${line.show(prefix, ex.input)}`,
+  const examples = command.examples.map(
+    (ex) => `${ex.description ? `  # ${ex.description}\n` : ""}  ${line.show(prefix, ex.input)}`,
   );
   return [
     `Usage: ${line.usage(prefix)}`,
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
-    examples.length ? `Examples:\n${examples.join("\n")}` : "",
+    `Examples:\n${examples.join("\n")}`,
     `Also:
 ${table(alsoFlags(effect).map(globalRow))}`,
     `Run "${meta.name} --help" for the output format and exit codes.`,
@@ -87,7 +86,7 @@ export interface CommandDescription {
   positionals?: string[];
   input: JsonSchema;
   output?: JsonSchema;
-  examples?: string[];
+  examples: string[];
 }
 
 export interface CliDescription {
@@ -110,11 +109,7 @@ function describeCommand(meta: CliMeta, path: readonly string[], command: AnyCom
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
-    ...(command.examples?.length && {
-      examples: command.examples.map((ex: { input: Record<string, unknown> }) =>
-        line.show(prefix, ex.input),
-      ),
-    }),
+    examples: command.examples.map((ex) => line.show(prefix, ex.input)),
   };
 }
 

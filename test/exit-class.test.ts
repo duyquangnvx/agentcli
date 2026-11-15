@@ -10,6 +10,7 @@ const failing = (error: unknown) =>
       go: defineCommand({
         description: "Fail.",
         input: z.object({}),
+        examples: [{ input: {} }],
         run: () => {
           throw error;
         },

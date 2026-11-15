@@ -38,7 +38,7 @@ interface BaseDef<I extends z.ZodObject, O extends z.ZodType> {
   output?: O;
   /** Input keys that may also be passed positionally, in order. */
   positionals?: (keyof z.input<I> & string)[];
-  examples?: Example<I>[];
+  examples: [Example<I>, ...Example<I>[]];
   /** Text shown to humans on a TTY. Agents always get JSON. */
   render?(data: z.output<O>): string;
 }

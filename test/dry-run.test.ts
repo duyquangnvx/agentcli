@@ -42,7 +42,7 @@ test("an untyped write command with only run never runs during a dry run", async
     name: "x",
     version: "1.0.0",
     commands: {
-      go: defineCommand({ description: "x", input: z.object({}), effect: "write", run: () => (ran = true) } as any),
+      go: defineCommand({ description: "x", input: z.object({}), examples: [{ input: {} }], effect: "write", run: () => (ran = true) } as any),
     },
   });
   const r = await loose.run(["go", "--dry-run"]);

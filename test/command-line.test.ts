@@ -11,6 +11,7 @@ const search = defineCommand({
     offset: z.number().int().default(0).describe("Skip"),
   }),
   positionals: ["q"],
+  examples: [{ input: { q: "a" } }],
   run: (input, ctx) => (input.offset === 0 ? ctx.truncated(["first"], { ...input, offset: 1 }) : ["second"]),
 });
 const cli = createCli({ name: "x", version: "1.0.0", commands: { search } });
@@ -36,6 +37,7 @@ const todo = defineCommand({
     tags: z.array(z.string()).default([]).describe("Tags"),
   }),
   positionals: ["title"],
+  examples: [{ input: { title: "a" } }],
   run: (input) => input,
 });
 
@@ -56,6 +58,7 @@ const tagged = defineCommand({
     meta: z.unknown().optional().describe("Anything"),
     tags: z.array(z.string()).optional().describe("Tags"),
   }),
+  examples: [{ input: {} }],
   run: (input) => input,
 });
 

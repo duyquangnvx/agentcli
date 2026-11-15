@@ -5,7 +5,7 @@ import { collectInput, type Stdin } from "./input.js";
 import { checkFields } from "./fields.js";
 import { toJsonSchema } from "./schema.js";
 import { invoke } from "./invoke.js";
-import { lint, type LintIssue } from "./lint.js";
+import { validateCommands } from "./validate.js";
 import { toOutput, usageHint, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";
 
 export interface CliConfig extends CliMeta {
@@ -33,7 +33,6 @@ export interface Cli {
   run(argv: string[], options?: RunOptions): Promise<RunResult>;
   /** Entry point for the bin file: reads `process.argv`, writes to stdio, sets the exit code. */
   main(argv?: string[]): Promise<void>;
-  lint(): LintIssue[];
   /** The same description `--schema` prints. */
   schema(): unknown;
 }
@@ -47,6 +46,7 @@ interface Io {
 type Reply = { result: Result } & Omit<Mode, "json">;
 
 export function createCli(config: CliConfig): Cli {
+  validateCommands(config.commands);
   const { commands: _commands, ...meta } = config;
 
   async function reply(
@@ -131,7 +131,6 @@ export function createCli(config: CliConfig): Cli {
       process.exitCode = exitCode;
     },
 
-    lint: () => lint(config.commands),
     schema: () => describe(meta, [], config.commands),
   };
 }

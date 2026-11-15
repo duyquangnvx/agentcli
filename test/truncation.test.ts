@@ -43,7 +43,8 @@ test("a next input that fails the input schema is a bug in the CLI", async () =>
     commands: {
       go: defineCommand({
         description: "Page.",
-        input: z.object({ page: z.number().int().positive() }),
+        input: z.object({ page: z.number().int().positive().describe("Page") }),
+        examples: [{ input: { page: 1 } }],
         run: (_, ctx) => ctx.truncated([1], { page: -1 }),
       }),
     },
