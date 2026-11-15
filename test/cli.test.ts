@@ -206,3 +206,24 @@ test("--json as the value of a flag does not switch a TTY to the envelope", asyn
   const r = await run(["add", "--title", "--json"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: --json");
 });
+
+test("lint flags a field whose flag is another boolean's negation", () => {
+  const clash = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      sync: defineCommand({
+        description: "Sync.",
+        input: z.object({
+          cache: z.boolean().default(true).describe("Use the cache"),
+          noCache: z.string().optional().describe("Something else"),
+        }),
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  expect(clash.lint()).toEqual([
+    { command: "sync", rule: "reserved-flag", message: 'Input field "noCache" is spelled --no-cache, which negates "cache".' },
+  ]);
+});

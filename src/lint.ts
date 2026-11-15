@@ -28,6 +28,10 @@ export function lint(tree: CommandTree): LintIssue[] {
       if (Object.hasOwn(GLOBAL_FLAGS, field.key)) {
         add("reserved-flag", `Input field "${field.key}" collides with the global ${field.flag} flag.`);
       }
+      const negated = fields.find((other) => other.kind === "boolean" && `--no-${other.flag.slice(2)}` === field.flag);
+      if (negated) {
+        add("reserved-flag", `Input field "${field.key}" is spelled ${field.flag}, which negates "${negated.key}".`);
+      }
     }
 
     for (const [index, key] of positionals.entries()) {
