@@ -335,3 +335,14 @@ export function commandLineOf(command: AnyCommand): CommandLine {
 }
 
 export const toShell = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");
+
+/** Whether the Command Line asks for the JSON Envelope; read before resolving so errors raised there honour it too. */
+export function wantsJson(argv: readonly string[]): boolean {
+  let json = false;
+  for (const token of argv) {
+    if (token === "--") break;
+    if (token === "--json") json = true;
+    else if (token.startsWith("--json=")) json = token.slice("--json=".length) !== "false";
+  }
+  return json;
+}

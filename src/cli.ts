@@ -4,7 +4,7 @@ import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { readInput, validateInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
-import { commandLineOf, GROUP_LINE, resolve } from "./command-line.js";
+import { commandLineOf, GROUP_LINE, resolve, wantsJson } from "./command-line.js";
 import { project } from "./util.js";
 
 export interface CliConfig extends CliMeta {
@@ -52,7 +52,7 @@ export function createCli(config: CliConfig): Cli {
   const { commands: _commands, ...meta } = config;
 
   async function execute(argv: string[], io: Io, options: RunOptions): Promise<number> {
-    let json = !options.isTTY || argv.includes("--json");
+    const json = !options.isTTY || wantsJson(argv);
     let label = meta.name;
     const emit = (data: unknown, text?: () => string, extra: SuccessExtras = {}) =>
       io.out(
@@ -64,7 +64,6 @@ export function createCli(config: CliConfig): Cli {
       label = [meta.name, ...path].join(" ");
       const command = isCommand(node) ? node : undefined;
       const { globals, values } = (command ? commandLineOf(command) : GROUP_LINE).parse(rest, label);
-      json ||= globals.json;
 
       if (globals.version) return emit({ name: meta.name, version: meta.version }, () => meta.version), ExitCode.ok;
       if (globals.schema) return emit(describe(meta, path, node)), ExitCode.ok;

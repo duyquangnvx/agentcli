@@ -170,3 +170,14 @@ test("nested groups, logs on stderr, object flags, output validation, lint", asy
     "issue broken:examples",
   ]);
 });
+
+test("--json=true selects the envelope even when the command is unknown", async () => {
+  const r = await run(["--json=true", "lsit"], { isTTY: true });
+  expect(r.exitCode).toBe(2);
+  expect(r.envelope?.error?.code).toBe("UNKNOWN_COMMAND");
+});
+
+test("--json=false keeps human output on a TTY", async () => {
+  const r = await run(["add", "A", "--json=false"], { isTTY: true });
+  expect(r.stdout).toBe("Added #1: A");
+});
