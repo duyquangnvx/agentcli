@@ -35,7 +35,6 @@ export type GlobalName = keyof typeof GLOBAL_FLAGS;
 export interface Globals {
   help: boolean;
   schema: boolean;
-  json: boolean;
   yes: boolean;
   dryRun: boolean;
   version: boolean;
@@ -95,8 +94,13 @@ export interface Resolved {
   rest: string[];
 }
 
+interface Walked extends Resolved {
+  /** The first name that matched no command, with the names that would have. */
+  unknown?: { name: string; available: string[] };
+}
+
 /** Walk the command tree. Flags seen before the command name are kept in `rest`. */
-export function resolve(tree: CommandTree, argv: string[]): Resolved {
+function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const path: string[] = [];
   const rest: string[] = [];
   let node: AnyCommand | CommandTree = tree;
@@ -110,18 +114,24 @@ export function resolve(tree: CommandTree, argv: string[]): Resolved {
       continue;
     }
     const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, token) ? node[token] : undefined;
-    if (!next) {
-      const names = Object.keys(node);
-      const guess = suggest(token, names);
-      throw new UsageError("UNKNOWN_COMMAND", `Unknown command "${[...path, token].join(" ")}".`, {
-        hint: guess ? `Did you mean "${[...path, guess].join(" ")}"?` : `Available: ${names.join(", ")}.`,
-        details: { available: names },
-      });
-    }
+    if (!next) return { path, node, rest: [...rest, ...argv.slice(i)], unknown: { name: token, available: Object.keys(node) } };
     path.push(token);
     node = next;
   }
   return { path, node, rest: [...rest, ...argv.slice(i)] };
+}
+
+export function resolve(tree: CommandTree, argv: readonly string[]): Resolved {
+  const { unknown, ...resolved } = walk(tree, argv);
+  if (unknown) {
+    const guess = suggest(unknown.name, unknown.available);
+    const at = (name: string) => [...resolved.path, name].join(" ");
+    throw new UsageError("UNKNOWN_COMMAND", `Unknown command "${at(unknown.name)}".`, {
+      hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
+      details: { available: unknown.available },
+    });
+  }
+  return resolved;
 }
 
 function coerce(kind: Kind, raw: string, flag: string): unknown {
@@ -165,69 +175,98 @@ export interface Parsed {
   values: Record<string, unknown>;
 }
 
-function parseArgs(
-  rest: readonly string[],
-  fields: readonly FieldSpec[],
-  positionals: readonly string[],
-  label: string,
-): Parsed {
-  const globals: Globals = { help: false, schema: false, json: false, yes: false, dryRun: false, version: false };
-  const values: Record<string, unknown> = {};
-  const byKey = new Map(fields.map((f) => [f.key, f]));
-  const loose: string[] = [];
+type Token =
+  | { type: "field"; field: FieldSpec; raw: string }
+  | { type: "flag"; field: FieldSpec; value: unknown }
+  | { type: "global"; name: GlobalName; raw: string; on: boolean }
+  | { type: "loose"; raw: string }
+  | { type: "missingValue"; name: string }
+  | { type: "unknown"; name: string };
 
+/** Classifies tokens without failing, so the parser and the JSON-mode check read flags the same way. */
+function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>): Token[] {
+  const tokens: Token[] = [];
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i]!;
     if (token === "--") {
-      loose.push(...rest.slice(i + 1));
+      tokens.push(...rest.slice(i + 1).map((raw): Token => ({ type: "loose", raw })));
       break;
     }
     if (token === "-h") {
-      globals.help = true;
+      tokens.push({ type: "global", name: "help", raw: "", on: true });
       continue;
     }
     if (!token.startsWith("--")) {
-      loose.push(token);
+      tokens.push({ type: "loose", raw: token });
       continue;
     }
 
     const eq = token.indexOf("=");
     const name = token.slice(2, eq === -1 ? undefined : eq);
     const inline = eq === -1 ? undefined : token.slice(eq + 1);
-    const take = (): string => {
-      if (inline !== undefined) return inline;
-      if (i + 1 >= rest.length) throw new UsageError("MISSING_VALUE", `--${name} expects a value.`);
-      return rest[++i]!;
-    };
+    const take = (): string | undefined => inline ?? (i + 1 < rest.length ? rest[++i] : undefined);
 
     const field = byKey.get(camel(name)) ?? byKey.get(name);
-    if (field) {
-      if (field.kind === "boolean") values[field.key] = inline === undefined ? true : coerce("boolean", inline, token);
-      else assign(values, field, take());
-      continue;
-    }
-
     const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
-    if (negated?.kind === "boolean") {
-      values[negated.key] = false;
-      continue;
-    }
-
     const globalName = camel(name);
-    if (Object.hasOwn(GLOBAL_FLAGS, globalName)) {
+    if (field?.kind === "boolean") {
+      tokens.push({ type: "flag", field, value: inline === undefined ? true : coerce("boolean", inline, token) });
+    } else if (field) {
+      const raw = take();
+      tokens.push(raw === undefined ? { type: "missingValue", name } : { type: "field", field, raw });
+    } else if (negated?.kind === "boolean") {
+      tokens.push({ type: "flag", field: negated, value: false });
+    } else if (Object.hasOwn(GLOBAL_FLAGS, globalName)) {
       const global = globalName as GlobalName;
-      if (global === "input") globals.input = take();
-      else if (global === "fields") globals.fields = take().split(",").map((s) => s.trim()).filter(Boolean);
-      else globals[global] = inline === undefined ? true : inline !== "false";
-      continue;
+      const takesValue = GLOBAL_FLAGS[global].takesValue;
+      const raw = takesValue ? take() : inline;
+      if (takesValue && raw === undefined) tokens.push({ type: "missingValue", name });
+      else tokens.push({ type: "global", name: global, raw: raw ?? "", on: raw !== "false" });
+    } else {
+      tokens.push({ type: "unknown", name });
     }
+  }
+  return tokens;
+}
 
-    const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${kebab(g)}`)];
-    const guess = suggest(`--${name}`, valid);
-    throw new UsageError("UNKNOWN_FLAG", `Unknown flag --${name} for "${label}".`, {
-      hint: guess ? `Did you mean ${guess}?` : `Valid flags: ${valid.join(", ")}.`,
-      details: { valid },
-    });
+function parseArgs(
+  rest: readonly string[],
+  fields: readonly FieldSpec[],
+  positionals: readonly string[],
+  label: string,
+): Parsed {
+  const globals: Globals = { help: false, schema: false, yes: false, dryRun: false, version: false };
+  const values: Record<string, unknown> = {};
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const loose: string[] = [];
+
+  for (const token of tokenize(rest, byKey)) {
+    switch (token.type) {
+      case "loose":
+        loose.push(token.raw);
+        break;
+      case "flag":
+        values[token.field.key] = token.value;
+        break;
+      case "field":
+        assign(values, token.field, token.raw);
+        break;
+      case "global":
+        if (token.name === "input") globals.input = token.raw;
+        else if (token.name === "fields") globals.fields = token.raw.split(",").map((f) => f.trim()).filter(Boolean);
+        else if (token.name !== "json") globals[token.name] = token.on;
+        break;
+      case "missingValue":
+        throw new UsageError("MISSING_VALUE", `--${token.name} expects a value.`);
+      case "unknown": {
+        const valid = [...fields.map((f) => f.flag), ...Object.keys(GLOBAL_FLAGS).map((g) => `--${kebab(g)}`)];
+        const guess = suggest(`--${token.name}`, valid);
+        throw new UsageError("UNKNOWN_FLAG", `Unknown flag --${token.name} for "${label}".`, {
+          hint: guess ? `Did you mean ${guess}?` : `Valid flags: ${valid.join(", ")}.`,
+          details: { valid },
+        });
+      }
+    }
   }
 
   for (const [index, raw] of loose.entries()) {
@@ -336,13 +375,13 @@ export function commandLineOf(command: AnyCommand): CommandLine {
 
 export const toShell = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");
 
-/** Whether the Command Line asks for the JSON Envelope; read before resolving so errors raised there honour it too. */
-export function wantsJson(argv: readonly string[]): boolean {
+/** Read without failing, so an error in the Command Line can still be shown as an Envelope. */
+export function wantsJson(tree: CommandTree, argv: readonly string[]): boolean {
+  const { node, rest } = walk(tree, argv);
+  const fields = isCommand(node) ? commandLineOf(node).fields : [];
   let json = false;
-  for (const token of argv) {
-    if (token === "--") break;
-    if (token === "--json") json = true;
-    else if (token.startsWith("--json=")) json = token.slice("--json=".length) !== "false";
+  for (const token of tokenize(rest, new Map(fields.map((f) => [f.key, f])))) {
+    if (token.type === "global" && token.name === "json") json = token.on;
   }
   return json;
 }

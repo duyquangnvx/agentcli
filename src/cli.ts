@@ -46,7 +46,7 @@ export function createCli(config: CliConfig): Cli {
   const { commands: _commands, ...meta } = config;
 
   async function execute(argv: string[], io: Io, options: RunOptions): Promise<{ exitCode: number; envelope?: Envelope }> {
-    const json = !options.isTTY || wantsJson(argv);
+    const json = !options.isTTY || wantsJson(config.commands, argv);
     let label = meta.name;
     let written: Written;
 

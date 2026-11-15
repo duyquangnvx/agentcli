@@ -201,3 +201,8 @@ test("a render that throws is reported as an internal error", async () => {
   expect(r.exitCode).toBe(1);
   expect(r.stderr).toMatch(/error \[INTERNAL\]: render bug/);
 });
+
+test("--json as the value of a flag does not switch a TTY to the envelope", async () => {
+  const r = await run(["add", "--title", "--json"], { isTTY: true });
+  expect(r.stdout).toBe("Added #1: --json");
+});
