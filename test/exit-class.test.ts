@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { CliError, createCli, defineCommand, ExitCode } from "../src/index.js";
+import { CliError, createCli, defineCommand, ExitCode, UsageError } from "../src/index.js";
 
 const failing = (error: unknown) =>
   createCli({
@@ -39,4 +39,9 @@ test("non-retryable errors carry retryable: false", async () => {
 test("help documents every exit class", async () => {
   const help = (await failing(null).run([])).stdout;
   expect(help).toMatch(/3 not found, 4 retryable, 5 permission/);
+});
+
+test("a usage error with an empty hint gets the default usage hint", async () => {
+  const r = await failing(new UsageError("BAD", "m", { hint: "" })).run(["go"]);
+  expect(r.envelope?.error?.hint).toBe('Run "x go --help" for usage.');
 });

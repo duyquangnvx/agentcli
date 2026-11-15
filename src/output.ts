@@ -59,7 +59,7 @@ function errorBody(error: unknown, label: string): { body: ErrorBody; exitCode: 
     error instanceof CliError
       ? error
       : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
-  const hint = known.hint ?? (known.exitCode === ExitCode.usage ? `Run "${label} --help" for usage.` : undefined);
+  const hint = known.exitCode === ExitCode.usage && !known.hint ? `Run "${label} --help" for usage.` : known.hint;
   const body: ErrorBody = {
     code: known.code,
     message: known.message,
