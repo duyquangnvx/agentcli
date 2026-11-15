@@ -152,3 +152,15 @@ test("input fields named like credentials fail createCli, cursors and token limi
     ),
   );
 });
+
+test("an example whose command line does not parse back to valid input fails createCli", () => {
+  const at = defineCommand({
+    description: "Schedule.",
+    input: z.object({ when: z.date().describe("When to run") }),
+    examples: [{ input: { when: new Date(0) } }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ at })).toThrow(
+    "at: Example 1 does not survive its command line: when: Invalid input: expected date, received string",
+  );
+});

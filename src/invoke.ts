@@ -10,14 +10,15 @@ import {
 import { type CommandPath, commandLineOf } from "./command-line.js";
 import { type EnvSource, envFromFile, readEnv } from "./env.js";
 import { CliError, UsageError } from "./errors.js";
-import { createFetch } from "./fetch.js";
+import { createFetch, readOnly } from "./fetch.js";
 import { openFile } from "./files.js";
+import { collectInput, type Stdin } from "./input.js";
 import type { Next } from "./output.js";
 
 export interface Call {
   readonly command: AnyCommand;
-  /** Validated input. */
-  readonly input: unknown;
+  readonly values: Readonly<Record<string, unknown>>;
+  readonly inputSpec?: string;
   readonly at: CommandPath;
   readonly dryRun: boolean;
   readonly yes: boolean;
@@ -66,12 +67,20 @@ export interface Runtime {
   /** Read only for a command that declares `env`, so an unreadable file blocks nothing else. */
   readonly envFile?: string;
   readonly fetch: typeof fetch;
+  readonly stdin: Stdin;
 }
 
-/** Run one validated call: check its environment, enforce its effect, run or plan/apply it, and check what it returns. */
+/** Run one call: enforce its effect, then check its input and environment, run or plan/apply it, and check what it returns. */
 export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
-  const { command, input, at } = call;
+  const { command, at } = call;
   const { label } = at;
+  checkGates(call, label);
+  const input = await collectInput(
+    command,
+    call.inputSpec,
+    call.values,
+    runtime.stdin,
+  );
   const source =
     command.env && runtime.envFile
       ? await envFromFile(runtime.envFile, runtime.env)
@@ -82,7 +91,6 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     fetch: createFetch(runtime.fetch),
     openFile,
   };
-  checkGates(call, label);
   const readCtx: ReadContext<unknown, unknown> = {
     ...ctx,
     truncated: (data, next) => new Truncated(data, next),
@@ -93,7 +101,10 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   if (isRead(command)) {
     result = await command.run(input, readCtx);
   } else {
-    const changes: unknown = await command.plan(input, ctx);
+    const changes: unknown = await command.plan(input, {
+      ...ctx,
+      fetch: readOnly(ctx.fetch),
+    });
     if (call.dryRun) return { kind: "dryRun", changes };
     result = await command.apply(changes, ctx);
   }

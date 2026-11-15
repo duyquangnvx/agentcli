@@ -1,7 +1,12 @@
 import type { z } from "zod";
 import { type CommandTree, flatten } from "./command.js";
-import { commandLineOf, GLOBAL_FLAGS } from "./command-line.js";
+import {
+  type CommandLine,
+  commandLineOf,
+  GLOBAL_FLAGS,
+} from "./command-line.js";
 import { envFields } from "./env.js";
+import { UsageError } from "./errors.js";
 import { type JsonSchema, toJsonSchema } from "./schema.js";
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
@@ -46,6 +51,29 @@ function admitsString(schema: JsonSchema): boolean {
 const acceptsStrings = (schema: z.ZodType): boolean =>
   isCoerced(schema) || admitsString(toJsonSchema(schema, "input"));
 
+const firstIssue = (error: z.ZodError): string => {
+  const first = error.issues[0];
+  return `${first?.path.join(".")}: ${first?.message}`;
+};
+
+/** Why `input` does not come back from its own Command Line, or undefined when it does. */
+function roundTrip(
+  line: CommandLine,
+  schema: z.ZodObject,
+  input: Readonly<Record<string, unknown>>,
+  label: string,
+): string | undefined {
+  let values: Readonly<Record<string, unknown>>;
+  try {
+    values = line.parse(line.render(input), label).values;
+  } catch (error) {
+    if (error instanceof UsageError) return error.message;
+    throw error;
+  }
+  const result = schema.safeParse(values);
+  return result.success ? undefined : firstIssue(result.error);
+}
+
 /** Fails unless every command is callable and self-explanatory to an agent that has only `--help` to go on. */
 export function validateCommands(tree: CommandTree): void {
   const issues: string[] = [];
@@ -56,7 +84,8 @@ export function validateCommands(tree: CommandTree): void {
   for (const { path, command } of flatten(tree)) {
     const add = (message: string) =>
       issues.push(`  ${path.join(" ")}: ${message}`);
-    const { fields, positionals } = commandLineOf(command);
+    const line = commandLineOf(command);
+    const { fields, positionals } = line;
     const byKey = new Map(fields.map((f) => [f.key, f]));
 
     if (!command.description?.trim()) add("Command has no description.");
@@ -129,11 +158,21 @@ export function validateCommands(tree: CommandTree): void {
     for (const [index, example] of command.examples.entries()) {
       const result = command.input.safeParse(example.input);
       if (!result.success) {
-        const first = result.error.issues[0];
         add(
-          `Example ${index + 1} fails the input schema: ${first?.path.join(".")}: ${first?.message}`,
+          `Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`,
         );
+        continue;
       }
+      const reparsed = roundTrip(
+        line,
+        command.input,
+        example.input,
+        path.join(" "),
+      );
+      if (reparsed)
+        add(
+          `Example ${index + 1} does not survive its command line: ${reparsed}`,
+        );
     }
   }
   if (issues.length)

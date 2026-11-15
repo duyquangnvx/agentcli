@@ -13,7 +13,7 @@ import {
 import { type EnvSource, envFilePath } from "./env.js";
 import { checkFields } from "./fields.js";
 import { type CliMeta, commandHelp, describe, groupHelp } from "./help.js";
-import { collectInput, type Stdin } from "./input.js";
+import type { Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
 import {
   type Envelope,
@@ -119,7 +119,8 @@ export function createCli(config: CliConfig): Cli {
     const outcome = await invoke(
       {
         command: node,
-        input: await collectInput(node, globals.input, values, options.stdin),
+        values,
+        inputSpec: globals.input,
         at,
         dryRun: globals.dryRun,
         yes: globals.yes,
@@ -129,6 +130,7 @@ export function createCli(config: CliConfig): Cli {
         env: options.env ?? {},
         envFile: options.envFile,
         fetch: options.fetch ?? fetch,
+        stdin: options.stdin,
       },
     );
     return { result: outcome, fields: globals.fields, render: node.render };

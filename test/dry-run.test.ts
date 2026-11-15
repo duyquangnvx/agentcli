@@ -83,3 +83,8 @@ test("help offers --dry-run only on commands that change state; --schema names t
     "remove:destructive",
   ]);
 });
+
+test("--dry-run on a read command fails on that before input is checked", async () => {
+  const r = await run(["list", "--limit", "0", "--dry-run"]);
+  expect(r.envelope?.error?.code).toBe("DRY_RUN_UNSUPPORTED");
+});

@@ -70,7 +70,7 @@ test("help, schema and version never require the environment", async () => {
   }
 });
 
-test("the environment is checked after input and before the --yes and --dry-run gates", async () => {
+test("the --yes gate comes before input, and input before the environment", async () => {
   const wipe = defineCommand({
     description: "Wipe the bucket.",
     input: z.object({ bucket: z.string().describe("Bucket") }),
@@ -81,10 +81,10 @@ test("the environment is checked after input and before the --yes and --dry-run 
     apply: () => null,
   });
   const wipeCli = createCli({ name: "w", version: "1", commands: { wipe } });
-  const noInput = await wipeCli.run(["wipe"], { env: {} });
-  expect(noInput.envelope?.error?.code).not.toBe("MISSING_ENV");
-  const noYes = await wipeCli.run(["wipe", "--bucket", "b"], { env: {} });
-  expect(noYes.envelope?.error?.code).toBe("MISSING_ENV");
+  const noYes = await wipeCli.run(["wipe"], { env: {} });
+  expect(noYes.envelope?.error?.code).toBe("CONFIRMATION_REQUIRED");
+  const noInput = await wipeCli.run(["wipe", "--dry-run"], { env: {} });
+  expect(noInput.envelope?.error?.code).toBe("INVALID_INPUT");
   const dry = await wipeCli.run(["wipe", "--bucket", "b", "--dry-run"], {
     env: {},
   });

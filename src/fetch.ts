@@ -21,15 +21,11 @@ const NOT_CONNECTED = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 
+// RFC 9110 §9.2.1: these request no change on the server.
+const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
+
 // RFC 9110 §9.2.2: resending these leaves the server as one send would.
-const IDEMPOTENT = new Set([
-  "GET",
-  "HEAD",
-  "OPTIONS",
-  "TRACE",
-  "PUT",
-  "DELETE",
-]);
+const IDEMPOTENT = new Set([...SAFE, "PUT", "DELETE"]);
 
 // 429 and 503 say the server turned the request away, so it was not applied.
 const REFUSED = new Set([429, 503]);
@@ -39,6 +35,12 @@ interface Sent {
   readonly method: string;
   /** Method, origin and path: never the query, which may carry a token. */
   readonly target: string;
+}
+
+function sentOf(input: string | URL, init: FetchInit | undefined): Sent {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const url = new URL(input);
+  return { method, target: `${method} ${url.origin}${url.pathname}` };
 }
 
 // undici rejects a network failure as a TypeError whose cause holds the socket error.
@@ -132,12 +134,7 @@ export function createFetch(send: typeof fetch): CtxFetch {
         (sizeOf(rest.body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND,
       );
     const signal = AbortSignal.timeout(timeoutMs);
-    const method = (rest.method ?? "GET").toUpperCase();
-    const url = new URL(input);
-    const request: Sent = {
-      method,
-      target: `${method} ${url.origin}${url.pathname}`,
-    };
+    const request = sentOf(input, rest);
     let response: Response;
     try {
       response = await send(input, { ...rest, signal });
@@ -170,5 +167,18 @@ export function createFetch(send: typeof fetch): CtxFetch {
       throw unanswered(request, why, { retryAt });
     }
     return response;
+  };
+}
+
+/** For `plan`, which must change nothing: a method that is not safe fails as a bug before it is sent. See docs/adr/0001-dry-run-via-plan-apply.md. */
+export function readOnly(send: CtxFetch): CtxFetch {
+  return async (input, init) => {
+    const { method, target } = sentOf(input, init);
+    if (!SAFE.has(method)) {
+      throw new Error(
+        `plan sent ${target}; plan may only read, so send it from apply.`,
+      );
+    }
+    return send(input, init);
   };
 }

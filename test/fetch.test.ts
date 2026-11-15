@@ -224,3 +224,42 @@ test("the underlying error is kept as the cause", async () => {
   await c.run(["catching"], { fetch: refused });
   expect(seen[0]).toBeInstanceOf(TypeError);
 });
+
+test("plan may only read: a POST from plan fails before it is sent, while apply sends it", async () => {
+  const sent: string[] = [];
+  const server: typeof fetch = async (input, init) => {
+    sent.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+    return new Response("{}");
+  };
+  const cliPlanning = (planMethod: string) =>
+    createCli({
+      name: "api",
+      version: "1.0.0",
+      commands: {
+        publish: defineCommand({
+          description: "Publish a post.",
+          input: z.object({}),
+          examples: [{ input: {} }],
+          effect: "write",
+          async plan(_input, ctx) {
+            await ctx.fetch(`${URL_BASE}/plan`, { method: planMethod });
+            return {};
+          },
+          async apply(_changes, ctx) {
+            await ctx.fetch(`${URL_BASE}/apply`, { method: "POST" });
+            return null;
+          },
+        }),
+      },
+    });
+
+  for (const argv of [["publish"], ["publish", "--dry-run"]]) {
+    const blocked = await cliPlanning("post").run(argv, { fetch: server });
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.envelope?.error?.code).toBe("INTERNAL");
+  }
+  expect(sent).toEqual([]);
+
+  await cliPlanning("GET").run(["publish"], { fetch: server });
+  expect(sent).toEqual(["GET /plan", "POST /apply"]);
+});
