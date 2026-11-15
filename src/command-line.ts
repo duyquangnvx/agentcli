@@ -71,30 +71,22 @@ function unwrapNullable(schema: JsonSchema): JsonSchema {
   return variants?.length === 1 ? { ...schema, ...variants[0] } : schema;
 }
 
-const fieldCache = new WeakMap<AnyCommand, FieldSpec[]>();
-
-/** The flags of a command, derived from its input schema. */
-export function fieldsOf(command: AnyCommand): FieldSpec[] {
-  let fields = fieldCache.get(command);
-  if (!fields) {
-    const schema = toJsonSchema(command.input, "input");
-    const required = new Set<string>(schema.required ?? []);
-    fields = Object.entries<JsonSchema>(schema.properties ?? {}).map(([key, raw]) => {
-      const prop = unwrapNullable(raw);
-      return {
-        key,
-        flag: `--${kebab(key)}`,
-        kind: kindOf(prop),
-        itemKind: kindOf(prop.items),
-        required: required.has(key),
-        description: raw.description,
-        default: raw.default,
-        enum: prop.enum ?? prop.items?.enum,
-      };
-    });
-    fieldCache.set(command, fields);
-  }
-  return fields;
+function fieldsFrom(command: AnyCommand): FieldSpec[] {
+  const schema = toJsonSchema(command.input, "input");
+  const required = new Set<string>(schema.required ?? []);
+  return Object.entries<JsonSchema>(schema.properties ?? {}).map(([key, raw]) => {
+    const prop = unwrapNullable(raw);
+    return {
+      key,
+      flag: `--${kebab(key)}`,
+      kind: kindOf(prop),
+      itemKind: kindOf(prop.items),
+      required: required.has(key),
+      description: raw.description,
+      default: raw.default,
+      enum: prop.enum ?? prop.items?.enum,
+    };
+  });
 }
 
 export interface Resolved {
@@ -173,8 +165,12 @@ export interface Parsed {
   values: Record<string, unknown>;
 }
 
-/** Parse flags and positionals for one command (or globals only, when `fields` is empty). */
-export function parseArgs(rest: string[], fields: FieldSpec[], positionals: string[], label: string): Parsed {
+function parseArgs(
+  rest: readonly string[],
+  fields: readonly FieldSpec[],
+  positionals: readonly string[],
+  label: string,
+): Parsed {
   const globals: Globals = { help: false, schema: false, json: false, yes: false, dryRun: false, version: false };
   const values: Record<string, unknown> = {};
   const byKey = new Map(fields.map((f) => [f.key, f]));
@@ -248,4 +244,48 @@ export function parseArgs(rest: string[], fields: FieldSpec[], positionals: stri
   }
 
   return { globals, values };
+}
+
+/** How a command's input is spelled on its Command Line. */
+export interface CommandLine {
+  readonly fields: readonly FieldSpec[];
+  readonly positionals: readonly string[];
+  /** Flags and positionals after the command path. `label` names the command in error messages. */
+  parse(argv: readonly string[], label: string): Parsed;
+  /** `prefix` is the CLI name followed by the command path. */
+  usage(prefix: readonly string[]): string;
+  /** The flag an input key is spelled as, or the key itself when it is not a field. */
+  flagOf(key: string): string;
+}
+
+function build(fields: readonly FieldSpec[], positionals: readonly string[]): CommandLine {
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  return {
+    fields,
+    positionals,
+    parse: (argv, label) => parseArgs(argv, fields, positionals, label),
+    usage(prefix) {
+      const args = positionals.map((key) => {
+        const field = byKey.get(key);
+        const label = field?.kind === "array" ? `${key}...` : key;
+        return field?.required ? `<${label}>` : `[${label}]`;
+      });
+      return [...prefix, ...args, "[flags]"].join(" ");
+    },
+    flagOf: (key) => byKey.get(key)?.flag ?? key,
+  };
+}
+
+/** The Command Line of a group: global flags only. */
+export const GROUP_LINE: CommandLine = build([], []);
+
+const cache = new WeakMap<AnyCommand, CommandLine>();
+
+export function commandLineOf(command: AnyCommand): CommandLine {
+  let line = cache.get(command);
+  if (!line) {
+    line = build(fieldsFrom(command), command.positionals ?? []);
+    cache.set(command, line);
+  }
+  return line;
 }

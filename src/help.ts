@@ -1,6 +1,6 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
 import { ExitCode } from "./errors.js";
-import { fieldsOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./parse.js";
+import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./command-line.js";
 import { kebab, shellQuote } from "./util.js";
 
 export interface CliMeta {
@@ -30,22 +30,12 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-function usageLine(name: string, path: string[], command: AnyCommand): string {
-  const fields = new Map(fieldsOf(command).map((f) => [f.key, f]));
-  const positionals = (command.positionals ?? []).map((key: string) => {
-    const field = fields.get(key);
-    const label = field?.kind === "array" ? `${key}...` : key;
-    return field?.required ? `<${label}>` : `[${label}]`;
-  });
-  return [name, ...path, ...positionals, "[flags]"].join(" ");
-}
-
 const isDefault = (field: FieldSpec, value: unknown): boolean =>
   field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
 
 /** Render an input object as the shortest command line that produces it; flags equal to their default are left out. */
 export function exampleLine(name: string, path: string[], command: AnyCommand, input: Record<string, unknown>): string {
-  const positionals: string[] = command.positionals ?? [];
+  const { fields, positionals } = commandLineOf(command);
   const parts = [name, ...path];
   const text = (value: unknown) => shellQuote(typeof value === "string" ? value : JSON.stringify(value));
   for (const key of positionals) {
@@ -53,7 +43,7 @@ export function exampleLine(name: string, path: string[], command: AnyCommand, i
     if (value === undefined) break;
     parts.push(...(Array.isArray(value) ? value.map(text) : [text(value)]));
   }
-  for (const field of fieldsOf(command)) {
+  for (const field of fields) {
     const value = input[field.key];
     if (value === undefined || positionals.includes(field.key) || isDefault(field, value)) continue;
     if (typeof value === "boolean") parts.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
@@ -65,9 +55,9 @@ export function exampleLine(name: string, path: string[], command: AnyCommand, i
 }
 
 export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand): string {
-  const positionals: string[] = command.positionals ?? [];
+  const { fields, positionals } = commandLineOf(command);
   const effect = effectOf(command);
-  const flags = fieldsOf(command).map((field): [string, string] => {
+  const flags = fields.map((field): [string, string] => {
     const notes = [
       field.required ? "required" : field.default !== undefined ? `default: ${JSON.stringify(field.default)}` : "optional",
       positionals.includes(field.key) ? `positional ${positionals.indexOf(field.key) + 1}` : "",
@@ -79,7 +69,7 @@ export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand):
       `${ex.description ? `  # ${ex.description}\n` : ""}  ${exampleLine(meta.name, path, command, ex.input)}`,
   );
   return [
-    `Usage: ${usageLine(meta.name, path, command)}`,
+    `Usage: ${commandLineOf(command).usage([meta.name, ...path])}`,
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     examples.length ? `Examples:\n${examples.join("\n")}` : "",
@@ -116,7 +106,7 @@ function describeCommand(meta: CliMeta, path: string[], command: AnyCommand) {
   return {
     command: path.join(" "),
     description: command.description,
-    usage: usageLine(meta.name, path, command),
+    usage: commandLineOf(command).usage([meta.name, ...path]),
     effect: effectOf(command),
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),

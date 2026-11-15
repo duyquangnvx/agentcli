@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.js";
 import { UsageError } from "./errors.js";
-import type { FieldSpec } from "./parse.js";
+import { commandLineOf } from "./command-line.js";
 
 /** Content for `--input -`; undefined when stdin is a terminal. */
 export type Stdin = string | (() => Promise<string>) | undefined;
@@ -39,8 +39,9 @@ export async function readInput(spec: string, stdin: Stdin): Promise<Record<stri
 }
 
 /** Check the merged flags and --input against the schema, naming every bad flag at once. */
-export function validateInput(command: AnyCommand, fields: FieldSpec[], raw: Record<string, unknown>): unknown {
-  const known = new Set(fields.map((f) => f.key));
+export function validateInput(command: AnyCommand, raw: Record<string, unknown>): unknown {
+  const line = commandLineOf(command);
+  const known = new Set(line.fields.map((f) => f.key));
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
   if (unknown.length) {
     throw new UsageError("UNKNOWN_FLAG", `Unknown input field(s): ${unknown.join(", ")}.`, {
@@ -51,10 +52,9 @@ export function validateInput(command: AnyCommand, fields: FieldSpec[], raw: Rec
   if (result.success) return result.data;
   const issues = result.error.issues.map((issue) => {
     const key = String(issue.path[0] ?? "");
-    const field = fields.find((f) => f.key === key);
     const missing = issue.path.length === 1 && raw[key] === undefined;
     return {
-      flag: field?.flag ?? key,
+      flag: line.flagOf(key),
       path: issue.path.join("."),
       message: missing ? "required" : issue.message,
     };

@@ -1,5 +1,5 @@
 import { flatten, type CommandTree } from "./command.js";
-import { fieldsOf, GLOBAL_FLAGS } from "./parse.js";
+import { commandLineOf, GLOBAL_FLAGS } from "./command-line.js";
 
 export interface LintIssue {
   command: string;
@@ -16,7 +16,7 @@ export function lint(tree: CommandTree): LintIssue[] {
   for (const { path, command } of flatten(tree)) {
     const name = path.join(" ");
     const add = (rule: LintIssue["rule"], message: string) => issues.push({ command: name, rule, message });
-    const fields = fieldsOf(command);
+    const { fields, positionals } = commandLineOf(command);
     const keys = new Set(fields.map((f) => f.key));
 
     if (!command.description?.trim()) add("description", "Command has no description.");
@@ -30,7 +30,6 @@ export function lint(tree: CommandTree): LintIssue[] {
       }
     }
 
-    const positionals: string[] = command.positionals ?? [];
     for (const [index, key] of positionals.entries()) {
       const field = fields.find((f) => f.key === key);
       if (!keys.has(key)) add("positional", `Positional "${key}" is not an input field.`);

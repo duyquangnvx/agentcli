@@ -4,7 +4,7 @@ import { commandHelp, describe, exampleLine, groupHelp, type CliMeta } from "./h
 import { readInput, validateInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
-import { fieldsOf, parseArgs, resolve } from "./parse.js";
+import { commandLineOf, GROUP_LINE, resolve } from "./command-line.js";
 import { project } from "./util.js";
 
 export interface CliConfig extends CliMeta {
@@ -63,8 +63,7 @@ export function createCli(config: CliConfig): Cli {
       const { path, node, rest } = resolve(config.commands, argv);
       label = [meta.name, ...path].join(" ");
       const command = isCommand(node) ? node : undefined;
-      const fields = command ? fieldsOf(command) : [];
-      const { globals, values } = parseArgs(rest, fields, command?.positionals ?? [], label);
+      const { globals, values } = (command ? commandLineOf(command) : GROUP_LINE).parse(rest, label);
       json ||= globals.json;
 
       if (globals.version) return emit({ name: meta.name, version: meta.version }, () => meta.version), ExitCode.ok;
@@ -76,7 +75,7 @@ export function createCli(config: CliConfig): Cli {
       const outcome = await invoke(
         {
           command,
-          input: validateInput(command, fields, raw),
+          input: validateInput(command, raw),
           label,
           dryRun: globals.dryRun,
           yes: globals.yes,
