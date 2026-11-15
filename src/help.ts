@@ -1,7 +1,7 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
 import { ExitCode } from "./errors.js";
-import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./command-line.js";
-import { kebab, shellQuote } from "./util.js";
+import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, toShell, type FieldSpec } from "./command-line.js";
+import { kebab } from "./util.js";
 
 export interface CliMeta {
   name: string;
@@ -30,29 +30,8 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-const isDefault = (field: FieldSpec, value: unknown): boolean =>
-  field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
-
-/** Render an input object as the shortest command line that produces it; flags equal to their default are left out. */
-export function exampleLine(name: string, path: string[], command: AnyCommand, input: Record<string, unknown>): string {
-  const { fields, positionals } = commandLineOf(command);
-  const parts = [name, ...path];
-  const text = (value: unknown) => shellQuote(typeof value === "string" ? value : JSON.stringify(value));
-  for (const key of positionals) {
-    const value = input[key];
-    if (value === undefined) break;
-    parts.push(...(Array.isArray(value) ? value.map(text) : [text(value)]));
-  }
-  for (const field of fields) {
-    const value = input[field.key];
-    if (value === undefined || positionals.includes(field.key) || isDefault(field, value)) continue;
-    if (typeof value === "boolean") parts.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
-    else if (Array.isArray(value)) for (const item of value) parts.push(field.flag, text(item));
-    else parts.push(field.flag, text(value));
-  }
-  if (effectOf(command) === "destructive") parts.push("--yes");
-  return parts.join(" ");
-}
+const exampleLine = (name: string, path: readonly string[], command: AnyCommand, input: Record<string, unknown>): string =>
+  toShell([name, ...path, ...commandLineOf(command).render(input)]);
 
 export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand): string {
   const { fields, positionals } = commandLineOf(command);

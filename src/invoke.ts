@@ -1,17 +1,16 @@
 import type { z } from "zod";
 import { effectOf, isRead, Truncated, type AnyCommand, type Context, type ReadContext } from "./command.js";
+import { commandLineOf, toShell } from "./command-line.js";
 import { CliError, UsageError, type Next } from "./errors.js";
 
 export interface Call {
   command: AnyCommand;
   /** Validated input. */
   input: unknown;
-  /** The command's path as typed, e.g. `todo list`; used in messages. */
-  label: string;
+  /** The CLI name followed by the command path, e.g. `["todo", "list"]`. */
+  prefix: readonly string[];
   dryRun: boolean;
   yes: boolean;
-  /** Renders an input object as the command line that produces it. */
-  commandLine(input: Record<string, unknown>): string;
 }
 
 export type Outcome = { kind: "dryRun"; changes: unknown } | { kind: "done"; data: unknown; next?: Next };
@@ -26,7 +25,8 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
   });
 }
 
-function checkGates({ command, label, dryRun, yes }: Call): void {
+function checkGates({ command, prefix, dryRun, yes }: Call): void {
+  const label = prefix.join(" ");
   const effect = effectOf(command);
   if (dryRun && effect === "read") {
     throw new UsageError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
@@ -43,7 +43,8 @@ function checkGates({ command, label, dryRun, yes }: Call): void {
 /** Run one validated call: enforce its effect, run or plan/apply it, and check what it returns. */
 export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
   checkGates(call);
-  const { command, input, label } = call;
+  const { command, input, prefix } = call;
+  const label = prefix.join(" ");
   const readCtx: ReadContext<unknown> = { ...ctx, truncated: (data, next) => new Truncated(data, next) };
 
   let result: unknown;
@@ -62,5 +63,5 @@ export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
   if (!truncated) return { kind: "done", data };
 
   const next = conform(command.input, truncated.next, `"${label}" returned a next input that fails its input schema.`);
-  return { kind: "done", data, next: { input: truncated.next, command: call.commandLine(next as Record<string, unknown>) } };
+  return { kind: "done", data, next: { input: truncated.next, command: toShell([...prefix, ...commandLineOf(command).render(next as Record<string, unknown>)]) } };
 }

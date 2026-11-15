@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isCommand, type AnyCommand, type CommandTree } from "./command.js";
+import { effectOf, isCommand, type AnyCommand, type CommandTree } from "./command.js";
 import { UsageError } from "./errors.js";
-import { camel, kebab, suggest } from "./util.js";
+import { camel, kebab, shellQuote, suggest } from "./util.js";
 
 export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
 
@@ -252,18 +252,50 @@ export interface CommandLine {
   readonly positionals: readonly string[];
   /** Flags and positionals after the command path. `label` names the command in error messages. */
   parse(argv: readonly string[], label: string): Parsed;
+  /** The shortest flags and positionals that parse back to `input`; flags equal to their default are left out. */
+  render(input: Readonly<Record<string, unknown>>): string[];
   /** `prefix` is the CLI name followed by the command path. */
   usage(prefix: readonly string[]): string;
   /** The flag an input key is spelled as, or the key itself when it is not a field. */
   flagOf(key: string): string;
 }
 
-function build(fields: readonly FieldSpec[], positionals: readonly string[]): CommandLine {
+const isDefault = (field: FieldSpec, value: unknown): boolean =>
+  field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
+
+const text = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
+
+function build(fields: readonly FieldSpec[], positionals: readonly string[], destructive: boolean): CommandLine {
   const byKey = new Map(fields.map((f) => [f.key, f]));
+
+  function render(input: Readonly<Record<string, unknown>>): string[] {
+    const argv: string[] = [];
+    const placed = new Set<string>();
+    for (const key of positionals) {
+      const value = input[key];
+      if (value === undefined) break;
+      const items = Array.isArray(value) ? value.map(text) : [text(value)];
+      // Parsing reads a leading dash as a flag, so from here on values go in flag form.
+      if (items.some((item) => item.startsWith("-"))) break;
+      argv.push(...items);
+      placed.add(key);
+    }
+    for (const field of fields) {
+      const value = input[field.key];
+      if (value === undefined || placed.has(field.key) || isDefault(field, value)) continue;
+      if (typeof value === "boolean") argv.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
+      else if (Array.isArray(value)) for (const item of value) argv.push(field.flag, text(item));
+      else argv.push(field.flag, text(value));
+    }
+    if (destructive) argv.push("--yes");
+    return argv;
+  }
+
   return {
     fields,
     positionals,
     parse: (argv, label) => parseArgs(argv, fields, positionals, label),
+    render,
     usage(prefix) {
       const args = positionals.map((key) => {
         const field = byKey.get(key);
@@ -277,15 +309,17 @@ function build(fields: readonly FieldSpec[], positionals: readonly string[]): Co
 }
 
 /** The Command Line of a group: global flags only. */
-export const GROUP_LINE: CommandLine = build([], []);
+export const GROUP_LINE: CommandLine = build([], [], false);
 
 const cache = new WeakMap<AnyCommand, CommandLine>();
 
 export function commandLineOf(command: AnyCommand): CommandLine {
   let line = cache.get(command);
   if (!line) {
-    line = build(fieldsFrom(command), command.positionals ?? []);
+    line = build(fieldsFrom(command), command.positionals ?? [], effectOf(command) === "destructive");
     cache.set(command, line);
   }
   return line;
 }
+
+export const toShell = (argv: readonly string[]): string => argv.map(shellQuote).join(" ");

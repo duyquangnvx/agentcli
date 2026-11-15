@@ -1,6 +1,6 @@
 import { isCommand, type CommandTree } from "./command.js";
 import { CliError, ExitCode, type ErrorBody, type SuccessExtras } from "./errors.js";
-import { commandHelp, describe, exampleLine, groupHelp, type CliMeta } from "./help.js";
+import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { readInput, validateInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
@@ -76,10 +76,9 @@ export function createCli(config: CliConfig): Cli {
         {
           command,
           input: validateInput(command, raw),
-          label,
+          prefix: [meta.name, ...path],
           dryRun: globals.dryRun,
           yes: globals.yes,
-          commandLine: (input) => exampleLine(meta.name, path, command, input),
         },
         { log: (message) => io.err(message), env: options.env ?? {} },
       );
