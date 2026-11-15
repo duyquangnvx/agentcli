@@ -6,10 +6,7 @@ export const add = defineCommand({
   description: "Create a todo and return it with its new id.",
   input: z.object({
     title: z.string().min(1).describe("What needs doing"),
-    priority: z
-      .enum(["low", "medium", "high"])
-      .default("medium")
-      .describe("Urgency"),
+    priority: Todo.shape.priority.default("medium").describe("Urgency"),
     tags: z
       .array(z.string())
       .default([])

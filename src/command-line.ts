@@ -43,15 +43,20 @@ export const GLOBAL_FLAGS = {
 
 export type GlobalName = keyof typeof GLOBAL_FLAGS;
 
-export interface Globals {
-  help: boolean;
-  schema: boolean;
-  yes: boolean;
-  dryRun: boolean;
-  version: boolean;
+export const isGlobalName = (name: string): name is GlobalName =>
+  Object.hasOwn(GLOBAL_FLAGS, name);
+
+type SwitchName = {
+  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends false
+    ? K
+    : never;
+}[GlobalName];
+
+// `--json` is read before parsing, by wantsJson.
+export type Globals = Record<Exclude<SwitchName, "json">, boolean> & {
   input?: string;
   fields?: string[];
-}
+};
 
 export interface CommandPath {
   readonly path: readonly string[];
@@ -90,8 +95,9 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
     const token = argv[i]!;
     if (token.startsWith("-")) {
       rest.push(token);
-      const global = GLOBAL_FLAGS[camel(token.slice(2)) as GlobalName];
-      if (global?.takesValue && i + 1 < argv.length) rest.push(argv[++i]!);
+      const name = camel(token.slice(2));
+      const takesValue = isGlobalName(name) && GLOBAL_FLAGS[name].takesValue;
+      if (takesValue && i + 1 < argv.length) rest.push(argv[++i]!);
       continue;
     }
     const next: AnyCommand | CommandTree | undefined = Object.hasOwn(
@@ -144,11 +150,12 @@ function coerce(kind: Kind, raw: string, flag: string): unknown {
     case "json":
       try {
         return JSON.parse(raw);
-      } catch {
+      } catch (error) {
         if (kind === "json") return raw;
         throw new UsageError(
           "INVALID_JSON",
           `${flag} expects a JSON object, got: ${raw}`,
+          { cause: error },
         );
       }
     default:
@@ -248,16 +255,15 @@ function tokenize(
       );
     } else if (negated?.kind === "boolean") {
       tokens.push({ type: "flag", field: negated, value: false });
-    } else if (Object.hasOwn(GLOBAL_FLAGS, globalName)) {
-      const global = globalName as GlobalName;
-      const takesValue = GLOBAL_FLAGS[global].takesValue;
+    } else if (isGlobalName(globalName)) {
+      const takesValue = GLOBAL_FLAGS[globalName].takesValue;
       const raw = takesValue ? take() : inline;
       if (takesValue && raw === undefined)
         tokens.push({ type: "missingValue", name });
       else
         tokens.push({
           type: "global",
-          name: global,
+          name: globalName,
           raw: raw ?? "",
           on: raw !== "false",
         });

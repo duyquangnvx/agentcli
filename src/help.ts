@@ -11,6 +11,7 @@ import {
   commandPath,
   GLOBAL_FLAGS,
   type GlobalName,
+  isGlobalName,
 } from "./command-line.js";
 import { OUTPUT_CONTRACT } from "./output.js";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.js";
@@ -109,7 +110,7 @@ export function groupHelp(
         (effectOf(command) === "destructive" ? " (destructive)" : ""),
     ],
   );
-  const globals = (Object.keys(GLOBAL_FLAGS) as GlobalName[]).map(globalRow);
+  const globals = Object.keys(GLOBAL_FLAGS).filter(isGlobalName).map(globalRow);
   return [
     path.length
       ? ""
@@ -138,11 +139,7 @@ export interface CommandDescription {
   examples: string[];
 }
 
-export interface CliDescription {
-  name: string;
-  version: string;
-  description?: string;
-  env?: Record<string, string>;
+export interface CliDescription extends CliMeta {
   globalFlags: Record<string, string>;
   commands: CommandDescription[];
 }

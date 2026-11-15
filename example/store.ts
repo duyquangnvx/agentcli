@@ -20,8 +20,11 @@ export async function load(
   try {
     return z.array(Todo).parse(JSON.parse(await readFile(file(env), "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return [];
+    throw new Error(`Failed to load todos from ${file(env)}`, {
+      cause: error,
+    });
   }
 }
 

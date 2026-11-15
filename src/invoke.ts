@@ -31,6 +31,7 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
   throw new CliError("OUTPUT_INVALID", message, {
     hint: "This is a bug in the CLI, not in how it was called.",
     details: { path: first?.path.join("."), message: first?.message },
+    cause: checked.error,
   });
 }
 

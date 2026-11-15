@@ -1,3 +1,4 @@
+import { text } from "node:stream/consumers";
 import {
   type AnyCommand,
   type CommandTree,
@@ -180,14 +181,7 @@ export function createCli(config: CliConfig): Cli {
         {
           env: process.env,
           isTTY: Boolean(process.stdout.isTTY),
-          stdin: process.stdin.isTTY
-            ? undefined
-            : async () => {
-                const chunks: Buffer[] = [];
-                for await (const chunk of process.stdin)
-                  chunks.push(chunk as Buffer);
-                return Buffer.concat(chunks).toString("utf8");
-              },
+          stdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
         },
       );
       process.exitCode = exitCode;

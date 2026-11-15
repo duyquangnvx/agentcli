@@ -42,9 +42,10 @@ async function readInput(
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
+  } catch (error) {
     throw new UsageError("INVALID_JSON", "--input is not valid JSON.", {
       hint: "Pass a JSON object inline, @path/to/file.json, or - to read stdin.",
+      cause: error,
     });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
