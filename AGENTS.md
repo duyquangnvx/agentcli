@@ -1,3 +1,8 @@
+# Repository agent instructions
+
+## Project status
+
+Greenfield with no deployments or users: change code directly. Breaking changes are welcome; no feature flags, shims, or backward compatibility.
 
 ## Agent skills
 
