@@ -8,11 +8,29 @@ test("the effect decides whether a command has run or plan/apply", () => {
   const examples: [Example<typeof input>] = [{ input: {} }];
 
   // @ts-expect-error a write command must not define run
-  defineCommand({ description: "x", input, examples, effect: "write", run: () => 1 });
+  defineCommand({
+    description: "x",
+    input,
+    examples,
+    effect: "write",
+    run: () => 1,
+  });
   // @ts-expect-error a write command needs plan and apply
-  defineCommand({ description: "x", input, examples, effect: "destructive", plan: () => 1 });
+  defineCommand({
+    description: "x",
+    input,
+    examples,
+    effect: "destructive",
+    plan: () => 1,
+  });
   // @ts-expect-error a read command must not define plan
-  defineCommand({ description: "x", input, examples, run: () => 1, plan: () => 1 });
+  defineCommand({
+    description: "x",
+    input,
+    examples,
+    run: () => 1,
+    plan: () => 1,
+  });
 
   const write = defineCommand({
     description: "x",
@@ -34,5 +52,12 @@ test("a command needs at least one example", () => {
   // @ts-expect-error examples must not be empty
   defineCommand({ description: "x", input, examples: [], run: () => 1 });
 
-  expect(defineCommand({ description: "x", input, examples: [{ input: {} }], run: () => 1 }).examples).toHaveLength(1);
+  expect(
+    defineCommand({
+      description: "x",
+      input,
+      examples: [{ input: {} }],
+      run: () => 1,
+    }).examples,
+  ).toHaveLength(1);
 });

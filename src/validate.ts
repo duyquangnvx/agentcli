@@ -1,23 +1,34 @@
-import { flatten, type CommandTree } from "./command.js";
+import { type CommandTree, flatten } from "./command.js";
 import { commandLineOf, GLOBAL_FLAGS } from "./command-line.js";
 
 /** Fails unless every command is callable and self-explanatory to an agent that has only `--help` to go on. */
 export function validateCommands(tree: CommandTree): void {
   const issues: string[] = [];
   for (const { path, command } of flatten(tree)) {
-    const add = (message: string) => issues.push(`  ${path.join(" ")}: ${message}`);
+    const add = (message: string) =>
+      issues.push(`  ${path.join(" ")}: ${message}`);
     const { fields, positionals } = commandLineOf(command);
     const byKey = new Map(fields.map((f) => [f.key, f]));
 
     if (!command.description?.trim()) add("Command has no description.");
 
     for (const field of fields) {
-      if (!field.description?.trim()) add(`Input field "${field.key}" has no .describe().`);
+      if (!field.description?.trim())
+        add(`Input field "${field.key}" has no .describe().`);
       if (Object.hasOwn(GLOBAL_FLAGS, field.key)) {
-        add(`Input field "${field.key}" collides with the global ${field.flag} flag.`);
+        add(
+          `Input field "${field.key}" collides with the global ${field.flag} flag.`,
+        );
       }
-      const negated = fields.find((other) => other.kind === "boolean" && `--no-${other.flag.slice(2)}` === field.flag);
-      if (negated) add(`Input field "${field.key}" is spelled ${field.flag}, which negates "${negated.key}".`);
+      const negated = fields.find(
+        (other) =>
+          other.kind === "boolean" &&
+          `--no-${other.flag.slice(2)}` === field.flag,
+      );
+      if (negated)
+        add(
+          `Input field "${field.key}" is spelled ${field.flag}, which negates "${negated.key}".`,
+        );
     }
 
     for (const [index, key] of positionals.entries()) {
@@ -30,9 +41,13 @@ export function validateCommands(tree: CommandTree): void {
       else if (field.kind === "array" && index !== positionals.length - 1) {
         add(`Array positional "${key}" must be last.`);
       }
-      const optional = positionals.slice(0, index).find((earlier) => byKey.get(earlier)?.required === false);
+      const optional = positionals
+        .slice(0, index)
+        .find((earlier) => byKey.get(earlier)?.required === false);
       if (field?.required && optional) {
-        add(`Optional positional "${optional}" comes before required "${key}", so "${key}" cannot be passed positionally alone.`);
+        add(
+          `Optional positional "${optional}" comes before required "${key}", so "${key}" cannot be passed positionally alone.`,
+        );
       }
     }
 
@@ -40,9 +55,12 @@ export function validateCommands(tree: CommandTree): void {
       const result = command.input.safeParse(example.input);
       if (!result.success) {
         const first = result.error.issues[0];
-        add(`Example ${index + 1} fails the input schema: ${first?.path.join(".")}: ${first?.message}`);
+        add(
+          `Example ${index + 1} fails the input schema: ${first?.path.join(".")}: ${first?.message}`,
+        );
       }
     }
   }
-  if (issues.length) throw new Error(["Invalid command definitions:", ...issues].join("\n"));
+  if (issues.length)
+    throw new Error(["Invalid command definitions:", ...issues].join("\n"));
 }

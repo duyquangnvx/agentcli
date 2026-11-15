@@ -24,7 +24,9 @@ export interface SuccessExtras {
   next?: Next;
 }
 
-export type Envelope<T = unknown> = ({ ok: true; data: T } & SuccessExtras) | { ok: false; error: ErrorBody };
+export type Envelope<T = unknown> =
+  | ({ ok: true; data: T } & SuccessExtras)
+  | { ok: false; error: ErrorBody };
 
 export const OUTPUT_CONTRACT =
   'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
@@ -60,15 +62,24 @@ export interface Output {
 }
 
 export function usageHint(label: string, usage?: string): string {
-  return usage ? `Usage: ${usage}. Run "${label} --help" for flags and examples.` : `Run "${label} --help" for usage.`;
+  return usage
+    ? `Usage: ${usage}. Run "${label} --help" for flags and examples.`
+    : `Run "${label} --help" for usage.`;
 }
 
-function errorBody(error: unknown, usageHint: string): { body: ErrorBody; exitCode: number } {
+function errorBody(
+  error: unknown,
+  usageHint: string,
+): { body: ErrorBody; exitCode: number } {
   const known =
     error instanceof CliError
       ? error
-      : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
-  const hint = known.exitCode === ExitCode.usage && !known.hint ? usageHint : known.hint;
+      : new CliError(
+          "INTERNAL",
+          error instanceof Error ? error.message : String(error),
+        );
+  const hint =
+    known.exitCode === ExitCode.usage && !known.hint ? usageHint : known.hint;
   const body: ErrorBody = {
     code: known.code,
     message: known.message,
@@ -81,31 +92,68 @@ function errorBody(error: unknown, usageHint: string): { body: ErrorBody; exitCo
 
 // An unexpected error is a bug in the CLI, and its stack is what the author needs to find it.
 const stackOf = (error: unknown): string[] =>
-  !(error instanceof CliError) && error instanceof Error && error.stack ? [error.stack] : [];
+  !(error instanceof CliError) && error instanceof Error && error.stack
+    ? [error.stack]
+    : [];
 
-export function toOutput(result: Readonly<Result>, mode: Readonly<Mode>): Output {
-  if (result.kind === "text") return { stdout: [result.text], stderr: [], exitCode: ExitCode.ok };
+export function toOutput(
+  result: Readonly<Result>,
+  mode: Readonly<Mode>,
+): Output {
+  if (result.kind === "text")
+    return { stdout: [result.text], stderr: [], exitCode: ExitCode.ok };
 
   if (result.kind === "error") {
     const { body, exitCode } = errorBody(result.error, result.usageHint);
     const stack = stackOf(result.error);
     if (!mode.json) {
-      return { stdout: [], stderr: [`error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`, ...stack], exitCode };
+      return {
+        stdout: [],
+        stderr: [
+          `error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`,
+          ...stack,
+        ],
+        exitCode,
+      };
     }
     const envelope: Envelope = { ok: false, error: body };
-    return { stdout: [JSON.stringify(envelope)], stderr: stack, exitCode, envelope };
+    return {
+      stdout: [JSON.stringify(envelope)],
+      stderr: stack,
+      exitCode,
+      envelope,
+    };
   }
 
   const shown = result.kind === "dryRun" ? result.changes : result.data;
   const data = mode.fields ? project(shown, mode.fields) : shown;
   const extras: SuccessExtras =
-    result.kind === "dryRun" ? { dryRun: true } : result.next ? { next: result.next } : {};
+    result.kind === "dryRun"
+      ? { dryRun: true }
+      : result.next
+        ? { next: result.next }
+        : {};
   if (mode.json) {
     const envelope: Envelope = { ok: true, ...extras, data: data ?? null };
-    return { stdout: [JSON.stringify(envelope)], stderr: [], exitCode: ExitCode.ok, envelope };
+    return {
+      stdout: [JSON.stringify(envelope)],
+      stderr: [],
+      exitCode: ExitCode.ok,
+      envelope,
+    };
   }
 
-  const render = result.kind === "done" && !mode.fields ? mode.render : undefined;
-  const stderr = result.kind === "dryRun" ? ["dry run: nothing was changed"] : result.next ? [`more: ${result.next.command}`] : [];
-  return { stdout: [render ? render(data) : JSON.stringify(data, null, 2)], stderr, exitCode: ExitCode.ok };
+  const render =
+    result.kind === "done" && !mode.fields ? mode.render : undefined;
+  const stderr =
+    result.kind === "dryRun"
+      ? ["dry run: nothing was changed"]
+      : result.next
+        ? [`more: ${result.next.command}`]
+        : [];
+  return {
+    stdout: [render ? render(data) : JSON.stringify(data, null, 2)],
+    stderr,
+    exitCode: ExitCode.ok,
+  };
 }

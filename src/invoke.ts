@@ -1,6 +1,13 @@
 import type { z } from "zod";
-import { effectOf, isRead, Truncated, type AnyCommand, type Context, type ReadContext } from "./command.js";
-import { commandLineOf, type CommandPath } from "./command-line.js";
+import {
+  type AnyCommand,
+  type Context,
+  effectOf,
+  isRead,
+  type ReadContext,
+  Truncated,
+} from "./command.js";
+import { type CommandPath, commandLineOf } from "./command-line.js";
 import { CliError, UsageError } from "./errors.js";
 import type { Next } from "./output.js";
 
@@ -13,7 +20,9 @@ export interface Call {
   yes: boolean;
 }
 
-export type Outcome = { kind: "dryRun"; changes: unknown } | { kind: "done"; data: unknown; next?: Next };
+export type Outcome =
+  | { kind: "dryRun"; changes: unknown }
+  | { kind: "done"; data: unknown; next?: Next };
 
 function conform(schema: z.ZodType, value: unknown, message: string): unknown {
   const checked = schema.safeParse(value);
@@ -28,14 +37,22 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
 function checkGates({ command, dryRun, yes }: Call, label: string): void {
   const effect = effectOf(command);
   if (dryRun && effect === "read") {
-    throw new UsageError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
-      hint: "Run it without --dry-run; it changes nothing.",
-    });
+    throw new UsageError(
+      "DRY_RUN_UNSUPPORTED",
+      `"${label}" only reads, so it has no dry run.`,
+      {
+        hint: "Run it without --dry-run; it changes nothing.",
+      },
+    );
   }
   if (effect === "destructive" && !yes && !dryRun) {
-    throw new UsageError("CONFIRMATION_REQUIRED", `"${label}" is destructive and needs confirmation.`, {
-      hint: "Re-run with --yes to proceed, or with --dry-run to see what would change.",
-    });
+    throw new UsageError(
+      "CONFIRMATION_REQUIRED",
+      `"${label}" is destructive and needs confirmation.`,
+      {
+        hint: "Re-run with --yes to proceed, or with --dry-run to see what would change.",
+      },
+    );
   }
 }
 
@@ -44,7 +61,10 @@ export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
   const { command, input, at } = call;
   const { label } = at;
   checkGates(call, label);
-  const readCtx: ReadContext<unknown> = { ...ctx, truncated: (data, next) => new Truncated(data, next) };
+  const readCtx: ReadContext<unknown> = {
+    ...ctx,
+    truncated: (data, next) => new Truncated(data, next),
+  };
 
   let result: unknown;
   // Branch on the effect, not on which functions exist, so an untyped command declaring `write` with only `run` fails instead of writing during a dry run.
@@ -58,9 +78,28 @@ export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
 
   const truncated = result instanceof Truncated ? result : undefined;
   let data = truncated ? truncated.data : result;
-  if (command.output) data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
+  if (command.output)
+    data = conform(
+      command.output,
+      data,
+      `"${label}" returned data that fails its output schema.`,
+    );
   if (!truncated) return { kind: "done", data };
 
-  const next = conform(command.input, truncated.next, `"${label}" returned a next input that fails its input schema.`);
-  return { kind: "done", data, next: { input: truncated.next, command: commandLineOf(command).show(at.prefix, next as Record<string, unknown>) } };
+  const next = conform(
+    command.input,
+    truncated.next,
+    `"${label}" returned a next input that fails its input schema.`,
+  );
+  return {
+    kind: "done",
+    data,
+    next: {
+      input: truncated.next,
+      command: commandLineOf(command).show(
+        at.prefix,
+        next as Record<string, unknown>,
+      ),
+    },
+  };
 }

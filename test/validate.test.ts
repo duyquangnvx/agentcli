@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand, type CommandTree } from "../src/index.js";
+import { type CommandTree, createCli, defineCommand } from "../src/index.js";
 
-const creatingCliWith = (commands: CommandTree) => () => createCli({ name: "x", version: "1.0.0", commands });
+const creatingCliWith = (commands: CommandTree) => () =>
+  createCli({ name: "x", version: "1.0.0", commands });
 
 test("an optional positional before a required one, and a repeated positional, fail createCli", () => {
   const tag = defineCommand({
@@ -36,7 +37,9 @@ test("a field whose flag is another boolean's negation fails createCli", () => {
     examples: [{ input: {} }],
     run: () => null,
   });
-  expect(creatingCliWith({ sync })).toThrow('sync: Input field "noCache" is spelled --no-cache, which negates "cache".');
+  expect(creatingCliWith({ sync })).toThrow(
+    'sync: Input field "noCache" is spelled --no-cache, which negates "cache".',
+  );
 });
 
 test("createCli lists every issue across nested commands at once", () => {
@@ -47,7 +50,10 @@ test("createCli lists every issue across nested commands at once", () => {
       json: z.string().optional(),
     }),
     positionals: ["tags", "nope" as "tags"],
-    examples: [{ input: { tags: [] } }, { input: { tags: "a" as unknown as string[] } }],
+    examples: [
+      { input: { tags: [] } },
+      { input: { tags: "a" as unknown as string[] } },
+    ],
     run: () => null,
   });
   expect(creatingCliWith({ issue: { create } })).toThrow(

@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.js";
 import { cli } from "../example/cli.js";
+import { createCli, defineCommand } from "../src/index.js";
 
 let env: Record<string, string>;
 beforeEach(async () => {
-  env = { TODO_FILE: join(await mkdtemp(join(tmpdir(), "todo-")), "todos.json") };
+  env = {
+    TODO_FILE: join(await mkdtemp(join(tmpdir(), "todo-")), "todos.json"),
+  };
 });
 const run = (argv: string[], extra = {}) => cli.run(argv, { env, ...extra });
 
@@ -19,14 +21,20 @@ test("a dry run of a destructive command needs no --yes and changes nothing", as
   expect(r.envelope).toEqual({
     ok: true,
     dryRun: true,
-    data: { remove: { id: 1, title: "A", priority: "medium", tags: [], done: false } },
+    data: {
+      remove: { id: 1, title: "A", priority: "medium", tags: [], done: false },
+    },
   });
   expect((await run(["list"])).envelope?.data.total).toBe(1);
 });
 
 test("a dry run of a write command shows the change without saving it", async () => {
   const r = await run(["add", "B", "--dry-run"]);
-  expect(r.envelope).toMatchObject({ ok: true, dryRun: true, data: { create: { id: 1, title: "B" } } });
+  expect(r.envelope).toMatchObject({
+    ok: true,
+    dryRun: true,
+    data: { create: { id: 1, title: "B" } },
+  });
   expect((await run(["list"])).envelope?.data.total).toBe(0);
 });
 
@@ -42,7 +50,13 @@ test("an untyped write command with only run never runs during a dry run", async
     name: "x",
     version: "1.0.0",
     commands: {
-      go: defineCommand({ description: "x", input: z.object({}), examples: [{ input: {} }], effect: "write", run: () => (ran = true) } as any),
+      go: defineCommand({
+        description: "x",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        effect: "write",
+        run: () => (ran = true),
+      } as any),
     },
   });
   const r = await loose.run(["go", "--dry-run"]);
@@ -59,6 +73,13 @@ test("--dry-run on a read command is a usage error", async () => {
 test("help offers --dry-run only on commands that change state; --schema names the effect", async () => {
   expect((await run(["remove", "--help"])).stdout).toMatch(/--dry-run/);
   expect((await run(["list", "--help"])).stdout).not.toMatch(/--dry-run/);
-  const effects = (await run(["--schema"])).envelope?.data.commands.map((c: any) => `${c.command}:${c.effect}`);
-  expect(effects).toEqual(["add:write", "list:read", "done:write", "remove:destructive"]);
+  const effects = (await run(["--schema"])).envelope?.data.commands.map(
+    (c: any) => `${c.command}:${c.effect}`,
+  );
+  expect(effects).toEqual([
+    "add:write",
+    "list:read",
+    "done:write",
+    "remove:destructive",
+  ]);
 });

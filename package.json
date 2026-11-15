@@ -16,7 +16,8 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "lint": "tsc --noEmit",
+    "lint": "biome check",
+    "format": "biome check --write",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -27,6 +28,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.7",
     "@duyquangnvx/release": "^0.11.1",
     "@types/node": "^22.0.0",
     "tsx": "^4.19.0",

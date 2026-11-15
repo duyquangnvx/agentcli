@@ -11,9 +11,12 @@ export const Todo = z.object({
 });
 export type Todo = z.infer<typeof Todo>;
 
-const file = (env: Record<string, string | undefined>) => env.TODO_FILE ?? ".todos.json";
+const file = (env: Record<string, string | undefined>) =>
+  env.TODO_FILE ?? ".todos.json";
 
-export async function load(env: Record<string, string | undefined>): Promise<Todo[]> {
+export async function load(
+  env: Record<string, string | undefined>,
+): Promise<Todo[]> {
   try {
     return z.array(Todo).parse(JSON.parse(await readFile(file(env), "utf8")));
   } catch (error) {
@@ -22,7 +25,10 @@ export async function load(env: Record<string, string | undefined>): Promise<Tod
   }
 }
 
-export async function findTodo(env: Record<string, string | undefined>, id: number): Promise<Todo> {
+export async function findTodo(
+  env: Record<string, string | undefined>,
+  id: number,
+): Promise<Todo> {
   const todo = (await load(env)).find((t) => t.id === id);
   if (!todo) {
     throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
@@ -33,5 +39,5 @@ export async function findTodo(env: Record<string, string | undefined>, id: numb
   return todo;
 }
 
-export const save =(env: Record<string, string | undefined>, todos: Todo[]) =>
+export const save = (env: Record<string, string | undefined>, todos: Todo[]) =>
   writeFile(file(env), JSON.stringify(todos, null, 2));

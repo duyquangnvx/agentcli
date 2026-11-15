@@ -1,4 +1,5 @@
-export { defineCommand } from "./command.js";
+export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.js";
+export { createCli } from "./cli.js";
 export type {
   Command,
   CommandDef,
@@ -11,7 +12,6 @@ export type {
   Truncated,
   WriteDef,
 } from "./command.js";
-export { createCli } from "./cli.js";
-export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.js";
-export { CliError, UsageError, ExitCode } from "./errors.js";
+export { defineCommand } from "./command.js";
+export { CliError, ExitCode, UsageError } from "./errors.js";
 export type { Envelope, ErrorBody } from "./output.js";

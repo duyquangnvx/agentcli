@@ -1,5 +1,12 @@
 /** Stable process exit codes. Agents branch on these before parsing output. */
-export const ExitCode = { ok: 0, failure: 1, usage: 2, notFound: 3, retryable: 4, permission: 5 } as const;
+export const ExitCode = {
+  ok: 0,
+  failure: 1,
+  usage: 2,
+  notFound: 3,
+  retryable: 4,
+  permission: 5,
+} as const;
 
 export type ExitClass = (typeof ExitCode)[keyof typeof ExitCode];
 
@@ -31,7 +38,11 @@ export class CliError extends Error {
 
 /** The caller invoked the CLI wrongly; retrying with corrected arguments can succeed. Exit code 2. */
 export class UsageError extends CliError {
-  constructor(code: string, message: string, options: Omit<ErrorOptions, "exitCode"> = {}) {
+  constructor(
+    code: string,
+    message: string,
+    options: Omit<ErrorOptions, "exitCode"> = {},
+  ) {
     super(code, message, { ...options, exitCode: ExitCode.usage });
     this.name = "UsageError";
   }

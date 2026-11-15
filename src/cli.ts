@@ -1,12 +1,34 @@
-import { isCommand, type AnyCommand, type CommandTree, type Context } from "./command.js";
-import { commandLineOf, commandPath, GROUP_LINE, resolve, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
-import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
-import { collectInput, type Stdin } from "./input.js";
+import {
+  type AnyCommand,
+  type CommandTree,
+  type Context,
+  isCommand,
+} from "./command.js";
+import {
+  type CommandPath,
+  commandLineOf,
+  commandPath,
+  GROUP_LINE,
+  type Parsed,
+  resolve,
+  wantsJson,
+} from "./command-line.js";
 import { checkFields } from "./fields.js";
-import { toJsonSchema } from "./schema.js";
+import { type CliMeta, commandHelp, describe, groupHelp } from "./help.js";
+import { collectInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
+import {
+  type Envelope,
+  type ErrorBody,
+  type Mode,
+  type Output,
+  type Result,
+  type SuccessExtras,
+  toOutput,
+  usageHint,
+} from "./output.js";
+import { toJsonSchema } from "./schema.js";
 import { validateCommands } from "./validate.js";
-import { toOutput, usageHint, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";
 
 export interface CliConfig extends CliMeta {
   commands: CommandTree;
@@ -24,7 +46,8 @@ export interface RunResult {
   exitCode: number;
   stdout: string;
   stderr: string;
-  /** The parsed envelope, when stdout is one. Loosely typed so tests can assert without narrowing. */
+  /** The parsed envelope, when stdout is one. */
+  // biome-ignore lint/suspicious/noExplicitAny: loosely typed so tests can assert without narrowing.
   envelope?: { ok: boolean; data?: any; error?: ErrorBody } & SuccessExtras;
 }
 
@@ -58,14 +81,27 @@ export function createCli(config: CliConfig): Cli {
   ): Promise<Reply> {
     const { path } = at;
     if (globals.version) {
-      return { result: { kind: "done", data: { name: meta.name, version: meta.version } }, render: () => meta.version };
+      return {
+        result: {
+          kind: "done",
+          data: { name: meta.name, version: meta.version },
+        },
+        render: () => meta.version,
+      };
     }
-    if (globals.schema) return { result: { kind: "done", data: describe(meta, path, node) } };
-    if (!isCommand(node)) return { result: { kind: "text", text: groupHelp(meta, path, node) } };
-    if (globals.help) return { result: { kind: "text", text: commandHelp(meta, path, node) } };
+    if (globals.schema)
+      return { result: { kind: "done", data: describe(meta, path, node) } };
+    if (!isCommand(node))
+      return { result: { kind: "text", text: groupHelp(meta, path, node) } };
+    if (globals.help)
+      return { result: { kind: "text", text: commandHelp(meta, path, node) } };
     // A dry run shows the changes, which have no schema to check against.
     if (globals.fields && node.output && !globals.dryRun) {
-      checkFields(toJsonSchema(node.output, "output"), globals.fields, at.label);
+      checkFields(
+        toJsonSchema(node.output, "output"),
+        globals.fields,
+        at.label,
+      );
     }
 
     const outcome = await invoke(
@@ -81,7 +117,11 @@ export function createCli(config: CliConfig): Cli {
     return { result: outcome, fields: globals.fields, render: node.render };
   }
 
-  async function execute(argv: string[], io: Io, options: RunOptions): Promise<{ exitCode: number; envelope?: Envelope }> {
+  async function execute(
+    argv: string[],
+    io: Io,
+    options: RunOptions,
+  ): Promise<{ exitCode: number; envelope?: Envelope }> {
     const json = !options.isTTY || wantsJson(config.commands, argv);
     let hint = usageHint(meta.name);
     let output: Output;
@@ -92,8 +132,17 @@ export function createCli(config: CliConfig): Cli {
       const line = isCommand(node) ? commandLineOf(node) : undefined;
       hint = usageHint(at.label, line?.usage(at.prefix));
       const parsed = (line ?? GROUP_LINE).parse(rest, at.label);
-      const ctx: Context = { log: (message) => io.err(message), env: options.env ?? {} };
-      const { result, ...mode } = await reply(at, node, parsed, ctx, options.stdin);
+      const ctx: Context = {
+        log: (message) => io.err(message),
+        env: options.env ?? {},
+      };
+      const { result, ...mode } = await reply(
+        at,
+        node,
+        parsed,
+        ctx,
+        options.stdin,
+      );
       output = toOutput(result, { json, ...mode });
     } catch (error) {
       output = toOutput({ kind: "error", error, usageHint: hint }, { json });
@@ -108,14 +157,26 @@ export function createCli(config: CliConfig): Cli {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const { exitCode, envelope } = await execute(argv, { out: (t) => out.push(t), err: (t) => err.push(t) }, options);
-      return { exitCode, stdout: out.join("\n"), stderr: err.join("\n"), envelope };
+      const { exitCode, envelope } = await execute(
+        argv,
+        { out: (t) => out.push(t), err: (t) => err.push(t) },
+        options,
+      );
+      return {
+        exitCode,
+        stdout: out.join("\n"),
+        stderr: err.join("\n"),
+        envelope,
+      };
     },
 
     async main(argv = process.argv.slice(2)) {
       const { exitCode } = await execute(
         argv,
-        { out: (t) => process.stdout.write(`${t}\n`), err: (t) => process.stderr.write(`${t}\n`) },
+        {
+          out: (t) => process.stdout.write(`${t}\n`),
+          err: (t) => process.stderr.write(`${t}\n`),
+        },
         {
           env: process.env,
           isTTY: Boolean(process.stdout.isTTY),
@@ -123,7 +184,8 @@ export function createCli(config: CliConfig): Cli {
             ? undefined
             : async () => {
                 const chunks: Buffer[] = [];
-                for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+                for await (const chunk of process.stdin)
+                  chunks.push(chunk as Buffer);
                 return Buffer.concat(chunks).toString("utf8");
               },
         },
