@@ -1,6 +1,6 @@
-export const kebab = (s: string) =>
+export const kebab = (s: string): string =>
   s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-export const camel = (s: string) =>
+export const camel = (s: string): string =>
   s.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
 function distance(a: string, b: string): number {
@@ -22,7 +22,7 @@ function distance(a: string, b: string): number {
 /** Closest candidate within a small edit distance, for "did you mean" hints. */
 export function suggest(
   input: string,
-  candidates: string[],
+  candidates: readonly string[],
 ): string | undefined {
   let best: string | undefined;
   let bestDistance = Math.max(2, Math.floor(input.length / 3)) + 1;

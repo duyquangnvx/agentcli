@@ -12,12 +12,12 @@ import { CliError, UsageError } from "./errors.js";
 import type { Next } from "./output.js";
 
 export interface Call {
-  command: AnyCommand;
+  readonly command: AnyCommand;
   /** Validated input. */
-  input: unknown;
-  at: CommandPath;
-  dryRun: boolean;
-  yes: boolean;
+  readonly input: unknown;
+  readonly at: CommandPath;
+  readonly dryRun: boolean;
+  readonly yes: boolean;
 }
 
 export type Outcome =

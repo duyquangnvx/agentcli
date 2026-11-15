@@ -3,7 +3,7 @@ import type { z } from "zod";
 export interface Context {
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
-  env: Record<string, string | undefined>;
+  readonly env: Readonly<Record<string, string | undefined>>;
 }
 
 export class Truncated<T, I> {
@@ -92,7 +92,7 @@ export const isRead = (
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {
-  [name: string]: AnyCommand | CommandTree;
+  readonly [name: string]: AnyCommand | CommandTree;
 }
 
 export function defineCommand<

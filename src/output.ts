@@ -19,10 +19,10 @@ export interface Next {
   command: string;
 }
 
-export interface SuccessExtras {
-  dryRun?: true;
-  next?: Next;
-}
+export type SuccessExtras =
+  | { dryRun?: never; next?: never }
+  | { dryRun: true; next?: never }
+  | { dryRun?: never; next: Next };
 
 export type Envelope<T = unknown> =
   | ({ ok: true; data: T } & SuccessExtras)

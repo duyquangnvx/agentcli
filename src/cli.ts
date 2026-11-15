@@ -32,15 +32,15 @@ import { toJsonSchema } from "./schema.js";
 import { validateCommands } from "./validate.js";
 
 export interface CliConfig extends CliMeta {
-  commands: CommandTree;
+  readonly commands: CommandTree;
 }
 
 export interface RunOptions {
   /** Content for `--input -`. Leave unset when stdin is a terminal, so `--input -` fails instead of waiting. */
-  stdin?: Stdin;
-  env?: Record<string, string | undefined>;
+  readonly stdin?: Stdin;
+  readonly env?: Readonly<Record<string, string | undefined>>;
   /** Human-readable output instead of the JSON envelope. Default false. */
-  isTTY?: boolean;
+  readonly isTTY?: boolean;
 }
 
 export interface RunResult {
@@ -54,9 +54,9 @@ export interface RunResult {
 
 export interface Cli {
   /** Run in-process without touching `process`. Use this in tests. */
-  run(argv: string[], options?: RunOptions): Promise<RunResult>;
+  run(argv: readonly string[], options?: RunOptions): Promise<RunResult>;
   /** Entry point for the bin file: reads `process.argv`, writes to stdio, sets the exit code. */
-  main(argv?: string[]): Promise<void>;
+  main(argv?: readonly string[]): Promise<void>;
   /** The same description `--schema` prints. */
   schema(): unknown;
 }
@@ -119,7 +119,7 @@ export function createCli(config: CliConfig): Cli {
   }
 
   async function execute(
-    argv: string[],
+    argv: readonly string[],
     io: Io,
     options: RunOptions,
   ): Promise<{ exitCode: number; envelope?: Envelope }> {

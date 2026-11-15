@@ -1,6 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
-import { CliError, ExitCode } from "../src/index.js";
+import { CliError, type Context, ExitCode } from "../src/index.js";
+
+type Env = Context["env"];
 
 export const Todo = z.object({
   id: z.number().int(),
@@ -11,12 +13,9 @@ export const Todo = z.object({
 });
 export type Todo = z.infer<typeof Todo>;
 
-const file = (env: Record<string, string | undefined>) =>
-  env.TODO_FILE ?? ".todos.json";
+const file = (env: Env) => env.TODO_FILE ?? ".todos.json";
 
-export async function load(
-  env: Record<string, string | undefined>,
-): Promise<Todo[]> {
+export async function load(env: Env): Promise<Todo[]> {
   try {
     return z.array(Todo).parse(JSON.parse(await readFile(file(env), "utf8")));
   } catch (error) {
@@ -28,10 +27,7 @@ export async function load(
   }
 }
 
-export async function findTodo(
-  env: Record<string, string | undefined>,
-  id: number,
-): Promise<Todo> {
+export async function findTodo(env: Env, id: number): Promise<Todo> {
   const todo = (await load(env)).find((t) => t.id === id);
   if (!todo) {
     throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
@@ -42,5 +38,5 @@ export async function findTodo(
   return todo;
 }
 
-export const save = (env: Record<string, string | undefined>, todos: Todo[]) =>
+export const save = (env: Env, todos: readonly Todo[]): Promise<void> =>
   writeFile(file(env), JSON.stringify(todos, null, 2));

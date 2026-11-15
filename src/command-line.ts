@@ -186,8 +186,8 @@ function assign(
 }
 
 export interface Parsed {
-  globals: Globals;
-  values: Record<string, unknown>;
+  readonly globals: Readonly<Globals>;
+  readonly values: Readonly<Record<string, unknown>>;
 }
 
 type Token =

@@ -18,14 +18,14 @@ import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.js";
 import { kebab } from "./util.js";
 
 export interface CliMeta {
-  name: string;
-  version: string;
-  description?: string;
+  readonly name: string;
+  readonly version: string;
+  readonly description?: string;
   /** Environment variables the CLI reads, by name, with what each one does. */
-  env?: Record<string, string>;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
-function table(rows: [string, string][]): string {
+function table(rows: readonly (readonly [string, string])[]): string {
   const width = Math.max(...rows.map(([left]) => left.length));
   return rows
     .map(([left, right]) => `  ${left.padEnd(width)}  ${right}`.trimEnd())

@@ -10,18 +10,18 @@ export type Kind =
   | "json";
 
 export interface FieldSpec {
-  key: string;
-  flag: string;
-  kind: Kind;
-  itemKind: Kind;
-  required: boolean;
-  description?: string;
-  default?: unknown;
-  enum?: unknown[];
+  readonly key: string;
+  readonly flag: string;
+  readonly kind: Kind;
+  readonly itemKind: Kind;
+  readonly required: boolean;
+  readonly description?: string;
+  readonly default?: unknown;
+  readonly enum?: readonly unknown[];
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: JSON Schema documents are walked by key without narrowing each level.
-export type JsonSchema = Record<string, any>;
+export type JsonSchema = Readonly<Record<string, any>>;
 
 export function toJsonSchema(
   schema: z.ZodType,
