@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { effectOf, isRead, Truncated, type AnyCommand, type Context, type ReadContext } from "./command.js";
-import { commandLineOf } from "./command-line.js";
+import { commandLineOf, type CommandPath } from "./command-line.js";
 import { CliError, UsageError } from "./errors.js";
 import type { Next } from "./output.js";
 
@@ -8,8 +8,7 @@ export interface Call {
   command: AnyCommand;
   /** Validated input. */
   input: unknown;
-  /** The CLI name followed by the command path, e.g. `["todo", "list"]`. */
-  prefix: readonly string[];
+  at: CommandPath;
   dryRun: boolean;
   yes: boolean;
 }
@@ -42,8 +41,8 @@ function checkGates({ command, dryRun, yes }: Call, label: string): void {
 
 /** Run one validated call: enforce its effect, run or plan/apply it, and check what it returns. */
 export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
-  const { command, input, prefix } = call;
-  const label = prefix.join(" ");
+  const { command, input, at } = call;
+  const { label } = at;
   checkGates(call, label);
   const readCtx: ReadContext<unknown> = { ...ctx, truncated: (data, next) => new Truncated(data, next) };
 
@@ -63,5 +62,5 @@ export async function invoke(call: Call, ctx: Context): Promise<Outcome> {
   if (!truncated) return { kind: "done", data };
 
   const next = conform(command.input, truncated.next, `"${label}" returned a next input that fails its input schema.`);
-  return { kind: "done", data, next: { input: truncated.next, command: commandLineOf(command).show(prefix, next as Record<string, unknown>) } };
+  return { kind: "done", data, next: { input: truncated.next, command: commandLineOf(command).show(at.prefix, next as Record<string, unknown>) } };
 }

@@ -16,7 +16,7 @@ export interface FieldSpec {
   enum?: unknown[];
 }
 
-type JsonSchema = Record<string, any>;
+export type JsonSchema = Record<string, any>;
 
 /** Flags the framework owns. Input schemas may not use these keys. */
 export const GLOBAL_FLAGS = {
@@ -86,6 +86,19 @@ function fieldsFrom(command: AnyCommand): FieldSpec[] {
       enum: prop.enum ?? prop.items?.enum,
     };
   });
+}
+
+export interface CommandPath {
+  readonly path: readonly string[];
+  /** The CLI name followed by `path`. */
+  readonly prefix: readonly string[];
+  /** `prefix` as typed, e.g. `todo list`. */
+  readonly label: string;
+}
+
+export function commandPath(cliName: string, path: readonly string[]): CommandPath {
+  const prefix = [cliName, ...path];
+  return { path, prefix, label: prefix.join(" ") };
 }
 
 export interface Resolved {
@@ -294,7 +307,7 @@ export interface CommandLine {
   render(input: Readonly<Record<string, unknown>>): string[];
   /** `prefix` is the CLI name followed by the command path. */
   usage(prefix: readonly string[]): string;
-  /** The whole Command Line for `input`, shell-quoted for display. */
+  /** Quoted so a caller can paste it into a shell as is. */
   show(prefix: readonly string[], input: Readonly<Record<string, unknown>>): string;
   /** The flag an input key is spelled as, or the key itself when it is not a field. */
   flagOf(key: string): string;

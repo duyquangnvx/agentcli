@@ -1,6 +1,6 @@
-import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree } from "./command.js";
+import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree, type Effect } from "./command.js";
 import { OUTPUT_CONTRACT } from "./output.js";
-import { commandLineOf, GLOBAL_FLAGS, toJsonSchema, type FieldSpec } from "./command-line.js";
+import { commandLineOf, commandPath, GLOBAL_FLAGS, toJsonSchema, type FieldSpec, type JsonSchema } from "./command-line.js";
 import { kebab } from "./util.js";
 
 export interface CliMeta {
@@ -22,10 +22,10 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-const prefixOf = (meta: CliMeta, path: readonly string[]): string[] => [meta.name, ...path];
-
 export function commandHelp(meta: CliMeta, path: readonly string[], command: AnyCommand): string {
-  const { fields, positionals } = commandLineOf(command);
+  const line = commandLineOf(command);
+  const { fields, positionals } = line;
+  const { prefix } = commandPath(meta.name, path);
   const effect = effectOf(command);
   const flags = fields.map((field): [string, string] => {
     const notes = [
@@ -36,10 +36,10 @@ export function commandHelp(meta: CliMeta, path: readonly string[], command: Any
   });
   const examples = (command.examples ?? []).map(
     (ex: { description?: string; input: Record<string, unknown> }) =>
-      `${ex.description ? `  # ${ex.description}\n` : ""}  ${commandLineOf(command).show(prefixOf(meta, path), ex.input)}`,
+      `${ex.description ? `  # ${ex.description}\n` : ""}  ${line.show(prefix, ex.input)}`,
   );
   return [
-    `Usage: ${commandLineOf(command).usage(prefixOf(meta, path))}`,
+    `Usage: ${line.usage(prefix)}`,
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     examples.length ? `Examples:\n${examples.join("\n")}` : "",
@@ -61,7 +61,7 @@ export function groupHelp(meta: CliMeta, path: readonly string[], tree: CommandT
   ]);
   return [
     path.length ? "" : `${meta.name} ${meta.version}${meta.description ? ` — ${meta.description}` : ""}`,
-    `Usage: ${prefixOf(meta, path).join(" ")} <command> [flags]`,
+    `Usage: ${commandPath(meta.name, path).label} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
     !path.length && meta.env ? `Environment:\n${table(Object.entries(meta.env))}` : "",
@@ -72,25 +72,47 @@ export function groupHelp(meta: CliMeta, path: readonly string[], tree: CommandT
     .join("\n\n");
 }
 
-function describeCommand(meta: CliMeta, path: readonly string[], command: AnyCommand) {
+export interface CommandDescription {
+  command: string;
+  description: string;
+  usage: string;
+  effect: Effect;
+  positionals?: string[];
+  input: JsonSchema;
+  output?: JsonSchema;
+  examples?: string[];
+}
+
+export interface CliDescription {
+  name: string;
+  version: string;
+  description?: string;
+  env?: Record<string, string>;
+  globalFlags: Record<string, string>;
+  commands: CommandDescription[];
+}
+
+function describeCommand(meta: CliMeta, path: readonly string[], command: AnyCommand): CommandDescription {
+  const line = commandLineOf(command);
+  const { prefix } = commandPath(meta.name, path);
   return {
     command: path.join(" "),
     description: command.description,
-    usage: commandLineOf(command).usage(prefixOf(meta, path)),
+    usage: line.usage(prefix),
     effect: effectOf(command),
     ...(command.positionals?.length && { positionals: command.positionals }),
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.examples?.length && {
       examples: command.examples.map((ex: { input: Record<string, unknown> }) =>
-        commandLineOf(command).show(prefixOf(meta, path), ex.input),
+        line.show(prefix, ex.input),
       ),
     }),
   };
 }
 
 /** Machine-readable description of a command or a whole subtree. */
-export function describe(meta: CliMeta, path: readonly string[], node: AnyCommand | CommandTree) {
+export function describe(meta: CliMeta, path: readonly string[], node: AnyCommand | CommandTree): CommandDescription | CliDescription {
   if (isCommand(node)) return describeCommand(meta, path, node);
   return {
     name: meta.name,

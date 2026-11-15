@@ -1,5 +1,5 @@
-import { isCommand, type AnyCommand, type CommandTree } from "./command.js";
-import { commandLineOf, GROUP_LINE, resolve, wantsJson, type Parsed } from "./command-line.js";
+import { isCommand, type AnyCommand, type CommandTree, type Context } from "./command.js";
+import { commandLineOf, commandPath, GROUP_LINE, resolve, wantsJson, type CommandPath, type Parsed } from "./command-line.js";
 import { commandHelp, describe, groupHelp, type CliMeta } from "./help.js";
 import { collectInput, type Stdin } from "./input.js";
 import { invoke } from "./invoke.js";
@@ -41,18 +41,20 @@ interface Io {
   err(text: string): void;
 }
 
-type Answer = { result: Result } & Omit<Mode, "json">;
+/** A Result with how to show it; the JSON mode is decided before the call is known. */
+type Reply = { result: Result } & Omit<Mode, "json">;
 
 export function createCli(config: CliConfig): Cli {
   const { commands: _commands, ...meta } = config;
 
-  async function answer(
-    path: readonly string[],
+  async function reply(
+    at: CommandPath,
     node: AnyCommand | CommandTree,
     { globals, values }: Parsed,
-    io: Io,
-    options: RunOptions,
-  ): Promise<Answer> {
+    ctx: Context,
+    stdin: Stdin,
+  ): Promise<Reply> {
+    const { path } = at;
     if (globals.version) {
       return { result: { kind: "done", data: { name: meta.name, version: meta.version } }, render: () => meta.version };
     }
@@ -63,12 +65,12 @@ export function createCli(config: CliConfig): Cli {
     const outcome = await invoke(
       {
         command: node,
-        input: await collectInput(node, globals.input, values, options.stdin),
-        prefix: [meta.name, ...path],
+        input: await collectInput(node, globals.input, values, stdin),
+        at,
         dryRun: globals.dryRun,
         yes: globals.yes,
       },
-      { log: (message) => io.err(message), env: options.env ?? {} },
+      ctx,
     );
     return { result: outcome, fields: globals.fields, render: node.render };
   }
@@ -80,9 +82,11 @@ export function createCli(config: CliConfig): Cli {
 
     try {
       const { path, node, rest } = resolve(config.commands, argv);
-      label = [meta.name, ...path].join(" ");
+      const at = commandPath(meta.name, path);
+      label = at.label;
       const parsed = (isCommand(node) ? commandLineOf(node) : GROUP_LINE).parse(rest, label);
-      const { result, ...mode } = await answer(path, node, parsed, io, options);
+      const ctx: Context = { log: (message) => io.err(message), env: options.env ?? {} };
+      const { result, ...mode } = await reply(at, node, parsed, ctx, options.stdin);
       output = toOutput(result, { json, ...mode });
     } catch (error) {
       output = toOutput({ kind: "error", error, label }, { json });

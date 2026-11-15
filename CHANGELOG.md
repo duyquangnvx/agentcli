@@ -7,3 +7,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Added
 
 - The first release: a TypeScript framework for CLIs that agents write and agents call.
+
+### Removed
+
+- **Breaking:** `CliError.toBody()`. The framework builds the error Envelope itself; read `code`, `message`, `hint`, `details` and `exitCode` from the error instead.
