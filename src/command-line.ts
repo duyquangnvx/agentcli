@@ -24,7 +24,7 @@ export const GLOBAL_FLAGS = {
   schema: { takesValue: false, description: "Print commands with input/output JSON Schema" },
   json: { takesValue: false, description: "Force the JSON envelope (default when stdout is not a TTY)" },
   input: { takesValue: true, description: "Whole input as JSON: inline, @file, or - for stdin. Flags override it" },
-  fields: { takesValue: true, description: "Comma-separated dot-paths to keep in the result" },
+  fields: { takesValue: true, description: "Comma-separated dot-paths to keep in the result, checked against the output schema (not checked in a dry run)" },
   yes: { takesValue: false, description: "Confirm a destructive command" },
   dryRun: { takesValue: false, description: "Show what a write or destructive command would change, without changing it" },
   version: { takesValue: false, description: "Print the version" },

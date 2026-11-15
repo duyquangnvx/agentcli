@@ -67,12 +67,12 @@ export type Command<I extends z.ZodObject = z.ZodObject, O extends z.ZodType = z
   C
 > & { readonly kind: "command" };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// Commands are invariant in their type parameters, so a tree mixing commands needs `any` here.
 export type AnyCommand = Command<any, any, any>;
 
 export const effectOf = (command: AnyCommand): Effect => command.effect ?? "read";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// `any` for the same invariance as AnyCommand.
 export const isRead = (command: AnyCommand): command is ReadDef<any, any> & { readonly kind: "command" } =>
   effectOf(command) === "read";
 

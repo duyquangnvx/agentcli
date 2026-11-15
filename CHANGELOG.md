@@ -15,6 +15,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - **Breaking:** A short flag such as `-v` is an `UNKNOWN_FLAG` error instead of a positional value. Callers pass a value that starts with a dash after `--`.
 - **Breaking:** `--fields` naming a path outside the command's `output` schema fails with `UNKNOWN_FIELD` before the command runs, instead of returning `{}`. Callers fix the path from the valid ones the hint lists.
+- A usage error without its own hint shows the command's usage line in the hint.
+- Command help names `--fields` and points to the root help for the output format and exit codes.
 
 ### Fixed
 

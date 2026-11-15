@@ -26,7 +26,7 @@ export const add = defineCommand({
   },
 });
 
-// todo.ts
+// cli.ts
 import { createCli } from "agentcli";
 export const cli = createCli({
   name: "todo",
@@ -34,6 +34,9 @@ export const cli = createCli({
   env: { TODO_FILE: "Path to the JSON store" },
   commands: { add, issue: { list } },
 });
+
+// todo.ts (the bin)
+import { cli } from "./cli.js";
 await cli.main();
 ```
 
@@ -82,10 +85,10 @@ Pagination helpers beyond `next`, NDJSON streaming, environment or config-file f
 ## Develop
 
 ```sh
-npm install
-npm test            # vitest
-npm run example -- add "Buy milk"
-npm run build       # emits dist/
+pnpm install
+pnpm test           # vitest
+pnpm example add "Buy milk"
+pnpm build          # emits dist/
 ```
 
 Requires Node 20+ and Zod 4.

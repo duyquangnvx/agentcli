@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.js";
-import { cli } from "../example/todo.js";
+import { cli } from "../example/cli.js";
 
 let env: Record<string, string>;
 beforeEach(async () => {

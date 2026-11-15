@@ -1,6 +1,6 @@
 import { effectOf, flatten, isCommand, type AnyCommand, type CommandTree, type Effect } from "./command.js";
 import { OUTPUT_CONTRACT } from "./output.js";
-import { commandLineOf, commandPath, GLOBAL_FLAGS, toJsonSchema, type FieldSpec, type JsonSchema } from "./command-line.js";
+import { commandLineOf, commandPath, GLOBAL_FLAGS, toJsonSchema, type FieldSpec, type GlobalName, type JsonSchema } from "./command-line.js";
 import { kebab } from "./util.js";
 
 export interface CliMeta {
@@ -16,11 +16,19 @@ function table(rows: [string, string][]): string {
   return rows.map(([left, right]) => `  ${left.padEnd(width)}  ${right}`.trimEnd()).join("\n");
 }
 
+function globalRow(name: GlobalName): [string, string] {
+  const flag = GLOBAL_FLAGS[name];
+  return [`--${kebab(name)}${flag.takesValue ? " <value>" : ""}`, flag.description];
+}
+
 function typeLabel(field: FieldSpec): string {
   const scalar = field.enum ? field.enum.join("|") : field.kind === "array" ? field.itemKind : field.kind;
   if (field.kind === "boolean") return "";
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
+
+const alsoFlags = (effect: Effect): GlobalName[] =>
+  effect === "read" ? ["input", "fields", "schema"] : ["input", "fields", "schema", "dryRun"];
 
 export function commandHelp(meta: CliMeta, path: readonly string[], command: AnyCommand): string {
   const line = commandLineOf(command);
@@ -43,8 +51,9 @@ export function commandHelp(meta: CliMeta, path: readonly string[], command: Any
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     examples.length ? `Examples:\n${examples.join("\n")}` : "",
-    `Also: --input <json|@file|-> passes all flags as one JSON object. --schema prints input/output JSON Schema.` +
-      (effect === "read" ? "" : " --dry-run shows what would change without changing it."),
+    `Also:
+${table(alsoFlags(effect).map(globalRow))}`,
+    `Run "${meta.name} --help" for the output format and exit codes.`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -55,10 +64,7 @@ export function groupHelp(meta: CliMeta, path: readonly string[], tree: CommandT
     p.join(" "),
     command.description + (effectOf(command) === "destructive" ? " (destructive)" : ""),
   ]);
-  const globals = Object.entries(GLOBAL_FLAGS).map(([name, flag]): [string, string] => [
-    `--${kebab(name)}${flag.takesValue ? " <value>" : ""}`,
-    flag.description,
-  ]);
+  const globals = (Object.keys(GLOBAL_FLAGS) as GlobalName[]).map(globalRow);
   return [
     path.length ? "" : `${meta.name} ${meta.version}${meta.description ? ` — ${meta.description}` : ""}`,
     `Usage: ${commandPath(meta.name, path).label} <command> [flags]`,

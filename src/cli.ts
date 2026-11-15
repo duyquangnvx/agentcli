@@ -5,7 +5,7 @@ import { collectInput, type Stdin } from "./input.js";
 import { checkFields } from "./fields.js";
 import { invoke } from "./invoke.js";
 import { lint, type LintIssue } from "./lint.js";
-import { toOutput, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";
+import { toOutput, usageHint, type Envelope, type ErrorBody, type Mode, type Output, type Result, type SuccessExtras } from "./output.js";
 
 export interface CliConfig extends CliMeta {
   commands: CommandTree;
@@ -82,19 +82,20 @@ export function createCli(config: CliConfig): Cli {
 
   async function execute(argv: string[], io: Io, options: RunOptions): Promise<{ exitCode: number; envelope?: Envelope }> {
     const json = !options.isTTY || wantsJson(config.commands, argv);
-    let label = meta.name;
+    let hint = usageHint(meta.name);
     let output: Output;
 
     try {
       const { path, node, rest } = resolve(config.commands, argv);
       const at = commandPath(meta.name, path);
-      label = at.label;
-      const parsed = (isCommand(node) ? commandLineOf(node) : GROUP_LINE).parse(rest, label);
+      const line = isCommand(node) ? commandLineOf(node) : undefined;
+      hint = usageHint(at.label, line?.usage(at.prefix));
+      const parsed = (line ?? GROUP_LINE).parse(rest, at.label);
       const ctx: Context = { log: (message) => io.err(message), env: options.env ?? {} };
       const { result, ...mode } = await reply(at, node, parsed, ctx, options.stdin);
       output = toOutput(result, { json, ...mode });
     } catch (error) {
-      output = toOutput({ kind: "error", error, label }, { json });
+      output = toOutput({ kind: "error", error, usageHint: hint }, { json });
     }
 
     output.stderr.forEach(io.err);

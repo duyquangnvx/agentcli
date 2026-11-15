@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.js";
-import { cli } from "../example/todo.js";
+import { cli } from "../example/cli.js";
 
 let env: Record<string, string>;
 beforeEach(async () => {
@@ -63,6 +63,12 @@ test("--fields projects the result", async () => {
   await run(["add", "A"]);
   const r = await run(["list", "--fields", "todos.id,total"]);
   expect(r.envelope?.data).toEqual({ todos: [{ id: 1 }], total: 1 });
+});
+
+test("a usage error shows the command's usage line, saving a --help call", async () => {
+  const r = await run(["add"]);
+  expect(r.envelope?.error?.hint).toBe('Usage: todo add <title> [flags]. Run "todo add --help" for flags and examples.');
+  expect((await run(["add", "x", "--priority"])).envelope?.error?.hint).toMatch(/^Usage: todo add <title> \[flags\]/);
 });
 
 test("--fields naming a path outside the output schema fails before the command runs", async () => {
@@ -167,6 +173,13 @@ test("help is plain text; examples are generated from typed inputs", async () =>
   expect(add.stdout).toMatch(/--priority <low\|medium\|high>\s+Urgency \(default: "medium"\)/);
   expect(add.stdout).toMatch(/todo add 'File taxes' --priority high --tags money --tags q4/);
   expect((await run(["remove", "--help"])).stdout).toMatch(/todo remove 3 --yes/);
+});
+
+test("command help names --fields and points to the output contract", async () => {
+  const help = (await run(["add", "--help"])).stdout;
+  expect(help).toMatch(/--fields <value>\s+Comma-separated dot-paths to keep in the result/);
+  expect(help).toMatch(/Run "todo --help" for the output format and exit codes\./);
+  expect((await run([])).stdout).toMatch(/--fields <value>\s+.*not checked in a dry run/);
 });
 
 test("root help and --schema document the environment variables the CLI reads", async () => {

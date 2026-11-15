@@ -53,5 +53,5 @@ test("help documents every exit class", async () => {
 
 test("a usage error with an empty hint gets the default usage hint", async () => {
   const r = await failing(new UsageError("BAD", "m", { hint: "" })).run(["go"]);
-  expect(r.envelope?.error?.hint).toBe('Run "x go --help" for usage.');
+  expect(r.envelope?.error?.hint).toBe('Usage: x go [flags]. Run "x go --help" for flags and examples.');
 });

@@ -38,7 +38,12 @@ export const OUTPUT_CONTRACT =
 export type Result =
   | Outcome
   | { kind: "text"; text: string }
-  | { kind: "error"; error: unknown; /** The command as typed so far, for the usage hint. */ label: string };
+  | {
+      kind: "error";
+      error: unknown;
+      /** Shown when a usage error carries no hint of its own. */
+      usageHint: string;
+    };
 
 export interface Mode {
   json: boolean;
@@ -54,12 +59,16 @@ export interface Output {
   envelope?: Envelope;
 }
 
-function errorBody(error: unknown, label: string): { body: ErrorBody; exitCode: number } {
+export function usageHint(label: string, usage?: string): string {
+  return usage ? `Usage: ${usage}. Run "${label} --help" for flags and examples.` : `Run "${label} --help" for usage.`;
+}
+
+function errorBody(error: unknown, usageHint: string): { body: ErrorBody; exitCode: number } {
   const known =
     error instanceof CliError
       ? error
       : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
-  const hint = known.exitCode === ExitCode.usage && !known.hint ? `Run "${label} --help" for usage.` : known.hint;
+  const hint = known.exitCode === ExitCode.usage && !known.hint ? usageHint : known.hint;
   const body: ErrorBody = {
     code: known.code,
     message: known.message,
@@ -78,7 +87,7 @@ export function toOutput(result: Readonly<Result>, mode: Readonly<Mode>): Output
   if (result.kind === "text") return { stdout: [result.text], stderr: [], exitCode: ExitCode.ok };
 
   if (result.kind === "error") {
-    const { body, exitCode } = errorBody(result.error, result.label);
+    const { body, exitCode } = errorBody(result.error, result.usageHint);
     const stack = stackOf(result.error);
     if (!mode.json) {
       return { stdout: [], stderr: [`error [${body.code}]: ${body.message}${body.hint ? `\n  hint: ${body.hint}` : ""}`, ...stack], exitCode };
