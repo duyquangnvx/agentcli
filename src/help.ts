@@ -22,7 +22,7 @@ function typeLabel(field: FieldSpec): string {
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-const exampleLine = (name: string, path: readonly string[], command: AnyCommand, input: Record<string, unknown>): string =>
+const exampleLine = (name: string, path: readonly string[], command: AnyCommand, input: Readonly<Record<string, unknown>>): string =>
   toShell([name, ...path, ...commandLineOf(command).render(input)]);
 
 export function commandHelp(meta: CliMeta, path: string[], command: AnyCommand): string {

@@ -39,7 +39,7 @@ export async function readInput(spec: string, stdin: Stdin): Promise<Record<stri
 }
 
 /** Check the merged flags and --input against the schema, naming every bad flag at once. */
-export function validateInput(command: AnyCommand, raw: Record<string, unknown>): unknown {
+export function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown>>): unknown {
   const line = commandLineOf(command);
   const known = new Set(line.fields.map((f) => f.key));
   const unknown = Object.keys(raw).filter((key) => !known.has(key));

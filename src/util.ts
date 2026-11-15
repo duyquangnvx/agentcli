@@ -29,11 +29,11 @@ export function shellQuote(value: string): string {
 }
 
 /** Keep only the given dot-paths. Arrays are projected element-wise at any depth. */
-export function project(data: unknown, fields: string[]): unknown {
+export function project(data: unknown, fields: readonly string[]): unknown {
   return pick(data, fields.map((field) => field.split(".")));
 }
 
-function pick(data: unknown, paths: string[][]): unknown {
+function pick(data: unknown, paths: readonly (readonly string[])[]): unknown {
   if (Array.isArray(data)) return data.map((item) => pick(item, paths));
   if (data === null || typeof data !== "object") return data;
   const out: Record<string, unknown> = {};

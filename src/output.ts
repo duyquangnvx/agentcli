@@ -1,4 +1,5 @@
 import { CliError, ExitCode, type ErrorBody } from "./errors.js";
+import type { Outcome } from "./invoke.js";
 import { kebab, project } from "./util.js";
 
 /** The input and command line that fetch the rest of a truncated result. */
@@ -23,10 +24,7 @@ export const OUTPUT_CONTRACT =
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
 
-export type Result =
-  | { kind: "done"; data: unknown; next?: Next }
-  | { kind: "dryRun"; changes: unknown }
-  | { kind: "error"; error: unknown; /** The command as typed so far, for the usage hint. */ label: string };
+export type Result = Outcome | { kind: "error"; error: unknown; /** The command as typed so far, for the usage hint. */ label: string };
 
 export interface Mode {
   json: boolean;
@@ -53,7 +51,7 @@ function errorBody(error: unknown, label: string): { body: ErrorBody; exitCode: 
 }
 
 /** Turn the result of a call into what it prints and its exit code. */
-export function write(result: Result, mode: Mode): Written {
+export function write(result: Readonly<Result>, mode: Readonly<Mode>): Written {
   if (result.kind === "error") {
     const { body, exitCode } = errorBody(result.error, result.label);
     if (!mode.json) {
@@ -64,7 +62,7 @@ export function write(result: Result, mode: Mode): Written {
   }
 
   const shown = result.kind === "dryRun" ? result.changes : result.data;
-  const data = mode.fields ? project(shown, [...mode.fields]) : shown;
+  const data = mode.fields ? project(shown, mode.fields) : shown;
   const extras: SuccessExtras =
     result.kind === "dryRun" ? { dryRun: true } : result.next ? { next: result.next } : {};
   if (mode.json) {
