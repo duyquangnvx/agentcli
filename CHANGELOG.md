@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.1.0 (2026-11-16)
+
 ### Added
 
 - The first release, as `@duyquangnvx/agentcli` on npm: a TypeScript framework for CLIs that agents write and agents call.
