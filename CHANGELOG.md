@@ -4,6 +4,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `setup` and `update` from `globalSetup` fail as `PACKAGE_NOT_FOUND`, naming the package and the registry in `details`, when the registry has no such package, instead of `NPM_FAILED`.
+
+### Fixed
+
+- `setup` and `update` find the npm global prefix when its path holds a UUID, which npm 12 redacts in what it prints. `setup` failed there as `SKILL_MISSING` and `update` as `NOT_GLOBAL_INSTALL`.
+
 ## v0.1.1 (2026-11-16)
 
 ### Added

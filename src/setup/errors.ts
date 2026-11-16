@@ -9,6 +9,10 @@ export const SETUP_ERRORS: Record<string, ErrorCodeDef> = {
     exit: "failure",
     description: "npm exited non-zero; details hold its arguments and the end of its stderr.",
   },
+  PACKAGE_NOT_FOUND: {
+    exit: "failure",
+    description: "The registry has no such package; details name the package and the registry.",
+  },
   SKILL_MISSING: {
     exit: "failure",
     description: "The installed package does not hold its skill's SKILL.md.",
@@ -24,6 +28,16 @@ export const notGlobalInstall = (name: string, dir: string, setupLine: string): 
     "NOT_GLOBAL_INSTALL",
     `update upgrades only an npm global install of ${name}, and this one runs from ${dir}.`,
     { hint: setupLine },
+  );
+
+export const packageNotFound = (name: string, registry: string | null): CliError =>
+  new CliError(
+    "PACKAGE_NOT_FOUND",
+    `${name} is not on ${registry ?? "the registry npm is configured with"}.`,
+    {
+      hint: "Check the package name and the registry, or publish the package first.",
+      details: { package: name, registry },
+    },
   );
 
 export const skillMissing = (skillFile: string): CliError =>

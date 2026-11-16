@@ -12,6 +12,8 @@ export interface Package {
   readonly dir: string;
   readonly name: string;
   readonly version: string;
+  /** Where it installs from; null for npm's configured registry. */
+  readonly registry: string | null;
   readonly registryFlags: readonly string[];
 }
 
@@ -32,6 +34,7 @@ export function readPackage(dir: string, installRegistry?: string): Package {
     dir,
     name,
     version,
+    registry: registry ?? null,
     registryFlags: registry ? [registryFlag(name, registry)] : [],
   };
 }

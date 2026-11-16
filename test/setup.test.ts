@@ -13,9 +13,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createCli } from "../src/index.ts";
 import { globalSetup, type NpmResult, type NpmRunner } from "../src/setup/index.ts";
+import { npmBesideNode } from "../src/setup/npm.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -104,10 +105,12 @@ const machine = async ({
   installed = "1.0.0",
   latest = "1.1.0",
   install = (): NpmResult | undefined => undefined,
+  view = (): NpmResult | undefined => undefined,
   shipsSkill = true,
+  prefixName = "prefix",
 } = {}): Promise<Machine> => {
   const root = await scratch();
-  const prefix = join(root, "prefix");
+  const prefix = join(root, prefixName);
   const home = join(root, "home");
   const globalDir = join(globalNodeModules(prefix), SCOPED.name);
   await installTo(globalDir, installed);
@@ -116,8 +119,8 @@ const machine = async ({
   const ok = (stdout: string): NpmResult => ({ exitCode: 0, stdout, stderr: "" });
   const npm: NpmRunner = async (args) => {
     calls.push([...args]);
-    if (args[0] === "prefix") return ok(`${prefix}\n`);
-    if (args[0] === "view") return ok(`${latest}\n`);
+    if (args[0] === "exec") return ok(`${prefix}\n`);
+    if (args[0] === "view") return view() ?? ok(`${latest}\n`);
     const failure = install();
     if (failure) return failure;
     await installTo(globalDir, latest, shipsSkill);
@@ -205,6 +208,31 @@ test("update installs a release over its own prerelease", async () => {
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@2.0.0", REGISTRY_FLAG]);
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+const withRealNpmPrefix = (m: Machine): Machine => ({
+  ...m,
+  npm: (args) => (args[0] === "view" || args[0] === "install" ? m.npm(args) : npmBesideNode(args)),
+});
+
+test("setup and update find a global prefix whose path holds a UUID, which npm redacts in what it prints", async () => {
+  const m = withRealNpmPrefix(
+    await machine({ prefixName: "prefix-123e4567-e89b-12d3-a456-426614174000" }),
+  );
+  vi.stubEnv("npm_config_prefix", m.prefix);
+
+  const updated = await updateCli(m).run(["update", "--dry-run"]);
+  expect(updated.error).toBeUndefined();
+  expect(updated.data).toMatchObject({ prefix: m.prefix, upToDate: false });
+
+  const set = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(set.error).toBeUndefined();
+  const copy = join(m.home, ".agents/skills/tool");
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
 const npmFailure = (stderr: string): NpmResult => ({ exitCode: 1, stdout: "", stderr });
 
 test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of its stderr", async () => {
@@ -218,6 +246,35 @@ test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of
   expect(details.argv).toEqual(["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   expect(details.stderr.at(-1)).toBe("npm error notarget No matching version");
   expect(details.stderr).not.toContain("npm http fetch 0");
+});
+
+const NPM_VIEW_E404 = [
+  "npm error code E404",
+  "npm error 404 Not Found - GET https://npm.acme.dev/@acme%2ftool - Not found",
+  "npm error 404",
+  "npm error 404  The requested resource '@acme/tool@latest' could not be found or you do not have permission to access it.",
+].join("\n");
+
+test("a registry without the package fails as PACKAGE_NOT_FOUND naming the package and the registry", async () => {
+  const m = await machine({ view: () => npmFailure(NPM_VIEW_E404) });
+  const r = await setupCli(m, await npxCache()).run(["setup", "--dry-run"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "PACKAGE_NOT_FOUND",
+    details: { package: "@acme/tool", registry: "https://npm.acme.dev/" },
+  });
+  expect(r.error?.hint).toMatch(/publish/);
+});
+
+test("a package missing from npm's own registry names that registry as npm's configured one", async () => {
+  const m = await machine({ view: () => npmFailure(NPM_VIEW_E404) });
+  const packageDir = await scratch();
+  await writePackage(packageDir, { name: "tool", version: "1.0.0" });
+  const r = await setupCli(m, packageDir).run(["setup", "--dry-run"]);
+  expect(r.error).toMatchObject({
+    code: "PACKAGE_NOT_FOUND",
+    details: { package: "tool", registry: null },
+  });
 });
 
 test("npm denied a write to the prefix fails as WRITE_DENIED naming the path", async () => {
