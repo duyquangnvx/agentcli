@@ -37,8 +37,8 @@ test("the effect decides whether a command has run or plan/apply", () => {
     input,
     examples,
     effect: "write",
-    // @ts-expect-error plan must return exactly what apply accepts
     plan: () => ({ n: 1 }),
+    // @ts-expect-error plan must return exactly what apply accepts
     apply: (changes: { m: string }) => changes.m,
   });
   expect(write.effect).toBe("write");

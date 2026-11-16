@@ -1,4 +1,4 @@
-import { type AnyCommand, type CommandTree, effectOf, isCommand } from "./command.ts";
+import { type AnyCommand, type CommandTree, effectOf, inputOf, isCommand } from "./command.ts";
 import { type CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, fieldsFrom, type Kind } from "./schema.ts";
 import { camel, itemAt, kebab, shellQuote, suggest } from "./util.ts";
@@ -433,7 +433,7 @@ export function commandLineOf(command: AnyCommand): CommandLine {
   let line = cache.get(command);
   if (!line) {
     line = build(
-      fieldsFrom(command.input),
+      fieldsFrom(inputOf(command)),
       command.positionals ?? [],
       effectOf(command) === "destructive",
     );

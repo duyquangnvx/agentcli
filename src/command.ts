@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import type { ErrorCodeDef } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 
@@ -64,8 +64,41 @@ interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObj
 export interface ReadDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObject = NoEnv>
   extends BaseDef<I, O, E> {
   effect?: "read";
+  list?: never;
   run(
     input: z.output<I>,
+    ctx: ReadContext<z.input<I>, z.output<E>>,
+  ): MaybeTruncated<O, I> | Promise<MaybeTruncated<O, I>>;
+  plan?: never;
+  apply?: never;
+}
+
+const listShape = (limit: number): z.ZodRawShape => ({
+  limit: z.number().int().min(1).default(limit).describe("The maximum number of items to return"),
+  cursor: z
+    .string()
+    .optional()
+    .describe("Where to continue, taken from a previous call's next.cursor"),
+});
+
+interface ListInput {
+  limit: number;
+  cursor?: string | undefined;
+}
+
+export const LIST_FIELDS: readonly (keyof ListInput)[] = ["limit", "cursor"];
+
+/** A read command bounded by `--limit`, which the framework adds to its input along with `--cursor`. */
+export interface ListDef<
+  I extends z.ZodObject,
+  O extends z.ZodType = z.ZodArray,
+  E extends z.ZodObject = NoEnv,
+> extends BaseDef<I, O, E> {
+  effect?: "read";
+  list: { limit: number };
+  output: O;
+  run(
+    input: z.output<I> & ListInput,
     ctx: ReadContext<z.input<I>, z.output<E>>,
   ): MaybeTruncated<O, I> | Promise<MaybeTruncated<O, I>>;
   plan?: never;
@@ -80,6 +113,7 @@ export interface WriteDef<
   E extends z.ZodObject = NoEnv,
 > extends BaseDef<I, O, E> {
   effect: "write" | "destructive";
+  list?: never;
   /** Read state and return everything `apply` will do, without changing anything. */
   plan(input: z.output<I>, ctx: Context<z.output<E>>): C | Promise<C>;
   apply(changes: C, ctx: Context<z.output<E>>): Result<O>;
@@ -91,7 +125,7 @@ export type CommandDef<
   O extends z.ZodType,
   C = unknown,
   E extends z.ZodObject = NoEnv,
-> = ReadDef<I, O, E> | WriteDef<I, O, C, E>;
+> = ReadDef<I, O, E> | ListDef<I, O, E> | WriteDef<I, O, C, E>;
 
 export type Command<
   I extends z.ZodObject = z.ZodObject,
@@ -108,7 +142,21 @@ export const effectOf = (command: AnyCommand): Effect => command.effect ?? "read
 export const isRead = (
   command: AnyCommand,
   // biome-ignore lint/suspicious/noExplicitAny: the same invariance as AnyCommand.
-): command is ReadDef<any, any, any> & { readonly kind: "command" } => effectOf(command) === "read";
+): command is (ReadDef<any, any, any> | ListDef<any, any, any>) & { readonly kind: "command" } =>
+  effectOf(command) === "read";
+
+const inputs = new WeakMap<AnyCommand, z.ZodObject>();
+
+/** The input schema the command is called with: its own, plus `limit` and `cursor` on a List Command. */
+export function inputOf(command: AnyCommand): z.ZodObject {
+  const cached = inputs.get(command);
+  if (cached) return cached;
+  const input: z.ZodObject = command.list
+    ? command.input.extend(listShape(command.list.limit))
+    : command.input;
+  inputs.set(command, input);
+  return input;
+}
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {
@@ -117,10 +165,16 @@ export interface CommandTree {
 
 export function defineCommand<
   I extends z.ZodObject,
+  O extends z.ZodArray,
+  E extends z.ZodObject = NoEnv,
+>(def: ListDef<I, O, E>): Command<I, O, unknown, E>;
+export function defineCommand<
+  I extends z.ZodObject,
   O extends z.ZodType = z.ZodUnknown,
   C = unknown,
   E extends z.ZodObject = NoEnv,
->(def: CommandDef<I, O, C, E>): Command<I, O, C, E> {
+>(def: ReadDef<I, O, E> | WriteDef<I, O, C, E>): Command<I, O, C, E>;
+export function defineCommand(def: CommandDef<z.ZodObject, z.ZodType>): AnyCommand {
   return { ...def, kind: "command" };
 }
 

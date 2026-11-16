@@ -1,5 +1,12 @@
 import type { z } from "zod";
-import { type AnyCommand, type CommandTree, flatten } from "./command.ts";
+import {
+  type AnyCommand,
+  type CommandTree,
+  effectOf,
+  flatten,
+  inputOf,
+  LIST_FIELDS,
+} from "./command.ts";
 import { type CommandLine, commandLineOf, GLOBAL_FLAGS } from "./command-line.ts";
 import { envFields } from "./env.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
@@ -81,6 +88,7 @@ export function validateCommands(tree: CommandTree): void {
       ...envIssues(command, label, envDescriptions),
       ...errorCodeIssues(command),
       ...positionalIssues(line.fields, line.positionals),
+      ...listIssues(command),
       ...exampleIssues(command, line, label),
     ].map((message) => `  ${label}: ${message}`);
   });
@@ -161,13 +169,26 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
   });
 }
 
+function listIssues(command: AnyCommand): string[] {
+  if (!command.list) return [];
+  return [
+    ...(effectOf(command) === "read" ? [] : ['A List Command must have effect "read".']),
+    ...(command.output?._zod.def.type === "array"
+      ? []
+      : ["A List Command's output must be a z.array()."]),
+    ...LIST_FIELDS.filter((key) => Object.hasOwn(command.input.shape, key)).map(
+      (key) => `Input field "${key}" is added by list; remove it from input.`,
+    ),
+  ];
+}
+
 function exampleIssues(command: AnyCommand, line: CommandLine, label: string): string[] {
   return command.examples.flatMap((example, index) => {
-    const result = command.input.safeParse(example.input);
+    const result = inputOf(command).safeParse(example.input);
     if (!result.success) {
       return [`Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`];
     }
-    const reparsed = roundTrip(line, command.input, example.input, label);
+    const reparsed = roundTrip(line, inputOf(command), example.input, label);
     return reparsed ? [`Example ${index + 1} does not survive its command line: ${reparsed}`] : [];
   });
 }

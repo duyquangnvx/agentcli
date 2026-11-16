@@ -1,0 +1,137 @@
+import { expect, test } from "vitest";
+import { z } from "zod";
+import { createCli, defineCommand } from "../src/index.ts";
+
+const items = defineCommand({
+  description: "List items.",
+  input: z.object({ tag: z.string().optional().describe("Only items with this tag") }),
+  output: z.array(z.unknown()),
+  list: { limit: 5 },
+  examples: [{ input: {} }],
+  run: (input) => [input],
+});
+const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+
+test("a List Command gets the declared limit unless --limit overrides it", async () => {
+  expect((await cli.run(["items"])).data).toEqual([{ limit: 5 }]);
+  expect((await cli.run(["items", "--limit", "3"])).data).toEqual([{ limit: 3 }]);
+});
+
+test("--limit below 1 or not an integer is a usage error", async () => {
+  for (const limit of ["0", "1.5"]) {
+    const r = await cli.run(["items", "--limit", limit]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("INVALID_INPUT");
+  }
+});
+
+test("--cursor reaches run, and is undefined without it", async () => {
+  expect((await cli.run(["items", "--cursor", "abc"])).data).toEqual([{ limit: 5, cursor: "abc" }]);
+  expect((await cli.run(["items"])).data).toEqual([{ limit: 5 }]);
+});
+
+test("help and --schema show limit and cursor with their descriptions and the default", async () => {
+  const help = (await cli.run(["items", "--help"])).stdout;
+  expect(help).toContain("--limit");
+  expect(help).toContain("The maximum number of items to return");
+  expect(help).toContain("5");
+  expect(help).toContain("--cursor");
+  expect(help).toContain("Where to continue, taken from a previous call's next.cursor");
+  const schema = JSON.parse((await cli.run(["items", "--schema"])).stdout);
+  expect(schema.input.properties.limit).toMatchObject({
+    type: "integer",
+    minimum: 1,
+    default: 5,
+    description: "The maximum number of items to return",
+  });
+  expect(schema.input.properties.cursor).toMatchObject({
+    type: "string",
+    description: "Where to continue, taken from a previous call's next.cursor",
+  });
+});
+
+test("returning more items than limit fails as OUTPUT_INVALID", async () => {
+  const many = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input: z.object({}),
+        output: z.array(z.number()),
+        list: { limit: 2 },
+        examples: [{ input: {} }],
+        run: ({ limit }) => Array.from({ length: limit + 1 }, (_, i) => i),
+      }),
+    },
+  });
+  const r = await many.run(["items"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
+});
+
+test("only a read command with an array output may be a List Command", () => {
+  const input = z.object({});
+  const examples = [{ input: {} }] as [{ input: Record<string, never> }];
+  const issues = (command: unknown) => {
+    try {
+      createCli({ name: "x", version: "1.0.0", commands: { bad: command as typeof items } });
+      return "";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  expect(
+    issues(
+      defineCommand({
+        description: "x",
+        input,
+        output: z.array(z.number()),
+        // @ts-expect-error a write command cannot be a List Command
+        list: { limit: 5 },
+        examples,
+        effect: "write",
+        plan: () => 1,
+        apply: () => [],
+      }),
+    ),
+  ).toContain('bad: A List Command must have effect "read".');
+  expect(
+    issues(
+      defineCommand({
+        description: "x",
+        input,
+        output: z.object({}),
+        // @ts-expect-error a List Command's output must be an array
+        list: { limit: 5 },
+        examples,
+        run: () => ({}),
+      }),
+    ),
+  ).toContain("bad: A List Command's output must be a z.array().");
+});
+
+test("a List Command's own input may not declare limit or cursor", () => {
+  const define = (shape: z.ZodRawShape) =>
+    defineCommand({
+      description: "x",
+      input: z.object(shape),
+      output: z.array(z.number()),
+      list: { limit: 5 },
+      examples: [{ input: {} }],
+      run: () => [],
+    });
+  expect(() =>
+    createCli({
+      name: "x",
+      version: "1.0.0",
+      commands: {
+        a: define({ limit: z.number().optional().describe("Mine") }),
+        b: define({ cursor: z.string().optional().describe("Mine") }),
+      },
+    }),
+  ).toThrow(
+    /a: Input field "limit" is added by list; remove it from input\.[\s\S]*b: Input field "cursor" is added by list; remove it from input\./,
+  );
+});

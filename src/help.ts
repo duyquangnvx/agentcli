@@ -4,6 +4,7 @@ import {
   type Effect,
   effectOf,
   flatten,
+  inputOf,
   isCommand,
 } from "./command.ts";
 import {
@@ -215,7 +216,7 @@ function describeCommand(
     usage: line.usage(prefix),
     effect: effectOf(command),
     ...(command.positionals?.length && { positionals: command.positionals }),
-    input: toJsonSchema(command.input, "input"),
+    input: toJsonSchema(inputOf(command), "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.env && { env: toJsonSchema(command.env, "input") }),
     ...(command.errors && { errors: publishErrors(command.errors) }),

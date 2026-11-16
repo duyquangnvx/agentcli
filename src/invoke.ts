@@ -3,6 +3,7 @@ import {
   type AnyCommand,
   type Context,
   effectOf,
+  inputOf,
   isRead,
   type ReadContext,
   Truncated,
@@ -28,15 +29,29 @@ export type Outcome =
   | { kind: "dryRun"; changes: unknown }
   | { kind: "done"; data: unknown; next?: Next };
 
+const BUG_HINT = "This is a bug in the CLI, not in how it was called.";
+
 function conform(schema: z.ZodType, value: unknown, message: string): unknown {
   const checked = schema.safeParse(value);
   if (checked.success) return checked.data;
   const first = checked.error.issues[0];
   throw frameworkError("OUTPUT_INVALID", message, {
-    hint: "This is a bug in the CLI, not in how it was called.",
+    hint: BUG_HINT,
     details: { path: first?.path.join("."), message: first?.message },
     cause: checked.error,
   });
+}
+
+function checkLimit(items: readonly unknown[], limit: number, label: string): void {
+  if (items.length <= limit) return;
+  throw frameworkError(
+    "OUTPUT_INVALID",
+    `"${label}" returned ${items.length} items, more than its limit of ${limit}.`,
+    {
+      hint: BUG_HINT,
+      details: { limit, returned: items.length },
+    },
+  );
 }
 
 function checkGates({ command, dryRun, yes }: Call, label: string): void {
@@ -102,10 +117,11 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   let data = truncated ? truncated.data : result;
   if (command.output)
     data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
+  if (command.list) checkLimit(data as unknown[], (input as { limit: number }).limit, label);
   if (!truncated) return { kind: "done", data };
 
   const next = conform(
-    command.input,
+    inputOf(command),
     truncated.next,
     `"${label}" returned a next input that fails its input schema.`,
   );
