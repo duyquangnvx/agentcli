@@ -14,6 +14,7 @@ import {
   isGlobalName,
 } from "./command-line.ts";
 import { envFields } from "./env.ts";
+import { ExitCode } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
 import { kebab } from "./util.ts";
@@ -95,6 +96,16 @@ function treeEnv(path: readonly string[], tree: CommandTree, envFile: string | u
   );
 }
 
+function errorsSection(command: AnyCommand): string {
+  const rows = Object.entries(command.errors ?? {}).map(
+    ([code, { exit, description }]): [string, string] => [
+      code,
+      `${ExitCode[exit]}  ${description}`,
+    ],
+  );
+  return rows.length ? `Errors:\n${table(rows)}` : "";
+}
+
 const alsoFlags = (effect: Effect): GlobalName[] =>
   effect === "read" ? ["input", "fields", "schema"] : ["input", "fields", "schema", "dryRun"];
 
@@ -126,6 +137,7 @@ export function commandHelp(
     command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     commandEnv(command, envFile),
+    errorsSection(command),
     `Examples:\n${examples.join("\n")}`,
     `Also:
 ${table(alsoFlags(effect).map(globalRow))}`,
@@ -170,6 +182,7 @@ export interface CommandDescription {
   input: JsonSchema;
   output?: JsonSchema;
   env?: JsonSchema;
+  errors?: Record<string, { exitCode: number; description: string }>;
   examples: string[];
 }
 
@@ -194,6 +207,14 @@ function describeCommand(
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.env && { env: toJsonSchema(command.env, "input") }),
+    ...(command.errors && {
+      errors: Object.fromEntries(
+        Object.entries(command.errors).map(([code, { exit, description }]) => [
+          code,
+          { exitCode: ExitCode[exit], description },
+        ]),
+      ),
+    }),
     examples: command.examples.map((ex) => line.show(prefix, ex.input)),
   };
 }

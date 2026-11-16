@@ -6,6 +6,7 @@ export type {
   CommandTree,
   Context,
   Effect,
+  ErrorCodeDef,
   Example,
   ReadContext,
   ReadDef,
