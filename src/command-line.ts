@@ -142,7 +142,17 @@ function coerce(kind: Kind, raw: string, flag: string): unknown {
   }
 }
 
-function assign(target: Record<string, unknown>, field: FieldSpec, raw: string): void {
+// An object or JSON item is written as JSON, where a comma is syntax rather than a separator.
+const splitsOnCommas = (field: FieldSpec): boolean =>
+  field.itemKind !== "object" && field.itemKind !== "json";
+
+/** A flag's value splits on commas; a positional's does not, see ADR 0008. */
+function assign(
+  target: Record<string, unknown>,
+  field: FieldSpec,
+  raw: string,
+  from: "flag" | "positional",
+): void {
   if (field.kind !== "array") {
     target[field.key] = coerce(field.kind, raw, field.flag);
     return;
@@ -157,7 +167,9 @@ function assign(target: Record<string, unknown>, field: FieldSpec, raw: string):
       // not JSON: treat as a single item
     }
   }
-  list.push(coerce(field.itemKind, raw, field.flag));
+  const items =
+    from === "flag" && splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
+  list.push(...items.map((item) => coerce(field.itemKind, item, field.flag)));
 }
 
 export interface Parsed {
@@ -307,7 +319,7 @@ function parseArgs(
         values[token.field.key] = token.value;
         break;
       case "field":
-        assign(values, token.field, token.raw);
+        assign(values, token.field, token.raw, "flag");
         break;
       case "global":
         setGlobal(globals, token);
@@ -330,7 +342,7 @@ function parseArgs(
           : `"${label}" takes no positional arguments; pass values as flags.`,
       });
     }
-    assign(values, field, raw);
+    assign(values, field, raw, "positional");
   }
 
   return { globals, values };
@@ -365,8 +377,12 @@ const text = (kind: Kind, value: unknown): string =>
 function spell(field: FieldSpec, value: unknown): string[] {
   if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
-  // Parsing spreads a value that reads as a JSON array, and an empty array would otherwise leave no argument, so both are passed whole as one.
-  const whole = items.length === 0 || items.some((item) => item.trimStart().startsWith("["));
+  // Parsing spreads a value that reads as a JSON array, splits a flag on commas and trims its items, and an empty array would otherwise leave no argument, so these are passed whole as one.
+  const survivesSplit = (item: string) =>
+    !splitsOnCommas(field) || (!item.includes(",") && item === item.trim());
+  const whole =
+    items.length === 0 ||
+    items.some((item) => item.trimStart().startsWith("[") || !survivesSplit(item));
   return whole ? [JSON.stringify(value)] : items;
 }
 

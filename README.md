@@ -73,7 +73,7 @@ These ship in the package, so `node_modules/agentcli/` holds the ones for the in
 | Network failures classified | `ctx.fetch` sends each request once under a deadline. What the server did not answer fails as retryable `UNAVAILABLE` when a re-run is safe, or as `UNANSWERED`, exit 1, when a write may have taken effect. Errors name the method and path, never the query. See [ADR 0004](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0004-the-rerun-is-the-retry.md). |
 | Never blocks               | No prompts. `--input -` without piped stdin fails with `STDIN_IS_TTY`. `destructive` commands fail with `CONFIRMATION_REQUIRED` until re-run with `--yes` (a dry run needs none).                                             |
 
-Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag for arrays, JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.
+Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, `--tags a,b` or a repeated flag for arrays (`--tags '["a,b"]'` for an item holding a comma), JSON for object fields. Keys are `camelCase` in the schema and `--kebab-case` on the command line.
 
 ## What the authoring agent gets
 
