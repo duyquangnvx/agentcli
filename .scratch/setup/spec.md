@@ -34,7 +34,7 @@ createCli({ ..., commands: { ...others, setup, update } });
 
 - `packageDir` is the consumer's package root, resolved with `import.meta.url`. It gives the package's `name`, `version` and `publishConfig.registry`. `globalSetup` reads and validates its `package.json` once, at startup. A missing `name` or `version` throws.
 - `skill` is a folder relative to `packageDir` that holds `SKILL.md`. The skill's name is the folder's base name. Leave it out for a CLI with no skill: `setup` then only installs.
-- `src/setup/` imports only `../index.ts` and Node builtins. The rest of `src/` never imports `./setup/`. A Biome rule enforces both, as `.scratch/architecture/spec.md` item 4 says.
+- `src/setup/` imports only `../index.ts`, its own files, `zod` and Node builtins. `zod` is a peer dependency every consumer already has, so agentcli does not re-export it. The rest of `src/` never imports `./setup/`. A Biome rule enforces both, as `.scratch/architecture/spec.md` item 4 says.
 - `package.json` adds `"./setup"` to `exports`. `test-pack.ts` imports `agentcli/setup` from the packed package and builds a CLI with it.
 
 ### The Setup Line
@@ -79,7 +79,7 @@ The npm beside the running Node: `<dirname(process.execPath)>/npm`, run as `proc
 
 | Target | What |
 |---|---|
-| `~/.agents/skills/<skill>` | a copy, replacing any earlier copy |
+| `~/.agents/skills/<skill>` | a copy, made beside the target and swapped in once complete, replacing any earlier copy |
 | `~/.claude/skills/<skill>` | a symlink to `../../.agents/skills/<skill>`, replacing an earlier copy or link |
 
 - `~/.agents/skills/` is the harness-neutral home. Claude Code reads only `~/.claude/skills/`, so it gets a link.
@@ -98,7 +98,8 @@ Declared on both commands:
 |---|---|---|
 | `NOT_GLOBAL_INSTALL` | usage | `update` run from something other than an npm global install; the hint is the Setup Line |
 | `NPM_FAILED` | failure | npm exited non-zero; `details` holds its argv and the last lines of its stderr |
-| `WRITE_DENIED` | permission | `EACCES` or `EPERM` writing the prefix or the skill; the hint says to run it where it may write to `<path>` |
+| `SKILL_MISSING` | failure | the installed package has no `<skill>/SKILL.md`, so the skill already on the machine stays; the hint tells the author to list the skill folder in `package.json` `files` |
+| `WRITE_DENIED` | permission | `EACCES` or `EPERM` from any filesystem step, from the plan's checks to writing the prefix or the skill; the hint names `<path>` |
 
 A registry that cannot be reached shows up as `NPM_FAILED`, with npm's own words in `details`. npm does not tell the cases apart reliably, so guessing `UNAVAILABLE` would mislead.
 
