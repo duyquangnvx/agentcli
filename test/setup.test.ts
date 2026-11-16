@@ -1,10 +1,26 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createCli } from "../src/index.ts";
 import { globalSetup, type NpmResult, type NpmRunner } from "../src/setup/index.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, symlink: vi.fn(fs.symlink) };
+});
 
 interface Manifest {
   name: string;
@@ -241,4 +257,105 @@ test("a skill folder update may not write fails as WRITE_DENIED naming the path"
   } finally {
     await chmod(skills, 0o755);
   }
+});
+
+const setupCli = (
+  m: Machine,
+  packageDir: string,
+  { skill }: { skill?: string } = { skill: SKILL },
+) => {
+  const { setup, update } = globalSetup({
+    packageDir,
+    npm: m.npm,
+    home: m.home,
+    ...(skill && { skill }),
+  });
+  return createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+};
+
+const npxCache = async (version = "1.1.0"): Promise<string> => {
+  const dir = join(await scratch(), "_npx", "node_modules", SCOPED.name);
+  await installTo(dir, version);
+  await writeFile(join(dir, SKILL, "SKILL.md"), "skill of the npx cache");
+  return dir;
+};
+
+test("setup --dry-run lists the install, the copy and every link, and touches nothing", async () => {
+  const m = await machine({ installed: "1.0.0", latest: "1.1.0" });
+  const r = await setupCli(m, await npxCache()).run(["setup", "--dry-run"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({
+    package: "@acme/tool",
+    from: "1.1.0",
+    latest: "1.1.0",
+    prefix: m.prefix,
+    skill: {
+      from: join(m.globalDir, SKILL),
+      copy: join(m.home, ".agents/skills/tool"),
+      links: [join(m.home, ".claude/skills/tool")],
+    },
+  });
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+  expect(await readdir(m.home)).toEqual([]);
+});
+
+test("setup installs the latest version and copies the skill from the installed package", async () => {
+  const m = await machine({ installed: "1.0.0", latest: "1.1.0" });
+  const r = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  const copy = join(m.home, ".agents/skills/tool");
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
+test("setup reinstalls a version already installed, to repair it", async () => {
+  const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+  const r = await setupCli(m, m.globalDir).run(["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+});
+
+test("setup replaces an earlier copy and an earlier link, linking .claude relatively to the copy", async () => {
+  const m = await machine();
+  const copy = join(m.home, ".agents/skills/tool");
+  const link = join(m.home, ".claude/skills/tool");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "stale.md"), "from 0.9.0");
+  await mkdir(link, { recursive: true });
+  await writeFile(join(link, "SKILL.md"), "an old copy");
+
+  const r = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(existsSync(join(copy, "stale.md"))).toBe(false);
+  expect(await readlink(link)).toBe("../../.agents/skills/tool");
+  expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
+test("setup copies the skill into a link folder where a symlink cannot be made", async () => {
+  const m = await machine();
+  const link = join(m.home, ".claude/skills/tool");
+  vi.mocked(symlink).mockRejectedValueOnce(
+    Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }),
+  );
+  const r = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect((await lstat(link)).isDirectory()).toBe(true);
+  expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
+test("setup without a skill only installs", async () => {
+  const m = await machine();
+  const cli = setupCli(m, await npxCache(), {});
+  expect((await cli.run(["setup", "--dry-run"])).data).toMatchObject({ skill: null });
+  const r = await cli.run(["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  expect(await readdir(m.home)).toEqual([]);
+});
+
+test("setup --help shows the Setup Line as its first example", async () => {
+  const m = await machine();
+  const r = await setupCli(m, m.globalDir).run(["setup", "--help"]);
+  const examples = r.stdout.split("Examples:\n")[1] ?? "";
+  expect(examples.split("\n")[0]).toContain(`npx -y ${REGISTRY_FLAG} @acme/tool@latest setup`);
 });

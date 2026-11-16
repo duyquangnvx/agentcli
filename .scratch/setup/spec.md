@@ -46,7 +46,7 @@ npx -y <registry flag> <name>@latest setup
 ```
 
 - `<registry flag>` comes from `publishConfig.registry` when there is one: `--@scope:registry=<url>` for a scoped name, `--registry=<url>` otherwise. Without one, there is no flag.
-- `setup`'s first example shows it, so help, `--schema` and the consumer's README carry the same line.
+- `setup`'s first example and its description show it, so help, `--schema` and the consumer's README carry the same line. `--schema` publishes no example descriptions, so the description carries it there.
 - `globalSetup` returns it as `setupLine`, so a test can check that the README and the skill hold it.
 
 ### `setup`

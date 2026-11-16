@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Command, defineCommand } from "../index.ts";
 import { notGlobalInstall, SETUP_ERRORS } from "./errors.ts";
-import { type NpmRunner, npmCaller } from "./npm.ts";
+import { globalDirOf, type NpmRunner, npmCaller } from "./npm.ts";
 import type { Package } from "./package.ts";
 import { exists, placeSkill, type SkillPlan, type SkillTargets } from "./skill.ts";
 import { compareVersions } from "./version.ts";
@@ -23,11 +23,6 @@ interface UpdatePlan {
   upToDate: boolean;
   skill: SkillPlan | null;
 }
-
-const globalDirOf = (prefix: string, name: string): string =>
-  process.platform === "win32"
-    ? join(prefix, "node_modules", name)
-    : join(prefix, "lib", "node_modules", name);
 
 const isGlobalInstall = async (packageDir: string, globalDir: string): Promise<boolean> => {
   if (!(await exists(globalDir))) return false;

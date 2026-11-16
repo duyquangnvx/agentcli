@@ -75,3 +75,9 @@ export const npmCaller =
       details: { argv: ["npm", ...argv], stderr: tail },
     });
   };
+
+/** Where `npm install -g` puts a package under this prefix. */
+export const globalDirOf = (prefix: string, name: string): string =>
+  process.platform === "win32"
+    ? join(prefix, "node_modules", name)
+    : join(prefix, "lib", "node_modules", name);
