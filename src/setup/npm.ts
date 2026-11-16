@@ -79,14 +79,12 @@ export const npmCaller =
     });
   };
 
-// npm redacts UUID-like strings in all it prints, `npm prefix -g` included; a child of `npm exec` gets the
-// prefix in its environment and prints to the same stdout untouched.
-const PRINT_GLOBAL_PREFIX =
+// npm redacts UUID-like strings in all it prints, `npm prefix -g` included, but not what a child of `npm exec`
+// prints. Global mode skips a project's .npmrc and workspaces, and the pinned shell matches the echo's syntax.
+const PRINT_GLOBAL_PREFIX_ARGS =
   process.platform === "win32"
-    ? "echo %npm_config_global_prefix%"
-    : 'echo "$npm_config_global_prefix"';
-
-const PRINT_GLOBAL_PREFIX_ARGS = ["exec", "-g", "-c", PRINT_GLOBAL_PREFIX];
+    ? ["exec", "-g", "--script-shell=cmd.exe", "-c", "echo %npm_config_global_prefix%"]
+    : ["exec", "-g", "--script-shell=/bin/sh", "-c", 'echo "$npm_config_global_prefix"'];
 
 /** The npm global prefix as npm resolves it, read past npm's redaction of what it prints. */
 export const globalPrefix = async (
