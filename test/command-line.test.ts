@@ -91,3 +91,44 @@ test("a plain array still renders as repeated flags", () => {
 });
 
 test("a json field holding an array round-trips whole", () => roundTrips(tagged, { meta: [1, 2] }));
+
+const parsed = (command: AnyCommand, argv: string[]) =>
+  commandLineOf(command).parse(argv, "x").values;
+
+test.each([
+  ["comma-separated", ["--tags", "home,food"]],
+  ["repeated", ["--tags", "home", "--tags", "food"]],
+  ["comma and space", ["--tags", "home, food"]],
+  ["inline", ["--tags=home,food"]],
+])("an array flag reads %s items", (_, argv) =>
+  expect(parsed(todo, ["x", ...argv]).tags).toEqual(["home", "food"]),
+);
+
+test("an item holding a comma is passed as a JSON array", () =>
+  expect(parsed(todo, ["x", "--tags", '["a,b"]']).tags).toEqual(["a,b"]));
+
+test.each([
+  ["a comma", ["a,b", "c"]],
+  ["surrounding spaces", [" a ", "b"]],
+  ["an empty item", ["", "b"]],
+])("an array item with %s round-trips unchanged", (_, tags) => roundTrips(tagged, { tags }));
+
+test("an item holding a comma renders as one JSON array", () =>
+  expect(commandLineOf(tagged).render({ tags: ["a,b", "c"] })).toEqual(["--tags", '["a,b","c"]']));
+
+const numbered = defineCommand({
+  description: "Pick.",
+  input: z.object({
+    ids: z.array(z.number()).optional().describe("Ids"),
+    words: z.array(z.string()).optional().describe("Words"),
+  }),
+  positionals: ["words"],
+  examples: [{ input: {} }],
+  run: (input) => input,
+});
+
+test("a number array flag splits on commas", () =>
+  expect(parsed(numbered, ["--ids", "1,2"]).ids).toEqual([1, 2]));
+
+test("a positional array value keeps its comma", () =>
+  expect(parsed(numbered, ["a,b", "c"]).words).toEqual(["a,b", "c"]));
