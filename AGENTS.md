@@ -1,8 +1,19 @@
-# Repository agent instructions
+# Agent instructions
 
 ## Project status
 
 Greenfield with no deployments or users: change code directly. Breaking changes are welcome; no feature flags, shims, or backward compatibility.
+
+## Commands
+
+- `pnpm check` runs lint, typecheck, tests, then `test:pack`, which installs the packed tarball in a scratch project and runs it. The pre-commit hook runs all but `test:pack`.
+- `pnpm exec vitest run test/<file>.test.ts -t "<name>"` runs one test.
+- Relative imports end in `.ts`; `pnpm build` rewrites them to `.js` in `dist/`.
+- A change a caller or author notices gets a line under `## Unreleased` in `CHANGELOG.md`, following the rules at its top.
+
+## Autonomy
+
+A: The user approves the spec and every merge.
 
 ## Verify
 
@@ -23,3 +34,7 @@ The five default triage roles, recorded as a `Status:` line in each issue file. 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Repo skills
+
+`agent-friendly-cli` lives in `.agents/skills/`, and `.claude/skills/` links to it. It is the yardstick each agentcli feature must serve.

@@ -94,9 +94,9 @@ Pagination helpers beyond `next`, NDJSON streaming, config-file fallbacks for fl
 
 ```sh
 pnpm install
-pnpm test           # vitest
+pnpm check          # lint, typecheck, tests, and the packed package in a scratch project
 pnpm example add "Buy milk"
 pnpm build          # emits dist/
 ```
 
-Requires Node 22+ and Zod 4.
+The package requires Node 22+ and Zod 4. Developing it needs Node 22.18+, which runs the TypeScript in `example/` and `scripts/` directly.
