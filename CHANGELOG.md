@@ -34,6 +34,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Fixed
 
 - `--input @file` says why the file could not be read instead of always reporting "not found".
+- A List Command's examples may set `limit` and `cursor`, which `createCli` already accepted but `defineCommand` rejected as a type error. Help renders them, e.g. `todo list --limit 10`.
 
 ### Removed
 
