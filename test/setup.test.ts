@@ -372,6 +372,21 @@ test("a package missing from npm's own registry names that registry as npm's con
   });
 });
 
+test("a dependency the registry lacks fails the install as NPM_FAILED with npm's stderr", async () => {
+  const stderr = [
+    "npm error code E404",
+    "npm error 404 Not Found - GET https://registry.npmjs.org/left-pad-gone - Not found",
+    "npm error 404  The requested resource 'left-pad-gone@^1.0.0' could not be found or you do not have permission to access it.",
+  ].join("\n");
+  const m = await machine({ install: () => npmFailure(stderr) });
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error?.code).toBe("NPM_FAILED");
+  expect(r.error?.details).toMatchObject({
+    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
+    stderr: stderr.split("\n"),
+  });
+});
+
 test("npm denied a write to the prefix fails as WRITE_DENIED naming the path", async () => {
   const stderr = [
     "npm error code EACCES",

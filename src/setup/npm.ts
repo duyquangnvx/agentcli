@@ -61,43 +61,67 @@ const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
 const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
 
-/** Calls npm with the package's registry flags; resolves with its trimmed stdout, or throws NPM_FAILED, PACKAGE_NOT_FOUND or WRITE_DENIED. */
-export const npmCaller =
-  (npm: NpmRunner, pkg: Package) =>
-  async (args: readonly string[]): Promise<string> => {
-    const argv = [...args, ...pkg.registryFlags];
-    const { exitCode, stdout, stderr } = await npm(argv);
-    if (exitCode === 0) return stdout.trim();
-    if (DENIED.test(stderr)) {
-      throw writeDenied(NPM_PATH_LINE.exec(stderr)?.[1] ?? "the npm global prefix");
-    }
-    if (NOT_FOUND.test(stderr)) throw packageNotFound(pkg.name, pkg.registry);
-    const tail = stderr.trimEnd().split("\n").slice(-STDERR_TAIL_LINES);
-    throw new CliError("NPM_FAILED", `npm ${args[0]} exited with code ${exitCode}.`, {
-      hint: "Read npm's own words in details.stderr.",
-      details: { argv: ["npm", ...argv], stderr: tail },
-    });
-  };
+const npmFailed = (argv: readonly string[], { exitCode, stderr }: NpmResult): CliError => {
+  if (DENIED.test(stderr)) {
+    return writeDenied(NPM_PATH_LINE.exec(stderr)?.[1] ?? "the npm global prefix");
+  }
+  const tail = stderr.trimEnd().split("\n").slice(-STDERR_TAIL_LINES);
+  return new CliError("NPM_FAILED", `npm ${argv[0]} exited with code ${exitCode}.`, {
+    hint: "Read npm's own words in details.stderr.",
+    details: { argv: ["npm", ...argv], stderr: tail },
+  });
+};
 
 // npm redacts UUID-like strings in all it prints, `npm prefix -g` included, but not what a child of `npm exec`
 // prints. Global mode skips a project's .npmrc and workspaces, and the pinned shell matches the echo's syntax.
-const PRINT_GLOBAL_PREFIX_ARGS =
+const PRINT_GLOBAL_PREFIX =
   process.platform === "win32"
     ? ["exec", "-g", "--script-shell=cmd.exe", "-c", "echo %npm_config_global_prefix%"]
     : ["exec", "-g", "--script-shell=/bin/sh", "-c", 'echo "$npm_config_global_prefix"'];
 
-/** The npm global prefix as npm resolves it, read past npm's redaction of what it prints. */
-export const globalPrefix = async (
-  runNpm: (args: readonly string[]) => Promise<string>,
-): Promise<string> => {
-  const stdout = await runNpm(PRINT_GLOBAL_PREFIX_ARGS);
-  if (stdout.includes("\n") || !isAbsolute(stdout)) {
-    throw new CliError("NPM_FAILED", "npm did not print one absolute path as its global prefix.", {
-      hint: "Read what npm printed in details.stdout.",
-      details: { argv: ["npm", ...PRINT_GLOBAL_PREFIX_ARGS], stdout },
-    });
-  }
-  return stdout;
+export interface PackageNpm {
+  latestVersion(): Promise<string>;
+  globalPrefix(): Promise<string>;
+  install(version: string): Promise<void>;
+}
+
+/** The npm calls setup and update make for one package, with its registry flags; they throw NPM_FAILED or WRITE_DENIED, and latestVersion PACKAGE_NOT_FOUND. */
+export const packageNpm = (npm: NpmRunner, pkg: Package): PackageNpm => {
+  const call = async (args: readonly string[]): Promise<NpmResult & { argv: string[] }> => {
+    const argv = [...args, ...pkg.registryFlags];
+    return { ...(await npm(argv)), argv };
+  };
+  const stdoutOf = async (args: readonly string[]): Promise<string> => {
+    const result = await call(args);
+    if (result.exitCode !== 0) throw npmFailed(result.argv, result);
+    return result.stdout.trim();
+  };
+
+  return {
+    latestVersion: async () => {
+      const result = await call(["view", `${pkg.name}@latest`, "version"]);
+      if (result.exitCode === 0) return result.stdout.trim();
+      if (NOT_FOUND.test(result.stderr)) throw packageNotFound(pkg.name, pkg.registry);
+      throw npmFailed(result.argv, result);
+    },
+    globalPrefix: async () => {
+      const stdout = await stdoutOf(PRINT_GLOBAL_PREFIX);
+      if (stdout.includes("\n") || !isAbsolute(stdout)) {
+        throw new CliError(
+          "NPM_FAILED",
+          "npm did not print one absolute path as its global prefix.",
+          {
+            hint: "Read what npm printed in details.stdout.",
+            details: { argv: ["npm", ...PRINT_GLOBAL_PREFIX], stdout },
+          },
+        );
+      }
+      return stdout;
+    },
+    install: async (version) => {
+      await stdoutOf(["install", "-g", `${pkg.name}@${version}`]);
+    },
+  };
 };
 
 /** Where `npm install -g` puts a package under this prefix. */

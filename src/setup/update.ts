@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Command, defineCommand } from "../index.ts";
 import { deniedAsWriteDenied, notGlobalInstall, SETUP_ERRORS } from "./errors.ts";
-import { globalDirOf, globalPrefix, type NpmRunner, npmCaller } from "./npm.ts";
+import { globalDirOf, type NpmRunner, packageNpm } from "./npm.ts";
 import type { Package } from "./package.ts";
 import { exists, placeSkill, type SkillPlan, type SkillTargets } from "./skill.ts";
 import { compareVersions } from "./version.ts";
@@ -41,7 +41,7 @@ const installedSkill = async (
 };
 
 export function updateCommand({ pkg, setupLine, npm, skill }: Installer): Command {
-  const runNpm = npmCaller(npm, pkg);
+  const pkgNpm = packageNpm(npm, pkg);
 
   return defineCommand({
     description: `Upgrade this global install of ${pkg.name} to its latest version, and its skill with it.`,
@@ -50,12 +50,12 @@ export function updateCommand({ pkg, setupLine, npm, skill }: Installer): Comman
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
     plan: async (): Promise<UpdatePlan> => {
-      const prefix = await globalPrefix(runNpm);
+      const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
       if (!(await deniedAsWriteDenied(() => isGlobalInstall(pkg.dir, globalDir)))) {
         throw notGlobalInstall(pkg.name, pkg.dir, setupLine);
       }
-      const latest = await runNpm(["view", `${pkg.name}@latest`, "version"]);
+      const latest = await pkgNpm.latestVersion();
       const upToDate = compareVersions(pkg.version, latest) >= 0;
       return {
         package: pkg.name,
@@ -69,7 +69,7 @@ export function updateCommand({ pkg, setupLine, npm, skill }: Installer): Comman
     apply: async (plan, ctx) => {
       if (plan.upToDate) return plan;
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
-      await runNpm(["install", "-g", `${plan.package}@${plan.latest}`]);
+      await pkgNpm.install(plan.latest);
       if (plan.skill) await placeSkill(plan.skill);
       return plan;
     },
