@@ -20,6 +20,10 @@ _Avoid_: argv, invocation, flags string
 What a command does to the world: `read` changes nothing, `write` changes state, `destructive` deletes or irreversibly changes state.
 _Avoid_: mutating, side effect, dangerous
 
+**Error Code**:
+A stable UPPER_SNAKE name for one way a call can fail, published with its Exit Class so a caller knows before calling which failures a re-run can fix.
+_Avoid_: error type, error id
+
 **Error Line**:
 The one JSON line a failed call writes last on stderr, carrying its code, message, hint and whether a re-run may succeed.
 _Avoid_: envelope, error response
