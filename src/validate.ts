@@ -171,7 +171,11 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
 
 function listIssues(command: AnyCommand): string[] {
   if (!command.list) return [];
+  const { limit } = command.list;
   return [
+    ...(Number.isInteger(limit) && limit >= 1
+      ? []
+      : [`list.limit must be an integer of at least 1, got ${limit}.`]),
     ...(effectOf(command) === "read" ? [] : ['A List Command must have effect "read".']),
     ...(command.output?._zod.def.type === "array"
       ? []

@@ -46,5 +46,5 @@ test("on a TTY the next command goes to stderr", async () => {
 test("--fields projects each item of a page and keeps next", async () => {
   const r = await run(["list", "--limit", "2", "--fields", "id"]);
   expect(r.stdout).toBe('[{"id":1},{"id":2}]');
-  expect(r.next?.command).toBe("todo list --limit 2 --cursor 2");
+  expect(r.next?.command).toBe("todo list --limit 2 --cursor 2 --fields id");
 });

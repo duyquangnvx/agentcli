@@ -42,11 +42,14 @@ type SwitchName = {
   [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends false ? K : never;
 }[GlobalName];
 
-// `--json` is read before parsing, by wantsJson.
-export type Globals = Record<Exclude<SwitchName, "json">, boolean> & {
+/** `json` is only whether `--json` was passed; wantsJson decides the mode before parsing. */
+export type Globals = Record<SwitchName, boolean> & {
   input?: string;
   fields?: string[];
 };
+
+/** The global flags a continuing call keeps, so it reads like the call it continues. */
+export type Carried = Readonly<Pick<Globals, "json" | "fields">>;
 
 export interface CommandPath {
   readonly path: readonly string[];
@@ -255,7 +258,7 @@ function setGlobal(globals: Globals, token: Extract<Token, { type: "global" }>):
       .split(",")
       .map((f) => f.trim())
       .filter(Boolean);
-  else if (token.name !== "json") globals[token.name] = token.on;
+  else globals[token.name] = token.on;
 }
 
 function rejectFlag(
@@ -286,6 +289,7 @@ function parseArgs(
   const globals: Globals = {
     help: false,
     schema: false,
+    json: false,
     yes: false,
     dryRun: false,
     version: false,
@@ -342,7 +346,11 @@ export interface CommandLine {
   /** `prefix` is the CLI name followed by the command path. */
   usage(prefix: readonly string[]): string;
   /** Quoted so a caller can paste it into a shell as is. */
-  show(prefix: readonly string[], input: Readonly<Record<string, unknown>>): string;
+  show(
+    prefix: readonly string[],
+    input: Readonly<Record<string, unknown>>,
+    carried?: Carried,
+  ): string;
   /** The flag an input key is spelled as, or the key itself when it is not a field. */
   flagOf(key: string): string;
 }
@@ -394,6 +402,13 @@ function renderFlags(
   });
 }
 
+function renderCarried(carried: Carried | undefined): string[] {
+  return [
+    ...(carried?.fields?.length ? ["--fields", carried.fields.join(",")] : []),
+    ...(carried?.json ? ["--json"] : []),
+  ];
+}
+
 function build(
   fields: readonly FieldSpec[],
   positionals: readonly string[],
@@ -421,7 +436,8 @@ function build(
       return [...prefix, ...args, "[flags]"].join(" ");
     },
     flagOf: (key) => byKey.get(key)?.flag ?? key,
-    show: (prefix, input) => [...prefix, ...render(input)].map(shellQuote).join(" "),
+    show: (prefix, input, carried) =>
+      [...prefix, ...render(input), ...renderCarried(carried)].map(shellQuote).join(" "),
   };
 }
 

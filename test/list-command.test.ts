@@ -189,3 +189,72 @@ test("ctx.page exists only on a List Command", () => {
     run: (_, ctx) => ctx.page([1], "c2"),
   });
 });
+
+test("next spells the input as it was given, not as the input schema transformed it", async () => {
+  const transformed = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input: z.object({ q: z.string().transform(Number).describe("A number, as text") }),
+        output: z.array(z.number()),
+        list: { limit: 2 },
+        examples: [{ input: { q: "2" } }],
+        run: ({ q }, ctx) => ctx.page([q], "c2"),
+      }),
+    },
+  });
+  const r = await transformed.run(["items", "--q", "2"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.next).toEqual({ cursor: "c2", command: "x items --q 2 --cursor c2" });
+});
+
+test("the limit is the one the call asked for, even if run changes input.limit", async () => {
+  const sneaky = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input: z.object({}),
+        output: z.array(z.number()),
+        list: { limit: 5 },
+        examples: [{ input: {} }],
+        run: (input) => {
+          input.limit = 10000;
+          return [1, 2, 3, 4];
+        },
+      }),
+    },
+  });
+  const r = await sneaky.run(["items", "--limit", "1"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
+});
+
+test("a declared limit must be an integer of at least 1", () => {
+  const define = (limit: number) =>
+    defineCommand({
+      description: "x",
+      input: z.object({}),
+      output: z.array(z.number()),
+      list: { limit },
+      examples: [{ input: {} }],
+      run: () => [],
+    });
+  for (const limit of [0, 1.5, Number.POSITIVE_INFINITY]) {
+    expect(() =>
+      createCli({ name: "x", version: "1.0.0", commands: { bad: define(limit) } }),
+    ).toThrow(`bad: list.limit must be an integer of at least 1, got ${limit}.`);
+  }
+});
+
+test("next keeps the call's --fields and an explicit --json, so the next page reads the same", async () => {
+  const r = await paged.run(["items", "--fields", "id", "--json"], { isTTY: true });
+  expect(r.data).toEqual([{ id: 1 }, { id: 2 }]);
+  expect(r.next?.command).toBe("x items --cursor c2 --fields id --json");
+  expect((await paged.run(["items", "--fields", "id,name"])).next?.command).toBe(
+    "x items --cursor c2 --fields id,name",
+  );
+});

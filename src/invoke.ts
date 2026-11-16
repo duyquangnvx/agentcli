@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { type AnyCommand, type Context, effectOf, inputOf, isRead, Page } from "./command.ts";
-import { type CommandPath, commandLineOf } from "./command-line.ts";
+import { type Carried, type CommandPath, commandLineOf } from "./command-line.ts";
 import { type EnvSource, envFromFile, readEnv } from "./env.ts";
 import { frameworkError } from "./errors.ts";
 import { createFetch, readOnly } from "./fetch.ts";
@@ -15,6 +15,7 @@ export interface Call {
   readonly at: CommandPath;
   readonly dryRun: boolean;
   readonly yes: boolean;
+  readonly carried: Carried;
 }
 
 export type Outcome =
@@ -78,7 +79,7 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   const { command, at } = call;
   const { label } = at;
   checkGates(call, label);
-  const input = await collectInput(command, call.inputSpec, call.values, runtime.stdin);
+  const { raw, input } = await collectInput(command, call.inputSpec, call.values, runtime.stdin);
   const source =
     command.env && runtime.envFile ? await envFromFile(runtime.envFile, runtime.env) : runtime.env;
   const ctx: Context<unknown> = {
@@ -88,6 +89,7 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     openFile,
   };
 
+  const limit = command.list ? (input as { limit: number }).limit : undefined;
   let result: unknown;
   // Branch on the effect, not on which functions exist, so an untyped command declaring `write` with only `run` fails instead of writing during a dry run.
   if (isRead(command)) {
@@ -107,20 +109,17 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   let data = page ? page.items : result;
   if (command.output)
     data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
-  if (command.list) checkLimit(data as unknown[], (input as { limit: number }).limit, label);
+  if (limit !== undefined) checkLimit(data as unknown[], limit, label);
   if (!page) return { kind: "done", data };
 
-  const next = conform(
-    inputOf(command),
-    { ...(input as Record<string, unknown>), cursor: page.cursor },
-    `"${label}" returned a cursor that fails its input schema.`,
-  );
+  const next = { ...raw, cursor: page.cursor };
+  conform(inputOf(command), next, `"${label}" returned a cursor that fails its input schema.`);
   return {
     kind: "done",
     data,
     next: {
       cursor: page.cursor,
-      command: commandLineOf(command).show(at.prefix, next as Record<string, unknown>),
+      command: commandLineOf(command).show(at.prefix, next, call.carried),
     },
   };
 }
