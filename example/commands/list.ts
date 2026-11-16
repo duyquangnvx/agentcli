@@ -19,6 +19,9 @@ export const list = defineCommand({
   }),
   output: z.array(Todo),
   list: { limit: 50 },
+  errors: {
+    INVALID_CURSOR: { exit: "usage", description: "--cursor is not one this command returned." },
+  },
   env: storeEnv,
   examples: [
     { input: {} },
