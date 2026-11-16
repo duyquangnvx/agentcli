@@ -1,7 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const repo = resolve(import.meta.dirname, "..");
 const tsc = join(repo, "node_modules/.bin/tsc");
@@ -37,7 +45,33 @@ const TSCONFIG = {
     noEmit: true,
     allowImportingTsExtensions: true,
   },
-  include: ["consumer.ts"],
+  include: ["consumer.ts", "snippets/*.ts"],
+};
+
+const HOW_TO_DIR = "docs/how-to";
+const SKILL = ".agents/skills/agent-friendly-cli/SKILL.md";
+
+const howTos = readdirSync(join(repo, HOW_TO_DIR))
+  .filter((name) => name.endsWith(".md"))
+  .map((name) => `${HOW_TO_DIR}/${name}`);
+
+const assertShipped = (installed: string): void => {
+  const missing = [SKILL, ...howTos].filter((file) => !existsSync(join(installed, file)));
+  if (missing.length > 0) {
+    throw new Error(`The installed package lacks ${missing.join(", ")}; add them to "files".`);
+  }
+};
+
+const TS_BLOCK = /^```ts\n([\s\S]*?)^```$/gm;
+
+const writeSnippets = (installed: string, dir: string): void => {
+  mkdirSync(dir);
+  for (const howTo of howTos) {
+    const markdown = readFileSync(join(installed, howTo), "utf8");
+    for (const [i, [, code = ""]] of [...markdown.matchAll(TS_BLOCK)].entries()) {
+      writeFileSync(join(dir, `${basename(howTo, ".md")}-${i + 1}.ts`), code);
+    }
+  }
 };
 
 const run = (command: string, args: string[], cwd: string): void => {
@@ -56,7 +90,10 @@ try {
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
   run("pnpm", ["add", "--prefer-offline", `./${tarball}`, "zod@^4", "@types/node@^22"], work);
 
-  run(tsc, ["-p", "."], work);
+  const installed = join(work, "node_modules/agentcli");
+  assertShipped(installed);
+  writeSnippets(installed, join(work, "snippets"));
+  execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
   run(process.execPath, ["consumer.ts"], work);
   console.log("The packed package installs, type-checks and runs.");
 } finally {

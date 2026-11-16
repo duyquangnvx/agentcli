@@ -13,7 +13,9 @@
   },
   "files": [
     "dist",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/how-to",
+    ".agents/skills/agent-friendly-cli"
   ],
   "scripts": {
     "lint": "biome check --error-on-warnings",
