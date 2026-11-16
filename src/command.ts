@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { ExitCode } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 
 export interface Context<E = z.output<NoEnv>> {
@@ -37,6 +38,11 @@ type NoEnv = z.ZodObject<Record<never, never>>;
 
 export type Effect = "read" | "write" | "destructive";
 
+export interface ErrorCodeDef {
+  exit: Exclude<keyof typeof ExitCode, "ok">;
+  description: string;
+}
+
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
 type MaybeTruncated<O extends z.ZodType, I extends z.ZodObject> =
   | z.input<O>
@@ -53,6 +59,8 @@ interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObj
   env?: E;
   /** Input keys that may also be passed positionally, in order. */
   positionals?: (keyof z.input<I> & string)[];
+  /** The Error Codes the command throws, each UPPER_SNAKE with its Exit Class; published in `--schema` and help. */
+  errors?: Record<string, ErrorCodeDef>;
   examples: [Example<I>, ...Example<I>[]];
   /** Text shown to humans on a TTY. Agents always get JSON. */
   render?(data: z.output<O>): string;

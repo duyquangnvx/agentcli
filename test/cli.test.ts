@@ -287,6 +287,14 @@ test("--schema exposes JSON Schema for one command or all", async () => {
   ]);
 });
 
+test("todo done and remove publish NOT_FOUND with exit code 3", async () => {
+  for (const command of ["done", "remove"]) {
+    expect((await run([command, "--schema"])).data.errors).toEqual({
+      NOT_FOUND: { exitCode: 3, description: expect.any(String) },
+    });
+  }
+});
+
 test("TTY mode renders for humans and sends errors to stderr", async () => {
   const ok = await run(["add", "A"], { isTTY: true });
   expect(ok.stdout).toBe("Added #1: A");

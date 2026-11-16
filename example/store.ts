@@ -29,6 +29,10 @@ export async function load(env: Env): Promise<Todo[]> {
   }
 }
 
+export const findErrors = {
+  NOT_FOUND: { exit: "notFound", description: "No todo has that id." },
+} as const;
+
 export async function findTodo(env: Env, id: number): Promise<Todo> {
   const todo = (await load(env)).find((t) => t.id === id);
   if (!todo) {

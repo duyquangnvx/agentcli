@@ -5,7 +5,7 @@ import { envFields } from "./env.ts";
 import { UsageError } from "./errors.ts";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
 
-const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
 const CREDENTIAL_WORDS = [
   ["password"],
   ["secret"],
@@ -79,6 +79,7 @@ export function validateCommands(tree: CommandTree): void {
       ...(command.description?.trim() ? [] : ["Command has no description."]),
       ...fieldIssues(line.fields),
       ...envIssues(command, label, envDescriptions),
+      ...errorCodeIssues(command),
       ...positionalIssues(line.fields, line.positionals),
       ...exampleIssues(command, line, label),
     ].map((message) => `  ${label}: ${message}`);
@@ -114,7 +115,7 @@ function envIssues(command: AnyCommand, label: string, seen: EnvDescriptions): s
     const issues: string[] = [];
     const name = variable.key;
     if (!variable.description?.trim()) issues.push(`Env variable "${name}" has no .describe().`);
-    if (!ENV_NAME.test(name)) issues.push(`Env variable "${name}" is not UPPER_SNAKE_CASE.`);
+    if (!UPPER_SNAKE.test(name)) issues.push(`Env variable "${name}" is not UPPER_SNAKE_CASE.`);
     if (!acceptsStrings(command.env.shape[name]))
       issues.push(`Env variable "${name}" rejects every string; use z.coerce or z.stringbool.`);
     const earlier = seen.get(name);
@@ -125,6 +126,13 @@ function envIssues(command: AnyCommand, label: string, seen: EnvDescriptions): s
       );
     return issues;
   });
+}
+
+function errorCodeIssues(command: AnyCommand): string[] {
+  return Object.entries(command.errors ?? {}).flatMap(([code, { description }]) => [
+    ...(UPPER_SNAKE.test(code) ? [] : [`Error code "${code}" is not UPPER_SNAKE_CASE.`]),
+    ...(description?.trim() ? [] : [`Error code "${code}" has no description.`]),
+  ]);
 }
 
 function positionalIssues(fields: readonly FieldSpec[], positionals: readonly string[]): string[] {
