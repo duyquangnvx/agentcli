@@ -2,7 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Command, defineCommand } from "../index.ts";
-import { notGlobalInstall, SETUP_ERRORS } from "./errors.ts";
+import { deniedAsWriteDenied, notGlobalInstall, SETUP_ERRORS } from "./errors.ts";
 import { globalDirOf, type NpmRunner, npmCaller } from "./npm.ts";
 import type { Package } from "./package.ts";
 import { exists, placeSkill, type SkillPlan, type SkillTargets } from "./skill.ts";
@@ -52,7 +52,7 @@ export function updateCommand({ pkg, setupLine, npm, skill }: Installer): Comman
     plan: async (): Promise<UpdatePlan> => {
       const prefix = await runNpm(["prefix", "-g"]);
       const globalDir = globalDirOf(prefix, pkg.name);
-      if (!(await isGlobalInstall(pkg.dir, globalDir))) {
+      if (!(await deniedAsWriteDenied(() => isGlobalInstall(pkg.dir, globalDir)))) {
         throw notGlobalInstall(pkg.name, pkg.dir, setupLine);
       }
       const latest = await runNpm(["view", `${pkg.name}@latest`, "version"]);
@@ -63,7 +63,7 @@ export function updateCommand({ pkg, setupLine, npm, skill }: Installer): Comman
         latest,
         prefix,
         upToDate,
-        skill: upToDate ? null : await installedSkill(skill, globalDir),
+        skill: upToDate ? null : await deniedAsWriteDenied(() => installedSkill(skill, globalDir)),
       };
     },
     apply: async (plan, ctx) => {
