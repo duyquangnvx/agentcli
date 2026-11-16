@@ -30,6 +30,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - A usage error without its own hint shows the command's usage line in the hint.
 - **Breaking:** A switch, the command's own or global, followed by the argument `true` or `false` fails as `UNEXPECTED_ARGUMENT` with a hint naming the switch's forms, instead of the word becoming a positional value. Callers write `--all=false` or `--no-all`, and put a positional that is literally `true` or `false` before the switch or after `--`.
 - Command help names `--fields` and points to the root help for the output format and exit codes.
+- An unknown flag that is a common synonym hints the flag it meant: `--output`, `--format` and `-o` hint `--json`; `--force`, `-f` and `--confirm` hint `--yes` on a destructive command; `--per-page`, `--page-size`, `--max`, `--count` and `-n` hint `--limit` on a List Command. A close spelling match is named after it.
 - A line a command logs after its call has ended, such as from a task it left running, is dropped, so the framework's own line stays last on stderr.
 - A request from `plan` with a method that is not safe, such as POST, fails as `UNSAFE_METHOD_IN_PLAN` instead of `INTERNAL`, and root `--schema` lists the code.
 

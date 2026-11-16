@@ -289,29 +289,69 @@ function setGlobal(globals: Globals, token: Extract<Token, { type: "global" }>):
   else globals[token.name] = token.on;
 }
 
+interface Kinds {
+  readonly destructive: boolean;
+  readonly list: boolean;
+}
+
+interface Synonym {
+  readonly typed: readonly string[];
+  readonly flag: string;
+  readonly more?: string;
+  readonly when: (kinds: Kinds) => boolean;
+}
+
+const SYNONYMS: readonly Synonym[] = [
+  {
+    typed: ["--output", "--format", "-o"],
+    flag: "--json",
+    more: " Piped output is already JSON.",
+    when: () => true,
+  },
+  { typed: ["--force", "-f", "--confirm"], flag: "--yes", when: (kinds) => kinds.destructive },
+  {
+    typed: ["--per-page", "--page-size", "--max", "--count", "-n"],
+    flag: "--limit",
+    when: (kinds) => kinds.list,
+  },
+];
+
+const synonymOf = (typed: string, kinds: Kinds) =>
+  SYNONYMS.find((synonym) => synonym.typed.includes(typed) && synonym.when(kinds));
+
 function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
   fields: readonly FieldSpec[],
+  kinds: Kinds,
   label: string,
 ): CliError {
   const valid = validFlags(fields);
   if (token.type === "short") {
+    const synonym = synonymOf(token.raw, kinds);
     const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
     return unknownFlag(
       `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
-      valid.filter((flag) => flag.startsWith(initial)),
+      synonym ? [synonym.flag] : valid.filter((flag) => flag.startsWith(initial)),
       valid,
-      " To pass a value that starts with a dash, put it after --.",
+      `${synonym?.more ?? ""} To pass a value that starts with a dash, put it after --.`,
     );
   }
-  const guess = suggest(`--${token.name}`, valid);
-  return unknownFlag(`Unknown flag --${token.name} for "${label}".`, guess ? [guess] : [], valid);
+  const typed = `--${token.name}`;
+  const guess = suggest(typed, valid);
+  const synonym = synonymOf(typed, kinds);
+  return unknownFlag(
+    `Unknown flag ${typed} for "${label}".`,
+    [synonym?.flag, guess].filter((flag) => flag !== undefined),
+    valid,
+    synonym?.more,
+  );
 }
 
 function parseArgs(
   rest: readonly string[],
   fields: readonly FieldSpec[],
   positionals: readonly string[],
+  kinds: Kinds,
   label: string,
 ): Parsed {
   const globals: Globals = {
@@ -350,7 +390,7 @@ function parseArgs(
         );
       case "short":
       case "unknown":
-        throw rejectFlag(token, fields, label);
+        throw rejectFlag(token, fields, kinds, label);
     }
   }
 
@@ -450,20 +490,20 @@ function renderCarried(carried: Carried | undefined): string[] {
 function build(
   fields: readonly FieldSpec[],
   positionals: readonly string[],
-  destructive: boolean,
+  kinds: Kinds,
 ): CommandLine {
   const byKey = new Map(fields.map((f) => [f.key, f]));
 
   function render(input: Readonly<Record<string, unknown>>): string[] {
     const leading = renderPositionals(input, positionals, byKey);
     const rest = fields.filter((field) => !leading.placed.has(field.key));
-    return [...leading.argv, ...renderFlags(input, rest), ...(destructive ? ["--yes"] : [])];
+    return [...leading.argv, ...renderFlags(input, rest), ...(kinds.destructive ? ["--yes"] : [])];
   }
 
   return {
     fields,
     positionals,
-    parse: (argv, label) => parseArgs(argv, fields, positionals, label),
+    parse: (argv, label) => parseArgs(argv, fields, positionals, kinds, label),
     render,
     usage(prefix) {
       const args = positionals.map((key) => {
@@ -479,18 +519,17 @@ function build(
   };
 }
 
-export const GROUP_LINE: CommandLine = build([], [], false);
+export const GROUP_LINE: CommandLine = build([], [], { destructive: false, list: false });
 
 const cache = new WeakMap<AnyCommand, CommandLine>();
 
 export function commandLineOf(command: AnyCommand): CommandLine {
   let line = cache.get(command);
   if (!line) {
-    line = build(
-      fieldsFrom(inputOf(command)),
-      command.positionals ?? [],
-      effectOf(command) === "destructive",
-    );
+    line = build(fieldsFrom(inputOf(command)), command.positionals ?? [], {
+      destructive: effectOf(command) === "destructive",
+      list: command.list !== undefined,
+    });
     cache.set(command, line);
   }
   return line;

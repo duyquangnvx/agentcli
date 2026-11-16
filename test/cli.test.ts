@@ -218,6 +218,31 @@ test("typos get a suggestion", async () => {
   expect(command.error?.hint).toBe('Did you mean "list"?');
 });
 
+test("an unknown flag that is a common synonym hints the flag it meant", async () => {
+  for (const argv of [
+    ["list", "--output", "json"],
+    ["list", "--format", "json"],
+    ["list", "-o", "json"],
+  ]) {
+    const r = await run(argv);
+    expect(r.error?.code).toBe("UNKNOWN_FLAG");
+    expect(r.error?.hint).toMatch(/--json/);
+    expect(r.error?.hint).toMatch(/piped output is already JSON/i);
+  }
+  for (const flag of ["--force", "-f", "--confirm"]) {
+    expect((await run(["remove", "1", flag])).error?.hint).toMatch(/Did you mean --yes\?/);
+  }
+  expect((await run(["add", "x", "--force"])).error?.hint).toMatch(/^Valid flags/);
+  for (const flag of ["--per-page", "--page-size", "--max", "--count", "-n"]) {
+    expect((await run(["list", flag, "5"])).error?.hint).toMatch(/^Did you mean --limit\b/);
+  }
+  expect((await run(["list", "--max", "5"])).error?.hint).toBe("Did you mean --limit or --tag?");
+  expect((await run(["add", "x", "--max", "5"])).error?.hint).toMatch(/^Valid flags/);
+  expect((await run(["add", "x", "--prority", "high"])).error?.hint).toBe(
+    "Did you mean --priority?",
+  );
+});
+
 test("unquoted multi-word positional is rejected with a hint", async () => {
   const r = await run(["add", "Buy", "milk"]);
   expect(r.error?.code).toBe("UNEXPECTED_ARGUMENT");
