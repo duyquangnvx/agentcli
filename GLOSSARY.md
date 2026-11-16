@@ -20,9 +20,9 @@ _Avoid_: argv, invocation, flags string
 What a command does to the world: `read` changes nothing, `write` changes state, `destructive` deletes or irreversibly changes state.
 _Avoid_: mutating, side effect, dangerous
 
-**Envelope**:
-The single JSON object a call prints to stdout, carrying either the result or an error.
-_Avoid_: response, payload, wrapper
+**Error Line**:
+The one JSON line a failed call writes last on stderr, carrying its code, message, hint and whether a re-run may succeed.
+_Avoid_: envelope, error response
 
 **Exit Class**:
 The category of a call's outcome, encoded as its process exit code so a caller can branch before parsing: ok, failure, usage, not found, retryable, permission.
@@ -39,6 +39,10 @@ _Avoid_: preview, simulation, plan mode
 **Truncation**:
 A result that holds only part of what matched, together with how to fetch the rest.
 _Avoid_: pagination, partial result
+
+**List Command**:
+A command declared to return a bounded page of items by default, with a standard way to ask for more per call and to fetch the rest.
+_Avoid_: paginated command, collection command
 
 **Unanswered Request**:
 A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
