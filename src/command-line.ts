@@ -1,12 +1,7 @@
-import {
-  type AnyCommand,
-  type CommandTree,
-  effectOf,
-  isCommand,
-} from "./command.js";
-import { UsageError } from "./errors.js";
-import { type FieldSpec, fieldsFrom, type Kind } from "./schema.js";
-import { camel, kebab, shellQuote, suggest } from "./util.js";
+import { type AnyCommand, type CommandTree, effectOf, isCommand } from "./command.ts";
+import { UsageError } from "./errors.ts";
+import { type FieldSpec, fieldsFrom, type Kind } from "./schema.ts";
+import { camel, itemAt, kebab, shellQuote, suggest } from "./util.ts";
 
 /** Flags the framework owns. Input schemas may not use these keys. */
 export const GLOBAL_FLAGS = {
@@ -24,8 +19,7 @@ export const GLOBAL_FLAGS = {
   },
   input: {
     takesValue: true,
-    description:
-      "Whole input as JSON: inline, @file, or - for stdin. Flags override it",
+    description: "Whole input as JSON: inline, @file, or - for stdin. Flags override it",
   },
   fields: {
     takesValue: true,
@@ -35,21 +29,17 @@ export const GLOBAL_FLAGS = {
   yes: { takesValue: false, description: "Confirm a destructive command" },
   dryRun: {
     takesValue: false,
-    description:
-      "Show what a write or destructive command would change, without changing it",
+    description: "Show what a write or destructive command would change, without changing it",
   },
   version: { takesValue: false, description: "Print the version" },
 } as const;
 
 export type GlobalName = keyof typeof GLOBAL_FLAGS;
 
-export const isGlobalName = (name: string): name is GlobalName =>
-  Object.hasOwn(GLOBAL_FLAGS, name);
+export const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
 
 type SwitchName = {
-  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends false
-    ? K
-    : never;
+  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends false ? K : never;
 }[GlobalName];
 
 // `--json` is read before parsing, by wantsJson.
@@ -66,10 +56,7 @@ export interface CommandPath {
   readonly label: string;
 }
 
-export function commandPath(
-  cliName: string,
-  path: readonly string[],
-): CommandPath {
+export function commandPath(cliName: string, path: readonly string[]): CommandPath {
   const prefix = [cliName, ...path];
   return { path, prefix, label: prefix.join(" ") };
 }
@@ -92,18 +79,15 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   let node: AnyCommand | CommandTree = tree;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
-    const token = argv[i]!;
+    const token = itemAt(argv, i);
     if (token.startsWith("-")) {
       rest.push(token);
       const name = camel(token.slice(2));
       const takesValue = isGlobalName(name) && GLOBAL_FLAGS[name].takesValue;
-      if (takesValue && i + 1 < argv.length) rest.push(argv[++i]!);
+      if (takesValue && i + 1 < argv.length) rest.push(itemAt(argv, ++i));
       continue;
     }
-    const next: AnyCommand | CommandTree | undefined = Object.hasOwn(
-      node,
-      token,
-    )
+    const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, token)
       ? node[token]
       : undefined;
     if (!next)
@@ -124,16 +108,10 @@ export function resolve(tree: CommandTree, argv: readonly string[]): Resolved {
   if (unknown) {
     const guess = suggest(unknown.name, unknown.available);
     const at = (name: string) => [...resolved.path, name].join(" ");
-    throw new UsageError(
-      "UNKNOWN_COMMAND",
-      `Unknown command "${at(unknown.name)}".`,
-      {
-        hint: guess
-          ? `Did you mean "${at(guess)}"?`
-          : `Available: ${unknown.available.join(", ")}.`,
-        details: { available: unknown.available },
-      },
-    );
+    throw new UsageError("UNKNOWN_COMMAND", `Unknown command "${at(unknown.name)}".`, {
+      hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
+      details: { available: unknown.available },
+    });
   }
   return resolved;
 }
@@ -141,33 +119,27 @@ export function resolve(tree: CommandTree, argv: readonly string[]): Resolved {
 function coerce(kind: Kind, raw: string, flag: string): unknown {
   switch (kind) {
     case "number":
-      return raw.trim() !== "" && !Number.isNaN(Number(raw))
-        ? Number(raw)
-        : raw;
+      return raw.trim() !== "" && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
     case "boolean":
-      return raw === "true" ? true : raw === "false" ? false : raw;
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+      return raw;
     case "object":
     case "json":
       try {
         return JSON.parse(raw);
       } catch (error) {
         if (kind === "json") return raw;
-        throw new UsageError(
-          "INVALID_JSON",
-          `${flag} expects a JSON object, got: ${raw}`,
-          { cause: error },
-        );
+        throw new UsageError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
+          cause: error,
+        });
       }
     default:
       return raw;
   }
 }
 
-function assign(
-  target: Record<string, unknown>,
-  field: FieldSpec,
-  raw: string,
-): void {
+function assign(target: Record<string, unknown>, field: FieldSpec, raw: string): void {
   if (field.kind !== "array") {
     target[field.key] = coerce(field.kind, raw, field.flag);
     return;
@@ -203,75 +175,57 @@ type Token =
 const SHORT_FLAG = /^-[A-Za-z]/;
 
 /** Classifies tokens without failing, so the parser and the JSON-mode check read flags the same way. */
-function tokenize(
-  rest: readonly string[],
-  byKey: ReadonlyMap<string, FieldSpec>,
-): Token[] {
+function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>): Token[] {
   const tokens: Token[] = [];
   for (let i = 0; i < rest.length; i++) {
-    const token = rest[i]!;
+    const token = itemAt(rest, i);
     if (token === "--") {
-      tokens.push(
-        ...rest.slice(i + 1).map((raw): Token => ({ type: "loose", raw })),
-      );
+      tokens.push(...rest.slice(i + 1).map((raw): Token => ({ type: "loose", raw })));
       break;
     }
-    if (token === "-h") {
-      tokens.push({ type: "global", name: "help", raw: "", on: true });
-      continue;
-    }
-    if (SHORT_FLAG.test(token)) {
-      tokens.push({ type: "short", raw: token });
-      continue;
-    }
-    if (!token.startsWith("--")) {
-      tokens.push({ type: "loose", raw: token });
-      continue;
-    }
-
-    const eq = token.indexOf("=");
-    const name = token.slice(2, eq === -1 ? undefined : eq);
-    const inline = eq === -1 ? undefined : token.slice(eq + 1);
-    const take = (): string | undefined =>
-      inline ?? (i + 1 < rest.length ? rest[++i] : undefined);
-
-    const field = byKey.get(camel(name)) ?? byKey.get(name);
-    const negated = name.startsWith("no-")
-      ? byKey.get(camel(name.slice(3)))
-      : undefined;
-    const globalName = camel(name);
-    if (field?.kind === "boolean") {
-      tokens.push({
-        type: "flag",
-        field,
-        value: inline === undefined ? true : coerce("boolean", inline, token),
-      });
-    } else if (field) {
-      const raw = take();
-      tokens.push(
-        raw === undefined
-          ? { type: "missingValue", name }
-          : { type: "field", field, raw },
-      );
-    } else if (negated?.kind === "boolean") {
-      tokens.push({ type: "flag", field: negated, value: false });
-    } else if (isGlobalName(globalName)) {
-      const takesValue = GLOBAL_FLAGS[globalName].takesValue;
-      const raw = takesValue ? take() : inline;
-      if (takesValue && raw === undefined)
-        tokens.push({ type: "missingValue", name });
-      else
-        tokens.push({
-          type: "global",
-          name: globalName,
-          raw: raw ?? "",
-          on: raw !== "false",
-        });
-    } else {
-      tokens.push({ type: "unknown", name });
+    if (token === "-h") tokens.push({ type: "global", name: "help", raw: "", on: true });
+    else if (SHORT_FLAG.test(token)) tokens.push({ type: "short", raw: token });
+    else if (!token.startsWith("--")) tokens.push({ type: "loose", raw: token });
+    else {
+      const following = rest[i + 1];
+      const long = longFlag(token, following, byKey);
+      if (long.tookNext) i++;
+      tokens.push(long.token);
     }
   }
   return tokens;
+}
+
+/** Reads one `--name` or `--name=value` token; `following` is the token after it, taken when the flag needs a value. */
+function longFlag(
+  token: string,
+  following: string | undefined,
+  byKey: ReadonlyMap<string, FieldSpec>,
+): { token: Token; tookNext: boolean } {
+  const eq = token.indexOf("=");
+  const name = token.slice(2, eq === -1 ? undefined : eq);
+  const inline = eq === -1 ? undefined : token.slice(eq + 1);
+  const valued = (make: (raw: string) => Token): { token: Token; tookNext: boolean } => {
+    const raw = inline ?? following;
+    if (raw === undefined) return { token: { type: "missingValue", name }, tookNext: false };
+    return { token: make(raw), tookNext: inline === undefined };
+  };
+  const done = (t: Token) => ({ token: t, tookNext: false });
+
+  const field = byKey.get(camel(name)) ?? byKey.get(name);
+  const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
+  const globalName = camel(name);
+  if (field?.kind === "boolean") {
+    const value = inline === undefined ? true : coerce("boolean", inline, token);
+    return done({ type: "flag", field, value });
+  }
+  if (field) return valued((raw) => ({ type: "field", field, raw }));
+  if (negated?.kind === "boolean") return done({ type: "flag", field: negated, value: false });
+  if (!isGlobalName(globalName)) return done({ type: "unknown", name });
+  if (GLOBAL_FLAGS[globalName].takesValue) {
+    return valued((raw) => ({ type: "global", name: globalName, raw, on: raw !== "false" }));
+  }
+  return done({ type: "global", name: globalName, raw: inline ?? "", on: inline !== "false" });
 }
 
 const validFlags = (fields: readonly FieldSpec[]): string[] => [
@@ -292,6 +246,35 @@ function unknownFlag(
     hint: hint + more,
     details: { valid },
   });
+}
+
+function setGlobal(globals: Globals, token: Extract<Token, { type: "global" }>): void {
+  if (token.name === "input") globals.input = token.raw;
+  else if (token.name === "fields")
+    globals.fields = token.raw
+      .split(",")
+      .map((f) => f.trim())
+      .filter(Boolean);
+  else if (token.name !== "json") globals[token.name] = token.on;
+}
+
+function rejectFlag(
+  token: Extract<Token, { type: "short" | "unknown" }>,
+  fields: readonly FieldSpec[],
+  label: string,
+): UsageError {
+  const valid = validFlags(fields);
+  if (token.type === "short") {
+    const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
+    return unknownFlag(
+      `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
+      valid.filter((flag) => flag.startsWith(initial)),
+      valid,
+      " To pass a value that starts with a dash, put it after --.",
+    );
+  }
+  const guess = suggest(`--${token.name}`, valid);
+  return unknownFlag(`Unknown flag --${token.name} for "${label}".`, guess ? [guess] : [], valid);
 }
 
 function parseArgs(
@@ -323,38 +306,13 @@ function parseArgs(
         assign(values, token.field, token.raw);
         break;
       case "global":
-        if (token.name === "input") globals.input = token.raw;
-        else if (token.name === "fields")
-          globals.fields = token.raw
-            .split(",")
-            .map((f) => f.trim())
-            .filter(Boolean);
-        else if (token.name !== "json") globals[token.name] = token.on;
+        setGlobal(globals, token);
         break;
       case "missingValue":
-        throw new UsageError(
-          "MISSING_VALUE",
-          `--${token.name} expects a value.`,
-        );
-      case "short": {
-        const valid = validFlags(fields);
-        const initial = `--${token.raw[1]!.toLowerCase()}`;
-        throw unknownFlag(
-          `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
-          valid.filter((flag) => flag.startsWith(initial)),
-          valid,
-          " To pass a value that starts with a dash, put it after --.",
-        );
-      }
-      case "unknown": {
-        const valid = validFlags(fields);
-        const guess = suggest(`--${token.name}`, valid);
-        throw unknownFlag(
-          `Unknown flag --${token.name} for "${label}".`,
-          guess ? [guess] : [],
-          valid,
-        );
-      }
+        throw new UsageError("MISSING_VALUE", `--${token.name} expects a value.`);
+      case "short":
+      case "unknown":
+        throw rejectFlag(token, fields, label);
     }
   }
 
@@ -362,15 +320,11 @@ function parseArgs(
     const key = positionals[Math.min(index, positionals.length - 1)];
     const field = key === undefined ? undefined : byKey.get(key);
     if (!field || (index >= positionals.length && field.kind !== "array")) {
-      throw new UsageError(
-        "UNEXPECTED_ARGUMENT",
-        `Unexpected argument "${raw}" for "${label}".`,
-        {
-          hint: positionals.length
-            ? `"${label}" takes ${positionals.length} positional argument(s): ${positionals.join(", ")}. Quote values containing spaces.`
-            : `"${label}" takes no positional arguments; pass values as flags.`,
-        },
-      );
+      throw new UsageError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
+        hint: positionals.length
+          ? `"${label}" takes ${positionals.length} positional argument(s): ${positionals.join(", ")}. Quote values containing spaces.`
+          : `"${label}" takes no positional arguments; pass values as flags.`,
+      });
     }
     assign(values, field, raw);
   }
@@ -388,31 +342,56 @@ export interface CommandLine {
   /** `prefix` is the CLI name followed by the command path. */
   usage(prefix: readonly string[]): string;
   /** Quoted so a caller can paste it into a shell as is. */
-  show(
-    prefix: readonly string[],
-    input: Readonly<Record<string, unknown>>,
-  ): string;
+  show(prefix: readonly string[], input: Readonly<Record<string, unknown>>): string;
   /** The flag an input key is spelled as, or the key itself when it is not a field. */
   flagOf(key: string): string;
 }
 
 const isDefault = (field: FieldSpec, value: unknown): boolean =>
-  field.default !== undefined &&
-  JSON.stringify(field.default) === JSON.stringify(value);
+  field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
 
 // A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.
 const text = (kind: Kind, value: unknown): string =>
   typeof value === "string" && kind !== "json" ? value : JSON.stringify(value);
 
 function spell(field: FieldSpec, value: unknown): string[] {
-  if (field.kind !== "array" || !Array.isArray(value))
-    return [text(field.kind, value)];
+  if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
   // Parsing spreads a value that reads as a JSON array, and an empty array would otherwise leave no argument, so both are passed whole as one.
-  const whole =
-    items.length === 0 ||
-    items.some((item) => item.trimStart().startsWith("["));
+  const whole = items.length === 0 || items.some((item) => item.trimStart().startsWith("["));
   return whole ? [JSON.stringify(value)] : items;
+}
+
+function renderPositionals(
+  input: Readonly<Record<string, unknown>>,
+  positionals: readonly string[],
+  byKey: ReadonlyMap<string, FieldSpec>,
+): { argv: string[]; placed: Set<string> } {
+  const argv: string[] = [];
+  const placed = new Set<string>();
+  for (const key of positionals) {
+    const value = input[key];
+    const field = byKey.get(key);
+    if (value === undefined || !field) break;
+    const items = spell(field, value);
+    // Parsing reads a leading dash as a flag, so from here on values go in flag form.
+    if (items.some((item) => item.startsWith("-"))) break;
+    argv.push(...items);
+    placed.add(key);
+  }
+  return { argv, placed };
+}
+
+function renderFlags(
+  input: Readonly<Record<string, unknown>>,
+  fields: readonly FieldSpec[],
+): string[] {
+  return fields.flatMap((field) => {
+    const value = input[field.key];
+    if (value === undefined || isDefault(field, value)) return [];
+    if (typeof value === "boolean") return [value ? field.flag : `--no-${field.flag.slice(2)}`];
+    return spell(field, value).flatMap((item) => [field.flag, item]);
+  });
 }
 
 function build(
@@ -423,33 +402,9 @@ function build(
   const byKey = new Map(fields.map((f) => [f.key, f]));
 
   function render(input: Readonly<Record<string, unknown>>): string[] {
-    const argv: string[] = [];
-    const placed = new Set<string>();
-    for (const key of positionals) {
-      const value = input[key];
-      if (value === undefined) break;
-      const field = byKey.get(key);
-      if (!field) break;
-      const items = spell(field, value);
-      // Parsing reads a leading dash as a flag, so from here on values go in flag form.
-      if (items.some((item) => item.startsWith("-"))) break;
-      argv.push(...items);
-      placed.add(key);
-    }
-    for (const field of fields) {
-      const value = input[field.key];
-      if (
-        value === undefined ||
-        placed.has(field.key) ||
-        isDefault(field, value)
-      )
-        continue;
-      if (typeof value === "boolean")
-        argv.push(value ? field.flag : `--no-${field.flag.slice(2)}`);
-      else for (const item of spell(field, value)) argv.push(field.flag, item);
-    }
-    if (destructive) argv.push("--yes");
-    return argv;
+    const leading = renderPositionals(input, positionals, byKey);
+    const rest = fields.filter((field) => !leading.placed.has(field.key));
+    return [...leading.argv, ...renderFlags(input, rest), ...(destructive ? ["--yes"] : [])];
   }
 
   return {
@@ -466,8 +421,7 @@ function build(
       return [...prefix, ...args, "[flags]"].join(" ");
     },
     flagOf: (key) => byKey.get(key)?.flag ?? key,
-    show: (prefix, input) =>
-      [...prefix, ...render(input)].map(shellQuote).join(" "),
+    show: (prefix, input) => [...prefix, ...render(input)].map(shellQuote).join(" "),
   };
 }
 

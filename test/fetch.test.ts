@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.js";
+import { createCli, defineCommand } from "../src/index.ts";
 
 const URL_BASE = "https://api.example.com";
 
@@ -60,8 +60,7 @@ const status =
     new Response("{}", { status: code, headers });
 
 test("an answer returns to the command as a Response", async () => {
-  const fake: typeof fetch = async () =>
-    Response.json({ name: "Ann" }, { status: 200 });
+  const fake: typeof fetch = async () => Response.json({ name: "Ann" }, { status: 200 });
   const r = await cli.run(["get", "/me"], { fetch: fake });
   expect(r.envelope?.data).toEqual({ status: 200, body: { name: "Ann" } });
 });
@@ -139,9 +138,7 @@ test("Retry-After in seconds counts from now", async () => {
   const r = await cli.run(["send", "GET", "/me"], {
     fetch: status(503, { "retry-after": "120" }),
   });
-  const { retryAt } = z
-    .object({ retryAt: z.string() })
-    .parse(r.envelope?.error?.details);
+  const { retryAt } = z.object({ retryAt: z.string() }).parse(r.envelope?.error?.details);
   const at = Date.parse(retryAt);
   expect(at).toBeGreaterThanOrEqual(before + 120_000);
   expect(at).toBeLessThanOrEqual(Date.now() + 120_000);
@@ -167,9 +164,7 @@ test("a body that stalls fails at the deadline too", async () => {
       new ReadableStream({
         start(controller) {
           controller.enqueue(new TextEncoder().encode("{"));
-          init?.signal?.addEventListener("abort", () =>
-            controller.error(init.signal?.reason),
-          );
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
         },
       }),
     );
@@ -182,18 +177,13 @@ test.each([
   ["dropped", dropped],
   ["a 502", status(502)],
   ["a 429", status(429)],
-])(
-  "a failure after %s names the path but never the query",
-  async (_name, fake) => {
-    const r = await cli.run(["send", "POST", "/me/feed?access_token=s3cret"], {
-      fetch: fake,
-    });
-    expect(r.envelope?.error?.message).toContain(
-      "POST https://api.example.com/me/feed",
-    );
-    expect(`${r.stdout}\n${r.stderr}`).not.toContain("s3cret");
-  },
-);
+])("a failure after %s names the path but never the query", async (_name, fake) => {
+  const r = await cli.run(["send", "POST", "/me/feed?access_token=s3cret"], {
+    fetch: fake,
+  });
+  expect(r.envelope?.error?.message).toContain("POST https://api.example.com/me/feed");
+  expect(`${r.stdout}\n${r.stderr}`).not.toContain("s3cret");
+});
 
 test("each request is sent exactly once", async () => {
   let calls = 0;

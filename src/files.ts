@@ -1,8 +1,8 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { CliError, ExitCode, UsageError } from "./errors.js";
-import { isErrnoException } from "./util.js";
+import { CliError, ExitCode, UsageError } from "./errors.ts";
+import { isErrnoException } from "./util.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
 
@@ -16,15 +16,11 @@ function openFailure(path: string, error: unknown): unknown {
     });
   }
   if (code !== undefined && DENIED.has(code)) {
-    return new CliError(
-      "FILE_ACCESS_DENIED",
-      `Cannot read ${path} (${code}).`,
-      {
-        hint: `Grant read access to ${path}, or pass a file that is readable.`,
-        exitCode: ExitCode.permission,
-        cause: error,
-      },
-    );
+    return new CliError("FILE_ACCESS_DENIED", `Cannot read ${path} (${code}).`, {
+      hint: `Grant read access to ${path}, or pass a file that is readable.`,
+      exitCode: ExitCode.permission,
+      cause: error,
+    });
   }
   return error;
 }

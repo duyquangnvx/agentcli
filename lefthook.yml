@@ -1,0 +1,15 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: biome
+      run: node_modules/.bin/biome check --write --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    - name: typecheck
+      glob: "*.{ts,tsx,mts,cts}"
+      # Without this, a commit that only deletes TypeScript files still runs tsc.
+      files: git diff --name-only --cached --diff-filter=ACMR
+      run: node_modules/.bin/tsc && node_modules/.bin/tsc -p tsconfig.build.json --noEmit
+    - name: test
+      glob: "*.{ts,tsx,mts,cts}"
+      files: git diff --name-only --cached --diff-filter=ACMR
+      run: node_modules/.bin/vitest run

@@ -1,15 +1,12 @@
-import { CliError, ExitCode } from "./errors.js";
-import { isErrnoException } from "./util.js";
+import { CliError, ExitCode } from "./errors.ts";
+import { isErrnoException } from "./util.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
   timeoutMs?: number;
 };
 
-export type CtxFetch = (
-  input: string | URL,
-  init?: FetchInit,
-) => Promise<Response>;
+export type CtxFetch = (input: string | URL, init?: FetchInit) => Promise<Response>;
 
 // Codes undici reports when the connection never opened, so the server cannot have seen the request.
 const NOT_CONNECTED = new Set([
@@ -58,21 +55,13 @@ const MS_PER_SECOND = 1000;
 function retryAtOf(response: Response): string | undefined {
   const value = response.headers.get("retry-after")?.trim();
   if (!value) return undefined;
-  const at = /^\d+$/.test(value)
-    ? Date.now() + Number(value) * MS_PER_SECOND
-    : Date.parse(value);
+  const at = /^\d+$/.test(value) ? Date.now() + Number(value) * MS_PER_SECOND : Date.parse(value);
   return Number.isNaN(at) ? undefined : new Date(at).toISOString();
 }
 
-function unavailable(
-  target: string,
-  why: string,
-  { cause, retryAt }: Failure,
-): CliError {
+function unavailable(target: string, why: string, { cause, retryAt }: Failure): CliError {
   return new CliError("UNAVAILABLE", `${target} ${why}.`, {
-    hint: retryAt
-      ? `Re-run the same command after ${retryAt}.`
-      : "Re-run the same command later.",
+    hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
     exitCode: ExitCode.retryable,
     ...(retryAt && { details: { retryAt } }),
     cause,
@@ -81,13 +70,8 @@ function unavailable(
 
 // A deadline can fire before the connection opens; calling that UNANSWERED errs on the safe side, since the hint only asks the caller to check first.
 /** What the server may or may not have applied: a re-run is only safe for an idempotent method. */
-function unanswered(
-  { method, target }: Sent,
-  why: string,
-  { cause, retryAt }: Failure,
-): CliError {
-  if (IDEMPOTENT.has(method))
-    return unavailable(target, why, { cause, retryAt });
+function unanswered({ method, target }: Sent, why: string, { cause, retryAt }: Failure): CliError {
+  if (IDEMPOTENT.has(method)) return unavailable(target, why, { cause, retryAt });
   return new CliError("UNANSWERED", `${target} ${why}.`, {
     hint: "The request may have taken effect; check before re-running, or it may be applied twice.",
     cause,
@@ -110,17 +94,14 @@ async function buffered(response: Response): Promise<Response> {
 /** A slow uplink still sends a body in time; a size-based budget keeps `fetch` sending `Content-Length`, which a stream body would drop. */
 const MIN_UPLOAD_BYTES_PER_SECOND = 256 * 1024;
 
-function sizeOf(body: BodyInit | null | undefined): number {
+function sizeOf(body: RequestInit["body"] | File | string): number {
   if (body instanceof Blob) return body.size;
   if (typeof body === "string") return Buffer.byteLength(body);
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
     return body.byteLength;
   }
   if (body instanceof FormData) {
-    return [...body.values()].reduce(
-      (total, value) => total + sizeOf(value),
-      0,
-    );
+    return [...body.values()].reduce((total, value) => total + sizeOf(value), 0);
   }
   return 0;
 }
@@ -129,10 +110,7 @@ export function createFetch(send: typeof fetch): CtxFetch {
   return async (input, init = {}) => {
     const { timeoutMs: base = DEFAULT_TIMEOUT_MS, ...rest } = init;
     const timeoutMs =
-      base +
-      Math.ceil(
-        (sizeOf(rest.body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND,
-      );
+      base + Math.ceil((sizeOf(rest.body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
     const signal = AbortSignal.timeout(timeoutMs);
     const request = sentOf(input, rest);
     let response: Response;
@@ -175,9 +153,7 @@ export function readOnly(send: CtxFetch): CtxFetch {
   return async (input, init) => {
     const { method, target } = sentOf(input, init);
     if (!SAFE.has(method)) {
-      throw new Error(
-        `plan sent ${target}; plan may only read, so send it from apply.`,
-      );
+      throw new Error(`plan sent ${target}; plan may only read, so send it from apply.`);
     }
     return send(input, init);
   };

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineCommand } from "../../src/index.js";
-import { findTodo, load, save, storeEnv } from "../store.js";
+import { defineCommand } from "../../src/index.ts";
+import { findTodo, load, save, storeEnv } from "../store.ts";
 
 export const remove = defineCommand({
   description: "Permanently delete a todo.",

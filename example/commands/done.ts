@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineCommand } from "../../src/index.js";
-import { findTodo, load, save, storeEnv, Todo } from "../store.js";
+import { defineCommand } from "../../src/index.ts";
+import { findTodo, load, save, storeEnv, Todo } from "../store.ts";
 
 export const done = defineCommand({
   description: "Mark a todo as completed.",

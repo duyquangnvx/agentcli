@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.js";
+import { createCli, defineCommand } from "../src/index.ts";
 
 const deployEnv = z.object({
   DEPLOY_TOKEN: z.string().describe("Token for deploys"),
@@ -60,12 +60,7 @@ test("ctx.env holds only the declared variables, parsed", async () => {
 });
 
 test("help, schema and version never require the environment", async () => {
-  for (const argv of [
-    ["deploy", "--help"],
-    ["deploy", "--schema"],
-    ["--version"],
-    ["--help"],
-  ]) {
+  for (const argv of [["deploy", "--help"], ["deploy", "--schema"], ["--version"], ["--help"]]) {
     expect((await cli.run(argv, { env: {} })).exitCode).toBe(0);
   }
 });
@@ -165,9 +160,7 @@ test("a refinement across variables fails as ENV_INVALID naming them, and custom
   const pairCli = createCli({ name: "p", version: "1", commands: { pair } });
   const same = await pairCli.run(["pair"], { env: { A: "same", B: "same" } });
   expect(same.envelope?.error?.code).toBe("ENV_INVALID");
-  expect(same.envelope?.error?.hint).toBe(
-    "Fix A (First), B (Second) and re-run.",
-  );
+  expect(same.envelope?.error?.hint).toBe("Fix A (First), B (Second) and re-run.");
   const short = await pairCli.run(["pair"], { env: { A: "s3c", B: "x" } });
   expect(short.envelope?.error?.code).toBe("ENV_INVALID");
   expect(short.stdout).not.toContain("s3c");

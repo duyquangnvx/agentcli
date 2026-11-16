@@ -5,18 +5,18 @@ import {
   effectOf,
   flatten,
   isCommand,
-} from "./command.js";
+} from "./command.ts";
 import {
   commandLineOf,
   commandPath,
   GLOBAL_FLAGS,
   type GlobalName,
   isGlobalName,
-} from "./command-line.js";
-import { envFields } from "./env.js";
-import { OUTPUT_CONTRACT } from "./output.js";
-import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.js";
-import { kebab } from "./util.js";
+} from "./command-line.ts";
+import { envFields } from "./env.ts";
+import { OUTPUT_CONTRACT } from "./output.ts";
+import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
+import { kebab } from "./util.ts";
 
 export interface CliMeta {
   readonly name: string;
@@ -26,35 +26,26 @@ export interface CliMeta {
 
 function table(rows: readonly (readonly [string, string])[]): string {
   const width = Math.max(...rows.map(([left]) => left.length));
-  return rows
-    .map(([left, right]) => `  ${left.padEnd(width)}  ${right}`.trimEnd())
-    .join("\n");
+  return rows.map(([left, right]) => `  ${left.padEnd(width)}  ${right}`.trimEnd()).join("\n");
 }
 
 function globalRow(name: GlobalName): [string, string] {
   const flag = GLOBAL_FLAGS[name];
-  return [
-    `--${kebab(name)}${flag.takesValue ? " <value>" : ""}`,
-    flag.description,
-  ];
+  return [`--${kebab(name)}${flag.takesValue ? " <value>" : ""}`, flag.description];
 }
 
 function typeLabel(field: FieldSpec): string {
-  const scalar = field.enum
-    ? field.enum.join("|")
-    : field.kind === "array"
-      ? field.itemKind
-      : field.kind;
   if (field.kind === "boolean") return "";
+  const kind = field.kind === "array" ? field.itemKind : field.kind;
+  const scalar = field.enum ? field.enum.join("|") : kind;
   return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
 }
 
-const presence = (field: FieldSpec): string =>
-  field.required
-    ? "required"
-    : field.default !== undefined
-      ? `default: ${JSON.stringify(field.default)}`
-      : "optional";
+function presence(field: FieldSpec): string {
+  if (field.required) return "required";
+  if (field.default !== undefined) return `default: ${JSON.stringify(field.default)}`;
+  return "optional";
+}
 
 function envSection(
   rows: readonly (readonly [string, string | undefined, string])[],
@@ -65,9 +56,7 @@ function envSection(
     name,
     `${description ?? ""} (${note})`.trim(),
   ]);
-  const file = envFile
-    ? `\n  Also read from ${envFile}; the environment wins.`
-    : "";
+  const file = envFile ? `\n  Also read from ${envFile}; the environment wins.` : "";
   return `Environment:\n${table(lines)}${file}`;
 }
 
@@ -77,15 +66,8 @@ const commandEnv = (command: AnyCommand, envFile?: string): string =>
     envFile,
   );
 
-function treeEnv(
-  path: readonly string[],
-  tree: CommandTree,
-  envFile: string | undefined,
-): string {
-  const byName = new Map<
-    string,
-    { description?: string; required: string[]; read: string[] }
-  >();
+function treeEnv(path: readonly string[], tree: CommandTree, envFile: string | undefined): string {
+  const byName = new Map<string, { description?: string; required: string[]; read: string[] }>();
   for (const entry of flatten(tree, path)) {
     const commandName = entry.path.join(" ");
     for (const variable of envFields(entry.command)) {
@@ -114,9 +96,7 @@ function treeEnv(
 }
 
 const alsoFlags = (effect: Effect): GlobalName[] =>
-  effect === "read"
-    ? ["input", "fields", "schema"]
-    : ["input", "fields", "schema", "dryRun"];
+  effect === "read" ? ["input", "fields", "schema"] : ["input", "fields", "schema", "dryRun"];
 
 export function commandHelp(
   meta: CliMeta,
@@ -131,9 +111,7 @@ export function commandHelp(
   const flags = fields.map((field): [string, string] => {
     const notes = [
       presence(field),
-      positionals.includes(field.key)
-        ? `positional ${positionals.indexOf(field.key) + 1}`
-        : "",
+      positionals.includes(field.key) ? `positional ${positionals.indexOf(field.key) + 1}` : "",
     ].filter(Boolean);
     return [
       `${field.flag}${typeLabel(field)}`,
@@ -141,13 +119,11 @@ export function commandHelp(
     ];
   });
   const examples = command.examples.map(
-    (ex) =>
-      `${ex.description ? `  # ${ex.description}\n` : ""}  ${line.show(prefix, ex.input)}`,
+    (ex) => `${ex.description ? `  # ${ex.description}\n` : ""}  ${line.show(prefix, ex.input)}`,
   );
   return [
     `Usage: ${line.usage(prefix)}`,
-    command.description +
-      (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
+    command.description + (effect === "destructive" ? "\nDestructive: requires --yes." : ""),
     flags.length ? `Flags:\n${table(flags)}` : "",
     commandEnv(command, envFile),
     `Examples:\n${examples.join("\n")}`,
@@ -165,13 +141,10 @@ export function groupHelp(
   tree: CommandTree,
   envFile?: string,
 ): string {
-  const commands = flatten(tree, path).map(
-    ({ path: p, command }): [string, string] => [
-      p.join(" "),
-      command.description +
-        (effectOf(command) === "destructive" ? " (destructive)" : ""),
-    ],
-  );
+  const commands = flatten(tree, path).map(({ path: p, command }): [string, string] => [
+    p.join(" "),
+    command.description + (effectOf(command) === "destructive" ? " (destructive)" : ""),
+  ]);
   const globals = Object.keys(GLOBAL_FLAGS).filter(isGlobalName).map(globalRow);
   return [
     path.length
@@ -237,13 +210,8 @@ export function describe(
     version: meta.version,
     ...(meta.description && { description: meta.description }),
     globalFlags: Object.fromEntries(
-      Object.entries(GLOBAL_FLAGS).map(([k, v]) => [
-        `--${kebab(k)}`,
-        v.description,
-      ]),
+      Object.entries(GLOBAL_FLAGS).map(([k, v]) => [`--${kebab(k)}`, v.description]),
     ),
-    commands: flatten(node, path).map((entry) =>
-      describeCommand(meta, entry.path, entry.command),
-    ),
+    commands: flatten(node, path).map((entry) => describeCommand(meta, entry.path, entry.command)),
   };
 }

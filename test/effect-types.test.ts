@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { defineCommand, type Example } from "../src/index.js";
+import { defineCommand, type Example } from "../src/index.ts";
 
 // The @ts-expect-error lines are the assertions: `npm run typecheck` fails if any of them stops being an error.
 test("the effect decides whether a command has run or plan/apply", () => {

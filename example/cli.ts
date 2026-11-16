@@ -1,8 +1,8 @@
-import { createCli } from "../src/index.js";
-import { add } from "./commands/add.js";
-import { done } from "./commands/done.js";
-import { list } from "./commands/list.js";
-import { remove } from "./commands/remove.js";
+import { createCli } from "../src/index.ts";
+import { add } from "./commands/add.ts";
+import { done } from "./commands/done.ts";
+import { list } from "./commands/list.ts";
+import { remove } from "./commands/remove.ts";
 
 export const cli = createCli({
   name: "todo",

@@ -1,13 +1,9 @@
 import type { z } from "zod";
-import { type CommandTree, flatten } from "./command.js";
-import {
-  type CommandLine,
-  commandLineOf,
-  GLOBAL_FLAGS,
-} from "./command-line.js";
-import { envFields } from "./env.js";
-import { UsageError } from "./errors.js";
-import { type JsonSchema, toJsonSchema } from "./schema.js";
+import { type AnyCommand, type CommandTree, flatten } from "./command.ts";
+import { type CommandLine, commandLineOf, GLOBAL_FLAGS } from "./command-line.ts";
+import { envFields } from "./env.ts";
+import { UsageError } from "./errors.ts";
+import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 const CREDENTIAL_WORDS = [
@@ -22,9 +18,7 @@ const CREDENTIAL_WORDS = [
 ];
 
 function looksLikeCredential(key: string): boolean {
-  const words = (key.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g) ?? []).map(
-    (w) => w.toLowerCase(),
-  );
+  const words = (key.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g) ?? []).map((w) => w.toLowerCase());
   return CREDENTIAL_WORDS.some((needle) =>
     words.some((_, i) => needle.every((w, j) => words[i + j] === w)),
   );
@@ -42,8 +36,7 @@ function admitsString(schema: JsonSchema): boolean {
   const variants: JsonSchema[] | undefined = schema.anyOf ?? schema.oneOf;
   if (variants) return variants.some(admitsString);
   if (schema.type === "string" || typeof schema.const === "string") return true;
-  if (schema.enum)
-    return schema.enum.some((v: unknown) => typeof v === "string");
+  if (schema.enum) return schema.enum.some((v: unknown) => typeof v === "string");
   return Object.keys(schema).every((key) => ANNOTATIONS.has(key));
 }
 
@@ -74,107 +67,96 @@ function roundTrip(
   return result.success ? undefined : firstIssue(result.error);
 }
 
+type EnvDescriptions = Map<string, { description?: string; declaredIn: string }>;
+
 /** Fails unless every command is callable and self-explanatory to an agent that has only `--help` to go on. */
 export function validateCommands(tree: CommandTree): void {
-  const issues: string[] = [];
-  const envDescriptions = new Map<
-    string,
-    { description?: string; declaredIn: string }
-  >();
-  for (const { path, command } of flatten(tree)) {
-    const add = (message: string) =>
-      issues.push(`  ${path.join(" ")}: ${message}`);
+  const envDescriptions: EnvDescriptions = new Map();
+  const issues = flatten(tree).flatMap(({ path, command }) => {
+    const label = path.join(" ");
     const line = commandLineOf(command);
-    const { fields, positionals } = line;
-    const byKey = new Map(fields.map((f) => [f.key, f]));
+    return [
+      ...(command.description?.trim() ? [] : ["Command has no description."]),
+      ...fieldIssues(line.fields),
+      ...envIssues(command, label, envDescriptions),
+      ...positionalIssues(line.fields, line.positionals),
+      ...exampleIssues(command, line, label),
+    ].map((message) => `  ${label}: ${message}`);
+  });
+  if (issues.length) throw new Error(["Invalid command definitions:", ...issues].join("\n"));
+}
 
-    if (!command.description?.trim()) add("Command has no description.");
-
-    for (const field of fields) {
-      if (!field.description?.trim())
-        add(`Input field "${field.key}" has no .describe().`);
-      if (Object.hasOwn(GLOBAL_FLAGS, field.key)) {
-        add(
-          `Input field "${field.key}" collides with the global ${field.flag} flag.`,
-        );
-      }
-      const negated = fields.find(
-        (other) =>
-          other.kind === "boolean" &&
-          `--no-${other.flag.slice(2)}` === field.flag,
+function fieldIssues(fields: readonly FieldSpec[]): string[] {
+  return fields.flatMap((field) => {
+    const issues: string[] = [];
+    if (!field.description?.trim()) issues.push(`Input field "${field.key}" has no .describe().`);
+    if (Object.hasOwn(GLOBAL_FLAGS, field.key)) {
+      issues.push(`Input field "${field.key}" collides with the global ${field.flag} flag.`);
+    }
+    const negated = fields.find(
+      (other) => other.kind === "boolean" && `--no-${other.flag.slice(2)}` === field.flag,
+    );
+    if (negated)
+      issues.push(
+        `Input field "${field.key}" is spelled ${field.flag}, which negates "${negated.key}".`,
       );
-      if (negated)
-        add(
-          `Input field "${field.key}" is spelled ${field.flag}, which negates "${negated.key}".`,
-        );
-      if (looksLikeCredential(field.key))
-        add(
-          `Input field "${field.key}" looks like a credential; read it from env so it stays out of shell history and agent context.`,
-        );
-    }
-
-    for (const variable of envFields(command)) {
-      const name = variable.key;
-      if (!variable.description?.trim())
-        add(`Env variable "${name}" has no .describe().`);
-      if (!ENV_NAME.test(name))
-        add(`Env variable "${name}" is not UPPER_SNAKE_CASE.`);
-      if (!acceptsStrings(command.env.shape[name]))
-        add(
-          `Env variable "${name}" rejects every string; use z.coerce or z.stringbool.`,
-        );
-      const earlier = envDescriptions.get(name);
-      if (!earlier)
-        envDescriptions.set(name, {
-          description: variable.description,
-          declaredIn: path.join(" "),
-        });
-      else if (earlier.description !== variable.description)
-        add(
-          `Env variable "${name}" is described differently in "${earlier.declaredIn}"; export one schema and reuse it.`,
-        );
-    }
-
-    for (const [index, key] of positionals.entries()) {
-      const field = byKey.get(key);
-      if (positionals.indexOf(key) !== index) {
-        add(`Positional "${key}" is listed more than once.`);
-        continue;
-      }
-      if (!field) add(`Positional "${key}" is not an input field.`);
-      else if (field.kind === "array" && index !== positionals.length - 1) {
-        add(`Array positional "${key}" must be last.`);
-      }
-      const optional = positionals
-        .slice(0, index)
-        .find((earlier) => byKey.get(earlier)?.required === false);
-      if (field?.required && optional) {
-        add(
-          `Optional positional "${optional}" comes before required "${key}", so "${key}" cannot be passed positionally alone.`,
-        );
-      }
-    }
-
-    for (const [index, example] of command.examples.entries()) {
-      const result = command.input.safeParse(example.input);
-      if (!result.success) {
-        add(
-          `Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`,
-        );
-        continue;
-      }
-      const reparsed = roundTrip(
-        line,
-        command.input,
-        example.input,
-        path.join(" "),
+    if (looksLikeCredential(field.key))
+      issues.push(
+        `Input field "${field.key}" looks like a credential; read it from env so it stays out of shell history and agent context.`,
       );
-      if (reparsed)
-        add(
-          `Example ${index + 1} does not survive its command line: ${reparsed}`,
-        );
+    return issues;
+  });
+}
+
+/** Records each variable's description in `seen`, so a later command that describes it differently is caught. */
+function envIssues(command: AnyCommand, label: string, seen: EnvDescriptions): string[] {
+  return envFields(command).flatMap((variable) => {
+    const issues: string[] = [];
+    const name = variable.key;
+    if (!variable.description?.trim()) issues.push(`Env variable "${name}" has no .describe().`);
+    if (!ENV_NAME.test(name)) issues.push(`Env variable "${name}" is not UPPER_SNAKE_CASE.`);
+    if (!acceptsStrings(command.env.shape[name]))
+      issues.push(`Env variable "${name}" rejects every string; use z.coerce or z.stringbool.`);
+    const earlier = seen.get(name);
+    if (!earlier) seen.set(name, { description: variable.description, declaredIn: label });
+    else if (earlier.description !== variable.description)
+      issues.push(
+        `Env variable "${name}" is described differently in "${earlier.declaredIn}"; export one schema and reuse it.`,
+      );
+    return issues;
+  });
+}
+
+function positionalIssues(fields: readonly FieldSpec[], positionals: readonly string[]): string[] {
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  return positionals.flatMap((key, index) => {
+    if (positionals.indexOf(key) !== index)
+      return [`Positional "${key}" is listed more than once.`];
+    const issues: string[] = [];
+    const field = byKey.get(key);
+    if (!field) issues.push(`Positional "${key}" is not an input field.`);
+    else if (field.kind === "array" && index !== positionals.length - 1) {
+      issues.push(`Array positional "${key}" must be last.`);
     }
-  }
-  if (issues.length)
-    throw new Error(["Invalid command definitions:", ...issues].join("\n"));
+    const optional = positionals
+      .slice(0, index)
+      .find((earlier) => byKey.get(earlier)?.required === false);
+    if (field?.required && optional) {
+      issues.push(
+        `Optional positional "${optional}" comes before required "${key}", so "${key}" cannot be passed positionally alone.`,
+      );
+    }
+    return issues;
+  });
+}
+
+function exampleIssues(command: AnyCommand, line: CommandLine, label: string): string[] {
+  return command.examples.flatMap((example, index) => {
+    const result = command.input.safeParse(example.input);
+    if (!result.success) {
+      return [`Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`];
+    }
+    const reparsed = roundTrip(line, command.input, example.input, label);
+    return reparsed ? [`Example ${index + 1} does not survive its command line: ${reparsed}`] : [];
+  });
 }

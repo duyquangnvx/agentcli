@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { type CommandTree, createCli, defineCommand } from "../src/index.js";
+import { type CommandTree, createCli, defineCommand } from "../src/index.ts";
 
 const creatingCliWith = (commands: CommandTree) => () =>
   createCli({ name: "x", version: "1.0.0", commands });
@@ -50,10 +50,7 @@ test("createCli lists every issue across nested commands at once", () => {
       json: z.string().optional(),
     }),
     positionals: ["tags", "nope" as "tags"],
-    examples: [
-      { input: { tags: [] } },
-      { input: { tags: "a" as unknown as string[] } },
-    ],
+    examples: [{ input: { tags: [] } }, { input: { tags: "a" as unknown as string[] } }],
     run: () => null,
   });
   expect(creatingCliWith({ issue: { create } })).toThrow(
@@ -117,9 +114,7 @@ test("one env variable described differently by two commands fails createCli", (
       examples: [{ input: {} }],
       run: () => null,
     });
-  expect(
-    creatingCliWith({ a: command("API token"), b: { c: command("CI token") } }),
-  ).toThrow(
+  expect(creatingCliWith({ a: command("API token"), b: { c: command("CI token") } })).toThrow(
     'b c: Env variable "TOKEN" is described differently in "a"; export one schema and reuse it.',
   );
 });

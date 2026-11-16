@@ -2,15 +2,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import type { z } from "zod";
-import type { AnyCommand } from "./command.js";
-import { CliError, ExitCode, UsageError } from "./errors.js";
-import { type FieldSpec, fieldsFrom } from "./schema.js";
-import { isErrnoException } from "./util.js";
+import type { AnyCommand } from "./command.ts";
+import { CliError, ExitCode, UsageError } from "./errors.ts";
+import { type FieldSpec, fieldsFrom } from "./schema.ts";
+import { isErrnoException } from "./util.ts";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
-const isSet = (value: string | undefined): value is string =>
-  value !== undefined && value !== "";
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
 
 async function contentOf(path: string): Promise<string> {
   try {
@@ -29,21 +28,14 @@ async function contentOf(path: string): Promise<string> {
   }
 }
 
-export function envFilePath(
-  name: string,
-  source: EnvSource,
-  home: string,
-): string {
+export function envFilePath(name: string, source: EnvSource, home: string): string {
   const { XDG_CONFIG_HOME } = source;
   const base = isSet(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : join(home, ".config");
   return join(base, name, ".env");
 }
 
 /** The file's variables under the process environment, which wins; an empty process value falls through to the file. */
-export async function envFromFile(
-  path: string,
-  source: EnvSource,
-): Promise<EnvSource> {
+export async function envFromFile(path: string, source: EnvSource): Promise<EnvSource> {
   const file = parseEnv(await contentOf(path));
   const set = Object.entries(source).filter(([, value]) => isSet(value));
   return { ...file, ...Object.fromEntries(set) };
@@ -72,9 +64,7 @@ export function readEnv(
   const present = fields.map((f) => f.key).filter((key) => key in declared);
   // An issue without a path comes from a refinement across variables, so it implicates every one that is set.
   const names = new Set(
-    parsed.error.issues.flatMap((issue) =>
-      issue.path.length ? [String(issue.path[0])] : present,
-    ),
+    parsed.error.issues.flatMap((issue) => (issue.path.length ? [String(issue.path[0])] : present)),
   );
   const missing = [...names].filter((name) => !(name in declared));
   const invalid = [...names].filter((name) => name in declared);

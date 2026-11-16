@@ -1,16 +1,13 @@
 import { z } from "zod";
-import { defineCommand } from "../../src/index.js";
-import { load, save, storeEnv, Todo } from "../store.js";
+import { defineCommand } from "../../src/index.ts";
+import { load, save, storeEnv, Todo } from "../store.ts";
 
 export const add = defineCommand({
   description: "Create a todo and return it with its new id.",
   input: z.object({
     title: z.string().min(1).describe("What needs doing"),
     priority: Todo.shape.priority.default("medium").describe("Urgency"),
-    tags: z
-      .array(z.string())
-      .default([])
-      .describe("Labels; repeat the flag for several"),
+    tags: z.array(z.string()).default([]).describe("Labels; repeat the flag for several"),
   }),
   output: Todo,
   positionals: ["title"],

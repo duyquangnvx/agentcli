@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.js";
+import { createCli, defineCommand } from "../src/index.ts";
 
 const upload = defineCommand({
   description: "Upload a photo.",
@@ -83,10 +83,7 @@ const SERVER_DELAY_MS = 300;
 
 const slowServer: typeof fetch = (_input, init) =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => resolve(new Response("{}", { status: 200 })),
-      SERVER_DELAY_MS,
-    );
+    const timer = setTimeout(() => resolve(new Response("{}", { status: 200 })), SERVER_DELAY_MS);
     init?.signal?.addEventListener("abort", () => {
       clearTimeout(timer);
       reject(init.signal?.reason);
@@ -123,8 +120,7 @@ test("a real fetch sends an opened file with a Content-Length", async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("no port");
+  if (address === null || typeof address === "string") throw new Error("no port");
 
   const send = defineCommand({
     description: "Upload a photo to a URL.",

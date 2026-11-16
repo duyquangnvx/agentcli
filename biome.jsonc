@@ -1,21 +1,27 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": {
-    "enabled": true,
-    "clientKind": "git",
-    "useIgnoreFile": true
-  },
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!externals", "!.scratch", "!**/*.md"]
+    "ignoreUnknown": true,
+    "includes": ["**", "!externals", "!.scratch", "!.claude", "!.agents"]
   },
-  "formatter": {
-    "indentStyle": "space"
-  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "markdown": { "formatter": { "enabled": false } },
+  "yaml": { "formatter": { "enabled": false } },
   "linter": {
     "rules": {
+      "suspicious": { "noExplicitAny": "error" },
       "style": {
-        // noUncheckedIndexedAccess types every index as possibly undefined, so `!` marks the spots where the index is known to exist.
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "error",
+        "noNestedTernary": "error",
+        "noParameterAssign": "error",
+        "useConsistentTypeDefinitions": "error",
+        "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 800 } }
+      },
+      "complexity": { "noExcessiveCognitiveComplexity": "error" },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "useExhaustiveSwitchCases": "error"
       }
     }
   },
@@ -50,8 +56,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/src/**", "!**/src/index.js"],
-                    "message": "The example uses agentcli as a user would: import from src/index.js, and export from there what it needs."
+                    "group": ["**/src/**", "!**/src/index.ts"],
+                    "message": "The example uses agentcli as a user would: import from src/index.ts, and export from there what it needs."
                   }
                 ]
               }
@@ -59,24 +65,7 @@
           }
         }
       }
-    },
-    {
-      // Tests read the loosely typed envelope data without narrowing it.
-      "includes": ["test/**"],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noExplicitAny": "off"
-          }
-        }
-      }
     }
   ],
-  "assist": {
-    "actions": {
-      "source": {
-        "organizeImports": "on"
-      }
-    }
-  }
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

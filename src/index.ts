@@ -1,5 +1,5 @@
-export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.js";
-export { createCli } from "./cli.js";
+export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.ts";
+export { createCli } from "./cli.ts";
 export type {
   Command,
   CommandDef,
@@ -11,8 +11,8 @@ export type {
   ReadDef,
   Truncated,
   WriteDef,
-} from "./command.js";
-export { defineCommand } from "./command.js";
-export { CliError, ExitCode, UsageError } from "./errors.js";
-export type { CtxFetch, FetchInit } from "./fetch.js";
-export type { Envelope, ErrorBody } from "./output.js";
+} from "./command.ts";
+export { defineCommand } from "./command.ts";
+export { CliError, ExitCode, UsageError } from "./errors.ts";
+export type { CtxFetch, FetchInit } from "./fetch.ts";
+export type { Envelope, ErrorBody } from "./output.ts";

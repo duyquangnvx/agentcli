@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { CtxFetch } from "./fetch.js";
+import type { CtxFetch } from "./fetch.ts";
 
 export interface Context<E = z.output<NoEnv>> {
   /** Progress and diagnostics. Goes to stderr, never into the result. */
@@ -13,10 +13,13 @@ export interface Context<E = z.output<NoEnv>> {
 }
 
 export class Truncated<T, I> {
-  constructor(
-    readonly data: T,
-    readonly next: I,
-  ) {}
+  readonly data: T;
+  readonly next: I;
+
+  constructor(data: T, next: I) {
+    this.data = data;
+    this.next = next;
+  }
 }
 
 export interface ReadContext<I, E = z.output<NoEnv>> extends Context<E> {
@@ -39,11 +42,7 @@ type MaybeTruncated<O extends z.ZodType, I extends z.ZodObject> =
   | z.input<O>
   | Truncated<z.input<O>, z.input<I>>;
 
-interface BaseDef<
-  I extends z.ZodObject,
-  O extends z.ZodType,
-  E extends z.ZodObject,
-> {
+interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObject> {
   /** One line: what the command does and when to use it. */
   description: string;
   /** Every key becomes a `--kebab-case` flag. `.describe()` each field. */
@@ -59,11 +58,8 @@ interface BaseDef<
   render?(data: z.output<O>): string;
 }
 
-export interface ReadDef<
-  I extends z.ZodObject,
-  O extends z.ZodType,
-  E extends z.ZodObject = NoEnv,
-> extends BaseDef<I, O, E> {
+export interface ReadDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObject = NoEnv>
+  extends BaseDef<I, O, E> {
   effect?: "read";
   run(
     input: z.output<I>,
@@ -104,14 +100,12 @@ export type Command<
 // biome-ignore lint/suspicious/noExplicitAny: commands are invariant in their type parameters, so a tree mixing commands needs `any`.
 export type AnyCommand = Command<any, any, any, any>;
 
-export const effectOf = (command: AnyCommand): Effect =>
-  command.effect ?? "read";
+export const effectOf = (command: AnyCommand): Effect => command.effect ?? "read";
 
 export const isRead = (
   command: AnyCommand,
   // biome-ignore lint/suspicious/noExplicitAny: the same invariance as AnyCommand.
-): command is ReadDef<any, any, any> & { readonly kind: "command" } =>
-  effectOf(command) === "read";
+): command is ReadDef<any, any, any> & { readonly kind: "command" } => effectOf(command) === "read";
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
-import { type AnyCommand, type CommandTree, isCommand } from "./command.js";
+import { type AnyCommand, type CommandTree, isCommand } from "./command.ts";
 import {
   type CommandPath,
   commandLineOf,
@@ -9,12 +9,12 @@ import {
   type Parsed,
   resolve,
   wantsJson,
-} from "./command-line.js";
-import { type EnvSource, envFilePath } from "./env.js";
-import { checkFields } from "./fields.js";
-import { type CliMeta, commandHelp, describe, groupHelp } from "./help.js";
-import type { Stdin } from "./input.js";
-import { invoke } from "./invoke.js";
+} from "./command-line.ts";
+import { type EnvSource, envFilePath } from "./env.ts";
+import { checkFields } from "./fields.ts";
+import { type CliMeta, commandHelp, describe, groupHelp } from "./help.ts";
+import type { Stdin } from "./input.ts";
+import { invoke } from "./invoke.ts";
 import {
   type Envelope,
   type ErrorBody,
@@ -24,9 +24,9 @@ import {
   type SuccessExtras,
   toOutput,
   usageHint,
-} from "./output.js";
-import { toJsonSchema } from "./schema.js";
-import { validateCommands } from "./validate.js";
+} from "./output.ts";
+import { toJsonSchema } from "./schema.ts";
+import { validateCommands } from "./validate.ts";
 
 export interface CliConfig extends CliMeta {
   readonly commands: CommandTree;
@@ -91,8 +91,7 @@ export function createCli(config: CliConfig): Cli {
         render: () => meta.version,
       };
     }
-    if (globals.schema)
-      return { result: { kind: "done", data: describe(meta, path, node) } };
+    if (globals.schema) return { result: { kind: "done", data: describe(meta, path, node) } };
     if (!isCommand(node))
       return {
         result: {
@@ -109,11 +108,7 @@ export function createCli(config: CliConfig): Cli {
       };
     // A dry run shows the changes, which have no schema to check against.
     if (globals.fields && node.output && !globals.dryRun) {
-      checkFields(
-        toJsonSchema(node.output, "output"),
-        globals.fields,
-        at.label,
-      );
+      checkFields(toJsonSchema(node.output, "output"), globals.fields, at.label);
     }
 
     const outcome = await invoke(

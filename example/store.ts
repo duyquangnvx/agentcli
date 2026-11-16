@@ -1,12 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
-import { CliError, ExitCode } from "../src/index.js";
+import { CliError, ExitCode } from "../src/index.ts";
 
 export const storeEnv = z.object({
-  TODO_FILE: z
-    .string()
-    .default(".todos.json")
-    .describe("Path to the JSON store"),
+  TODO_FILE: z.string().default(".todos.json").describe("Path to the JSON store"),
 });
 type Env = z.output<typeof storeEnv>;
 
@@ -25,8 +22,7 @@ export async function load(env: Env): Promise<Todo[]> {
   try {
     return z.array(Todo).parse(JSON.parse(await readFile(file(env), "utf8")));
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return [];
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
     throw new Error(`Failed to load todos from ${file(env)}`, {
       cause: error,
     });

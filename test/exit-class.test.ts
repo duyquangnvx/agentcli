@@ -1,12 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import {
-  CliError,
-  createCli,
-  defineCommand,
-  ExitCode,
-  UsageError,
-} from "../src/index.js";
+import { CliError, createCli, defineCommand, ExitCode, UsageError } from "../src/index.ts";
 
 const failing = (error: unknown) =>
   createCli({

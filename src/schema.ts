@@ -1,13 +1,7 @@
 import { z } from "zod";
-import { kebab } from "./util.js";
+import { kebab } from "./util.ts";
 
-export type Kind =
-  | "string"
-  | "number"
-  | "boolean"
-  | "array"
-  | "object"
-  | "json";
+export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
 
 export interface FieldSpec {
   readonly key: string;
@@ -23,10 +17,7 @@ export interface FieldSpec {
 // biome-ignore lint/suspicious/noExplicitAny: JSON Schema documents are walked by key without narrowing each level.
 export type JsonSchema = Readonly<Record<string, any>>;
 
-export function toJsonSchema(
-  schema: z.ZodType,
-  io: "input" | "output",
-): JsonSchema {
+export function toJsonSchema(schema: z.ZodType, io: "input" | "output"): JsonSchema {
   const { $schema: _, ...rest } = z.toJSONSchema(schema, {
     io,
     unrepresentable: "any",
@@ -36,9 +27,7 @@ export function toJsonSchema(
 
 function kindOf(schema: JsonSchema | undefined): Kind {
   if (!schema) return "json";
-  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter(
-    (v) => v.type !== "null",
-  );
+  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
   if (variants?.length === 1) return kindOf(variants[0]);
   switch (schema.type) {
     case "string":
@@ -50,35 +39,29 @@ function kindOf(schema: JsonSchema | undefined): Kind {
     case "integer":
       return "number";
     default:
-      return schema.enum?.every((v: unknown) => typeof v === "string")
-        ? "string"
-        : "json";
+      return schema.enum?.every((v: unknown) => typeof v === "string") ? "string" : "json";
   }
 }
 
 function unwrapNullable(schema: JsonSchema): JsonSchema {
-  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter(
-    (v) => v.type !== "null",
-  );
+  const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
   return variants?.length === 1 ? { ...schema, ...variants[0] } : schema;
 }
 
 export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
   const schema = toJsonSchema(input, "input");
   const required = new Set<string>(schema.required ?? []);
-  return Object.entries<JsonSchema>(schema.properties ?? {}).map(
-    ([key, raw]) => {
-      const prop = unwrapNullable(raw);
-      return {
-        key,
-        flag: `--${kebab(key)}`,
-        kind: kindOf(prop),
-        itemKind: kindOf(prop.items),
-        required: required.has(key),
-        description: raw.description,
-        default: raw.default,
-        enum: prop.enum ?? prop.items?.enum,
-      };
-    },
-  );
+  return Object.entries<JsonSchema>(schema.properties ?? {}).map(([key, raw]) => {
+    const prop = unwrapNullable(raw);
+    return {
+      key,
+      flag: `--${kebab(key)}`,
+      kind: kindOf(prop),
+      itemKind: kindOf(prop.items),
+      required: required.has(key),
+      description: raw.description,
+      default: raw.default,
+      enum: prop.enum ?? prop.items?.enum,
+    };
+  });
 }

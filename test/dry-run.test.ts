@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { cli } from "../example/cli.js";
-import { createCli, defineCommand } from "../src/index.js";
+import { cli } from "../example/cli.ts";
+import { createCli, defineCommand } from "../src/index.ts";
 
 let env: Record<string, string>;
 beforeEach(async () => {
@@ -56,6 +56,7 @@ test("an untyped write command with only run never runs during a dry run", async
         examples: [{ input: {} }],
         effect: "write",
         run: () => (ran = true),
+        // biome-ignore lint/suspicious/noExplicitAny: stands in for a JavaScript author, whom the types would stop.
       } as any),
     },
   });
@@ -73,14 +74,11 @@ test("--dry-run on a read command is a usage error", async () => {
 test("help offers --dry-run only on commands that change state; --schema names the effect", async () => {
   expect((await run(["remove", "--help"])).stdout).toMatch(/--dry-run/);
   expect((await run(["list", "--help"])).stdout).not.toMatch(/--dry-run/);
-  const effects = (await run(["--schema"])).envelope?.data.commands.map(
-    (c: any) => `${c.command}:${c.effect}`,
-  );
-  expect(effects).toEqual([
-    "add:write",
-    "list:read",
-    "done:write",
-    "remove:destructive",
+  expect((await run(["--schema"])).envelope?.data.commands).toMatchObject([
+    { command: "add", effect: "write" },
+    { command: "list", effect: "read" },
+    { command: "done", effect: "write" },
+    { command: "remove", effect: "destructive" },
   ]);
 });
 

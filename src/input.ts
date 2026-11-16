@@ -1,36 +1,26 @@
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
-import type { AnyCommand } from "./command.js";
-import { commandLineOf } from "./command-line.js";
-import { UsageError } from "./errors.js";
+import type { AnyCommand } from "./command.ts";
+import { commandLineOf } from "./command-line.ts";
+import { UsageError } from "./errors.ts";
 
 /** Content for `--input -`; undefined when stdin is a terminal. */
 export type Stdin = string | (() => Promise<string>) | undefined;
 
 /** Parse the value of `--input`: inline JSON, `@file` or `-` for stdin. */
-async function readInput(
-  spec: string,
-  stdin: Stdin,
-): Promise<Record<string, unknown>> {
+async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unknown>> {
   let text: string;
   if (spec === "-") {
     if (stdin === undefined) {
-      throw new UsageError(
-        "STDIN_IS_TTY",
-        "--input - needs piped stdin, but none is available.",
-        {
-          hint: "Pipe JSON into the command, pass it inline, or use --input @file.json.",
-        },
-      );
+      throw new UsageError("STDIN_IS_TTY", "--input - needs piped stdin, but none is available.", {
+        hint: "Pipe JSON into the command, pass it inline, or use --input @file.json.",
+      });
     }
     text = typeof stdin === "function" ? await stdin() : stdin;
   } else if (spec.startsWith("@")) {
     const path = spec.slice(1);
     text = await readFile(path, "utf8").catch((error: unknown) => {
-      const code =
-        error instanceof Error && "code" in error
-          ? String(error.code)
-          : String(error);
+      const code = error instanceof Error && "code" in error ? String(error.code) : String(error);
       const reason = code === "ENOENT" ? "not found" : `unreadable (${code})`;
       throw new UsageError("INVALID_INPUT", `--input file ${reason}: ${path}`, {
         cause: error,
@@ -55,21 +45,14 @@ async function readInput(
 }
 
 /** Checks against the schema, naming every bad flag at once. */
-function validateInput(
-  command: AnyCommand,
-  raw: Readonly<Record<string, unknown>>,
-): unknown {
+function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown>>): unknown {
   const line = commandLineOf(command);
   const known = new Set(line.fields.map((f) => f.key));
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
   if (unknown.length) {
-    throw new UsageError(
-      "UNKNOWN_FLAG",
-      `Unknown input field(s): ${unknown.join(", ")}.`,
-      {
-        hint: `Valid fields: ${[...known].join(", ")}.`,
-      },
-    );
+    throw new UsageError("UNKNOWN_FLAG", `Unknown input field(s): ${unknown.join(", ")}.`, {
+      hint: `Valid fields: ${[...known].join(", ")}.`,
+    });
   }
   const result = (command.input as z.ZodObject).safeParse(raw);
   if (result.success) return result.data;

@@ -1,24 +1,14 @@
 import { z } from "zod";
-import { defineCommand } from "../../src/index.js";
-import { load, storeEnv, Todo } from "../store.js";
+import { defineCommand } from "../../src/index.ts";
+import { load, storeEnv, Todo } from "../store.ts";
 
 export const list = defineCommand({
   description: "List todos, open ones only unless --all is set.",
   input: z.object({
     all: z.boolean().default(false).describe("Include completed todos"),
     tag: z.string().optional().describe("Only todos carrying this tag"),
-    limit: z
-      .number()
-      .int()
-      .positive()
-      .default(50)
-      .describe("Maximum number of todos to return"),
-    offset: z
-      .number()
-      .int()
-      .min(0)
-      .default(0)
-      .describe("Number of matching todos to skip"),
+    limit: z.number().int().positive().default(50).describe("Maximum number of todos to return"),
+    offset: z.number().int().min(0).default(0).describe("Number of matching todos to skip"),
   }),
   output: z.object({ todos: z.array(Todo), total: z.number().int() }),
   env: storeEnv,
@@ -42,9 +32,6 @@ export const list = defineCommand({
     return ctx.truncated(page, { ...input, offset: offset + limit });
   },
   render: ({ todos }) =>
-    todos
-      .map(
-        (t) => `${t.done ? "[x]" : "[ ]"} #${t.id} ${t.title} (${t.priority})`,
-      )
-      .join("\n") || "No todos.",
+    todos.map((t) => `${t.done ? "[x]" : "[ ]"} #${t.id} ${t.title} (${t.priority})`).join("\n") ||
+    "No todos.",
 });

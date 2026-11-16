@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { envFilePath, envFromFile } from "../src/env.js";
-import { createCli, defineCommand } from "../src/index.js";
+import { envFilePath, envFromFile } from "../src/env.ts";
+import { createCli, defineCommand } from "../src/index.ts";
 
 async function fileWith(content: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-env-"));
@@ -14,9 +14,7 @@ async function fileWith(content: string): Promise<string> {
 }
 
 test("a variable only in the file is read; the process environment wins over it", async () => {
-  const path = await fileWith(
-    "TOKEN=from-file\nURL=https://file\n# a comment\n",
-  );
+  const path = await fileWith("TOKEN=from-file\nURL=https://file\n# a comment\n");
   const env = await envFromFile(path, { URL: "https://process" });
   expect(env.TOKEN).toBe("from-file");
   expect(env.URL).toBe("https://process");

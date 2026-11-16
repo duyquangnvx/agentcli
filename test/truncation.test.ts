@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
 import { z } from "zod";
-import { cli } from "../example/cli.js";
-import { createCli, defineCommand } from "../src/index.js";
+import { cli } from "../example/cli.ts";
+import { createCli, defineCommand } from "../src/index.ts";
 
 let env: Record<string, string>;
 beforeEach(async () => {
@@ -17,19 +17,15 @@ const run = (argv: string[], extra = {}) => cli.run(argv, { env, ...extra });
 
 test("a truncated result says how to fetch the rest, as input and as a command line", async () => {
   const r = await run(["list", "--limit", "2"]);
-  expect(r.envelope?.data.todos.map((t: any) => t.id)).toEqual([1, 2]);
+  expect(r.envelope?.data.todos).toMatchObject([{ id: 1 }, { id: 2 }]);
   expect(r.envelope).toMatchObject({
     next: {
       input: { limit: 2, offset: 2 },
       command: "todo list --limit 2 --offset 2",
     },
   });
-  const rest = await run([
-    "list",
-    "--input",
-    JSON.stringify(r.envelope!.next!.input),
-  ]);
-  expect(rest.envelope?.data.todos.map((t: any) => t.id)).toEqual([3]);
+  const rest = await run(["list", "--input", JSON.stringify(r.envelope?.next?.input ?? {})]);
+  expect(rest.envelope?.data.todos).toMatchObject([{ id: 3 }]);
   expect(rest.envelope).not.toHaveProperty("next");
 });
 

@@ -6,14 +6,14 @@ import {
   isRead,
   type ReadContext,
   Truncated,
-} from "./command.js";
-import { type CommandPath, commandLineOf } from "./command-line.js";
-import { type EnvSource, envFromFile, readEnv } from "./env.js";
-import { CliError, UsageError } from "./errors.js";
-import { createFetch, readOnly } from "./fetch.js";
-import { openFile } from "./files.js";
-import { collectInput, type Stdin } from "./input.js";
-import type { Next } from "./output.js";
+} from "./command.ts";
+import { type CommandPath, commandLineOf } from "./command-line.ts";
+import { type EnvSource, envFromFile, readEnv } from "./env.ts";
+import { CliError, UsageError } from "./errors.ts";
+import { createFetch, readOnly } from "./fetch.ts";
+import { openFile } from "./files.ts";
+import { collectInput, type Stdin } from "./input.ts";
+import type { Next } from "./output.ts";
 
 export interface Call {
   readonly command: AnyCommand;
@@ -42,13 +42,9 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
 function checkGates({ command, dryRun, yes }: Call, label: string): void {
   const effect = effectOf(command);
   if (dryRun && effect === "read") {
-    throw new UsageError(
-      "DRY_RUN_UNSUPPORTED",
-      `"${label}" only reads, so it has no dry run.`,
-      {
-        hint: "Run it without --dry-run; it changes nothing.",
-      },
-    );
+    throw new UsageError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
+      hint: "Run it without --dry-run; it changes nothing.",
+    });
   }
   if (effect === "destructive" && !yes && !dryRun) {
     throw new UsageError(
@@ -75,16 +71,9 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   const { command, at } = call;
   const { label } = at;
   checkGates(call, label);
-  const input = await collectInput(
-    command,
-    call.inputSpec,
-    call.values,
-    runtime.stdin,
-  );
+  const input = await collectInput(command, call.inputSpec, call.values, runtime.stdin);
   const source =
-    command.env && runtime.envFile
-      ? await envFromFile(runtime.envFile, runtime.env)
-      : runtime.env;
+    command.env && runtime.envFile ? await envFromFile(runtime.envFile, runtime.env) : runtime.env;
   const ctx: Context<unknown> = {
     log: runtime.log,
     env: readEnv(command.env, source, runtime.envFile),
@@ -112,11 +101,7 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
   const truncated = result instanceof Truncated ? result : undefined;
   let data = truncated ? truncated.data : result;
   if (command.output)
-    data = conform(
-      command.output,
-      data,
-      `"${label}" returned data that fails its output schema.`,
-    );
+    data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
   if (!truncated) return { kind: "done", data };
 
   const next = conform(
@@ -129,10 +114,7 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     data,
     next: {
       input: truncated.next,
-      command: commandLineOf(command).show(
-        at.prefix,
-        next as Record<string, unknown>,
-      ),
+      command: commandLineOf(command).show(at.prefix, next as Record<string, unknown>),
     },
   };
 }
