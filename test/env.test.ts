@@ -21,9 +21,9 @@ const cli = createCli({ name: "ship", version: "1.0.0", commands: { deploy } });
 test("missing variables fail as one usage error naming each, before run", async () => {
   const r = await cli.run(["deploy", "web"], { env: { DEPLOY_TOKEN: "" } });
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("MISSING_ENV");
-  expect(r.envelope?.error?.hint).toContain("DEPLOY_TOKEN");
-  expect(r.envelope?.error?.hint).toContain("DEPLOY_URL");
+  expect(r.error?.code).toBe("MISSING_ENV");
+  expect(r.error?.hint).toContain("DEPLOY_TOKEN");
+  expect(r.error?.hint).toContain("DEPLOY_URL");
 });
 
 test("a present but malformed variable fails as ENV_INVALID without echoing its value", async () => {
@@ -31,8 +31,8 @@ test("a present but malformed variable fails as ENV_INVALID without echoing its 
     env: { DEPLOY_TOKEN: "s3cr3t-value", DEPLOY_URL: "not a url" },
   });
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("ENV_INVALID");
-  expect(r.envelope?.error?.hint).toContain("DEPLOY_URL (Where to deploy)");
+  expect(r.error?.code).toBe("ENV_INVALID");
+  expect(r.error?.hint).toContain("DEPLOY_URL (Where to deploy)");
   expect(r.stdout).not.toContain("not a url");
   expect(r.stdout).not.toContain("s3cr3t-value");
 });
@@ -77,13 +77,13 @@ test("the --yes gate comes before input, and input before the environment", asyn
   });
   const wipeCli = createCli({ name: "w", version: "1", commands: { wipe } });
   const noYes = await wipeCli.run(["wipe"], { env: {} });
-  expect(noYes.envelope?.error?.code).toBe("CONFIRMATION_REQUIRED");
+  expect(noYes.error?.code).toBe("CONFIRMATION_REQUIRED");
   const noInput = await wipeCli.run(["wipe", "--dry-run"], { env: {} });
-  expect(noInput.envelope?.error?.code).toBe("INVALID_INPUT");
+  expect(noInput.error?.code).toBe("INVALID_INPUT");
   const dry = await wipeCli.run(["wipe", "--bucket", "b", "--dry-run"], {
     env: {},
   });
-  expect(dry.envelope?.error?.code).toBe("MISSING_ENV");
+  expect(dry.error?.code).toBe("MISSING_ENV");
 });
 
 const status = defineCommand({
@@ -159,9 +159,9 @@ test("a refinement across variables fails as ENV_INVALID naming them, and custom
   });
   const pairCli = createCli({ name: "p", version: "1", commands: { pair } });
   const same = await pairCli.run(["pair"], { env: { A: "same", B: "same" } });
-  expect(same.envelope?.error?.code).toBe("ENV_INVALID");
-  expect(same.envelope?.error?.hint).toBe("Fix A (First), B (Second) and re-run.");
+  expect(same.error?.code).toBe("ENV_INVALID");
+  expect(same.error?.hint).toBe("Fix A (First), B (Second) and re-run.");
   const short = await pairCli.run(["pair"], { env: { A: "s3c", B: "x" } });
-  expect(short.envelope?.error?.code).toBe("ENV_INVALID");
+  expect(short.error?.code).toBe("ENV_INVALID");
   expect(short.stdout).not.toContain("s3c");
 });

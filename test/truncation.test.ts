@@ -56,5 +56,5 @@ test("a next input that fails the input schema is a bug in the CLI", async () =>
   });
   const r = await bad.run(["go", "--page", "1"]);
   expect(r.exitCode).toBe(1);
-  expect(r.envelope?.error?.code).toBe("OUTPUT_INVALID");
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
 });

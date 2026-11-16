@@ -24,14 +24,13 @@ export type SuccessExtras =
   | { dryRun: true; next?: never }
   | { dryRun?: never; next: Next };
 
-export type Envelope<T = unknown> =
-  | ({ ok: true; data: T } & SuccessExtras)
-  | { ok: false; error: ErrorBody };
+export type Envelope<T = unknown> = { ok: true; data: T } & SuccessExtras;
 
 export const OUTPUT_CONTRACT: string =
-  'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
-  '{"ok":false,"error":{"code","message","hint","retryable"}}. A partial result adds "next" with the ' +
-  'command that fetches the rest; a --dry-run result adds "dryRun":true. Logs go to stderr. ' +
+  'Output: piped or with --json, a success prints one JSON line on stdout: {"ok":true,"data":…}. ' +
+  'A partial result adds "next" with the command that fetches the rest; a --dry-run result adds "dryRun":true. ' +
+  "A failure prints nothing on stdout; the last line of stderr is " +
+  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr. ' +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
@@ -59,6 +58,7 @@ export interface Output {
   stderr: string[];
   exitCode: number;
   envelope?: Envelope;
+  error?: ErrorBody;
 }
 
 export function usageHint(label: string, usage?: string): string {
@@ -104,8 +104,7 @@ function errorOutput(result: Extract<Result, { kind: "error" }>, mode: Readonly<
       exitCode,
     };
   }
-  const envelope: Envelope = { ok: false, error: body };
-  return { stdout: [JSON.stringify(envelope)], stderr: stack, exitCode, envelope };
+  return { stdout: [], stderr: [...stack, JSON.stringify({ error: body })], exitCode, error: body };
 }
 
 function successOutput(result: Readonly<Outcome>, mode: Readonly<Mode>): Output {

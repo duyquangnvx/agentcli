@@ -16,7 +16,6 @@ import { type CliMeta, commandHelp, describe, groupHelp } from "./help.ts";
 import type { Stdin } from "./input.ts";
 import { invoke } from "./invoke.ts";
 import {
-  type Envelope,
   type ErrorBody,
   type Mode,
   type Output,
@@ -50,7 +49,9 @@ export interface RunResult {
   stderr: string;
   /** The parsed envelope, when stdout is one. */
   // biome-ignore lint/suspicious/noExplicitAny: loosely typed so tests can assert without narrowing.
-  envelope?: { ok: boolean; data?: any; error?: ErrorBody } & SuccessExtras;
+  envelope?: { ok: true; data?: any } & SuccessExtras;
+  /** The Error Line's body, when the call failed in JSON mode. */
+  error?: ErrorBody;
 }
 
 export interface Cli {
@@ -135,7 +136,7 @@ export function createCli(config: CliConfig): Cli {
     argv: readonly string[],
     io: Io,
     options: RunOptions,
-  ): Promise<{ exitCode: number; envelope?: Envelope }> {
+  ): Promise<Pick<Output, "exitCode" | "envelope" | "error">> {
     const json = !options.isTTY || wantsJson(config.commands, argv);
     let hint = usageHint(meta.name);
     let output: Output;
@@ -154,14 +155,14 @@ export function createCli(config: CliConfig): Cli {
 
     output.stderr.forEach(io.err);
     output.stdout.forEach(io.out);
-    return { exitCode: output.exitCode, envelope: output.envelope };
+    return { exitCode: output.exitCode, envelope: output.envelope, error: output.error };
   }
 
   return {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const { exitCode, envelope } = await execute(
+      const { exitCode, envelope, error } = await execute(
         argv,
         { out: (t) => out.push(t), err: (t) => err.push(t) },
         options,
@@ -171,6 +172,7 @@ export function createCli(config: CliConfig): Cli {
         stdout: out.join("\n"),
         stderr: err.join("\n"),
         envelope,
+        error,
       };
     },
 

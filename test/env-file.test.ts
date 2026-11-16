@@ -85,8 +85,8 @@ test("MISSING_ENV and help name the env file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-env-"));
   const envFile = join(dir, ".env");
   const missing = await cli.run(["deploy"], { envFile });
-  expect(missing.envelope?.error?.code).toBe("MISSING_ENV");
-  expect(missing.envelope?.error?.hint).toContain(envFile);
+  expect(missing.error?.code).toBe("MISSING_ENV");
+  expect(missing.error?.hint).toContain(envFile);
   const commandHelp = await cli.run(["deploy", "--help"], { envFile });
   expect(commandHelp.stdout).toContain(envFile);
   const rootHelp = await cli.run(["--help"], { envFile });
@@ -102,6 +102,6 @@ test("a command without env never reads the file", async () => {
 test("an invalid value from the file is never echoed", async () => {
   const envFile = await fileWith("DEPLOY_TOKEN=short\n");
   const r = await cli.run(["deploy"], { envFile });
-  expect(r.envelope?.error?.code).toBe("ENV_INVALID");
+  expect(r.error?.code).toBe("ENV_INVALID");
   expect(`${r.stdout}\n${r.stderr}`).not.toContain("short");
 });
