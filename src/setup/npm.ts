@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { CliError } from "../index.ts";
 import { packageNotFound, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
@@ -86,10 +86,21 @@ const PRINT_GLOBAL_PREFIX =
     ? "echo %npm_config_global_prefix%"
     : 'echo "$npm_config_global_prefix"';
 
+const PRINT_GLOBAL_PREFIX_ARGS = ["exec", "-g", "-c", PRINT_GLOBAL_PREFIX];
+
 /** The npm global prefix as npm resolves it, read past npm's redaction of what it prints. */
-export const globalPrefix = (
+export const globalPrefix = async (
   runNpm: (args: readonly string[]) => Promise<string>,
-): Promise<string> => runNpm(["exec", "-g", "-c", PRINT_GLOBAL_PREFIX]);
+): Promise<string> => {
+  const stdout = await runNpm(PRINT_GLOBAL_PREFIX_ARGS);
+  if (stdout.includes("\n") || !isAbsolute(stdout)) {
+    throw new CliError("NPM_FAILED", "npm did not print one absolute path as its global prefix.", {
+      hint: "Read what npm printed in details.stdout.",
+      details: { argv: ["npm", ...PRINT_GLOBAL_PREFIX_ARGS], stdout },
+    });
+  }
+  return stdout;
+};
 
 /** Where `npm install -g` puts a package under this prefix. */
 export const globalDirOf = (prefix: string, name: string): string =>
