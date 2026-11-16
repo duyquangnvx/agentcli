@@ -29,6 +29,7 @@
     "test:pack": "node scripts/test-pack.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:pack",
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
     "example": "node example/todo.ts",
     "release": "node scripts/release.ts",
     "prepare": "lefthook install"
