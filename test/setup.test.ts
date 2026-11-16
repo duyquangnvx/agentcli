@@ -294,6 +294,22 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
+test.skipIf(process.platform === "win32")(
+  "update finds the global prefix when npm's script-shell is one whose echo prints nothing",
+  async () => {
+    const m = withRealNpmPrefix(await machine());
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const silentShell = join(await scratch(), "silent-shell");
+    await writeFile(silentShell, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await userNpmrc([`script-shell=${silentShell}`]);
+
+    const r = await updateCli(m).run(["update", "--dry-run"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
 test.each([
   ["nothing", ""],
   ["two paths", "/usr/local\n/usr/local\n"],
