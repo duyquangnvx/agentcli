@@ -15,12 +15,13 @@ An agent calls a CLI only when it is on `PATH`, and calls it well only with the 
 }
 ```
 
-- **`files` lists the skill folder**, the one holding `SKILL.md`, so the published package carries it. `setup` copies the skill from the installed package, so a skill left out of `files` fails at install.
+- **`files` lists the skill folder**, the one holding `SKILL.md`, so the published package carries it. `setup` copies the skill from the installed package, so a skill left out of `files` fails as `SKILL_MISSING` and leaves the skill already on the machine in place.
 - **`publishConfig.registry`** is where `setup` and `update` look for the latest version and install it from, when the package lives outside the public registry. They pass it to every npm call, `--@acme:registry=<url>` for a scoped name, `--registry=<url>` otherwise, so the Operator's `.npmrc` needs nothing. Leave it out for the public registry.
 
 ## Add `setup` and `update`
 
 ```ts
+#!/usr/bin/env node
 import { fileURLToPath } from "node:url";
 import { createCli, defineCommand } from "agentcli";
 import { globalSetup } from "agentcli/setup";
@@ -52,7 +53,7 @@ await cli.main();
 - **`setup`** asks the registry for the latest version, installs it globally with the npm beside the running Node, even over the same version so that a broken install is repaired, then copies the skill from the installed package to `~/.agents/skills/tracker`. `~/.claude/skills/tracker` becomes a relative symlink to that copy, or a copy where a symlink cannot be made. It runs the same from `npx`, a global install or a linked dev build, and `--dry-run` shows the plan.
 - **`update`** runs only from an npm global install. It changes nothing when the running version is the latest or newer; otherwise it installs the latest and recopies the skill, if it was already there. Run from `npx` or a linked dev build, it fails as `NOT_GLOBAL_INSTALL` with the Setup Line as its hint.
 - **`links`** adds another harness's skill folder to `["~/.claude/skills"]`, the default: `links: ["~/.claude/skills", "~/.config/other-agent/skills"]`.
-- Both commands declare `NPM_FAILED`, with npm's argv and the end of its stderr in `details`, and `WRITE_DENIED`, whose hint names the path that could not be written.
+- Both commands declare `NPM_FAILED`, with npm's argv and the end of its stderr in `details`; `SKILL_MISSING`, when the installed package has no `SKILL.md` in its skill folder; and `WRITE_DENIED`, whose hint names the path the filesystem refused.
 
 ## Hand out the Setup Line
 
