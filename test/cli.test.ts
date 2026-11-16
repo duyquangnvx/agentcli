@@ -292,6 +292,64 @@ test("help is plain text; examples are generated from typed inputs", async () =>
   expect((await run(["remove", "--help"])).stdout).toMatch(/todo remove 3 --yes/);
 });
 
+test("help <command> prints the same help as --help", async () => {
+  expect((await run(["help"])).stdout).toBe((await run(["--help"])).stdout);
+  const add = await run(["help", "add"]);
+  expect(add.exitCode).toBe(0);
+  expect(add.stdout).toBe((await run(["add", "--help"])).stdout);
+});
+
+test("help <path> works for a nested group and its commands", async () => {
+  const nested = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      issue: {
+        create: defineCommand({
+          description: "Create an issue.",
+          input: z.object({}),
+          examples: [{ input: {} }],
+          run: () => null,
+        }),
+      },
+    },
+  });
+  const group = await nested.run(["help", "issue"]);
+  expect(group.stdout).toMatch(/Usage: x issue <command> \[flags\]/);
+  expect(group.stdout).toBe((await nested.run(["issue", "--help"])).stdout);
+  const command = await nested.run(["help", "issue", "create"]);
+  expect(command.stdout).toMatch(/Usage: x issue create \[flags\]/);
+});
+
+test("root help names both ways to get a command's help", async () => {
+  expect((await run([])).stdout).toMatch(
+    /Run "todo <command> --help" or "todo help <command>" for a command's flags and examples\./,
+  );
+});
+
+test("a CLI with its own help command runs it instead of the alias", async () => {
+  const own = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      help: defineCommand({
+        description: "Open the manual.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => "manual",
+      }),
+    },
+  });
+  expect((await own.run(["help"])).data).toBe("manual");
+  expect((await own.run(["--help"])).stdout).not.toMatch(/x help <command>/);
+});
+
+test("help with an unknown path fails as UNKNOWN_COMMAND with a hint", async () => {
+  const r = await run(["help", "ad"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({ code: "UNKNOWN_COMMAND", hint: 'Did you mean "add"?' });
+});
+
 test("command help names --fields and points to the output contract", async () => {
   const help = (await run(["add", "--help"])).stdout;
   expect(help).toMatch(/--fields <value>\s+Comma-separated dot-paths to keep in the result/);

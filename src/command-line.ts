@@ -75,6 +75,14 @@ interface Walked extends Resolved {
   unknown?: { name: string; available: string[] };
 }
 
+export const HELP_COMMAND = "help";
+
+/** `help` at the top of the tree reads as `--help`, unless the tree has its own `help`. */
+export const hasHelpAlias = (tree: CommandTree): boolean => !Object.hasOwn(tree, HELP_COMMAND);
+
+const readsAsHelp = (tree: CommandTree, node: AnyCommand | CommandTree, token: string): boolean =>
+  node === tree && token === HELP_COMMAND && hasHelpAlias(tree);
+
 /** Walk the command tree. Flags seen before the command name are kept in `rest`. */
 function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const path: string[] = [];
@@ -88,6 +96,10 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
       const name = camel(token.slice(2));
       const takesValue = isGlobalName(name) && GLOBAL_FLAGS[name].takesValue;
       if (takesValue && i + 1 < argv.length) rest.push(itemAt(argv, ++i));
+      continue;
+    }
+    if (readsAsHelp(tree, node, token)) {
+      rest.push("--help");
       continue;
     }
     const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, token)

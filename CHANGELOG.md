@@ -15,6 +15,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `list: { limit }` on a `read` command whose `output` is a `z.array(...)` makes a List Command: the framework adds `--limit` (default `limit`, at least 1) and `--cursor` to its input, and a result longer than `--limit` fails as `OUTPUT_INVALID`. `list` on a write command or a non-array output is a type error, and `createCli` reports it, along with a declared `limit` that is not an integer of at least 1 and a List Command whose own input declares `limit` or `cursor`.
 - A `File` in the data or the changes prints on stdout as `{"name","size","type"}` and a `Blob` as `{"size","type"}`, at any depth, instead of `{}`, so `--dry-run` of an upload shows the file. `cli.run(...)` still returns the `File` in `data`.
 - The package ships its how-to guides under `docs/how-to/`, starting with `add-a-command.md`, and the `agent-friendly-cli` skill under `.agents/skills/`, so an agent reads the docs of the version it installed.
+- `cli help` and `cli help <path…>` print the same help as `cli --help` and `cli <path…> --help`, and root help mentions them. A CLI whose tree has its own top-level `help` command keeps it, and the alias is off.
 
 ### Changed
 
