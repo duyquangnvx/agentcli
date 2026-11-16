@@ -11,6 +11,8 @@ export interface GlobalSetupOptions {
   packageDir: string;
   /** A folder relative to `packageDir` holding `SKILL.md`; its base name is the skill's name. */
   skill?: string;
+  /** Where `setup` and `update` install from, when it differs from where the package publishes to. Default: `publishConfig.registry`. */
+  registry?: string;
   /** Default: the npm beside the running Node. */
   npm?: NpmRunner;
   /** Default: the user's home directory. */
@@ -28,7 +30,7 @@ export interface GlobalSetup {
 
 /** The `setup` and `update` commands of a CLI installed globally by npm, with its skill. */
 export function globalSetup(options: GlobalSetupOptions): GlobalSetup {
-  const pkg = readPackage(options.packageDir);
+  const pkg = readPackage(options.packageDir, options.registry);
   const home = options.home ?? homedir();
   const setupLine = setupLineOf(pkg);
   const installer = {
