@@ -40,7 +40,7 @@
                     "message": "The framework must not depend on the example or the tests. Move what you need into src/."
                   },
                   {
-                    "group": ["./setup", "./setup/**"],
+                    "group": ["**/setup", "**/setup/**"],
                     "message": "agentcli/setup is an optional entry built on the public API; the rest of src/ must not depend on it."
                   }
                 ]
