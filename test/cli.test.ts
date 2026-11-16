@@ -1,10 +1,10 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { cli } from "../example/cli.ts";
-import { createCli, defineCommand } from "../src/index.ts";
+import { CliError, createCli, defineCommand } from "../src/index.ts";
 
 let env: Record<string, string>;
 beforeEach(async () => {
@@ -41,6 +41,65 @@ test("an array, a scalar and no value each print as one JSON value", async () =>
   const none = await values.run(["none"]);
   expect(none.stdout).toBe("null");
   expect(none.data).toBeNull();
+});
+
+test("a value JSON cannot represent prints null", async () => {
+  const unrepresentable = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      get: defineCommand({
+        description: "Return a value that serializes to nothing.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => ({ toJSON: () => undefined }),
+      }),
+    },
+  });
+  const r = await unrepresentable.run(["get"]);
+  expect(r.stdout).toBe("null");
+  expect(r.data).toBeNull();
+});
+
+test("a log written after the call has ended never follows the Error Line", async () => {
+  const LATE_LOG_MS = 10;
+  const late = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      race: defineCommand({
+        description: "Fail while another task is still running.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        async run(_input, ctx) {
+          await Promise.all([
+            new Promise<void>((resolve) =>
+              setTimeout(() => {
+                ctx.log("request finished");
+                resolve();
+              }, LATE_LOG_MS),
+            ),
+            Promise.reject(new CliError("FAILED", "One task failed.")),
+          ]);
+        },
+      }),
+    },
+  });
+  const lines: string[] = [];
+  const write = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk).trimEnd());
+    return true;
+  });
+  const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  try {
+    await late.main(["race"]);
+    await new Promise((resolve) => setTimeout(resolve, LATE_LOG_MS * 3));
+  } finally {
+    write.mockRestore();
+    stdout.mockRestore();
+    process.exitCode = 0;
+  }
+  expect(lines.at(-1)).toMatch(/^\{"error":\{"code":"FAILED"/);
 });
 
 test("flag forms: =value, --no-bool, globals before the command, numbers coerced", async () => {

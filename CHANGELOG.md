@@ -22,6 +22,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `--fields` naming a path outside the command's `output` schema fails with `UNKNOWN_FIELD` before the command runs, instead of returning `{}`. Callers fix the path from the valid ones the hint lists.
 - A usage error without its own hint shows the command's usage line in the hint.
 - Command help names `--fields` and points to the root help for the output format and exit codes.
+- A line a command logs after its call has ended, such as from a task it left running, is dropped, so the framework's own line stays last on stderr.
 
 ### Fixed
 
