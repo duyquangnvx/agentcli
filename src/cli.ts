@@ -124,6 +124,7 @@ export function createCli(config: CliConfig): Cli {
         at,
         dryRun: globals.dryRun,
         yes: globals.yes,
+        carried: { json: globals.json, fields: globals.fields },
       },
       {
         log: io.err,

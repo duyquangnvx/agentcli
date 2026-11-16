@@ -71,13 +71,20 @@ function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown
   );
 }
 
+export interface Collected {
+  /** As given, before the input schema parsed it, so it spells back to the same call. */
+  readonly raw: Readonly<Record<string, unknown>>;
+  readonly input: unknown;
+}
+
 /** Merges `--input` under the flags, which override it, and validates the result. */
 export async function collectInput(
   command: AnyCommand,
   spec: string | undefined,
   values: Readonly<Record<string, unknown>>,
   stdin: Stdin,
-): Promise<unknown> {
+): Promise<Collected> {
   const fromInput = spec === undefined ? {} : await readInput(spec, stdin);
-  return validateInput(command, { ...fromInput, ...values });
+  const raw = { ...fromInput, ...values };
+  return { raw, input: validateInput(command, raw) };
 }
