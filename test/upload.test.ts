@@ -158,3 +158,29 @@ test("a real fetch sends an opened file with a Content-Length", async () => {
   expect(Number(seen[0]?.length)).toBe(seen[0]?.received);
   expect(seen[0]?.received).toBeGreaterThan(64 * 1024);
 });
+
+test("a dry run prints the opened file's name, size and type", async () => {
+  const r = await cli.run(["upload", await photoOf(10), "--dry-run"], { fetch: neverCalled });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { name: "cat.jpg", size: 10, type: "" } });
+});
+
+test("a Blob in an array prints its size and type, on a TTY too", async () => {
+  const blobs = defineCommand({
+    description: "Show some blobs.",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    effect: "read",
+    run: async () => ({ parts: [new Blob(["hello"], { type: "text/plain" })] }),
+  });
+  const shown = createCli({ name: "fb", version: "1", commands: { blobs } });
+  const expected = { parts: [{ size: 5, type: "text/plain" }] };
+  expect(JSON.parse((await shown.run(["blobs"])).stdout)).toEqual(expected);
+  expect(JSON.parse((await shown.run(["blobs"], { isTTY: true })).stdout)).toEqual(expected);
+});
+
+test("--fields projects a field of an opened file", async () => {
+  const r = await cli.run(["upload", await photoOf(10), "--dry-run", "--fields", "photo.name"], {
+    fetch: neverCalled,
+  });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { name: "cat.jpg" } });
+});

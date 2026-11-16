@@ -154,8 +154,7 @@ export const attach = defineCommand({
   },
   effect: "write",
   async plan({ id, path }, ctx) {
-    const file = await ctx.openFile(path);
-    return { id, file, name: file.name, bytes: file.size };
+    return { id, file: await ctx.openFile(path) };
   },
   async apply({ id, file }, ctx) {
     const form = new FormData();
@@ -177,6 +176,6 @@ export const attach = defineCommand({
 ```
 
 - **`ctx.openFile(path)`** returns a `File` for a `fetch` body or a `FormData` part, named after the file and read from disk only as it is sent. A path that does not exist or is a directory fails as a Usage Error (`FILE_NOT_FOUND`, `NOT_A_FILE`, exit 2), and a file that cannot be read as `FILE_ACCESS_DENIED` (exit 5, permission), before anything is sent.
-- **Open it in `plan`**, so `--dry-run` catches a bad path too. A `File` prints as `{}` in the dry run, so `plan` also returns its name and size for the caller to see.
+- **Open it in `plan`**, so `--dry-run` catches a bad path too. In the dry run the `File` prints as `{"name","size","type"}`, so the caller sees what would be sent.
 - **Send from `apply`.** In `plan`, `ctx.fetch` sends only GET, HEAD, OPTIONS and TRACE; any other method fails as `UNSAFE_METHOD_IN_PLAN`, a bug in the CLI.
 - This POST is the request that can end `UNANSWERED`: if the connection drops after the upload, the attachment may exist. The caller checks the issue before running `attach` again.
