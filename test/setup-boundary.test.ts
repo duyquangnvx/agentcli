@@ -9,6 +9,10 @@ const repo = join(import.meta.dirname, "..");
 const FILES: Record<string, string> = {
   "src/cli-imports-setup.ts": 'import { globalSetup } from "./setup/index.ts";',
   "src/cli-imports-setup-file.ts": 'import { globalSetup } from "./setup/global.ts";',
+  "src/cli-imports-setup-by-long-path.ts": 'import { globalSetup } from "../src/setup/index.ts";',
+  "src/nested/imports-setup.ts": 'import { globalSetup } from "../setup/global.ts";',
+  "src/cli-imports-setup-entry.ts": 'import { globalSetup } from "agentcli/setup";',
+  "src/cli-imports-own-module.ts": 'import { invoke } from "./invoke.ts";',
   "src/setup/public-entry.ts": 'import { createCli } from "../index.ts";',
   "src/setup/own-file.ts": 'import { npmBesideNode } from "./npm.ts";',
   "src/setup/zod.ts": 'import { z } from "zod";',
@@ -51,6 +55,10 @@ afterAll(() => {
 test("the rest of src may not import src/setup", () => {
   expect(flagged).toContain("src/cli-imports-setup.ts");
   expect(flagged).toContain("src/cli-imports-setup-file.ts");
+  expect(flagged).toContain("src/cli-imports-setup-by-long-path.ts");
+  expect(flagged).toContain("src/nested/imports-setup.ts");
+  expect(flagged).toContain("src/cli-imports-setup-entry.ts");
+  expect(flagged).not.toContain("src/cli-imports-own-module.ts");
 });
 
 test("src/setup imports only the public entry, its own files, zod and node: builtins", () => {
