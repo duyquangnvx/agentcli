@@ -75,31 +75,42 @@ interface Walked extends Resolved {
   unknown?: { name: string; available: string[] };
 }
 
+const SWITCH_VALUES: readonly string[] = ["true", "false"];
+
+const spelledLong = (token: string): string => (token === "-h" ? "--help" : token);
+
 export const HELP_COMMAND = "help";
 
 /** `help` at the top of the tree reads as `--help`, unless the tree has its own `help`. */
 export const hasHelpAlias = (tree: CommandTree): boolean => !Object.hasOwn(tree, HELP_COMMAND);
 
-const readsAsHelp = (tree: CommandTree, node: AnyCommand | CommandTree, token: string): boolean =>
-  node === tree && token === HELP_COMMAND && hasHelpAlias(tree);
+/** A global flag before the command path, read against the token typed after it and spelled so the tokens after the path cannot change its reading. */
+function leadingFlag(token: string, following: string | undefined): string[] {
+  const name = camel(token.slice(2));
+  if (!isGlobalName(name) || following === undefined) return [token];
+  if (GLOBAL_FLAGS[name].takesValue || SWITCH_VALUES.includes(following)) return [token, following];
+  return [`${token}=true`];
+}
 
 /** Walk the command tree. Flags seen before the command name are kept in `rest`. */
 function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const path: string[] = [];
   const rest: string[] = [];
   let node: AnyCommand | CommandTree = tree;
+  let aliasOpen = hasHelpAlias(tree);
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const token = itemAt(argv, i);
     if (token.startsWith("-")) {
-      rest.push(token);
-      const name = camel(token.slice(2));
-      const takesValue = isGlobalName(name) && GLOBAL_FLAGS[name].takesValue;
-      if (takesValue && i + 1 < argv.length) rest.push(itemAt(argv, ++i));
+      const tokens = leadingFlag(spelledLong(token), argv[i + 1]);
+      rest.push(...tokens);
+      i += tokens.length - 1;
       continue;
     }
-    if (readsAsHelp(tree, node, token)) {
-      rest.push("--help");
+    const readsAsHelp = aliasOpen && token === HELP_COMMAND;
+    aliasOpen = false;
+    if (readsAsHelp) {
+      rest.push("--help=true");
       continue;
     }
     const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, token)
@@ -199,8 +210,6 @@ type Token =
   | { type: "switchValue"; flag: string; raw: string }
   | { type: "unknown"; name: string };
 
-const SWITCH_VALUES: readonly string[] = ["true", "false"];
-
 // A negative number such as -3 stays a positional value.
 const SHORT_FLAG = /^-[A-Za-z]/;
 
@@ -213,12 +222,12 @@ function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>
       tokens.push(...rest.slice(i + 1).map((raw): Token => ({ type: "loose", raw })));
       break;
     }
-    if (token === "-h") tokens.push({ type: "global", name: "help", raw: "", on: true });
-    else if (SHORT_FLAG.test(token)) tokens.push({ type: "short", raw: token });
-    else if (!token.startsWith("--")) tokens.push({ type: "loose", raw: token });
+    const flag = spelledLong(token);
+    if (SHORT_FLAG.test(flag)) tokens.push({ type: "short", raw: flag });
+    else if (!flag.startsWith("--")) tokens.push({ type: "loose", raw: flag });
     else {
       const following = rest[i + 1];
-      const long = longFlag(token, following, byKey);
+      const long = longFlag(flag, following, byKey);
       if (long.tookNext) i++;
       tokens.push(...long.tokens);
     }
@@ -353,9 +362,9 @@ function rejectFlag(
   const synonym = synonymOf(typed, kinds);
   return unknownFlag(
     `Unknown flag ${typed} for "${label}".`,
-    [synonym?.flag, guess].filter((flag) => flag !== undefined),
+    [guess, synonym?.flag].filter((flag) => flag !== undefined),
     valid,
-    synonym?.more,
+    guess ? undefined : synonym?.more,
   );
 }
 

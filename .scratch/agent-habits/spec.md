@@ -27,12 +27,12 @@ Swapping the tokenizer for `util.parseArgs` or `args-tokens` fixes none of these
 
 ### A switch never takes the next argument
 
-- A boolean flag, the command's own or global, followed by the argument `true` or `false` is a usage error, `UNEXPECTED_ARGUMENT`, whose hint names the switch's own forms, e.g. "`--json` takes no value: write `--json`, or `--json=false`." This holds whether or not the command takes positionals.
+- A boolean flag, the command's own or global (wherever it is typed, and `-h` as `--help`), followed by the argument `true` or `false` is a usage error, `UNEXPECTED_ARGUMENT`, whose hint names the switch's own forms, e.g. "`--json` takes no value: write `--json`, or `--json=false`." This holds whether or not the command takes positionals.
 - `--all=false` and `--no-all` keep working. A positional that is literally `true` or `false` goes before the switch or after `--`.
 
 ### Hints for the usual synonyms
 
-When an unknown flag has no close spelling match, the hint names the flag an agent most likely meant:
+When an unknown flag is one of these synonyms, the hint names the flag an agent most likely meant. A close spelling match still wins: it is named first and the synonym after it, and the note that piped output is already JSON is added only when `--json` is the sole suggestion.
 
 | Typed | Hint names | Only when |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ The table is one constant. These stay errors; no second spelling is accepted.
 
 ### `help <command>`
 
-`cli help` prints root help and `cli help <path…>` prints that command's or group's help, as `cli <path…> --help` does. An unknown path fails as `UNKNOWN_COMMAND`, as today. A CLI whose tree has its own top-level `help` keeps it, and the alias is off. Root help mentions both forms.
+`cli help` prints root help and `cli help <path…>` prints that command's or group's help, as `cli <path…> --help` does. An unknown path fails as `UNKNOWN_COMMAND`, as today. Only the first name of the path reads as the alias, so `cli help help` fails as `UNKNOWN_COMMAND`. A CLI whose tree has its own top-level `help` keeps it, and the alias is off. Root help mentions both forms.
 
 ## Out of scope
 
