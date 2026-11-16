@@ -89,7 +89,7 @@ const PRINT_GLOBAL_PREFIX =
 /** The npm global prefix as npm resolves it, read past npm's redaction of what it prints. */
 export const globalPrefix = (
   runNpm: (args: readonly string[]) => Promise<string>,
-): Promise<string> => runNpm(["exec", "-c", PRINT_GLOBAL_PREFIX]);
+): Promise<string> => runNpm(["exec", "-g", "-c", PRINT_GLOBAL_PREFIX]);
 
 /** Where `npm install -g` puts a package under this prefix. */
 export const globalDirOf = (prefix: string, name: string): string =>

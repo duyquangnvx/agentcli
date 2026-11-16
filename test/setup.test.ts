@@ -212,26 +212,87 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const REAL_NPM_TIMEOUT_MS = 30_000;
+
 const withRealNpmPrefix = (m: Machine): Machine => ({
   ...m,
   npm: (args) => (args[0] === "view" || args[0] === "install" ? m.npm(args) : npmBesideNode(args)),
 });
 
-test("setup and update find a global prefix whose path holds a UUID, which npm redacts in what it prints", async () => {
-  const m = withRealNpmPrefix(
-    await machine({ prefixName: "prefix-123e4567-e89b-12d3-a456-426614174000" }),
-  );
-  vi.stubEnv("npm_config_prefix", m.prefix);
+test(
+  "setup and update find a global prefix whose path holds a UUID, which npm redacts in what it prints",
+  async () => {
+    const m = withRealNpmPrefix(
+      await machine({ prefixName: "prefix-123e4567-e89b-12d3-a456-426614174000" }),
+    );
+    vi.stubEnv("npm_config_prefix", m.prefix);
 
-  const updated = await updateCli(m).run(["update", "--dry-run"]);
-  expect(updated.error).toBeUndefined();
-  expect(updated.data).toMatchObject({ prefix: m.prefix, upToDate: false });
+    const updated = await updateCli(m).run(["update", "--dry-run"]);
+    expect(updated.error).toBeUndefined();
+    expect(updated.data).toMatchObject({ prefix: m.prefix, upToDate: false });
 
-  const set = await setupCli(m, await npxCache()).run(["setup"]);
-  expect(set.error).toBeUndefined();
-  const copy = join(m.home, ".agents/skills/tool");
-  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
-});
+    const set = await setupCli(m, await npxCache()).run(["setup"]);
+    expect(set.error).toBeUndefined();
+    const copy = join(m.home, ".agents/skills/tool");
+    expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+const userNpmrc = async (lines: string[]): Promise<void> => {
+  const file = join(await scratch(), "npmrc");
+  await writeFile(file, `${lines.join("\n")}\n`);
+  vi.stubEnv("npm_config_userconfig", file);
+};
+
+const runIn = async <T>(dir: string, step: () => Promise<T>): Promise<T> => {
+  const before = process.cwd();
+  process.chdir(dir);
+  try {
+    return await step();
+  } finally {
+    process.chdir(before);
+  }
+};
+
+test(
+  "update finds the global prefix from inside a project whose .npmrc sets another prefix",
+  async () => {
+    const m = withRealNpmPrefix(await machine());
+    await userNpmrc([`prefix=${m.prefix}`]);
+    const project = await scratch();
+    await writeFile(join(project, "package.json"), JSON.stringify({ name: "project" }));
+    await writeFile(join(project, ".npmrc"), `prefix=${join(project, "elsewhere")}\n`);
+
+    const r = await runIn(project, () => updateCli(m).run(["update", "--dry-run"]));
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "update finds the global prefix from inside a project with workspaces turned on",
+  async () => {
+    const m = withRealNpmPrefix(await machine());
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const project = await scratch();
+    await writeFile(
+      join(project, "package.json"),
+      JSON.stringify({ name: "project", workspaces: ["a", "b"] }),
+    );
+    for (const name of ["a", "b"]) {
+      await mkdir(join(project, name));
+      await writeFile(join(project, name, "package.json"), JSON.stringify({ name }));
+    }
+    await writeFile(join(project, ".npmrc"), "workspaces=true\n");
+
+    const r = await runIn(project, () => updateCli(m).run(["update", "--dry-run"]));
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
 
 const npmFailure = (stderr: string): NpmResult => ({ exitCode: 1, stdout: "", stderr });
 
