@@ -7,7 +7,8 @@ export const SETUP_ERRORS: Record<string, ErrorCodeDef> = {
   },
   NPM_FAILED: {
     exit: "failure",
-    description: "npm exited non-zero; details hold its arguments and the end of its stderr.",
+    description:
+      "npm exited non-zero, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout.",
   },
   PACKAGE_NOT_FOUND: {
     exit: "failure",

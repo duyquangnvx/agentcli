@@ -56,7 +56,7 @@ npx -y <registry flag> <name>@latest setup
 
 - `plan`:
   - asks the registry for `<name>@latest` with `npm view`;
-  - finds the npm global prefix as npm resolves it, printed by a child of `npm exec`, since npm redacts UUID-like strings in all it prints itself, `npm prefix -g` included;
+  - finds the npm global prefix as npm resolves it, printed by a child of `npm exec -g` in a pinned shell (`/bin/sh`, or `cmd.exe` on Windows), since npm redacts UUID-like strings in all it prints itself, `npm prefix -g` included; global mode keeps a project's `.npmrc` and workspaces out of it, and anything but one absolute path is `NPM_FAILED` with what npm printed in `details.stdout`;
   - lists the skill's targets;
   - returns `{ package, from, latest, prefix, skill: { from, copy, links } | null }`.
 - `apply`:
@@ -98,8 +98,8 @@ Declared on both commands:
 | Code | Exit Class | When |
 |---|---|---|
 | `NOT_GLOBAL_INSTALL` | usage | `update` run from something other than an npm global install; the hint is the Setup Line |
-| `NPM_FAILED` | failure | npm exited non-zero; `details` holds its argv and the last lines of its stderr |
-| `PACKAGE_NOT_FOUND` | failure | npm answered E404: the registry has no such package; `details` hold `package` and `registry` (null for npm's configured one); the hint says to check the name and registry or publish the package first |
+| `NPM_FAILED` | failure | npm exited non-zero, and `details` holds its argv and the last lines of its stderr; or it printed anything but one absolute path as the global prefix, and `details` holds its argv and stdout |
+| `PACKAGE_NOT_FOUND` | failure | `npm view` of the package answered E404 (an E404 from `install`, as for a missing dependency, stays `NPM_FAILED`): the registry has no such package; `details` hold `package` and `registry` (null for npm's configured one); the hint says to check the name and registry or publish the package first |
 | `SKILL_MISSING` | failure | the installed package has no `<skill>/SKILL.md`, so the skill already on the machine stays; the hint tells the author to list the skill folder in `package.json` `files` |
 | `WRITE_DENIED` | permission | `EACCES` or `EPERM` from any filesystem step, from the plan's checks to writing the prefix or the skill; the hint names `<path>` |
 
