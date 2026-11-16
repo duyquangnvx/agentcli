@@ -53,7 +53,7 @@ test("a mistyped flag is a usage error, exit 2", async () => {
 ```
 
 - **`exitCode`**, **`stdout`** and **`stderr`** are what the process would have produced; `stdout` and `stderr` are the lines joined with `\n`.
-- **`data`** is stdout parsed, set when the call succeeded. **`error`** is the Error Line's body, `{ code, message, hint, details, retryable }`, set when it failed. Assert on the Error Code and the exit code, which are stable, rather than on `message`.
+- **`data`** is the result before it is written to stdout, set when the call succeeded. It equals stdout parsed for plain JSON data, but a value JSON cannot hold stays as it was: a `File` is a `File` in `data` and `{}` on stdout. **`error`** is the Error Line's body, `{ code, message, hint, details, retryable }`, set when it failed. Assert on the Error Code and the exit code, which are stable, rather than on `message`.
 - A call runs in JSON mode, as when piped, unless `isTTY: true` is passed; `data`, `error`, `next` and `dryRun` are only set in JSON mode. Pass `isTTY: true` to test the text a person reads, then assert on `stdout` and `stderr`.
 
 ## Dry runs and lists
@@ -126,8 +126,8 @@ const me = defineCommand({
   output: z.object({ name: z.string() }),
   examples: [{ input: {} }],
   async run(_input, ctx) {
-    const response = await ctx.fetch("https://api.example.com/me");
-    const { name } = (await response.json()) as { name: string };
+    const response = await ctx.fetch("https://api.example.com/me", { timeoutMs: 1_000 });
+    const { name } = z.object({ name: z.string() }).parse(await response.json());
     return { name };
   },
 });
@@ -155,12 +155,22 @@ test("a refused connection fails as UNAVAILABLE, retryable", async () => {
   assert.equal(r.exitCode, ExitCode.retryable);
   assert.equal(r.error?.code, "UNAVAILABLE");
 });
+
+test("a server that never answers fails at the deadline", async () => {
+  const fetch: typeof globalThis.fetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+  const r = await cli.run(["me"], { fetch });
+  assert.equal(r.error?.code, "UNAVAILABLE");
+});
 ```
 
 `fetch` replaces what `ctx.fetch` sends through, so a test plays the server. The framework still applies its deadline and classifies the outcome, so a test sees the same `UNAVAILABLE` or `UNANSWERED` a caller would:
 
 - Answer with a `Response`. A 429 or 503 fails as `UNAVAILABLE`, another 5xx as `UNANSWERED` for a POST or PATCH, and anything below 500 returns to the Command.
 - Throw what Node's `fetch` throws for a network failure: a `TypeError` whose `cause` carries the socket error's `code`. `ECONNREFUSED` and other failures to connect are `UNAVAILABLE`; a dropped connection, such as `UND_ERR_SOCKET`, is `UNANSWERED` for a POST or PATCH. Any other thrown error is a bug in the fake and fails as `INTERNAL`.
+- Play a server that never answers by rejecting with `init.signal.reason` when `init.signal` aborts, as the real `fetch` does. The deadline works through that signal: a fake that ignores it answers late and passes, or never settles and hangs the test. The deadline then fails as `UNAVAILABLE` for a GET and `UNANSWERED` for a POST or PATCH.
 
 Without `fetch`, `ctx.fetch` uses the global `fetch` and reaches the network.
 
