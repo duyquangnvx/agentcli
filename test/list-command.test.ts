@@ -258,3 +258,43 @@ test("next keeps the call's --fields and an explicit --json, so the next page re
     "x items --cursor c2 --fields id,name",
   );
 });
+
+test("a List Command's examples may set limit and cursor, and help shows them", async () => {
+  const paged = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 50 },
+    examples: [{ input: { limit: 10 } }, { input: { cursor: "abc" } }],
+    run: () => [],
+  });
+  const help = (
+    await createCli({ name: "x", version: "1.0.0", commands: { paged } }).run(["paged", "--help"])
+  ).stdout;
+  expect(help).toContain("x paged --limit 10");
+  expect(help).toContain("x paged --cursor abc");
+});
+
+test("a command without list may not set limit in an example", () => {
+  // @ts-expect-error limit is not an input of a command without list
+  defineCommand({
+    description: "x",
+    input: z.object({}),
+    examples: [{ input: { limit: 10 } }],
+    run: () => 1,
+  });
+});
+
+test("an example with limit 0 is a createCli issue", () => {
+  const zero = defineCommand({
+    description: "x",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 5 },
+    examples: [{ input: { limit: 0 } }],
+    run: () => [],
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { zero } })).toThrow(
+    "Example 1 fails the input schema",
+  );
+});

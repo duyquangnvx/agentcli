@@ -47,7 +47,7 @@ export const list = defineCommand({
 });
 ```
 
-- **`list: { limit }`** adds two fields to the input: `limit`, an integer of at least 1 that defaults to the declared one, and `cursor`, an optional string. `run` receives both, and `--help` and `--schema` show them. Do not declare either in `input`; `createCli` rejects that. A caller may pass any `--limit` of at least 1, so cap it yourself if a larger page would be too costly.
+- **`list: { limit }`** adds two fields to the input: `limit`, an integer of at least 1 that defaults to the declared one, and `cursor`, an optional string. `run` receives both, an example may set them, and `--help` and `--schema` show them. Do not declare either in `input`; `createCli` rejects that. A caller may pass any `--limit` of at least 1, so cap it yourself if a larger page would be too costly.
 - **The cursor** is an opaque string only this command reads. Encode whatever `run` needs to continue, here the offset of the next item. A list backed by an API stores the API's own page token or URL in it instead; see [ADR 0007](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0007-list-commands.md).
 - **`ctx.page(items, cursor)`** is what `run` returns when more items remain; return the plain array on the last page. `ctx.page` exists only on a List Command. The framework then writes `next`: the cursor, and the same call as the caller typed it, `--limit` and `--fields` included, with `--cursor` set, so `bookmarks list --tag docs --limit 1` ends stderr with `{"next":{"cursor":"1","command":"bookmarks list --tag docs --limit 1 --cursor 1"}}`.
 - **More items than `limit`** fail the call as `OUTPUT_INVALID`, a bug in the command, so slice before returning.

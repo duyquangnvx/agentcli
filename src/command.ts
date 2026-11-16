@@ -41,7 +41,12 @@ export type Effect = "read" | "write" | "destructive";
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
 type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
 
-interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObject> {
+interface BaseDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  E extends z.ZodObject,
+  X extends z.ZodObject = I,
+> {
   /** One line: what the command does and when to use it. */
   description: string;
   /** Every key becomes a `--kebab-case` flag. `.describe()` each field. */
@@ -54,7 +59,7 @@ interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObj
   positionals?: (keyof z.input<I> & string)[];
   /** The Error Codes the command throws, each UPPER_SNAKE with its Exit Class; published in `--schema` and help. */
   errors?: Record<string, ErrorCodeDef>;
-  examples: [Example<I>, ...Example<I>[]];
+  examples: [Example<X>, ...Example<X>[]];
   /** Text shown to humans on a TTY. Agents always get JSON. */
   render?(data: z.output<O>): string;
 }
@@ -68,7 +73,12 @@ export interface ReadDef<I extends z.ZodObject, O extends z.ZodType, E extends z
   apply?: never;
 }
 
-const listShape = (limit: number): z.ZodRawShape => ({
+interface ListShape {
+  limit: z.ZodDefault<z.ZodNumber>;
+  cursor: z.ZodOptional<z.ZodString>;
+}
+
+const listShape = (limit: number): ListShape => ({
   limit: z.number().int().min(1).default(limit).describe("The maximum number of items to return"),
   cursor: z
     .string()
@@ -81,6 +91,8 @@ interface ListInput {
   cursor?: string | undefined;
 }
 
+type ListInputSchema<I extends z.ZodObject> = z.ZodObject<I["shape"] & ListShape>;
+
 export const LIST_FIELDS: readonly (keyof ListInput)[] = ["limit", "cursor"];
 
 /** A read command bounded by `--limit`, which the framework adds to its input along with `--cursor`. */
@@ -88,7 +100,7 @@ export interface ListDef<
   I extends z.ZodObject,
   O extends z.ZodType = z.ZodArray,
   E extends z.ZodObject = NoEnv,
-> extends BaseDef<I, O, E> {
+> extends BaseDef<I, O, E, ListInputSchema<I>> {
   effect?: "read";
   list: { limit: number };
   output: O;
