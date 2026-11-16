@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { z } from "zod";
-import type { AnyCommand } from "./command.ts";
+import { type AnyCommand, inputOf } from "./command.ts";
 import { commandLineOf } from "./command-line.ts";
 import { frameworkError } from "./errors.ts";
 
@@ -54,7 +53,7 @@ function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown
       hint: `Valid fields: ${[...known].join(", ")}.`,
     });
   }
-  const result = (command.input as z.ZodObject).safeParse(raw);
+  const result = inputOf(command).safeParse(raw);
   if (result.success) return result.data;
   const issues = result.error.issues.map((issue) => {
     const key = String(issue.path[0] ?? "");
