@@ -91,7 +91,10 @@ interface ListInput {
   cursor?: string | undefined;
 }
 
-type ListInputSchema<I extends z.ZodObject> = z.ZodObject<I["shape"] & ListShape>;
+type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
+  I["shape"] & ListShape,
+  I["_zod"]["config"]
+>;
 
 export const LIST_FIELDS: readonly (keyof ListInput)[] = ["limit", "cursor"];
 
