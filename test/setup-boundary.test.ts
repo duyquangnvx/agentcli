@@ -11,7 +11,7 @@ const FILES: Record<string, string> = {
   "src/cli-imports-setup-file.ts": 'import { globalSetup } from "./setup/global.ts";',
   "src/cli-imports-setup-by-long-path.ts": 'import { globalSetup } from "../src/setup/index.ts";',
   "src/nested/imports-setup.ts": 'import { globalSetup } from "../setup/global.ts";',
-  "src/cli-imports-setup-entry.ts": 'import { globalSetup } from "agentcli/setup";',
+  "src/cli-imports-setup-entry.ts": 'import { globalSetup } from "@duyquangnvx/agentcli/setup";',
   "src/cli-imports-own-module.ts": 'import { invoke } from "./invoke.ts";',
   "src/setup/public-entry.ts": 'import { createCli } from "../index.ts";',
   "src/setup/own-file.ts": 'import { npmBesideNode } from "./npm.ts";',

@@ -23,8 +23,8 @@ An agent calls a CLI only when it is on `PATH`, and calls it well only with the 
 ```ts
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { createCli, defineCommand } from "agentcli";
-import { globalSetup } from "agentcli/setup";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { z } from "zod";
 
 const { setup, update } = globalSetup({
@@ -70,7 +70,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { globalSetup } from "agentcli/setup";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const { setupLine } = globalSetup({ packageDir, skill: "skills/tracker" });

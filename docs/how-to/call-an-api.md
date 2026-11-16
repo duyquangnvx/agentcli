@@ -5,7 +5,7 @@ Send every request through `ctx.fetch`, the platform `fetch` with a deadline tha
 ## Read a resource
 
 ```ts
-import { CliError, defineCommand, ExitCode } from "agentcli";
+import { CliError, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const API = "https://tracker.example.com/api";
@@ -75,7 +75,7 @@ export const show = defineCommand({
 ## Page through an API's results
 
 ```ts
-import { CliError, defineCommand, UsageError } from "agentcli";
+import { CliError, defineCommand, UsageError } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const API = "https://tracker.example.com/api";
@@ -130,7 +130,7 @@ export const list = defineCommand({
 ## Upload a file
 
 ```ts
-import { CliError, defineCommand } from "agentcli";
+import { CliError, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const API = "https://tracker.example.com/api";

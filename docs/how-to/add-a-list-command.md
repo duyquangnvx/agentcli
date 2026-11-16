@@ -5,7 +5,7 @@ A List Command returns a bounded page of items, and a Cursor to fetch the rest. 
 ## A list over data in memory
 
 ```ts
-import { defineCommand, UsageError } from "agentcli";
+import { defineCommand, UsageError } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const Bookmark = z.object({ url: z.string(), title: z.string(), tag: z.string() });

@@ -1,5 +1,5 @@
 {
-  "name": "agentcli",
+  "name": "@duyquangnvx/agentcli",
   "version": "0.1.0",
   "description": "TypeScript framework for CLIs that agents write and agents call",
   "type": "module",

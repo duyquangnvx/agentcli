@@ -16,8 +16,8 @@ const tsc = join(repo, "node_modules/.bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
 
 const CONSUMER = `import { fileURLToPath } from "node:url";
-import { createCli, defineCommand } from "agentcli";
-import { globalSetup } from "agentcli/setup";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { z } from "zod";
 
 const greet = defineCommand({
@@ -105,7 +105,7 @@ try {
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
   run("pnpm", ["add", "--prefer-offline", `./${tarball}`, "zod@^4", "@types/node@^22"], work);
 
-  const installed = join(work, "node_modules/agentcli");
+  const installed = join(work, "node_modules/@duyquangnvx/agentcli");
   assertShipped(installed);
   writeSnippets(installed, join(work, "snippets"));
   execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });

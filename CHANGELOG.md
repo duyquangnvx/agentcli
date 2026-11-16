@@ -6,7 +6,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Added
 
-- The first release: a TypeScript framework for CLIs that agents write and agents call.
+- The first release, as `@duyquangnvx/agentcli` on npm: a TypeScript framework for CLIs that agents write and agents call.
 - An unexpected error writes its stack to stderr, before the Error Line.
 - `CliError` takes a `cause` option.
 - A command declares the environment variables it reads as an `env` Zod object. They are checked before the command runs: a missing one fails with usage error `MISSING_ENV`, a malformed one with `ENV_INVALID`. Command help, root help and each command in `--schema` show them. `createCli` requires each variable to have a `.describe()`, an UPPER_SNAKE name, a type a string can satisfy, and one description across commands.
