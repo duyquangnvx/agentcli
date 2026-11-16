@@ -132,3 +132,32 @@ test("a number array flag splits on commas", () =>
 
 test("a positional array value keeps its comma", () =>
   expect(parsed(numbered, ["a,b", "c"]).words).toEqual(["a,b", "c"]));
+
+const dated = defineCommand({
+  description: "Date.",
+  input: z.object({
+    due: z
+      .union([z.iso.date(), z.iso.datetime({ offset: true }), z.literal("none")])
+      .optional()
+      .describe("Due date"),
+  }),
+  examples: [{ input: { due: "2026-12-01" } }],
+  run: (input) => input,
+});
+
+test("a union of string schemas takes a bare value", () => {
+  expect(parsed(dated, ["--due", "2026-12-01"])).toEqual({ due: "2026-12-01" });
+  expect(commandLineOf(dated).render({ due: "2026-12-01" })).toEqual(["--due", "2026-12-01"]);
+});
+
+test.each(["2026-12-01", "2026-12-01T13:00:00+07:00", "none"])(
+  "a union of string schemas round-trips %s",
+  (due) => roundTrips(dated, { due }),
+);
+
+test("help names a union of string schemas as a string", async () => {
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { dated } });
+  const { stdout } = await cli.run(["dated", "--help"]);
+  expect(stdout).toContain("--due <string>");
+  expect(stdout).toContain("x dated --due 2026-12-01");
+});

@@ -29,6 +29,7 @@ function kindOf(schema: JsonSchema | undefined): Kind {
   if (!schema) return "json";
   const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
   if (variants?.length === 1) return kindOf(variants[0]);
+  if (variants?.length) return sameScalarKind(variants.map(kindOf));
   switch (schema.type) {
     case "string":
     case "boolean":
@@ -42,6 +43,13 @@ function kindOf(schema: JsonSchema | undefined): Kind {
       return schema.enum?.every((v: unknown) => typeof v === "string") ? "string" : "json";
   }
 }
+
+const SCALAR_KINDS: ReadonlySet<Kind> = new Set(["string", "number", "boolean"]);
+
+const sameScalarKind = ([first, ...rest]: Kind[]): Kind =>
+  first !== undefined && SCALAR_KINDS.has(first) && rest.every((kind) => kind === first)
+    ? first
+    : "json";
 
 function unwrapNullable(schema: JsonSchema): JsonSchema {
   const variants = (schema.anyOf as JsonSchema[] | undefined)?.filter((v) => v.type !== "null");
