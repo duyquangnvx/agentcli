@@ -1,13 +1,5 @@
 import type { z } from "zod";
-import {
-  type AnyCommand,
-  type Context,
-  effectOf,
-  inputOf,
-  isRead,
-  type ReadContext,
-  Truncated,
-} from "./command.ts";
+import { type AnyCommand, type Context, effectOf, inputOf, isRead, Page } from "./command.ts";
 import { type CommandPath, commandLineOf } from "./command-line.ts";
 import { type EnvSource, envFromFile, readEnv } from "./env.ts";
 import { frameworkError } from "./errors.ts";
@@ -95,15 +87,13 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     fetch: createFetch(runtime.fetch),
     openFile,
   };
-  const readCtx: ReadContext<unknown, unknown> = {
-    ...ctx,
-    truncated: (data, next) => new Truncated(data, next),
-  };
 
   let result: unknown;
   // Branch on the effect, not on which functions exist, so an untyped command declaring `write` with only `run` fails instead of writing during a dry run.
   if (isRead(command)) {
-    result = await command.run(input, readCtx);
+    result = command.list
+      ? await command.run(input, { ...ctx, page: (items, cursor) => new Page(items, cursor) })
+      : await command.run(input, ctx);
   } else {
     const changes: unknown = await command.plan(input, {
       ...ctx,
@@ -113,23 +103,23 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     result = await command.apply(changes, ctx);
   }
 
-  const truncated = result instanceof Truncated ? result : undefined;
-  let data = truncated ? truncated.data : result;
+  const page = result instanceof Page ? result : undefined;
+  let data = page ? page.items : result;
   if (command.output)
     data = conform(command.output, data, `"${label}" returned data that fails its output schema.`);
   if (command.list) checkLimit(data as unknown[], (input as { limit: number }).limit, label);
-  if (!truncated) return { kind: "done", data };
+  if (!page) return { kind: "done", data };
 
   const next = conform(
     inputOf(command),
-    truncated.next,
-    `"${label}" returned a next input that fails its input schema.`,
+    { ...(input as Record<string, unknown>), cursor: page.cursor },
+    `"${label}" returned a cursor that fails its input schema.`,
   );
   return {
     kind: "done",
     data,
     next: {
-      input: truncated.next,
+      cursor: page.cursor,
       command: commandLineOf(command).show(at.prefix, next as Record<string, unknown>),
     },
   };

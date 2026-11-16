@@ -23,14 +23,14 @@ test("a dry run of a destructive command needs no --yes and changes nothing", as
   );
   expect(r.stderr.split("\n").at(-1)).toBe('{"dryRun":true}');
   expect(r.dryRun).toBe(true);
-  expect((await run(["list"])).data.total).toBe(1);
+  expect((await run(["list"])).data.length).toBe(1);
 });
 
 test("a dry run of a write command shows the change without saving it", async () => {
   const r = await run(["add", "B", "--dry-run"]);
   expect(r.data).toMatchObject({ create: { id: 1, title: "B" } });
   expect(r.dryRun).toBe(true);
-  expect((await run(["list"])).data.total).toBe(0);
+  expect((await run(["list"])).data.length).toBe(0);
 });
 
 test("a dry run still reports errors the real call would hit", async () => {

@@ -40,13 +40,13 @@ _Avoid_: validation error, bad request
 A call of a `write` or `destructive` command that reports what would change without changing it.
 _Avoid_: preview, simulation, plan mode
 
-**Truncation**:
-A result that holds only part of what matched, together with how to fetch the rest.
-_Avoid_: pagination, partial result
-
 **List Command**:
 A command declared to return a bounded page of items by default, with a standard way to ask for more per call and to fetch the rest.
 _Avoid_: paginated command, collection command
+
+**Cursor**:
+An opaque string a List Command returns when more items remain, and takes back as `--cursor` to continue where it stopped.
+_Avoid_: page token, offset, truncation
 
 **Unanswered Request**:
 A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.

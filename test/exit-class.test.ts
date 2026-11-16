@@ -82,7 +82,7 @@ test("root help says stdout holds only the data, and where next and dryRun go", 
     /a success prints its data as one JSON value on stdout, null when there is none/,
   );
   expect(help).toMatch(
-    /{"next":{"input","command"}}, with the command that fetches the rest, as the last line of stderr/,
+    /{"next":{"cursor","command"}}, with the command that fetches the next page, as the last line of stderr/,
   );
   expect(help).toMatch(/writes {"dryRun":true} as the last line of stderr/);
   expect(help).toMatch(/--json\s+Print JSON: data on stdout/);

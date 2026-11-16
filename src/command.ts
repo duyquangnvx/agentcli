@@ -13,19 +13,19 @@ export interface Context<E = z.output<NoEnv>> {
   openFile(path: string): Promise<File>;
 }
 
-export class Truncated<T, I> {
-  readonly data: T;
-  readonly next: I;
+export class Page<T> {
+  readonly items: T;
+  readonly cursor: string;
 
-  constructor(data: T, next: I) {
-    this.data = data;
-    this.next = next;
+  constructor(items: T, cursor: string) {
+    this.items = items;
+    this.cursor = cursor;
   }
 }
 
-export interface ReadContext<I, E = z.output<NoEnv>> extends Context<E> {
-  /** Return this instead of `data` when it holds only part of what matched; `next` is the input that fetches the rest. */
-  truncated<T>(data: T, next: I): Truncated<T, I>;
+export interface ListContext<E = z.output<NoEnv>> extends Context<E> {
+  /** Return this instead of the items when more remain; `cursor` is what `--cursor` takes to continue. */
+  page<T>(items: T, cursor: string): Page<T>;
 }
 
 export interface Example<I extends z.ZodObject> {
@@ -39,9 +39,7 @@ type NoEnv = z.ZodObject<Record<never, never>>;
 export type Effect = "read" | "write" | "destructive";
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
-type MaybeTruncated<O extends z.ZodType, I extends z.ZodObject> =
-  | z.input<O>
-  | Truncated<z.input<O>, z.input<I>>;
+type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
 
 interface BaseDef<I extends z.ZodObject, O extends z.ZodType, E extends z.ZodObject> {
   /** One line: what the command does and when to use it. */
@@ -65,10 +63,7 @@ export interface ReadDef<I extends z.ZodObject, O extends z.ZodType, E extends z
   extends BaseDef<I, O, E> {
   effect?: "read";
   list?: never;
-  run(
-    input: z.output<I>,
-    ctx: ReadContext<z.input<I>, z.output<E>>,
-  ): MaybeTruncated<O, I> | Promise<MaybeTruncated<O, I>>;
+  run(input: z.output<I>, ctx: Context<z.output<E>>): Result<O>;
   plan?: never;
   apply?: never;
 }
@@ -99,8 +94,8 @@ export interface ListDef<
   output: O;
   run(
     input: z.output<I> & ListInput,
-    ctx: ReadContext<z.input<I>, z.output<E>>,
-  ): MaybeTruncated<O, I> | Promise<MaybeTruncated<O, I>>;
+    ctx: ListContext<z.output<E>>,
+  ): MaybePage<O> | Promise<MaybePage<O>>;
   plan?: never;
   apply?: never;
 }

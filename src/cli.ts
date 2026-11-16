@@ -52,7 +52,7 @@ export interface RunResult {
   data?: any;
   /** The Error Line's body, when the call failed in JSON mode. */
   error?: ErrorBody;
-  /** How to fetch the rest, when a JSON-mode result was truncated. */
+  /** Where a List Command's JSON-mode result continues, when more items remain. */
   next?: Next;
   /** Set when a JSON-mode call was a dry run. */
   dryRun?: true;
