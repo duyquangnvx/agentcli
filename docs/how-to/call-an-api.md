@@ -122,7 +122,7 @@ export const list = defineCommand({
 });
 ```
 
-- **The cursor is the API's page token**, passed through unchanged. When the API pages with a URL, store the URL instead. The framework writes `next` with the same command and `--cursor` set to it. See [ADR 0007](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0007-list-commands.md).
+- **The cursor is the API's page token**, passed through unchanged. When the API pages with a URL, store the URL instead. The framework writes `next` with the same command and `--cursor` set to it. [Add a List Command](add-a-list-command.md) covers `limit`, `ctx.page` and `next`.
 - **Ask the API for at most `limit` items.** A result longer than `limit` fails as `OUTPUT_INVALID`.
 - **A token the API rejects** is the caller's to fix, so it fails as a Usage Error. A token in the query never appears in an error, since errors name only the path.
 
