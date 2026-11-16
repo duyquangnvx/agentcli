@@ -28,6 +28,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - A usage error without its own hint shows the command's usage line in the hint.
 - Command help names `--fields` and points to the root help for the output format and exit codes.
 - A line a command logs after its call has ended, such as from a task it left running, is dropped, so the framework's own line stays last on stderr.
+- A request from `plan` with a method that is not safe, such as POST, fails as `UNSAFE_METHOD_IN_PLAN` instead of `INTERNAL`, and root `--schema` lists the code.
 
 ### Fixed
 

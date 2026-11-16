@@ -86,6 +86,7 @@ test("root --schema publishes the framework's error codes once, in a command's s
   expect(errors.UNAVAILABLE).toMatchObject({ exitCode: 4 });
   expect(errors.ENV_FILE_UNREADABLE).toMatchObject({ exitCode: 5 });
   expect(errors.INTERNAL).toMatchObject({ exitCode: 1 });
+  expect(errors.UNSAFE_METHOD_IN_PLAN).toMatchObject({ exitCode: 1 });
   expect((await cli.run(["fetch", "--schema"])).data.errors).not.toHaveProperty("UNKNOWN_FLAG");
 });
 

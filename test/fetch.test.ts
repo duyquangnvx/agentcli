@@ -215,7 +215,7 @@ test("the underlying error is kept as the cause", async () => {
   expect(seen[0]).toBeInstanceOf(TypeError);
 });
 
-test("plan may only read: a POST from plan fails before it is sent, while apply sends it", async () => {
+test("plan may only read: a POST from plan fails as UNSAFE_METHOD_IN_PLAN before it is sent, while apply sends it", async () => {
   const sent: string[] = [];
   const server: typeof fetch = async (input, init) => {
     sent.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
@@ -232,7 +232,7 @@ test("plan may only read: a POST from plan fails before it is sent, while apply 
           examples: [{ input: {} }],
           effect: "write",
           async plan(_input, ctx) {
-            await ctx.fetch(`${URL_BASE}/plan`, { method: planMethod });
+            await ctx.fetch(`${URL_BASE}/plan?token=secret`, { method: planMethod });
             return {};
           },
           async apply(_changes, ctx) {
@@ -246,7 +246,11 @@ test("plan may only read: a POST from plan fails before it is sent, while apply 
   for (const argv of [["publish"], ["publish", "--dry-run"]]) {
     const blocked = await cliPlanning("post").run(argv, { fetch: server });
     expect(blocked.exitCode).toBe(1);
-    expect(blocked.error?.code).toBe("INTERNAL");
+    expect(blocked.error).toMatchObject({
+      code: "UNSAFE_METHOD_IN_PLAN",
+      message: expect.stringContaining(`POST ${URL_BASE}/plan`),
+    });
+    expect(blocked.stderr).not.toContain("secret");
   }
   expect(sent).toEqual([]);
 

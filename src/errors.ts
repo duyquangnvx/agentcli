@@ -21,6 +21,10 @@ export const FRAMEWORK_ERRORS = {
     exit: "failure",
     description: "The command returned data its output schema rejects; a bug in the CLI.",
   },
+  UNSAFE_METHOD_IN_PLAN: {
+    exit: "failure",
+    description: "The command's plan sent a request that is not safe; a bug in the CLI.",
+  },
   UNKNOWN_COMMAND: { exit: "usage", description: "No command has that name." },
   UNKNOWN_FLAG: { exit: "usage", description: "A flag or input field the command does not take." },
   UNKNOWN_FIELD: { exit: "usage", description: "A --fields path is not in the command's output." },

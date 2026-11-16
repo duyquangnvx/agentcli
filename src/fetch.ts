@@ -152,7 +152,9 @@ export function readOnly(send: CtxFetch): CtxFetch {
   return async (input, init) => {
     const { method, target } = sentOf(input, init);
     if (!SAFE.has(method)) {
-      throw new Error(`plan sent ${target}; plan may only read, so send it from apply.`);
+      throw frameworkError("UNSAFE_METHOD_IN_PLAN", `plan sent ${target}; plan may only read.`, {
+        hint: "This is a bug in the CLI: the request belongs in apply.",
+      });
     }
     return send(input, init);
   };
