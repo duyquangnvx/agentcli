@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type Command, defineCommand } from "../index.ts";
 import { SETUP_ERRORS } from "./errors.ts";
-import { globalDirOf, npmCaller } from "./npm.ts";
+import { globalDirOf, globalPrefix, npmCaller } from "./npm.ts";
 import { placeSkill, type SkillPlan } from "./skill.ts";
 import type { Installer } from "./update.ts";
 
@@ -15,7 +15,7 @@ interface SetupPlan {
 }
 
 export function setupCommand({ pkg, setupLine, npm, skill }: Installer): Command {
-  const runNpm = npmCaller(npm, pkg.registryFlags);
+  const runNpm = npmCaller(npm, pkg);
 
   return defineCommand({
     description: `Install the latest ${pkg.name} globally, with its skill. On a machine without it, run: ${setupLine}`,
@@ -25,7 +25,7 @@ export function setupCommand({ pkg, setupLine, npm, skill }: Installer): Command
     examples: [{ description: `On a machine without ${pkg.name}: ${setupLine}`, input: {} }],
     plan: async (): Promise<SetupPlan> => {
       const latest = await runNpm(["view", `${pkg.name}@latest`, "version"]);
-      const prefix = await runNpm(["prefix", "-g"]);
+      const prefix = await globalPrefix(runNpm);
       const globalDir = globalDirOf(prefix, pkg.name);
       return {
         package: pkg.name,

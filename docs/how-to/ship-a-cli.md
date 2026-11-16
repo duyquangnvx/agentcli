@@ -53,7 +53,7 @@ await cli.main();
 - **`setup`** asks the registry for the latest version, installs it globally with the npm beside the running Node, even over the same version so that a broken install is repaired, then copies the skill from the installed package to `~/.agents/skills/tracker`. `~/.claude/skills/tracker` becomes a relative symlink to that copy, or a copy where a symlink cannot be made. It runs the same from `npx`, a global install or a linked dev build, and `--dry-run` shows the plan.
 - **`update`** runs only from an npm global install. It changes nothing when the running version is the latest or newer; otherwise it installs the latest and recopies the skill, if it was already there. Run from `npx` or a linked dev build, it fails as `NOT_GLOBAL_INSTALL` with the Setup Line as its hint.
 - **`links`** adds another harness's skill folder to `["~/.claude/skills"]`, the default: `links: ["~/.claude/skills", "~/.config/other-agent/skills"]`.
-- Both commands declare `NPM_FAILED`, with npm's argv and the end of its stderr in `details`; `SKILL_MISSING`, when the installed package has no `SKILL.md` in its skill folder; and `WRITE_DENIED`, whose hint names the path the filesystem refused.
+- Both commands declare `NPM_FAILED`, with npm's argv and the end of its stderr in `details`; `PACKAGE_NOT_FOUND`, when the registry has no such package, as before its first publish, with `package` and `registry` in `details`; `SKILL_MISSING`, when the installed package has no `SKILL.md` in its skill folder; and `WRITE_DENIED`, whose hint names the path the filesystem refused.
 
 ## Hand out the Setup Line
 

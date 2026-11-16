@@ -1,6 +1,6 @@
 # 03: Find the global prefix without npm's redacted output, and name a package the registry lacks
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** Two fixes found running the real Setup Line of `@zp/ztask`. See `../spec.md`.
 
@@ -9,6 +9,6 @@ Status: ready-for-agent
 
 **Blocked by:** None
 
-- [ ] A test with a global prefix path holding a UUID: `setup` places the skill and `update` accepts the install (with the real npm where the redaction happens, as the existing real-npm test does)
-- [ ] `npm view` E404 gives `PACKAGE_NOT_FOUND` with package and registry in `details`; other npm failures stay `NPM_FAILED`
-- [ ] Spec's Error Codes table, `ship-a-cli.md` and CHANGELOG `### Fixed` / `### Added` lines updated
+- [x] A test with a global prefix path holding a UUID: `setup` places the skill and `update` accepts the install (with the real npm where the redaction happens, as the existing real-npm test does)
+- [x] `npm view` E404 gives `PACKAGE_NOT_FOUND` with package and registry in `details`; other npm failures stay `NPM_FAILED`
+- [x] Spec's Error Codes table, `ship-a-cli.md` and CHANGELOG `### Fixed` / `### Added` lines updated

@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CliError } from "../index.ts";
-import { writeDenied } from "./errors.ts";
+import { packageNotFound, writeDenied } from "./errors.ts";
+import type { Package } from "./package.ts";
 
 export interface NpmResult {
   exitCode: number;
@@ -58,23 +59,37 @@ export const npmBesideNode: NpmRunner = (args) => {
 const STDERR_TAIL_LINES = 20;
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
+const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
 
-/** Calls npm with the package's registry flags; resolves with its trimmed stdout, or throws NPM_FAILED or WRITE_DENIED. */
+/** Calls npm with the package's registry flags; resolves with its trimmed stdout, or throws NPM_FAILED, PACKAGE_NOT_FOUND or WRITE_DENIED. */
 export const npmCaller =
-  (npm: NpmRunner, registryFlags: readonly string[]) =>
+  (npm: NpmRunner, pkg: Package) =>
   async (args: readonly string[]): Promise<string> => {
-    const argv = [...args, ...registryFlags];
+    const argv = [...args, ...pkg.registryFlags];
     const { exitCode, stdout, stderr } = await npm(argv);
     if (exitCode === 0) return stdout.trim();
     if (DENIED.test(stderr)) {
       throw writeDenied(NPM_PATH_LINE.exec(stderr)?.[1] ?? "the npm global prefix");
     }
+    if (NOT_FOUND.test(stderr)) throw packageNotFound(pkg.name, pkg.registry);
     const tail = stderr.trimEnd().split("\n").slice(-STDERR_TAIL_LINES);
     throw new CliError("NPM_FAILED", `npm ${args[0]} exited with code ${exitCode}.`, {
       hint: "Read npm's own words in details.stderr.",
       details: { argv: ["npm", ...argv], stderr: tail },
     });
   };
+
+// npm redacts UUID-like strings in all it prints, `npm prefix -g` included; a child of `npm exec` gets the
+// prefix in its environment and prints to the same stdout untouched.
+const PRINT_GLOBAL_PREFIX =
+  process.platform === "win32"
+    ? "echo %npm_config_global_prefix%"
+    : 'echo "$npm_config_global_prefix"';
+
+/** The npm global prefix as npm resolves it, read past npm's redaction of what it prints. */
+export const globalPrefix = (
+  runNpm: (args: readonly string[]) => Promise<string>,
+): Promise<string> => runNpm(["exec", "-c", PRINT_GLOBAL_PREFIX]);
 
 /** Where `npm install -g` puts a package under this prefix. */
 export const globalDirOf = (prefix: string, name: string): string =>
