@@ -18,9 +18,9 @@ import { invoke } from "./invoke.ts";
 import {
   type ErrorBody,
   type Mode,
+  type Next,
   type Output,
   type Result,
-  type SuccessExtras,
   toOutput,
   usageHint,
 } from "./output.ts";
@@ -35,7 +35,7 @@ export interface RunOptions {
   /** Content for `--input -`. Leave unset when stdin is a terminal, so `--input -` fails instead of waiting. */
   readonly stdin?: Stdin;
   readonly env?: EnvSource;
-  /** Human-readable output instead of the JSON envelope. Default false. */
+  /** Human-readable output instead of JSON. Default false. */
   readonly isTTY?: boolean;
   /** A `.env` file a command that declares `env` also reads; the environment wins. Unset, no file is read. */
   readonly envFile?: string;
@@ -47,11 +47,15 @@ export interface RunResult {
   exitCode: number;
   stdout: string;
   stderr: string;
-  /** The parsed envelope, when stdout is one. */
+  /** What stdout holds, when a call succeeded in JSON mode; `null` when there is no data. */
   // biome-ignore lint/suspicious/noExplicitAny: loosely typed so tests can assert without narrowing.
-  envelope?: { ok: true; data?: any } & SuccessExtras;
+  data?: any;
   /** The Error Line's body, when the call failed in JSON mode. */
   error?: ErrorBody;
+  /** How to fetch the rest, when a JSON-mode result was truncated. */
+  next?: Next;
+  /** Set when a JSON-mode call was a dry run. */
+  dryRun?: true;
 }
 
 export interface Cli {
@@ -136,7 +140,7 @@ export function createCli(config: CliConfig): Cli {
     argv: readonly string[],
     io: Io,
     options: RunOptions,
-  ): Promise<Pick<Output, "exitCode" | "envelope" | "error">> {
+  ): Promise<Omit<Output, "stdout" | "stderr">> {
     const json = !options.isTTY || wantsJson(config.commands, argv);
     let hint = usageHint(meta.name);
     let output: Output;
@@ -155,25 +159,20 @@ export function createCli(config: CliConfig): Cli {
 
     output.stderr.forEach(io.err);
     output.stdout.forEach(io.out);
-    return { exitCode: output.exitCode, envelope: output.envelope, error: output.error };
+    const { stdout: _stdout, stderr: _stderr, ...rest } = output;
+    return rest;
   }
 
   return {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const { exitCode, envelope, error } = await execute(
+      const result = await execute(
         argv,
         { out: (t) => out.push(t), err: (t) => err.push(t) },
         options,
       );
-      return {
-        exitCode,
-        stdout: out.join("\n"),
-        stderr: err.join("\n"),
-        envelope,
-        error,
-      };
+      return { ...result, stdout: out.join("\n"), stderr: err.join("\n") };
     },
 
     async main(argv = process.argv.slice(2)) {

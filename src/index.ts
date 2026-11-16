@@ -15,4 +15,4 @@ export type {
 export { defineCommand } from "./command.ts";
 export { CliError, ExitCode, UsageError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
-export type { Envelope, ErrorBody } from "./output.ts";
+export type { ErrorBody } from "./output.ts";

@@ -19,18 +19,12 @@ export interface Next {
   command: string;
 }
 
-export type SuccessExtras =
-  | { dryRun?: never; next?: never }
-  | { dryRun: true; next?: never }
-  | { dryRun?: never; next: Next };
-
-export type Envelope<T = unknown> = { ok: true; data: T } & SuccessExtras;
-
 export const OUTPUT_CONTRACT: string =
-  'Output: piped or with --json, a success prints one JSON line on stdout: {"ok":true,"data":…}. ' +
-  'A partial result adds "next" with the command that fetches the rest; a --dry-run result adds "dryRun":true. ' +
+  "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
+  'A partial result also writes {"next":{"input","command"}}, with the command that fetches the rest, as the last line of stderr; ' +
+  'a --dry-run prints the changes and writes {"dryRun":true} as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
-  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr. ' +
+  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
@@ -57,8 +51,10 @@ export interface Output {
   stdout: string[];
   stderr: string[];
   exitCode: number;
-  envelope?: Envelope;
+  data?: unknown;
   error?: ErrorBody;
+  next?: Next;
+  dryRun?: true;
 }
 
 export function usageHint(label: string, usage?: string): string {
@@ -110,10 +106,7 @@ function errorOutput(result: Extract<Result, { kind: "error" }>, mode: Readonly<
 function successOutput(result: Readonly<Outcome>, mode: Readonly<Mode>): Output {
   const shown = result.kind === "dryRun" ? result.changes : result.data;
   const data = mode.fields ? project(shown, mode.fields) : shown;
-  if (mode.json) {
-    const envelope: Envelope = { ok: true, ...extrasOf(result), data: data ?? null };
-    return { stdout: [JSON.stringify(envelope)], stderr: [], exitCode: ExitCode.ok, envelope };
-  }
+  if (mode.json) return jsonSuccess(result, data ?? null);
   const render = result.kind === "done" && !mode.fields ? mode.render : undefined;
   return {
     stdout: [render ? render(data) : JSON.stringify(data, null, 2)],
@@ -122,9 +115,20 @@ function successOutput(result: Readonly<Outcome>, mode: Readonly<Mode>): Output 
   };
 }
 
-function extrasOf(result: Readonly<Outcome>): SuccessExtras {
-  if (result.kind === "dryRun") return { dryRun: true };
-  return result.next ? { next: result.next } : {};
+function jsonSuccess(result: Readonly<Outcome>, data: unknown): Output {
+  const output: Output = {
+    stdout: [JSON.stringify(data)],
+    stderr: [],
+    exitCode: ExitCode.ok,
+    data,
+  };
+  if (result.kind === "dryRun") {
+    return { ...output, stderr: [JSON.stringify({ dryRun: true })], dryRun: true };
+  }
+  if (result.next) {
+    return { ...output, stderr: [JSON.stringify({ next: result.next })], next: result.next };
+  }
+  return output;
 }
 
 function noticesOf(result: Readonly<Outcome>): string[] {

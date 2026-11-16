@@ -62,7 +62,7 @@ const status =
 test("an answer returns to the command as a Response", async () => {
   const fake: typeof fetch = async () => Response.json({ name: "Ann" }, { status: 200 });
   const r = await cli.run(["get", "/me"], { fetch: fake });
-  expect(r.envelope?.data).toEqual({ status: 200, body: { name: "Ann" } });
+  expect(r.data).toEqual({ status: 200, body: { name: "Ann" } });
 });
 
 test("no connection fails as UNAVAILABLE and retryable, even for a POST", async () => {
@@ -120,7 +120,7 @@ test("a 4xx returns to the command", async () => {
   const r = await cli.run(["send", "POST", "/me/feed"], {
     fetch: status(400),
   });
-  expect(r.envelope?.data).toEqual({ status: 400 });
+  expect(r.data).toEqual({ status: 400 });
 });
 
 test("Retry-After as an HTTP date sets details.retryAt and the hint names it", async () => {

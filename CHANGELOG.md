@@ -7,12 +7,13 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Added
 
 - The first release: a TypeScript framework for CLIs that agents write and agents call.
-- An unexpected error writes its stack to stderr; the Envelope is unchanged.
+- An unexpected error writes its stack to stderr, before the Error Line.
 - `CliError` takes a `cause` option.
 - A command declares the environment variables it reads as an `env` Zod object. They are checked before the command runs: a missing one fails with usage error `MISSING_ENV`, a malformed one with `ENV_INVALID`. Command help, root help and each command in `--schema` show them. `createCli` requires each variable to have a `.describe()`, an UPPER_SNAKE name, a type a string can satisfy, and one description across commands.
 
 ### Changed
 
+- **Breaking:** In JSON mode a successful call prints its data alone as one JSON value on stdout, `null` when there is none, instead of `{"ok":true,"data":…}`. A truncated result ends stderr with `{"next":{input,command}}`, a dry run with `{"dryRun":true}`. Callers read data straight from stdout, and `next` and `dryRun` from the last line of stderr; `cli.run(...)` returns `data`, `next` and `dryRun` instead of `envelope`.
 - **Breaking:** In JSON mode a failed call prints nothing on stdout and writes its Error Line, `{"error":{code,message,hint,details,retryable}}`, as the last line of stderr, after any log line or stack. Callers read errors from the last line of stderr when the exit code is not 0; `cli.run(...)` returns it as `error` instead of `envelope.error`.
 - **Breaking:** `createCli` rejects an input field named like a credential, such as `password` or `apiKey`. Authors read it from the command's `env` instead.
 - **Breaking:** `createCli` throws when a command definition has an issue `cli.lint()` used to report, listing every issue in one error. Authors fix the listed commands.
@@ -28,6 +29,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Removed
 
+- **Breaking:** The `Envelope` and `SuccessExtras` types. Read `RunResult`'s `data`, `next` and `dryRun` instead.
 - **Breaking:** `env` on `createCli` and the top-level `env` map in root `--schema`. Declare `env` on each command that reads a variable; `ctx.env` holds only the declared variables, parsed.
 - **Breaking:** `cli.lint()` and the `LintIssue` type.
-- **Breaking:** `CliError.toBody()`. The framework builds the error Envelope itself; read `code`, `message`, `hint`, `details` and `exitCode` from the error instead.
+- **Breaking:** `CliError.toBody()`. The framework builds the Error Line itself; read `code`, `message`, `hint`, `details` and `exitCode` from the error instead.

@@ -14,27 +14,40 @@ beforeEach(async () => {
 });
 const run = (argv: string[], extra = {}) => cli.run(argv, { env, ...extra });
 
-test("success is a one-line JSON envelope with defaults applied", async () => {
+test("success prints the data alone as one JSON line on stdout, defaults applied", async () => {
   const r = await run(["add", "Buy milk", "--tags", "home", "--tags", "food"]);
   expect(r.exitCode).toBe(0);
-  expect(r.envelope).toEqual({
-    ok: true,
-    data: {
-      id: 1,
-      title: "Buy milk",
-      priority: "medium",
-      tags: ["home", "food"],
-      done: false,
-    },
+  expect(r.stdout).toBe(
+    '{"id":1,"title":"Buy milk","priority":"medium","tags":["home","food"],"done":false}',
+  );
+  expect(r.stderr).toBe("");
+});
+
+test("an array, a scalar and no value each print as one JSON value", async () => {
+  const command = (value: unknown) =>
+    defineCommand({
+      description: "Return a value.",
+      input: z.object({}),
+      examples: [{ input: {} }],
+      run: () => value,
+    });
+  const values = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { list: command([1, 2]), count: command(3), none: command(undefined) },
   });
-  expect(r.stdout).not.toContain("\n");
+  expect((await values.run(["list"])).stdout).toBe("[1,2]");
+  expect((await values.run(["count"])).stdout).toBe("3");
+  const none = await values.run(["none"]);
+  expect(none.stdout).toBe("null");
+  expect(none.data).toBeNull();
 });
 
 test("flag forms: =value, --no-bool, globals before the command, numbers coerced", async () => {
   await run(["add", "--title=A", "--priority=high"]);
   await run(["done", "1"]);
-  expect((await run(["--json", "list", "--no-all"])).envelope?.data.total).toBe(0);
-  expect((await run(["list", "--all", "--limit", "1"])).envelope?.data.todos.length).toBe(1);
+  expect((await run(["--json", "list", "--no-all"])).data.total).toBe(0);
+  expect((await run(["list", "--all", "--limit", "1"])).data.todos.length).toBe(1);
 });
 
 test("--input takes inline JSON, stdin and @file; flags override it", async () => {
@@ -45,11 +58,11 @@ test("--input takes inline JSON, stdin and @file; flags override it", async () =
     "--priority",
     "high",
   ]);
-  expect(r.envelope?.data.priority).toBe("high");
+  expect(r.data.priority).toBe("high");
   const s = await run(["add", "--input", "-"], {
     stdin: '{"title":"It\'s \\"quoted\\""}',
   });
-  expect(s.envelope?.data.title).toBe('It\'s "quoted"');
+  expect(s.data.title).toBe('It\'s "quoted"');
   const bad = await run(["add", "--input", '{"titel":"x"}']);
   expect(bad.error?.code).toBe("UNKNOWN_FLAG");
 });
@@ -74,7 +87,7 @@ test("--input - without piped stdin fails fast instead of waiting", async () => 
 test("--fields projects the result", async () => {
   await run(["add", "A"]);
   const r = await run(["list", "--fields", "todos.id,total"]);
-  expect(r.envelope?.data).toEqual({ todos: [{ id: 1 }], total: 1 });
+  expect(r.data).toEqual({ todos: [{ id: 1 }], total: 1 });
 });
 
 test("a usage error shows the command's usage line, saving a --help call", async () => {
@@ -94,7 +107,7 @@ test("--fields naming a path outside the output schema fails before the command 
   expect(r.error?.hint).toMatch(/title/);
   expect((await run(["list", "--fields", "todo.id"])).error?.code).toBe("UNKNOWN_FIELD");
   expect((await run(["list", "--fields", "todos.idd"])).error?.hint).toMatch(/todos\.id\b/);
-  expect((await run(["list"])).envelope?.data.total).toBe(0);
+  expect((await run(["list"])).data.total).toBe(0);
   expect((await run(["list", "--fields", "total.x"])).error?.code).toBe("UNKNOWN_FIELD");
 });
 
@@ -119,10 +132,10 @@ test("--fields leaves paths under an open part of the output schema unchecked", 
       }),
     },
   });
-  expect((await open.run(["union", "--fields", "b"])).envelope?.data).toEqual({
+  expect((await open.run(["union", "--fields", "b"])).data).toEqual({
     b: 1,
   });
-  expect((await open.run(["loose", "--fields", "b"])).envelope?.data).toEqual({
+  expect((await open.run(["loose", "--fields", "b"])).data).toEqual({
     b: 2,
   });
 });
@@ -158,12 +171,12 @@ test("a short flag is an unknown flag, not a positional value", async () => {
   expect(r.error?.hint).toMatch(/--yes/);
   expect(r.error?.hint).toMatch(/after --/);
   expect((await run(["add", "-Y"])).error?.hint).toMatch(/--yes/);
-  expect((await run(["list", "--all"])).envelope?.data.total).toBe(0);
+  expect((await run(["list", "--all"])).data.total).toBe(0);
 });
 
 test("a negative number and a dashed value after -- are still positionals", async () => {
   expect((await run(["done", "-3"])).error?.code).toBe("NOT_FOUND");
-  expect((await run(["add", "--", "-y"])).envelope?.data.title).toBe("-y");
+  expect((await run(["add", "--", "-y"])).data.title).toBe("-y");
 });
 
 test("domain errors carry code and hint; a missing todo exits 3", async () => {
@@ -181,10 +194,7 @@ test("destructive commands need --yes", async () => {
   await run(["add", "A"]);
   const blocked = await run(["remove", "1"]);
   expect(blocked.error?.code).toBe("CONFIRMATION_REQUIRED");
-  expect((await run(["remove", "1", "--yes"])).envelope).toEqual({
-    ok: true,
-    data: { removed: 1 },
-  });
+  expect((await run(["remove", "1", "--yes"])).data).toEqual({ removed: 1 });
 });
 
 test("help is plain text; examples are generated from typed inputs", async () => {
@@ -206,10 +216,10 @@ test("command help names --fields and points to the output contract", async () =
 });
 
 test("--schema exposes JSON Schema for one command or all", async () => {
-  const one = (await run(["add", "--schema"])).envelope?.data;
+  const one = (await run(["add", "--schema"])).data;
   expect(one.input.required).toEqual(["title"]);
   expect(one.output.properties.id.type).toBe("integer");
-  const all = (await run(["--schema"])).envelope?.data;
+  const all = (await run(["--schema"])).data;
   expect(all.commands).toMatchObject([
     { command: "add" },
     { command: "list" },
@@ -254,7 +264,7 @@ test("nested groups, logs on stderr, object flags, output validation", async () 
     },
   });
   const r = await nested.run(["issue", "create", "--meta", '{"a":1}']);
-  expect(r.envelope).toEqual({ ok: true, data: { a: 1 } });
+  expect(r.stdout).toBe('{"a":1}');
   expect(r.stderr).toBe("working");
   expect((await nested.run(["issue"])).stdout).toMatch(/issue create\s+Create an issue\./);
   const broken = await nested.run(["issue", "broken"]);
@@ -262,7 +272,7 @@ test("nested groups, logs on stderr, object flags, output validation", async () 
   expect(broken.error?.code).toBe("OUTPUT_INVALID");
 });
 
-test("--json=true selects the envelope even when the command is unknown", async () => {
+test("--json=true selects JSON output even when the command is unknown", async () => {
   const r = await run(["--json=true", "lsit"], { isTTY: true });
   expect(r.exitCode).toBe(2);
   expect(r.error?.code).toBe("UNKNOWN_COMMAND");
@@ -294,7 +304,7 @@ test("a render that throws is reported as an internal error", async () => {
   expect(r.stderr).toMatch(/error \[INTERNAL\]: render bug/);
 });
 
-test("--json as the value of a flag does not switch a TTY to the envelope", async () => {
+test("--json as the value of a flag does not switch a TTY to JSON", async () => {
   const r = await run(["add", "--title", "--json"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: --json");
 });

@@ -19,11 +19,8 @@ const cli = createCli({ name: "x", version: "1.0.0", commands: { search } });
 
 test("next command for a value that starts with a dash reruns", async () => {
   const first = await cli.run(["search", "--q", "--foo"]);
-  const argv = first.envelope?.next?.command.split(" ").slice(1) ?? [];
-  expect((await cli.run(argv)).envelope).toEqual({
-    ok: true,
-    data: ["second"],
-  });
+  const argv = first.next?.command.split(" ").slice(1) ?? [];
+  expect((await cli.run(argv)).stdout).toBe('["second"]');
 });
 
 const roundTrips = (command: AnyCommand, input: Record<string, unknown>) => {

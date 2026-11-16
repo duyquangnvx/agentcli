@@ -21,7 +21,7 @@ const greet = defineCommand({
 
 const cli = createCli({ name: "hello", version: "1.0.0", commands: { greet } });
 const result = await cli.run(["greet", "Ada"]);
-const expected = '{"ok":true,"data":{"greeting":"Hello, Ada"}}';
+const expected = '{"greeting":"Hello, Ada"}';
 if (result.stdout.trim() !== expected) {
   throw new Error(\`The packed package printed \${result.stdout}, expected \${expected}\`);
 }
