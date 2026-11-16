@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
-import { z } from "zod";
-import { type Command, defineCommand } from "../index.ts";
+import type { Command } from "../index.ts";
 import { type NpmRunner, npmBesideNode } from "./npm.ts";
 import { readPackage, setupLineOf } from "./package.ts";
+import { setupCommand } from "./setup.ts";
 import { DEFAULT_LINKS, skillTargets } from "./skill.ts";
 import { updateCommand } from "./update.ts";
 
@@ -26,13 +26,6 @@ export interface GlobalSetup {
   readonly setupLine: string;
 }
 
-const notYet = defineCommand({
-  description: "Not built yet.",
-  input: z.object({}),
-  examples: [{ input: {} }],
-  run: () => null,
-});
-
 /** The `setup` and `update` commands of a CLI installed globally by npm, with its skill. */
 export function globalSetup(options: GlobalSetupOptions): GlobalSetup {
   const pkg = readPackage(options.packageDir);
@@ -44,5 +37,5 @@ export function globalSetup(options: GlobalSetupOptions): GlobalSetup {
     npm: options.npm ?? npmBesideNode,
     skill: options.skill ? skillTargets(options.skill, home, options.links ?? DEFAULT_LINKS) : null,
   };
-  return { setup: notYet, update: updateCommand(installer), setupLine };
+  return { setup: setupCommand(installer), update: updateCommand(installer), setupLine };
 }
