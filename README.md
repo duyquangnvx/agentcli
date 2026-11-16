@@ -2,10 +2,14 @@
 
 A TypeScript framework for CLIs that coding agents write and agents call. One Zod schema per command drives parsing, validation, help, JSON Schema and types.
 
+```sh
+npm install @duyquangnvx/agentcli zod
+```
+
 ```ts
 // commands/add.ts
 import { z } from "zod";
-import { defineCommand } from "agentcli";
+import { defineCommand } from "@duyquangnvx/agentcli";
 
 export const add = defineCommand({
   description: "Create a todo and return it with its new id.",
@@ -33,7 +37,7 @@ export const add = defineCommand({
 });
 
 // cli.ts
-import { createCli } from "agentcli";
+import { createCli } from "@duyquangnvx/agentcli";
 export const cli = createCli({
   name: "todo",
   version: "0.1.0",
@@ -49,7 +53,7 @@ A full example lives in [`example/`](https://github.com/duyquangnvx/agentcli/tre
 
 ## Guides
 
-These ship in the package, so `node_modules/agentcli/` holds the ones for the installed version.
+These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the ones for the installed version.
 
 - [Add a command](docs/how-to/add-a-command.md): input, positionals, examples, effect, `env`, `errors`, and registering it in `createCli`.
 - [Add a List Command](docs/how-to/add-a-list-command.md): `list: { limit }`, encoding a Cursor, `ctx.page`, and an invalid cursor.

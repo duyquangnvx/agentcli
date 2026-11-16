@@ -5,7 +5,7 @@ A Command is one `defineCommand` call. Its `input` schema drives the flags, help
 ## A command that reads
 
 ```ts
-import { defineCommand } from "agentcli";
+import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const Bookmark = z.object({ url: z.string(), title: z.string() });
@@ -36,7 +36,7 @@ export const show = defineCommand({
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises";
-import { CliError, defineCommand, ExitCode } from "agentcli";
+import { CliError, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const env = z.object({
@@ -97,7 +97,7 @@ export const remove = defineCommand({
 ## Register it
 
 ```ts
-import { createCli, defineCommand } from "agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const list = defineCommand({

@@ -9,7 +9,7 @@ The snippets use Node's own `node:test` and `node:assert`, so they run with `nod
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CliError, createCli, defineCommand, ExitCode } from "agentcli";
+import { CliError, createCli, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const show = defineCommand({
@@ -61,7 +61,7 @@ test("a mistyped flag is a usage error, exit 2", async () => {
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCli, defineCommand } from "agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const list = defineCommand({
@@ -117,7 +117,7 @@ test("a destructive command needs --yes", async () => {
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCli, defineCommand, ExitCode } from "agentcli";
+import { createCli, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const me = defineCommand({
@@ -182,7 +182,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createCli, defineCommand } from "agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const add = defineCommand({
@@ -229,7 +229,7 @@ test("a variable may come from the env file", async () => {
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCli, defineCommand } from "agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const tag = defineCommand({
