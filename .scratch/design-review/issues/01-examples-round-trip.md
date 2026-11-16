@@ -1,6 +1,6 @@
 # 01: Examples round-trip through the Command Line
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** `createCli` rejects an example whose rendered Command Line does not parse back to input the schema accepts, so a field no command line can produce (such as `z.date()`) fails at construction instead of on every call.
 

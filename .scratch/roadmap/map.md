@@ -9,7 +9,7 @@ Candidates drawn from comparing agentcli with [cli-for-agent](https://github.com
 
 ## Decisions so far
 
-None yet; each item below is open.
+Items 1–5 were grilled into [the architecture spec](../architecture/spec.md), with [ADR 0006](../../docs/adr/0006-stdout-only-data.md) and [ADR 0007](../../docs/adr/0007-list-commands.md). Item 4 waits for a named CLI; item 6 stays open.
 
 ## Fog
 
@@ -86,4 +86,4 @@ Each is sound but speculative today:
 
 ### Housekeeping
 
-Issues 01–05 in `.scratch/deepen-command-line-and-output/`, `.scratch/design-review/` and `env-schema/01` still say `ready-for-agent`, and `deepen-command-line-and-output/06` says `needs-triage`, though git log shows them all done. Set them to `resolved`.
+Done: every finished issue says `resolved`.

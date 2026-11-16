@@ -1,5 +1,7 @@
 # 01: Extract the Command Line module
 
+Status: resolved
+
 **What to build:** A prefactor with no behaviour change. Parsing argv, walking the Command Tree, the global flag table, the usage line and mapping schema issues to flag names move behind one Command Line module built once per Command (cached). Lint, help and input validation read fields from it instead of re-deriving them or being passed `fields`/`positionals` around. See `../spec.md` for the design.
 
 **Blocked by:** None (can start immediately)

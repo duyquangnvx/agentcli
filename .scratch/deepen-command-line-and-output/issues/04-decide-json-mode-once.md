@@ -1,5 +1,7 @@
 # 04: Decide the JSON mode once, before resolving
 
+Status: resolved
+
 **What to build:** The choice between the JSON Envelope and human output is made once, before the Command Tree is resolved, by scanning argv through the Command Line module. Today an error raised before flag parsing (e.g. an unknown command) only honours a literal `--json`, so `todo --json=true lsit` on a TTY prints human error text.
 
 **Blocked by:** 01
