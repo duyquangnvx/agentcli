@@ -51,24 +51,24 @@ test("--input takes inline JSON, stdin and @file; flags override it", async () =
   });
   expect(s.envelope?.data.title).toBe('It\'s "quoted"');
   const bad = await run(["add", "--input", '{"titel":"x"}']);
-  expect(bad.envelope?.error?.code).toBe("UNKNOWN_FLAG");
+  expect(bad.error?.code).toBe("UNKNOWN_FLAG");
 });
 
 test("--input @file names why the file could not be read", async () => {
   const dir = await mkdtemp(join(tmpdir(), "input-"));
   const missing = await run(["add", "--input", `@${join(dir, "nope.json")}`]);
-  expect(missing.envelope?.error?.message).toMatch(/not found/);
+  expect(missing.error?.message).toMatch(/not found/);
   const directory = await run(["add", "--input", `@${dir}`]);
   expect(directory.exitCode).toBe(2);
-  expect(directory.envelope?.error?.message).not.toMatch(/not found/);
-  expect(directory.envelope?.error?.message).toMatch(/EISDIR/);
+  expect(directory.error?.message).not.toMatch(/not found/);
+  expect(directory.error?.message).toMatch(/EISDIR/);
 });
 
 test("--input - without piped stdin fails fast instead of waiting", async () => {
   const r = await cli.run(["add", "--input", "-"], { env });
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("STDIN_IS_TTY");
-  expect(r.envelope?.error?.hint).toMatch(/@file/);
+  expect(r.error?.code).toBe("STDIN_IS_TTY");
+  expect(r.error?.hint).toMatch(/@file/);
 });
 
 test("--fields projects the result", async () => {
@@ -79,10 +79,10 @@ test("--fields projects the result", async () => {
 
 test("a usage error shows the command's usage line, saving a --help call", async () => {
   const r = await run(["add"]);
-  expect(r.envelope?.error?.hint).toBe(
+  expect(r.error?.hint).toBe(
     'Usage: todo add <title> [flags]. Run "todo add --help" for flags and examples.',
   );
-  expect((await run(["add", "x", "--priority"])).envelope?.error?.hint).toMatch(
+  expect((await run(["add", "x", "--priority"])).error?.hint).toMatch(
     /^Usage: todo add <title> \[flags\]/,
   );
 });
@@ -90,14 +90,12 @@ test("a usage error shows the command's usage line, saving a --help call", async
 test("--fields naming a path outside the output schema fails before the command runs", async () => {
   const r = await run(["add", "A", "--fields", "titel"]);
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("UNKNOWN_FIELD");
-  expect(r.envelope?.error?.hint).toMatch(/title/);
-  expect((await run(["list", "--fields", "todo.id"])).envelope?.error?.code).toBe("UNKNOWN_FIELD");
-  expect((await run(["list", "--fields", "todos.idd"])).envelope?.error?.hint).toMatch(
-    /todos\.id\b/,
-  );
+  expect(r.error?.code).toBe("UNKNOWN_FIELD");
+  expect(r.error?.hint).toMatch(/title/);
+  expect((await run(["list", "--fields", "todo.id"])).error?.code).toBe("UNKNOWN_FIELD");
+  expect((await run(["list", "--fields", "todos.idd"])).error?.hint).toMatch(/todos\.id\b/);
   expect((await run(["list"])).envelope?.data.total).toBe(0);
-  expect((await run(["list", "--fields", "total.x"])).envelope?.error?.code).toBe("UNKNOWN_FIELD");
+  expect((await run(["list", "--fields", "total.x"])).error?.code).toBe("UNKNOWN_FIELD");
 });
 
 test("--fields leaves paths under an open part of the output schema unchecked", async () => {
@@ -132,7 +130,7 @@ test("--fields leaves paths under an open part of the output schema unchecked", 
 test("invalid input names every bad flag and exits 2", async () => {
   const r = await run(["add", "--priority", "urgent"]);
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error).toMatchObject({
+  expect(r.error).toMatchObject({
     code: "INVALID_INPUT",
     message: expect.stringMatching(/--title: required/),
     hint: expect.stringMatching(/todo add --help/),
@@ -142,50 +140,47 @@ test("invalid input names every bad flag and exits 2", async () => {
 
 test("typos get a suggestion", async () => {
   const flag = await run(["add", "x", "--priorty", "high"]);
-  expect(flag.envelope?.error?.hint).toBe("Did you mean --priority?");
+  expect(flag.error?.hint).toBe("Did you mean --priority?");
   const command = await run(["lst"]);
   expect(command.exitCode).toBe(2);
-  expect(command.envelope?.error?.hint).toBe('Did you mean "list"?');
+  expect(command.error?.hint).toBe('Did you mean "list"?');
 });
 
 test("unquoted multi-word positional is rejected with a hint", async () => {
   const r = await run(["add", "Buy", "milk"]);
-  expect(r.envelope?.error?.code).toBe("UNEXPECTED_ARGUMENT");
+  expect(r.error?.code).toBe("UNEXPECTED_ARGUMENT");
 });
 
 test("a short flag is an unknown flag, not a positional value", async () => {
   const r = await run(["add", "-y"]);
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("UNKNOWN_FLAG");
-  expect(r.envelope?.error?.hint).toMatch(/--yes/);
-  expect(r.envelope?.error?.hint).toMatch(/after --/);
-  expect((await run(["add", "-Y"])).envelope?.error?.hint).toMatch(/--yes/);
+  expect(r.error?.code).toBe("UNKNOWN_FLAG");
+  expect(r.error?.hint).toMatch(/--yes/);
+  expect(r.error?.hint).toMatch(/after --/);
+  expect((await run(["add", "-Y"])).error?.hint).toMatch(/--yes/);
   expect((await run(["list", "--all"])).envelope?.data.total).toBe(0);
 });
 
 test("a negative number and a dashed value after -- are still positionals", async () => {
-  expect((await run(["done", "-3"])).envelope?.error?.code).toBe("NOT_FOUND");
+  expect((await run(["done", "-3"])).error?.code).toBe("NOT_FOUND");
   expect((await run(["add", "--", "-y"])).envelope?.data.title).toBe("-y");
 });
 
 test("domain errors carry code and hint; a missing todo exits 3", async () => {
   const r = await run(["done", "99"]);
   expect(r.exitCode).toBe(3);
-  expect(r.envelope).toEqual({
-    ok: false,
-    error: {
-      code: "NOT_FOUND",
-      message: "No todo with id 99.",
-      hint: "Run `todo list --all` to see valid ids.",
-      retryable: false,
-    },
+  expect(r.error).toEqual({
+    code: "NOT_FOUND",
+    message: "No todo with id 99.",
+    hint: "Run `todo list --all` to see valid ids.",
+    retryable: false,
   });
 });
 
 test("destructive commands need --yes", async () => {
   await run(["add", "A"]);
   const blocked = await run(["remove", "1"]);
-  expect(blocked.envelope?.error?.code).toBe("CONFIRMATION_REQUIRED");
+  expect(blocked.error?.code).toBe("CONFIRMATION_REQUIRED");
   expect((await run(["remove", "1", "--yes"])).envelope).toEqual({
     ok: true,
     data: { removed: 1 },
@@ -264,13 +259,13 @@ test("nested groups, logs on stderr, object flags, output validation", async () 
   expect((await nested.run(["issue"])).stdout).toMatch(/issue create\s+Create an issue\./);
   const broken = await nested.run(["issue", "broken"]);
   expect(broken.exitCode).toBe(1);
-  expect(broken.envelope?.error?.code).toBe("OUTPUT_INVALID");
+  expect(broken.error?.code).toBe("OUTPUT_INVALID");
 });
 
 test("--json=true selects the envelope even when the command is unknown", async () => {
   const r = await run(["--json=true", "lsit"], { isTTY: true });
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error?.code).toBe("UNKNOWN_COMMAND");
+  expect(r.error?.code).toBe("UNKNOWN_COMMAND");
 });
 
 test("--json=false keeps human output on a TTY", async () => {

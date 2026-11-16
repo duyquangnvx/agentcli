@@ -442,7 +442,7 @@ export function commandLineOf(command: AnyCommand): CommandLine {
   return line;
 }
 
-/** Read without failing, so an error in the Command Line can still be shown as an Envelope. */
+/** Read without failing, so an error in the Command Line can still be shown as an Error Line. */
 export function wantsJson(tree: CommandTree, argv: readonly string[]): boolean {
   const { node, rest } = walk(tree, argv);
   const fields = isCommand(node) ? commandLineOf(node).fields : [];

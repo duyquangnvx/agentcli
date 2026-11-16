@@ -51,7 +51,7 @@ A full example lives in [`example/`](example); the files in [`test/`](test) show
 
 | Behavior                   | Detail                                                                                                                                                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One parseable channel      | When stdout is not a TTY (or with `--json`), stdout is exactly one JSON line: `{"ok":true,"data":…}` or `{"ok":false,"error":{code,message,hint,details,retryable}}`. Logs go to stderr.                                      |
+| One parseable channel      | When stdout is not a TTY (or with `--json`), a success prints one JSON line on stdout: `{"ok":true,"data":…}`. A failure prints nothing on stdout and ends stderr with an Error Line, `{"error":{code,message,hint,details,retryable}}`, so `cli | jq` never mistakes an error for data. Logs go to stderr, before the Error Line. |
 | Stable exit codes          | `0` ok, `1` the command failed, `2` the call was wrong and can be retried with fixed arguments or environment, `3` not found, `4` retryable later, `5` permission denied.                                                                    |
 | Discovery in one call      | `todo` lists every command, nested ones included, and the environment variables each one reads. `todo add --help` shows flags, environment, defaults and examples. `--schema` returns input/output/env JSON Schema and each command's `effect`. |
 | Safe to try                | `write` and `destructive` commands take `--dry-run`, which returns `{"ok":true,"dryRun":true,"data":<changes>}` and changes nothing.                                                                                          |
@@ -70,7 +70,7 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, repeat a flag
 - **One shape to learn.** A command is one `defineCommand` call in one file. The command tree is a plain object passed to `createCli`, so the whole CLI is greppable with no file-system conventions.
 - **Nothing to keep in sync.** Flags, types, help text and `--schema` all derive from `input`. Examples are typed input objects that help renders as command lines, so they cannot drift from the schema.
 - **Feedback on the first run.** A command without examples is a type error. `createCli` throws one error listing every empty description, undocumented field, example that fails the input schema, positional that is unknown, repeated or unreachable, and flag that collides with a global one. See [ADR 0002](docs/adr/0002-validate-commands-in-createcli.md).
-- **In-process tests.** `await cli.run(["add", "x"], { env, stdin })` returns `{ exitCode, stdout, stderr, envelope }` without spawning a process.
+- **In-process tests.** `await cli.run(["add", "x"], { env, stdin })` returns `{ exitCode, stdout, stderr, envelope, error }` without spawning a process.
 - **Checked results.** When `output` is set, a result that fails it becomes an `OUTPUT_INVALID` error instead of reaching the caller. So does a `next` input that fails the input schema.
 - **The effect picks the shape.** `effect: "read"` (the default) defines `run`; `"write"` and `"destructive"` define `plan` and `apply`, and mixing them is a type error. See [ADR 0001](docs/adr/0001-dry-run-via-plan-apply.md).
 - **Truncation is typed.** In `run`, return `ctx.truncated(data, nextInput)`; `nextInput` is checked against the command's input type.
@@ -80,11 +80,11 @@ Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list -
 
 ## Design choices
 
-- **Errors go to stdout in JSON mode**, so the caller parses one stream and branches on `ok`. On a TTY they go to stderr as text.
+- **Errors go to stderr**, as the last line in JSON mode and as text on a TTY, so a failed call never hands error text to the next command in a pipe. The exit code says whether to read it. See [ADR 0006](docs/adr/0006-stdout-only-data.md).
 - **Help is plain text, not JSON.** It is cheaper in tokens to read; `--schema` is the structured form.
 - **Strict parsing.** Unknown flags and extra positionals are errors, never ignored, so a typo cannot silently change behavior.
 - **Only long flags** (plus `-h`). Short aliases add a second spelling for an agent to guess between; a guessed `-y` is an `UNKNOWN_FLAG` error. A negative number is still a value, and `--` passes anything after it as positionals.
-- **An unexpected error's stack goes to stderr**, so the Envelope stays stable while the author can still find the bug.
+- **An unexpected error's stack goes to stderr**, before the Error Line, so a caller still reads the last line while the author can still find the bug.
 
 ## Not included
 

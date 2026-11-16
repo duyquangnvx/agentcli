@@ -13,6 +13,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
+- **Breaking:** In JSON mode a failed call prints nothing on stdout and writes its Error Line, `{"error":{code,message,hint,details,retryable}}`, as the last line of stderr, after any log line or stack. Callers read errors from the last line of stderr when the exit code is not 0; `cli.run(...)` returns it as `error` instead of `envelope.error`.
 - **Breaking:** `createCli` rejects an input field named like a credential, such as `password` or `apiKey`. Authors read it from the command's `env` instead.
 - **Breaking:** `createCli` throws when a command definition has an issue `cli.lint()` used to report, listing every issue in one error. Authors fix the listed commands.
 - **Breaking:** `examples` is required and must hold at least one example. Authors add an example to every command.

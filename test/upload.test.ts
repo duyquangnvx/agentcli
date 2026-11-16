@@ -62,7 +62,7 @@ test("a missing path fails as FILE_NOT_FOUND naming it, dry run included", async
   ]) {
     const r = await cli.run(argv, { fetch: neverCalled });
     expect(r.exitCode).toBe(2);
-    expect(r.envelope?.error).toMatchObject({
+    expect(r.error).toMatchObject({
       code: "FILE_NOT_FOUND",
       message: expect.stringContaining(path),
     });
@@ -73,7 +73,7 @@ test("a directory fails as NOT_A_FILE naming it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-upload-"));
   const r = await cli.run(["upload", dir], { fetch: neverCalled });
   expect(r.exitCode).toBe(2);
-  expect(r.envelope?.error).toMatchObject({
+  expect(r.error).toMatchObject({
     code: "NOT_A_FILE",
     message: expect.stringContaining(dir),
   });
@@ -98,7 +98,7 @@ test("a large body gets time to go out on top of timeoutMs; a small one does not
   const small = await cli.run(["upload", await photoOf(10)], {
     fetch: slowServer,
   });
-  expect(small.envelope?.error?.code).toBe("UNANSWERED");
+  expect(small.error?.code).toBe("UNANSWERED");
 });
 
 test("a real fetch sends an opened file with a Content-Length", async () => {
