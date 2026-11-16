@@ -1,6 +1,6 @@
 # 02: Effect gates before input and env
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** `--dry-run` on a `read` command and a `destructive` command without `--yes` fail before input and env are checked, since they depend only on the command line.
 

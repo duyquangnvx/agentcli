@@ -1,6 +1,6 @@
 # 01: Environment schema per command
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** Each command declares `env` as a Zod object; the call checks it before running and `ctx.env` holds only the parsed, declared variables. See docs/adr/0003-env-declared-per-command.md.
 
