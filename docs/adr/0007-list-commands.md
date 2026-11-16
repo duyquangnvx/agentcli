@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # List Commands: declared, read-only, an array, an opaque cursor

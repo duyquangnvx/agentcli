@@ -13,15 +13,15 @@ export interface ErrorBody {
   retryable: boolean;
 }
 
-/** The input and command line that fetch the rest of a truncated result. */
+/** Where a List Command's result continues: the cursor, and the same call with `--cursor` set. */
 export interface Next {
-  input: unknown;
+  cursor: string;
   command: string;
 }
 
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
-  'A partial result also writes {"next":{"input","command"}}, with the command that fetches the rest, as the last line of stderr; ' +
+  'A list with more items also writes {"next":{"cursor","command"}}, with the command that fetches the next page, as the last line of stderr; ' +
   'a --dry-run prints the changes and writes {"dryRun":true} as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +

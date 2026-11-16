@@ -135,3 +135,57 @@ test("a List Command's own input may not declare limit or cursor", () => {
     /a: Input field "limit" is added by list; remove it from input\.[\s\S]*b: Input field "cursor" is added by list; remove it from input\./,
   );
 });
+
+const paged = createCli({
+  name: "x",
+  version: "1.0.0",
+  commands: {
+    items: defineCommand({
+      description: "List items.",
+      input: z.object({ tag: z.string().optional().describe("Only items with this tag") }),
+      output: z.array(z.object({ id: z.number(), name: z.string() })),
+      list: { limit: 2 },
+      examples: [{ input: {} }],
+      run: ({ cursor }, ctx) => {
+        ctx.log("fetching");
+        return cursor === "c2"
+          ? [{ id: 3, name: "c" }]
+          : ctx.page(
+              [
+                { id: 1, name: "a" },
+                { id: 2, name: "b" },
+              ],
+              "c2",
+            );
+      },
+    }),
+  },
+});
+
+test("ctx.page ends stderr with next, carrying the cursor and the call that continues", async () => {
+  const r = await paged.run(["items"]);
+  expect(r.data).toEqual([
+    { id: 1, name: "a" },
+    { id: 2, name: "b" },
+  ]);
+  expect(r.stderr).toBe('fetching\n{"next":{"cursor":"c2","command":"x items --cursor c2"}}');
+  expect(r.next).toEqual({ cursor: "c2", command: "x items --cursor c2" });
+});
+
+test("returning a plain array prints no next", async () => {
+  const r = await paged.run(["items", "--cursor", "c2"]);
+  expect(r.data).toEqual([{ id: 3, name: "c" }]);
+  expect(r.next).toBeUndefined();
+  expect(r.stderr).toBe("fetching");
+});
+
+test("ctx.page exists only on a List Command", () => {
+  defineCommand({
+    description: "x",
+    input: z.object({}),
+    output: z.array(z.number()),
+    examples: [{ input: {} }],
+    // @ts-expect-error a command without list has no ctx.page
+    run: (_, ctx) => ctx.page([1], "c2"),
+  });
+});

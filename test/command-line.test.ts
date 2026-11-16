@@ -6,14 +6,12 @@ import { createCli, defineCommand } from "../src/index.ts";
 
 const search = defineCommand({
   description: "Search.",
-  input: z.object({
-    q: z.string().describe("Query"),
-    offset: z.number().int().default(0).describe("Skip"),
-  }),
+  input: z.object({ q: z.string().describe("Query") }),
+  output: z.array(z.string()),
+  list: { limit: 1 },
   positionals: ["q"],
   examples: [{ input: { q: "a" } }],
-  run: (input, ctx) =>
-    input.offset === 0 ? ctx.truncated(["first"], { ...input, offset: 1 }) : ["second"],
+  run: ({ cursor }, ctx) => (cursor ? ["second"] : ctx.page(["first"], "1")),
 });
 const cli = createCli({ name: "x", version: "1.0.0", commands: { search } });
 

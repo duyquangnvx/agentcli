@@ -105,8 +105,8 @@ test("a log written after the call has ended never follows the Error Line", asyn
 test("flag forms: =value, --no-bool, globals before the command, numbers coerced", async () => {
   await run(["add", "--title=A", "--priority=high"]);
   await run(["done", "1"]);
-  expect((await run(["--json", "list", "--no-all"])).data.total).toBe(0);
-  expect((await run(["list", "--all", "--limit", "1"])).data.todos.length).toBe(1);
+  expect((await run(["--json", "list", "--no-all"])).data.length).toBe(0);
+  expect((await run(["list", "--all", "--limit", "1"])).data.length).toBe(1);
 });
 
 test("--input takes inline JSON, stdin and @file; flags override it", async () => {
@@ -145,8 +145,8 @@ test("--input - without piped stdin fails fast instead of waiting", async () => 
 
 test("--fields projects the result", async () => {
   await run(["add", "A"]);
-  const r = await run(["list", "--fields", "todos.id,total"]);
-  expect(r.data).toEqual({ todos: [{ id: 1 }], total: 1 });
+  const r = await run(["list", "--fields", "id,title"]);
+  expect(r.data).toEqual([{ id: 1, title: "A" }]);
 });
 
 test("a usage error shows the command's usage line, saving a --help call", async () => {
@@ -164,10 +164,10 @@ test("--fields naming a path outside the output schema fails before the command 
   expect(r.exitCode).toBe(2);
   expect(r.error?.code).toBe("UNKNOWN_FIELD");
   expect(r.error?.hint).toMatch(/title/);
-  expect((await run(["list", "--fields", "todo.id"])).error?.code).toBe("UNKNOWN_FIELD");
-  expect((await run(["list", "--fields", "todos.idd"])).error?.hint).toMatch(/todos\.id\b/);
-  expect((await run(["list"])).data.total).toBe(0);
-  expect((await run(["list", "--fields", "total.x"])).error?.code).toBe("UNKNOWN_FIELD");
+  expect((await run(["list", "--fields", "todos.id"])).error?.code).toBe("UNKNOWN_FIELD");
+  expect((await run(["list", "--fields", "idd"])).error?.hint).toMatch(/\bid\b/);
+  expect((await run(["list"])).data.length).toBe(0);
+  expect((await run(["list", "--fields", "id.x"])).error?.code).toBe("UNKNOWN_FIELD");
 });
 
 test("--fields leaves paths under an open part of the output schema unchecked", async () => {
@@ -230,7 +230,7 @@ test("a short flag is an unknown flag, not a positional value", async () => {
   expect(r.error?.hint).toMatch(/--yes/);
   expect(r.error?.hint).toMatch(/after --/);
   expect((await run(["add", "-Y"])).error?.hint).toMatch(/--yes/);
-  expect((await run(["list", "--all"])).data.total).toBe(0);
+  expect((await run(["list", "--all"])).data.length).toBe(0);
 });
 
 test("a negative number and a dashed value after -- are still positionals", async () => {
