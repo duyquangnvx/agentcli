@@ -1,5 +1,5 @@
 import { type AnyCommand, type CommandTree, effectOf, isCommand } from "./command.ts";
-import { UsageError } from "./errors.ts";
+import { type CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, fieldsFrom, type Kind } from "./schema.ts";
 import { camel, itemAt, kebab, shellQuote, suggest } from "./util.ts";
 
@@ -108,7 +108,7 @@ export function resolve(tree: CommandTree, argv: readonly string[]): Resolved {
   if (unknown) {
     const guess = suggest(unknown.name, unknown.available);
     const at = (name: string) => [...resolved.path, name].join(" ");
-    throw new UsageError("UNKNOWN_COMMAND", `Unknown command "${at(unknown.name)}".`, {
+    throw frameworkError("UNKNOWN_COMMAND", `Unknown command "${at(unknown.name)}".`, {
       hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
       details: { available: unknown.available },
     });
@@ -130,7 +130,7 @@ function coerce(kind: Kind, raw: string, flag: string): unknown {
         return JSON.parse(raw);
       } catch (error) {
         if (kind === "json") return raw;
-        throw new UsageError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
+        throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
           cause: error,
         });
       }
@@ -238,11 +238,11 @@ function unknownFlag(
   guesses: readonly string[],
   valid: readonly string[],
   more = "",
-): UsageError {
+): CliError {
   const hint = guesses.length
     ? `Did you mean ${guesses.join(" or ")}?`
     : `Valid flags: ${valid.join(", ")}.`;
-  return new UsageError("UNKNOWN_FLAG", message, {
+  return frameworkError("UNKNOWN_FLAG", message, {
     hint: hint + more,
     details: { valid },
   });
@@ -262,7 +262,7 @@ function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
   fields: readonly FieldSpec[],
   label: string,
-): UsageError {
+): CliError {
   const valid = validFlags(fields);
   if (token.type === "short") {
     const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
@@ -309,7 +309,7 @@ function parseArgs(
         setGlobal(globals, token);
         break;
       case "missingValue":
-        throw new UsageError("MISSING_VALUE", `--${token.name} expects a value.`);
+        throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
       case "short":
       case "unknown":
         throw rejectFlag(token, fields, label);
@@ -320,7 +320,7 @@ function parseArgs(
     const key = positionals[Math.min(index, positionals.length - 1)];
     const field = key === undefined ? undefined : byKey.get(key);
     if (!field || (index >= positionals.length && field.kind !== "array")) {
-      throw new UsageError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
+      throw frameworkError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
         hint: positionals.length
           ? `"${label}" takes ${positionals.length} positional argument(s): ${positionals.join(", ")}. Quote values containing spaces.`
           : `"${label}" takes no positional arguments; pass values as flags.`,

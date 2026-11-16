@@ -1,4 +1,4 @@
-import { UsageError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
 import type { JsonSchema } from "./schema.ts";
 
 // A scalar is closed with no properties; an open shape (a record, a loose object, a $ref, unknown) cannot be checked below.
@@ -40,7 +40,7 @@ function checkField(output: JsonSchema, field: string, label: string): void {
     if (next === undefined) {
       const parent = segments.slice(0, index);
       const valid = Object.keys(shape.properties).map((key) => [...parent, key].join("."));
-      throw new UsageError(
+      throw frameworkError(
         "UNKNOWN_FIELD",
         `--fields path "${field}" is not in the output of "${label}".`,
         {

@@ -1,4 +1,4 @@
-import { CliError, ExitCode } from "./errors.ts";
+import { type CliError, frameworkError } from "./errors.ts";
 import { isErrnoException } from "./util.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
@@ -60,9 +60,8 @@ function retryAtOf(response: Response): string | undefined {
 }
 
 function unavailable(target: string, why: string, { cause, retryAt }: Failure): CliError {
-  return new CliError("UNAVAILABLE", `${target} ${why}.`, {
+  return frameworkError("UNAVAILABLE", `${target} ${why}.`, {
     hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
-    exitCode: ExitCode.retryable,
     ...(retryAt && { details: { retryAt } }),
     cause,
   });
@@ -72,7 +71,7 @@ function unavailable(target: string, why: string, { cause, retryAt }: Failure): 
 /** What the server may or may not have applied: a re-run is only safe for an idempotent method. */
 function unanswered({ method, target }: Sent, why: string, { cause, retryAt }: Failure): CliError {
   if (IDEMPOTENT.has(method)) return unavailable(target, why, { cause, retryAt });
-  return new CliError("UNANSWERED", `${target} ${why}.`, {
+  return frameworkError("UNANSWERED", `${target} ${why}.`, {
     hint: "The request may have taken effect; check before re-running, or it may be applied twice.",
     cause,
   });

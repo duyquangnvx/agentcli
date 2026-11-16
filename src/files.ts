@@ -1,7 +1,7 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { CliError, ExitCode, UsageError } from "./errors.ts";
+import { CliError, frameworkError } from "./errors.ts";
 import { isErrnoException } from "./util.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
@@ -10,15 +10,14 @@ const DENIED = new Set(["EACCES", "EPERM"]);
 function openFailure(path: string, error: unknown): unknown {
   const code = isErrnoException(error) ? error.code : undefined;
   if (code === "ENOENT" || code === "ENOTDIR") {
-    return new UsageError("FILE_NOT_FOUND", `No file at ${path}.`, {
+    return frameworkError("FILE_NOT_FOUND", `No file at ${path}.`, {
       hint: "Check the path; a relative one counts from the working directory.",
       cause: error,
     });
   }
   if (code !== undefined && DENIED.has(code)) {
-    return new CliError("FILE_ACCESS_DENIED", `Cannot read ${path} (${code}).`, {
+    return frameworkError("FILE_ACCESS_DENIED", `Cannot read ${path} (${code}).`, {
       hint: `Grant read access to ${path}, or pass a file that is readable.`,
-      exitCode: ExitCode.permission,
       cause: error,
     });
   }
@@ -29,7 +28,7 @@ function openFailure(path: string, error: unknown): unknown {
 export async function openFile(path: string): Promise<File> {
   try {
     if (!(await stat(path)).isFile()) {
-      throw new UsageError("NOT_A_FILE", `${path} is not a file.`, {
+      throw frameworkError("NOT_A_FILE", `${path} is not a file.`, {
         hint: "Pass the path of a file, not a directory.",
       });
     }
