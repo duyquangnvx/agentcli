@@ -15,7 +15,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `list: { limit }` on a `read` command whose `output` is a `z.array(...)` makes a List Command: the framework adds `--limit` (default `limit`, at least 1) and `--cursor` to its input, and a result longer than `--limit` fails as `OUTPUT_INVALID`. `list` on a write command or a non-array output is a type error, and `createCli` reports it, along with a declared `limit` that is not an integer of at least 1 and a List Command whose own input declares `limit` or `cursor`.
 - A `File` in the data or the changes prints on stdout as `{"name","size","type"}` and a `Blob` as `{"size","type"}`, at any depth, instead of `{}`, so `--dry-run` of an upload shows the file. `cli.run(...)` still returns the `File` in `data`.
 - The package ships its how-to guides under `docs/how-to/`, starting with `add-a-command.md`, and the `agent-friendly-cli` skill under `.agents/skills/`, so an agent reads the docs of the version it installed.
-- `cli help` and `cli help <path…>` print the same help as `cli --help` and `cli <path…> --help`, and root help mentions them. A CLI whose tree has its own top-level `help` command keeps it, and the alias is off.
+- `cli help` and `cli help <path…>` print the same help as `cli --help` and `cli <path…> --help`, and root help mentions them. Only the first name reads as the alias. A CLI whose tree has its own top-level `help` command keeps it, and the alias is off.
 
 ### Changed
 
@@ -29,9 +29,9 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** A short flag such as `-v` is an `UNKNOWN_FLAG` error instead of a positional value. Callers pass a value that starts with a dash after `--`.
 - **Breaking:** `--fields` naming a path outside the command's `output` schema fails with `UNKNOWN_FIELD` before the command runs, instead of returning `{}`. Callers fix the path from the valid ones the hint lists.
 - A usage error without its own hint shows the command's usage line in the hint.
-- **Breaking:** A switch, the command's own or global, followed by the argument `true` or `false` fails as `UNEXPECTED_ARGUMENT` with a hint naming the switch's forms, instead of the word becoming a positional value. Callers write `--all=false` or `--no-all`, and put a positional that is literally `true` or `false` before the switch or after `--`.
+- **Breaking:** A switch, the command's own or global, including `-h`, followed by the argument `true` or `false` fails as `UNEXPECTED_ARGUMENT` with a hint naming the switch's forms, instead of the word becoming a positional value. Callers write `--all=false` or `--no-all`, and put a positional that is literally `true` or `false` before the switch or after `--`.
 - Command help names `--fields` and points to the root help for the output format and exit codes.
-- An unknown flag that is a common synonym hints the flag it meant: `--output`, `--format` and `-o` hint `--json`; `--force`, `-f` and `--confirm` hint `--yes` on a destructive command; `--per-page`, `--page-size`, `--max`, `--count` and `-n` hint `--limit` on a List Command. A close spelling match is named after it.
+- An unknown flag that is a common synonym hints the flag it meant: `--output`, `--format` and `-o` hint `--json`; `--force`, `-f` and `--confirm` hint `--yes` on a destructive command; `--per-page`, `--page-size`, `--max`, `--count` and `-n` hint `--limit` on a List Command. A close spelling match is named before it.
 - A line a command logs after its call has ended, such as from a task it left running, is dropped, so the framework's own line stays last on stderr.
 - A request from `plan` with a method that is not safe, such as POST, fails as `UNSAFE_METHOD_IN_PLAN` instead of `INTERNAL`, and root `--schema` lists the code.
 

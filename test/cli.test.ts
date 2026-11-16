@@ -218,6 +218,24 @@ test("typos get a suggestion", async () => {
   expect(command.error?.hint).toBe('Did you mean "list"?');
 });
 
+test("a close spelling match is named before the synonym, without the JSON sentence", async () => {
+  const shaped = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      draw: defineCommand({
+        description: "Draw a shape.",
+        input: z.object({ form: z.string().optional().describe("Shape") }),
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  expect((await shaped.run(["draw", "--format", "json"])).error?.hint).toBe(
+    "Did you mean --form or --json?",
+  );
+});
+
 test("an unknown flag that is a common synonym hints the flag it meant", async () => {
   for (const argv of [
     ["list", "--output", "json"],
@@ -234,9 +252,11 @@ test("an unknown flag that is a common synonym hints the flag it meant", async (
   }
   expect((await run(["add", "x", "--force"])).error?.hint).toMatch(/^Valid flags/);
   for (const flag of ["--per-page", "--page-size", "--max", "--count", "-n"]) {
-    expect((await run(["list", flag, "5"])).error?.hint).toMatch(/^Did you mean --limit\b/);
+    expect((await run(["list", flag, "5"])).error?.hint).toMatch(
+      /^Did you mean (--\w+ or )?--limit\?/,
+    );
   }
-  expect((await run(["list", "--max", "5"])).error?.hint).toBe("Did you mean --limit or --tag?");
+  expect((await run(["list", "--max", "5"])).error?.hint).toBe("Did you mean --tag or --limit?");
   expect((await run(["add", "x", "--max", "5"])).error?.hint).toMatch(/^Valid flags/);
   expect((await run(["add", "x", "--prority", "high"])).error?.hint).toBe(
     "Did you mean --priority?",
@@ -342,6 +362,13 @@ test("a CLI with its own help command runs it instead of the alias", async () =>
   });
   expect((await own.run(["help"])).data).toBe("manual");
   expect((await own.run(["--help"])).stdout).not.toMatch(/x help <command>/);
+});
+
+test("help reads as --help only as the first name of the path", async () => {
+  const r = await run(["help", "help", "add"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({ code: "UNKNOWN_COMMAND", message: 'Unknown command "help".' });
+  expect((await run(["help", "add", "false"])).stdout).toBe((await run(["add", "--help"])).stdout);
 });
 
 test("help with an unknown path fails as UNKNOWN_COMMAND with a hint", async () => {
@@ -477,6 +504,27 @@ test("a switch followed by true or false gets a hint naming the switch's forms",
     code: "UNEXPECTED_ARGUMENT",
     hint: "--all takes no value: write --all, or --all=false.",
   });
+});
+
+test("a global switch before the command is judged by the argument right after it", async () => {
+  expect((await run(["--json", "false", "list"])).error).toMatchObject({
+    code: "UNEXPECTED_ARGUMENT",
+    hint: "--json takes no value: write --json, or --json=false.",
+  });
+  expect((await run(["--json", "add", "false"])).data.title).toBe("false");
+});
+
+test("-h followed by true or false fails as --help does", async () => {
+  for (const argv of [
+    ["add", "-h", "false"],
+    ["-h", "false", "add"],
+  ]) {
+    expect((await run(argv)).error).toMatchObject({
+      code: "UNEXPECTED_ARGUMENT",
+      hint: "--help takes no value: write --help, or --help=false.",
+    });
+  }
+  expect((await run(["-h", "add"])).stdout).toBe((await run(["add", "--help"])).stdout);
 });
 
 test("a switch's own forms and a literal true after -- keep working", async () => {
