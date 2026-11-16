@@ -13,6 +13,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - A command declares its Error Codes as `errors`, each with its Exit Class name and a description: `{ NOT_FOUND: { exit: "notFound", description: "…" } }`. `--schema` publishes them per command as `errors: { CODE: { exitCode, description } }`, and command help lists them under `Errors:`. `createCli` requires each code to be UPPER_SNAKE and described.
 - Root `--schema` publishes every Error Code the framework throws, such as `UNKNOWN_FLAG` and `INTERNAL`, as `errors` in the same shape as a command's. `createCli` rejects a command that declares one of them.
 - `list: { limit }` on a `read` command whose `output` is a `z.array(...)` makes a List Command: the framework adds `--limit` (default `limit`, at least 1) and `--cursor` to its input, and a result longer than `--limit` fails as `OUTPUT_INVALID`. `list` on a write command or a non-array output is a type error, and `createCli` reports it, along with a declared `limit` that is not an integer of at least 1 and a List Command whose own input declares `limit` or `cursor`.
+- The package ships its how-to guides under `docs/how-to/`, starting with `add-a-command.md`, and the `agent-friendly-cli` skill under `.agents/skills/`, so an agent reads the docs of the version it installed.
 
 ### Changed
 
