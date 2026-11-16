@@ -1,0 +1,244 @@
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { createCli } from "../src/index.ts";
+import { globalSetup, type NpmResult, type NpmRunner } from "../src/setup/index.ts";
+
+interface Manifest {
+  name: string;
+  version: string;
+  registry?: string;
+}
+
+const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
+
+const writePackage = async (dir: string, { name, version, registry }: Manifest): Promise<void> => {
+  await mkdir(dir, { recursive: true });
+  const publishConfig = registry ? { publishConfig: { registry } } : {};
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name, version, ...publishConfig }));
+};
+
+test("the Setup Line carries the scope's registry flag for a scoped name with a registry", async () => {
+  const packageDir = await scratch();
+  await writePackage(packageDir, {
+    name: "@acme/tool",
+    version: "1.0.0",
+    registry: "https://npm.acme.dev/",
+  });
+  expect(globalSetup({ packageDir }).setupLine).toBe(
+    "npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest setup",
+  );
+});
+
+test("the Setup Line has a plain registry flag for an unscoped name, and none without a registry", async () => {
+  const withRegistry = await scratch();
+  await writePackage(withRegistry, {
+    name: "tool",
+    version: "1.0.0",
+    registry: "https://npm.acme.dev/",
+  });
+  expect(globalSetup({ packageDir: withRegistry }).setupLine).toBe(
+    "npx -y --registry=https://npm.acme.dev/ tool@latest setup",
+  );
+
+  const without = await scratch();
+  await writePackage(without, { name: "@acme/tool", version: "1.0.0" });
+  expect(globalSetup({ packageDir: without }).setupLine).toBe("npx -y @acme/tool@latest setup");
+});
+
+const SCOPED = { name: "@acme/tool", registry: "https://npm.acme.dev/" };
+const REGISTRY_FLAG = "--@acme:registry=https://npm.acme.dev/";
+const SKILL = "skills/tool";
+
+interface Machine {
+  prefix: string;
+  home: string;
+  /** Where npm installs the package globally. */
+  globalDir: string;
+  calls: string[][];
+  npm: NpmRunner;
+}
+
+const installTo = async (dir: string, version: string): Promise<void> => {
+  await writePackage(dir, { ...SCOPED, version });
+  await mkdir(join(dir, SKILL), { recursive: true });
+  await writeFile(join(dir, SKILL, "SKILL.md"), `skill of ${version}`);
+};
+
+const machine = async ({
+  installed = "1.0.0",
+  latest = "1.1.0",
+  install = (): NpmResult | undefined => undefined,
+} = {}): Promise<Machine> => {
+  const root = await scratch();
+  const prefix = join(root, "prefix");
+  const home = join(root, "home");
+  const globalDir = join(prefix, "lib", "node_modules", SCOPED.name);
+  await installTo(globalDir, installed);
+  await mkdir(home);
+  const calls: string[][] = [];
+  const ok = (stdout: string): NpmResult => ({ exitCode: 0, stdout, stderr: "" });
+  const npm: NpmRunner = async (args) => {
+    calls.push([...args]);
+    if (args[0] === "prefix") return ok(`${prefix}\n`);
+    if (args[0] === "view") return ok(`${latest}\n`);
+    const failure = install();
+    if (failure) return failure;
+    await installTo(globalDir, latest);
+    return ok("");
+  };
+  return { prefix, home, globalDir, calls, npm };
+};
+
+const updateCli = (m: Machine, packageDir = m.globalDir) => {
+  const { setup, update } = globalSetup({ packageDir, skill: SKILL, npm: m.npm, home: m.home });
+  return createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+};
+
+test("update --dry-run shows what it would install and changes nothing", async () => {
+  const m = await machine();
+  const r = await updateCli(m).run(["update", "--dry-run"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({
+    package: "@acme/tool",
+    from: "1.0.0",
+    latest: "1.1.0",
+    prefix: m.prefix,
+    upToDate: false,
+    skill: null,
+  });
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+});
+
+test("update installs the latest version globally from the package's registry", async () => {
+  const m = await machine();
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
+});
+
+test("update refuses a package that is not the npm global install, with the Setup Line as hint", async () => {
+  const m = await machine();
+  const elsewhere = join(await scratch(), "clone");
+  await installTo(elsewhere, "1.0.0");
+  const r = await updateCli(m, elsewhere).run(["update"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "NOT_GLOBAL_INSTALL",
+    hint: `npx -y ${REGISTRY_FLAG} @acme/tool@latest setup`,
+  });
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+});
+
+test("update refuses a global install that is a symlink, as from npm link", async () => {
+  const m = await machine();
+  const clone = join(await scratch(), "clone");
+  await installTo(clone, "1.0.0");
+  await rm(m.globalDir, { recursive: true });
+  await symlink(clone, m.globalDir);
+  const r = await updateCli(m, m.globalDir).run(["update", "--dry-run"]);
+  expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+});
+
+test("update from a dev build checks the real npm and changes nothing", async () => {
+  const packageDir = await scratch();
+  await writePackage(packageDir, { name: "agentcli-no-such-tool", version: "1.0.0" });
+  const { setup, update } = globalSetup({ packageDir, home: await scratch() });
+  const cli = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+  const r = await cli.run(["update", "--dry-run"]);
+  expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+});
+
+test.each([
+  ["on", "1.2.0", "1.2.0"],
+  ["ahead of", "1.10.0", "1.9.0"],
+  ["a release ahead of the prerelease", "2.0.0", "2.0.0-beta.3"],
+])("update %s latest changes nothing and says so", async (_, installed, latest) => {
+  const m = await machine({ installed, latest });
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({ from: installed, latest, upToDate: true, skill: null });
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+});
+
+test("update installs a release over its own prerelease", async () => {
+  const m = await machine({ installed: "2.0.0-beta.3", latest: "2.0.0" });
+  const r = await updateCli(m).run(["update"]);
+  expect(r.data).toMatchObject({ upToDate: false });
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@2.0.0", REGISTRY_FLAG]);
+});
+
+const npmFailure = (stderr: string): NpmResult => ({ exitCode: 1, stdout: "", stderr });
+
+test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of its stderr", async () => {
+  const noise = Array.from({ length: 30 }, (_, i) => `npm http fetch ${i}`);
+  const stderr = [...noise, "npm error code ETARGET", "npm error notarget No matching version"];
+  const m = await machine({ install: () => npmFailure(`${stderr.join("\n")}\n`) });
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("NPM_FAILED");
+  const details = r.error?.details as { argv: string[]; stderr: string[] };
+  expect(details.argv).toEqual(["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  expect(details.stderr.at(-1)).toBe("npm error notarget No matching version");
+  expect(details.stderr).not.toContain("npm http fetch 0");
+});
+
+test("npm denied a write to the prefix fails as WRITE_DENIED naming the path", async () => {
+  const stderr = [
+    "npm error code EACCES",
+    "npm error syscall mkdir",
+    "npm error path /usr/local/lib/node_modules/@acme",
+    "npm error errno -13",
+  ].join("\n");
+  const m = await machine({ install: () => npmFailure(stderr) });
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(5);
+  expect(r.error?.code).toBe("WRITE_DENIED");
+  expect(r.error?.hint).toContain("/usr/local/lib/node_modules/@acme");
+});
+
+test("update recopies a skill already at its target from the newly installed package", async () => {
+  const m = await machine();
+  const copy = join(m.home, ".agents/skills/tool");
+  const link = join(m.home, ".claude/skills/tool");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "SKILL.md"), "skill of 0.9.0");
+  await writeFile(join(copy, "stale.md"), "from 0.9.0");
+  await mkdir(join(m.home, ".claude/skills"), { recursive: true });
+  await symlink("../../.agents/skills/tool", link);
+
+  const dry = await updateCli(m).run(["update", "--dry-run"]);
+  expect(dry.data.skill).toEqual({ from: join(m.globalDir, SKILL), copy, links: [link] });
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 0.9.0");
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(0);
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+  expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+  expect(existsSync(join(copy, "stale.md"))).toBe(false);
+});
+
+test("update leaves a missing skill missing", async () => {
+  const m = await machine();
+  const r = await updateCli(m).run(["update"]);
+  expect(r.data.skill).toBeNull();
+  expect(await readdir(m.home)).toEqual([]);
+});
+
+test("a skill folder update may not write fails as WRITE_DENIED naming the path", async () => {
+  const m = await machine();
+  const skills = join(m.home, ".agents/skills");
+  await mkdir(join(skills, "tool"), { recursive: true });
+  await chmod(skills, 0o555);
+  try {
+    const r = await updateCli(m).run(["update"]);
+    expect(r.exitCode).toBe(5);
+    expect(r.error?.code).toBe("WRITE_DENIED");
+    expect(r.error?.hint).toContain(join(skills, "tool"));
+  } finally {
+    await chmod(skills, 0o755);
+  }
+});

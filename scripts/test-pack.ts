@@ -15,7 +15,9 @@ const repo = resolve(import.meta.dirname, "..");
 const tsc = join(repo, "node_modules/.bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
 
-const CONSUMER = `import { createCli, defineCommand } from "agentcli";
+const CONSUMER = `import { fileURLToPath } from "node:url";
+import { createCli, defineCommand } from "agentcli";
+import { globalSetup } from "agentcli/setup";
 import { z } from "zod";
 
 const greet = defineCommand({
@@ -33,7 +35,18 @@ const expected = '{"greeting":"Hello, Ada"}';
 if (result.stdout.trim() !== expected) {
   throw new Error(\`The packed package printed \${result.stdout}, expected \${expected}\`);
 }
+
+const { setup, update, setupLine } = globalSetup({
+  packageDir: fileURLToPath(new URL("tool", import.meta.url)),
+});
+const tool = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+const refused = await tool.run(["update", "--dry-run"]);
+if (refused.error?.code !== "NOT_GLOBAL_INSTALL" || refused.error.hint !== setupLine) {
+  throw new Error(\`update from a non-global package printed \${refused.stderr}\`);
+}
 `;
+
+const TOOL_PACKAGE = { name: "agentcli-pack-tool", version: "1.0.0" };
 
 const TSCONFIG = {
   compilerOptions: {
@@ -87,6 +100,8 @@ try {
 
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
   writeFileSync(join(work, "consumer.ts"), CONSUMER);
+  mkdirSync(join(work, "tool"));
+  writeFileSync(join(work, "tool/package.json"), JSON.stringify(TOOL_PACKAGE));
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
   run("pnpm", ["add", "--prefer-offline", `./${tarball}`, "zod@^4", "@types/node@^22"], work);
 

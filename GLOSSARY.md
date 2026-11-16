@@ -51,3 +51,11 @@ _Avoid_: page token, offset, truncation
 **Unanswered Request**:
 A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
 _Avoid_: failed request, lost request
+
+**Operator**:
+The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
+_Avoid_: admin, user
+
+**Setup Line**:
+The one command, `npx -y <registry flag> <name>@latest setup`, that takes a machine with nothing installed to a working CLI with its skill.
+_Avoid_: install command, bootstrap
