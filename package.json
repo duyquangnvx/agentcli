@@ -1,6 +1,6 @@
 {
   "name": "@duyquangnvx/agentcli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "TypeScript framework for CLIs that agents write and agents call",
   "type": "module",
   "main": "./dist/index.js",
