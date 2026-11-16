@@ -15,29 +15,7 @@ export interface ErrorCodeDef {
   description: string;
 }
 
-export type FrameworkCode =
-  | "INTERNAL"
-  | "OUTPUT_INVALID"
-  | "UNKNOWN_COMMAND"
-  | "UNKNOWN_FLAG"
-  | "UNKNOWN_FIELD"
-  | "MISSING_VALUE"
-  | "UNEXPECTED_ARGUMENT"
-  | "INVALID_INPUT"
-  | "INVALID_JSON"
-  | "STDIN_IS_TTY"
-  | "DRY_RUN_UNSUPPORTED"
-  | "CONFIRMATION_REQUIRED"
-  | "MISSING_ENV"
-  | "ENV_INVALID"
-  | "ENV_FILE_UNREADABLE"
-  | "FILE_NOT_FOUND"
-  | "NOT_A_FILE"
-  | "FILE_ACCESS_DENIED"
-  | "UNAVAILABLE"
-  | "UNANSWERED";
-
-export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
+export const FRAMEWORK_ERRORS = {
   INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
   OUTPUT_INVALID: {
     exit: "failure",
@@ -51,7 +29,10 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     exit: "usage",
     description: "A positional argument the command does not take.",
   },
-  INVALID_INPUT: { exit: "usage", description: "The input fails the command's input schema." },
+  INVALID_INPUT: {
+    exit: "usage",
+    description: "The input cannot be read, or fails the command's input schema.",
+  },
   INVALID_JSON: { exit: "usage", description: "A value that must be JSON does not parse." },
   STDIN_IS_TTY: { exit: "usage", description: "--input - was given, but stdin is not piped." },
   DRY_RUN_UNSUPPORTED: { exit: "usage", description: "--dry-run on a command that only reads." },
@@ -76,7 +57,9 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     exit: "failure",
     description: "A request that changes data got no answer; it may have taken effect.",
   },
-};
+} as const;
+
+export type FrameworkCode = keyof typeof FRAMEWORK_ERRORS;
 
 export interface ErrorOptions {
   hint?: string;
