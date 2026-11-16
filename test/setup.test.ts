@@ -294,6 +294,24 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
+test.each([
+  ["nothing", ""],
+  ["two paths", "/usr/local\n/usr/local\n"],
+  ["a relative path", "usr/local\n"],
+  ["the variable unexpanded", "%npm_config_global_prefix%\n"],
+])(
+  "npm printing %s for the global prefix fails as NPM_FAILED with what it printed",
+  async (_, stdout) => {
+    const m = await machine();
+    const npm: NpmRunner = (args) =>
+      args[0] === "exec" ? Promise.resolve({ exitCode: 0, stdout, stderr: "" }) : m.npm(args);
+    const r = await updateCli({ ...m, npm }).run(["update", "--dry-run"]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("NPM_FAILED");
+    expect(r.error?.details).toMatchObject({ stdout: stdout.trim() });
+  },
+);
+
 const npmFailure = (stderr: string): NpmResult => ({ exitCode: 1, stdout: "", stderr });
 
 test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of its stderr", async () => {
