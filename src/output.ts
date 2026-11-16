@@ -103,20 +103,26 @@ function errorOutput(result: Extract<Result, { kind: "error" }>, mode: Readonly<
   return { stdout: [], stderr: [...stack, JSON.stringify({ error: body })], exitCode, error: body };
 }
 
+function describeBlob(_key: string, value: unknown): unknown {
+  if (value instanceof File) return { name: value.name, size: value.size, type: value.type };
+  if (value instanceof Blob) return { size: value.size, type: value.type };
+  return value;
+}
+
 function successOutput(result: Readonly<Outcome>, mode: Readonly<Mode>): Output {
   const shown = result.kind === "dryRun" ? result.changes : result.data;
   const data = mode.fields ? project(shown, mode.fields) : shown;
   if (mode.json) return jsonSuccess(result, data);
   const render = result.kind === "done" && !mode.fields ? mode.render : undefined;
   return {
-    stdout: [render ? render(data) : (JSON.stringify(data, null, 2) ?? "null")],
+    stdout: [render ? render(data) : (JSON.stringify(data, describeBlob, 2) ?? "null")],
     stderr: noticesOf(result),
     exitCode: ExitCode.ok,
   };
 }
 
 function jsonSuccess(result: Readonly<Outcome>, data: unknown): Output {
-  const line = JSON.stringify(data);
+  const line = JSON.stringify(data, describeBlob);
   const output: Output = {
     stdout: [line ?? "null"],
     stderr: [],
