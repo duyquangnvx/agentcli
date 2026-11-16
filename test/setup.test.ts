@@ -77,21 +77,27 @@ interface Machine {
   npm: NpmRunner;
 }
 
-const installTo = async (dir: string, version: string): Promise<void> => {
+const installTo = async (dir: string, version: string, withSkill = true): Promise<void> => {
+  await rm(dir, { recursive: true, force: true });
   await writePackage(dir, { ...SCOPED, version });
+  if (!withSkill) return;
   await mkdir(join(dir, SKILL), { recursive: true });
   await writeFile(join(dir, SKILL, "SKILL.md"), `skill of ${version}`);
 };
+
+const globalNodeModules = (prefix: string): string =>
+  process.platform === "win32" ? join(prefix, "node_modules") : join(prefix, "lib", "node_modules");
 
 const machine = async ({
   installed = "1.0.0",
   latest = "1.1.0",
   install = (): NpmResult | undefined => undefined,
+  shipsSkill = true,
 } = {}): Promise<Machine> => {
   const root = await scratch();
   const prefix = join(root, "prefix");
   const home = join(root, "home");
-  const globalDir = join(prefix, "lib", "node_modules", SCOPED.name);
+  const globalDir = join(globalNodeModules(prefix), SCOPED.name);
   await installTo(globalDir, installed);
   await mkdir(home);
   const calls: string[][] = [];
@@ -102,7 +108,7 @@ const machine = async ({
     if (args[0] === "view") return ok(`${latest}\n`);
     const failure = install();
     if (failure) return failure;
-    await installTo(globalDir, latest);
+    await installTo(globalDir, latest, shipsSkill);
     return ok("");
   };
   return { prefix, home, globalDir, calls, npm };
@@ -244,20 +250,23 @@ test("update leaves a missing skill missing", async () => {
   expect(await readdir(m.home)).toEqual([]);
 });
 
-test("a skill folder update may not write fails as WRITE_DENIED naming the path", async () => {
-  const m = await machine();
-  const skills = join(m.home, ".agents/skills");
-  await mkdir(join(skills, "tool"), { recursive: true });
-  await chmod(skills, 0o555);
-  try {
-    const r = await updateCli(m).run(["update"]);
-    expect(r.exitCode).toBe(5);
-    expect(r.error?.code).toBe("WRITE_DENIED");
-    expect(r.error?.hint).toContain(join(skills, "tool"));
-  } finally {
-    await chmod(skills, 0o755);
-  }
-});
+test.skipIf(process.platform === "win32")(
+  "a skill folder update may not write fails as WRITE_DENIED naming the path",
+  async () => {
+    const m = await machine();
+    const skills = join(m.home, ".agents/skills");
+    await mkdir(join(skills, "tool"), { recursive: true });
+    await chmod(skills, 0o555);
+    try {
+      const r = await updateCli(m).run(["update"]);
+      expect(r.exitCode).toBe(5);
+      expect(r.error?.code).toBe("WRITE_DENIED");
+      expect(r.error?.hint).toContain(join(skills, "tool"));
+    } finally {
+      await chmod(skills, 0o755);
+    }
+  },
+);
 
 const setupCli = (
   m: Machine,
@@ -359,3 +368,52 @@ test("setup --help shows the Setup Line as its first example", async () => {
   const examples = r.stdout.split("Examples:\n")[1] ?? "";
   expect(examples.split("\n")[0]).toContain(`npx -y ${REGISTRY_FLAG} @acme/tool@latest setup`);
 });
+
+test("setup from a package that does not ship its skill keeps the skill in place and fails as SKILL_MISSING", async () => {
+  const m = await machine({ shipsSkill: false });
+  const copy = join(m.home, ".agents/skills/tool");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "SKILL.md"), "skill of 0.9.0");
+
+  const r = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(r.error?.message).toContain(join(m.globalDir, SKILL, "SKILL.md"));
+  expect(r.error?.hint).toContain("files");
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 0.9.0");
+});
+
+const withMode = async <T>(dir: string, mode: number, run: () => Promise<T>): Promise<T> => {
+  await chmod(dir, mode);
+  try {
+    return await run();
+  } finally {
+    await chmod(dir, 0o755);
+  }
+};
+
+test.skipIf(process.platform === "win32")(
+  "update under an unreadable ~/.agents fails as WRITE_DENIED naming the path, even on --dry-run",
+  async () => {
+    const m = await machine();
+    const agents = join(m.home, ".agents");
+    await mkdir(join(agents, "skills/tool"), { recursive: true });
+    const r = await withMode(agents, 0o000, () => updateCli(m).run(["update", "--dry-run"]));
+    expect(r.exitCode).toBe(5);
+    expect(r.error?.code).toBe("WRITE_DENIED");
+    expect(r.error?.hint).toContain(join(agents, "skills/tool"));
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "update that cannot read the npm global folder fails as WRITE_DENIED naming the path",
+  async () => {
+    const m = await machine();
+    const cli = updateCli(m);
+    const scope = join(m.globalDir, "..");
+    const r = await withMode(scope, 0o000, () => cli.run(["update", "--dry-run"]));
+    expect(r.exitCode).toBe(5);
+    expect(r.error?.code).toBe("WRITE_DENIED");
+    expect(r.error?.hint).toContain(m.globalDir);
+  },
+);

@@ -1,6 +1,6 @@
-import { cp, lstat, mkdir, rm, symlink } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { isWriteDenied, writeDenied } from "./errors.ts";
+import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
 
 export const DEFAULT_LINKS: readonly string[] = ["~/.claude/skills"];
 
@@ -44,9 +44,15 @@ export const exists = async (path: string): Promise<boolean> => {
 };
 
 const replaceWithCopy = async (from: string, to: string): Promise<void> => {
-  await rm(to, { recursive: true, force: true });
   await mkdir(dirname(to), { recursive: true });
-  await cp(from, to, { recursive: true });
+  const staging = await mkdtemp(join(dirname(to), `.${basename(to)}-`));
+  try {
+    await cp(from, join(staging, "skill"), { recursive: true });
+    await rm(to, { recursive: true, force: true });
+    await rename(join(staging, "skill"), to);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 };
 
 const replaceWithLink = async (copy: string, link: string): Promise<void> => {
@@ -61,11 +67,8 @@ const replaceWithLink = async (copy: string, link: string): Promise<void> => {
 
 /** Copies the skill to its target and points each link at that copy, replacing what was there. */
 export async function placeSkill({ from, copy, links }: SkillPlan): Promise<void> {
-  try {
-    await replaceWithCopy(from, copy);
-    for (const link of links) await replaceWithLink(copy, link);
-  } catch (error) {
-    if (isWriteDenied(error)) throw writeDenied(error.path ?? copy, error);
-    throw error;
-  }
+  const skillFile = join(from, "SKILL.md");
+  if (!(await deniedAsWriteDenied(() => exists(skillFile)))) throw skillMissing(skillFile);
+  await deniedAsWriteDenied(() => replaceWithCopy(from, copy), copy);
+  for (const link of links) await deniedAsWriteDenied(() => replaceWithLink(copy, link), link);
 }
