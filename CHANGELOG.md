@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.1.1 (2026-11-16)
+
 ### Added
 
 - `globalSetup` takes a `registry` option: where `setup`, `update` and the Setup Line install from, when that is not the `publishConfig.registry` the package publishes to.
