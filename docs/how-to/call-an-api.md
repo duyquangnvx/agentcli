@@ -47,7 +47,7 @@ export const show = defineCommand({
     }
     if (!response.ok) {
       throw new CliError("API_REJECTED", `The API answered ${response.status}.`, {
-        details: { status: response.status, body: await response.text() },
+        details: { status: response.status },
       });
     }
     return Issue.parse(await response.json());
@@ -55,8 +55,8 @@ export const show = defineCommand({
 });
 ```
 
-- **`ctx.fetch`** takes what `fetch` takes, except `signal`, plus **`timeoutMs`**: the deadline for the whole exchange, reading the body included, 30 000 ms by default. A request body adds time to it in proportion to its size, so a large upload is not cut off. The `Response` arrives with its body already read, so `response.json()` cannot stall.
-- **A 4xx comes back as a `Response`**, because only the command knows what a 404 means for it. Map each status a caller can act on to an Error Code of its own, declared in `errors` with its Exit Class, and give it a `hint` that says what to do next. Put the status and body of anything unexpected in `details`.
+- **`ctx.fetch`** takes a URL, as a `string` or `URL`, and the `RequestInit` that `fetch` takes, except `signal`, plus **`timeoutMs`**: the deadline for the whole exchange, reading the body included, 30 000 ms by default. A request body adds time to it in proportion to its size, so a large upload is not cut off. The `Response` arrives with its body already read, so `response.json()` cannot stall.
+- **A 4xx comes back as a `Response`**, because only the command knows what a 404 means for it. Map each status a caller can act on to an Error Code of its own, declared in `errors` with its Exit Class, and give it a `hint` that says what to do next. Put the status of anything unexpected in `details`, not the body: an API may echo the request back, query and token included.
 - **The token is an `env` variable**, never an input field: `createCli` rejects an input field named like a credential. `main()` also reads a declared variable from `$XDG_CONFIG_HOME/<cli>/.env`, else `~/.config/<cli>/.env`, so an operator writes `TRACKER_TOKEN=…` there once and every agent session finds it; a variable set in the environment wins. A missing one fails as `MISSING_ENV` before `run`, and its hint names the file. See [ADR 0005](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0005-env-file-under-the-environment.md).
 
 ## When the server does not answer
@@ -113,7 +113,7 @@ export const list = defineCommand({
     }
     if (!response.ok) {
       throw new CliError("API_REJECTED", `The API answered ${response.status}.`, {
-        details: { status: response.status, body: await response.text() },
+        details: { status: response.status },
       });
     }
     const page = IssuePage.parse(await response.json());
@@ -124,7 +124,8 @@ export const list = defineCommand({
 
 - **The cursor is the API's page token**, passed through unchanged. When the API pages with a URL, store the URL instead. The framework writes `next` with the same command and `--cursor` set to it. [Add a List Command](add-a-list-command.md) covers `limit`, `ctx.page` and `next`.
 - **Ask the API for at most `limit` items.** A result longer than `limit` fails as `OUTPUT_INVALID`.
-- **A token the API rejects** is the caller's to fix, so it fails as a Usage Error. A token in the query never appears in an error, since errors name only the path.
+- **A page token the API rejects** is the caller's to fix, so it fails as a Usage Error.
+- **The errors `ctx.fetch` raises** name the method, origin and path, never the query, so they never show a token passed in it. What the command puts in its own errors is its to keep clean: the snippets leave the API's body out of `details`, since a 4xx body may echo the query back.
 
 ## Upload a file
 
@@ -166,7 +167,7 @@ export const attach = defineCommand({
     });
     if (!response.ok) {
       throw new CliError("API_REJECTED", `The API answered ${response.status}.`, {
-        details: { status: response.status, body: await response.text() },
+        details: { status: response.status },
       });
     }
     const { id: attachmentId } = z.object({ id: z.string() }).parse(await response.json());
@@ -175,7 +176,7 @@ export const attach = defineCommand({
 });
 ```
 
-- **`ctx.openFile(path)`** returns a `File` for a `fetch` body or a `FormData` part, named after the file and read from disk only as it is sent. A path that does not exist, is a directory or cannot be read fails as a Usage Error (`FILE_NOT_FOUND`, `NOT_A_FILE`, `FILE_ACCESS_DENIED`) before anything is sent.
+- **`ctx.openFile(path)`** returns a `File` for a `fetch` body or a `FormData` part, named after the file and read from disk only as it is sent. A path that does not exist or is a directory fails as a Usage Error (`FILE_NOT_FOUND`, `NOT_A_FILE`, exit 2), and a file that cannot be read as `FILE_ACCESS_DENIED` (exit 5, permission), before anything is sent.
 - **Open it in `plan`**, so `--dry-run` catches a bad path too. A `File` prints as `{}` in the dry run, so `plan` also returns its name and size for the caller to see.
 - **Send from `apply`.** In `plan`, `ctx.fetch` sends only GET, HEAD, OPTIONS and TRACE; any other method fails as `INTERNAL`, a bug in the CLI.
 - This POST is the request that can end `UNANSWERED`: if the connection drops after the upload, the attachment may exist. The caller checks the issue before running `attach` again.

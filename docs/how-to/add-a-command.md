@@ -43,8 +43,22 @@ const env = z.object({
   BOOKMARKS_FILE: z.string().default("bookmarks.json").describe("Path to the JSON store"),
 });
 
-const load = async (file: string): Promise<string[]> =>
-  JSON.parse(await readFile(file, "utf8").catch(() => "[]"));
+const Store = z.array(z.string());
+
+async function load(file: string): Promise<string[]> {
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "[]";
+    throw error;
+  });
+  try {
+    return Store.parse(JSON.parse(text));
+  } catch (cause) {
+    throw new CliError("STORE_INVALID", `${file} is not a JSON array of URLs.`, {
+      hint: `Fix ${file}, or delete it to start with no bookmarks.`,
+      cause,
+    });
+  }
+}
 
 export const remove = defineCommand({
   description: "Delete a bookmark by its URL.",
@@ -55,6 +69,7 @@ export const remove = defineCommand({
   env,
   errors: {
     NOT_FOUND: { exit: "notFound", description: "No bookmark has that URL." },
+    STORE_INVALID: { exit: "failure", description: "BOOKMARKS_FILE is not a JSON array of URLs." },
   },
   effect: "destructive",
   async plan({ url }, ctx) {
@@ -77,6 +92,7 @@ export const remove = defineCommand({
 - **`effect: "write"` or `"destructive"`** replaces `run` with `plan` and `apply`; mixing them is a type error. `plan` reads state and returns everything `apply` will do, changing nothing. `--dry-run` prints what `plan` returned and stops there, and `apply` receives it otherwise. A `destructive` command also fails with `CONFIRMATION_REQUIRED` until re-run with `--yes`. See [ADR 0001](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0001-dry-run-via-plan-apply.md).
 - **`env`** declares the environment variables the command reads, keyed by name, each UPPER_SNAKE with a `.describe()`. They are checked before `run` or `plan`, a missing one failing as `MISSING_ENV` and a malformed one as `ENV_INVALID`, and `ctx.env` holds only these, parsed. A variable may also come from `~/.config/<cli>/.env`; the environment wins.
 - **`errors`** declares each Error Code the command throws, with its Exit Class name (`failure`, `usage`, `notFound`, `retryable` or `permission`) and a description, so `--schema` and help publish it. Throw `CliError` with the same code and the matching `ExitCode`, or `UsageError` for a failure that a corrected call fixes. Any other thrown error is reported as `INTERNAL`.
+- **Validate what the command reads** from a file or another program with a Zod schema where it is read, and turn a failure into a declared Error Code, as `load` does with `STORE_INVALID`; otherwise a corrupt file surfaces as `INTERNAL`, a bug in the CLI. Handle only the failure you expect, here a missing file, and let any other read error propagate.
 
 ## Register it
 
