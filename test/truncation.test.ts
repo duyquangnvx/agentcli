@@ -15,24 +15,47 @@ beforeEach(async () => {
 });
 const run = (argv: string[], extra = {}) => cli.run(argv, { env, ...extra });
 
-test("a truncated result says how to fetch the rest, as input and as a command line", async () => {
+test("a truncated result prints its data and ends stderr with how to fetch the rest", async () => {
   const r = await run(["list", "--limit", "2"]);
-  expect(r.envelope?.data.todos).toMatchObject([{ id: 1 }, { id: 2 }]);
-  expect(r.envelope).toMatchObject({
+  expect(JSON.parse(r.stdout).todos).toMatchObject([{ id: 1 }, { id: 2 }]);
+  expect(JSON.parse(r.stderr.split("\n").at(-1) ?? "")).toEqual({
     next: {
-      input: { limit: 2, offset: 2 },
+      input: { all: false, limit: 2, offset: 2 },
       command: "todo list --limit 2 --offset 2",
     },
   });
-  const rest = await run(["list", "--input", JSON.stringify(r.envelope?.next?.input ?? {})]);
-  expect(rest.envelope?.data.todos).toMatchObject([{ id: 3 }]);
-  expect(rest.envelope).not.toHaveProperty("next");
+  expect(r.next?.command).toBe("todo list --limit 2 --offset 2");
+  const rest = await run(["list", "--input", JSON.stringify(r.next?.input ?? {})]);
+  expect(rest.data.todos).toMatchObject([{ id: 3 }]);
+  expect(rest.next).toBeUndefined();
+  expect(rest.stderr).toBe("");
 });
 
-test("--fields keeps next", async () => {
+test("the next line comes after every log line", async () => {
+  const paged = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Page.",
+        input: z.object({ page: z.number().int().default(1).describe("Page") }),
+        examples: [{ input: { page: 1 } }],
+        run: ({ page }, ctx) => {
+          ctx.log("fetching");
+          return ctx.truncated([page], { page: page + 1 });
+        },
+      }),
+    },
+  });
+  const r = await paged.run(["go"]);
+  expect(r.stdout).toBe("[1]");
+  expect(r.stderr).toBe('fetching\n{"next":{"input":{"page":2},"command":"x go --page 2"}}');
+});
+
+test("--fields projects stdout and keeps next", async () => {
   const r = await run(["list", "--limit", "1", "--fields", "total"]);
-  expect(r.envelope?.data).toEqual({ total: 3 });
-  expect(r.envelope?.next?.command).toBe("todo list --limit 1 --offset 1");
+  expect(r.stdout).toBe('{"total":3}');
+  expect(r.next?.command).toBe("todo list --limit 1 --offset 1");
 });
 
 test("on a TTY the next command goes to stderr", async () => {

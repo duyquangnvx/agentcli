@@ -76,6 +76,19 @@ test("help documents every exit class", async () => {
   expect(help).toMatch(/A failure prints nothing on stdout; the last line of stderr is {"error"/);
 });
 
+test("root help says stdout holds only the data, and where next and dryRun go", async () => {
+  const help = (await failing(null).run([])).stdout;
+  expect(help).toMatch(
+    /a success prints its data as one JSON value on stdout, null when there is none/,
+  );
+  expect(help).toMatch(
+    /{"next":{"input","command"}}, with the command that fetches the rest, as the last line of stderr/,
+  );
+  expect(help).toMatch(/writes {"dryRun":true} as the last line of stderr/);
+  expect(help).toMatch(/--json\s+Print JSON: data on stdout/);
+  expect(help).not.toMatch(/"ok"/);
+});
+
 test("a usage error with an empty hint gets the default usage hint", async () => {
   const r = await failing(new UsageError("BAD", "m", { hint: "" })).run(["go"]);
   expect(r.error?.hint).toBe('Usage: x go [flags]. Run "x go --help" for flags and examples.');

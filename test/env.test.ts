@@ -53,10 +53,10 @@ test("ctx.env holds only the declared variables, parsed", async () => {
   });
   const portCli = createCli({ name: "p", version: "1", commands: { port } });
   const r = await portCli.run(["port"], { env: { PORT: "3000", HOME: "/h" } });
-  expect(r.envelope?.data).toBe(3001);
+  expect(r.data).toBe(3001);
   expect(seen).toEqual([{ PORT: 3000 }]);
   const unset = await portCli.run(["port"], { env: { PORT: "" } });
-  expect(unset.envelope?.data).toBe(8081);
+  expect(unset.data).toBe(8081);
 });
 
 test("help, schema and version never require the environment", async () => {
@@ -127,7 +127,7 @@ test("root help lists every command's environment with who requires it", async (
 
 test("--schema publishes each command's environment as JSON Schema", async () => {
   const r = await helpCli.run(["deploy", "--schema"], { env: {} });
-  expect(r.envelope?.data.env).toEqual({
+  expect(r.data.env).toEqual({
     type: "object",
     properties: {
       DEPLOY_TOKEN: { type: "string", description: "Token for deploys" },

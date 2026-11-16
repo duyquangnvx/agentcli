@@ -18,24 +18,19 @@ test("a dry run of a destructive command needs no --yes and changes nothing", as
   await run(["add", "A"]);
   const r = await run(["remove", "1", "--dry-run"]);
   expect(r.exitCode).toBe(0);
-  expect(r.envelope).toEqual({
-    ok: true,
-    dryRun: true,
-    data: {
-      remove: { id: 1, title: "A", priority: "medium", tags: [], done: false },
-    },
-  });
-  expect((await run(["list"])).envelope?.data.total).toBe(1);
+  expect(r.stdout).toBe(
+    '{"remove":{"id":1,"title":"A","priority":"medium","tags":[],"done":false}}',
+  );
+  expect(r.stderr.split("\n").at(-1)).toBe('{"dryRun":true}');
+  expect(r.dryRun).toBe(true);
+  expect((await run(["list"])).data.total).toBe(1);
 });
 
 test("a dry run of a write command shows the change without saving it", async () => {
   const r = await run(["add", "B", "--dry-run"]);
-  expect(r.envelope).toMatchObject({
-    ok: true,
-    dryRun: true,
-    data: { create: { id: 1, title: "B" } },
-  });
-  expect((await run(["list"])).envelope?.data.total).toBe(0);
+  expect(r.data).toMatchObject({ create: { id: 1, title: "B" } });
+  expect(r.dryRun).toBe(true);
+  expect((await run(["list"])).data.total).toBe(0);
 });
 
 test("a dry run still reports errors the real call would hit", async () => {
@@ -74,7 +69,7 @@ test("--dry-run on a read command is a usage error", async () => {
 test("help offers --dry-run only on commands that change state; --schema names the effect", async () => {
   expect((await run(["remove", "--help"])).stdout).toMatch(/--dry-run/);
   expect((await run(["list", "--help"])).stdout).not.toMatch(/--dry-run/);
-  expect((await run(["--schema"])).envelope?.data.commands).toMatchObject([
+  expect((await run(["--schema"])).data.commands).toMatchObject([
     { command: "add", effect: "write" },
     { command: "list", effect: "read" },
     { command: "done", effect: "write" },

@@ -15,7 +15,7 @@ export const GLOBAL_FLAGS = {
   },
   json: {
     takesValue: false,
-    description: "Force the JSON envelope (default when stdout is not a TTY)",
+    description: "Print JSON: data on stdout, errors on stderr (default when stdout is not a TTY)",
   },
   input: {
     takesValue: true,

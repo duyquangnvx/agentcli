@@ -45,7 +45,7 @@ test("an opened file goes out as a FormData part named after the file", async ()
     return new Response("{}", { status: 200 });
   };
   const r = await cli.run(["upload", path], { fetch: fake });
-  expect(r.envelope?.data).toBe(200);
+  expect(r.data).toBe(200);
   expect(sent).toEqual([{ name: "cat.jpg", size: 10 }]);
 });
 
@@ -94,7 +94,7 @@ test("a large body gets time to go out on top of timeoutMs; a small one does not
   const large = await cli.run(["upload", await photoOf(512 * 1024)], {
     fetch: slowServer,
   });
-  expect(large.envelope?.data).toBe(200);
+  expect(large.data).toBe(200);
   const small = await cli.run(["upload", await photoOf(10)], {
     fetch: slowServer,
   });
@@ -149,7 +149,7 @@ test("a real fetch sends an opened file with a Content-Length", async () => {
       "--url",
       `http://127.0.0.1:${address.port}/photos`,
     ]);
-    expect(r.envelope?.data).toBe(200);
+    expect(r.data).toBe(200);
   } finally {
     server.close();
   }

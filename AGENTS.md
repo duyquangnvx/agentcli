@@ -17,8 +17,8 @@ A: The user approves the spec and every merge.
 
 ## Verify
 
-- `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `example/` on the framework source. Piped, it prints the Envelope; add `--help`, `--schema` or `--dry-run` to see help, JSON Schema or a plan. A scratch `TODO_FILE` keeps runs out of the repo.
-- `await cli.run(argv, { env, stdin, fetch })` runs a CLI in-process and returns `{ exitCode, stdout, stderr, envelope }`; `fetch` fakes the server. `test/cli.test.ts` shows it.
+- `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `example/` on the framework source. Piped, it prints the data as JSON on stdout; add `--help`, `--schema` or `--dry-run` to see help, JSON Schema or a plan. A scratch `TODO_FILE` keeps runs out of the repo.
+- `await cli.run(argv, { env, stdin, fetch })` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error, next, dryRun }`; `fetch` fakes the server. `test/cli.test.ts` shows it.
 - `pnpm test:pack` proves the published package installs, type-checks and runs as a dependency. `pnpm pack --dry-run` lists the files it ships.
 
 ## Agent skills

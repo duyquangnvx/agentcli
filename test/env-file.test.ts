@@ -78,7 +78,7 @@ const cli = createCli({
 test("a command reads a declared variable from the env file", async () => {
   const envFile = await fileWith("DEPLOY_TOKEN=abcdefgh\n");
   const r = await cli.run(["deploy"], { envFile });
-  expect(r.envelope?.data).toBe(8);
+  expect(r.data).toBe(8);
 });
 
 test("MISSING_ENV and help name the env file", async () => {
@@ -96,7 +96,7 @@ test("MISSING_ENV and help name the env file", async () => {
 test("a command without env never reads the file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-env-"));
   const r = await cli.run(["version"], { envFile: dir });
-  expect(r.envelope?.data).toBe("ok");
+  expect(r.data).toBe("ok");
 });
 
 test("an invalid value from the file is never echoed", async () => {

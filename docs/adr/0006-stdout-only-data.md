@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # stdout holds only data; errors go to stderr
