@@ -16,7 +16,7 @@ An agent calls a CLI only when it is on `PATH`, and calls it well only with the 
 ```
 
 - **`files` lists the skill folder**, the one holding `SKILL.md`, so the published package carries it. `setup` copies the skill from the installed package, so a skill left out of `files` fails as `SKILL_MISSING` and leaves the skill already on the machine in place.
-- **`publishConfig.registry`** is where `setup` and `update` look for the latest version and install it from, when the package lives outside the public registry. They pass it to every npm call, `--@acme:registry=<url>` for a scoped name, `--registry=<url>` otherwise, so the Operator's `.npmrc` needs nothing. Leave it out for the public registry.
+- **`publishConfig.registry`** is where `setup` and `update` look for the latest version and install it from, when the package lives outside the public registry. They pass it to every npm call, `--@acme:registry=<url>` for a scoped name, `--registry=<url>` otherwise, so the Operator's `.npmrc` needs nothing. Leave it out for the public registry. When the registry a package publishes to is not the one Operators install from, such as a project registry behind a group-wide proxy, pass the install registry as `globalSetup`'s `registry` option; it then replaces `publishConfig.registry` for `setup`, `update` and the Setup Line.
 
 ## Add `setup` and `update`
 

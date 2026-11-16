@@ -48,6 +48,18 @@ test("the Setup Line carries the scope's registry flag for a scoped name with a 
   );
 });
 
+test("a registry option installs from that registry instead of the one the package publishes to", async () => {
+  const packageDir = await scratch();
+  await writePackage(packageDir, {
+    name: "@acme/tool",
+    version: "1.0.0",
+    registry: "https://git.acme.dev/api/v4/projects/7/packages/npm/",
+  });
+  expect(globalSetup({ packageDir, registry: "https://npm.acme.dev/" }).setupLine).toBe(
+    "npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest setup",
+  );
+});
+
 test("the Setup Line has a plain registry flag for an unscoped name, and none without a registry", async () => {
   const withRegistry = await scratch();
   await writePackage(withRegistry, {
