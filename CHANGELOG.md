@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.1.2 (2026-11-16)
+
 ### Added
 
 - `setup` and `update` from `globalSetup` fail as `PACKAGE_NOT_FOUND`, naming the package and the registry in `details`, when the registry has no such package, instead of `NPM_FAILED`. A dependency the registry lacks during the install stays `NPM_FAILED`, with npm's stderr.
