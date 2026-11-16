@@ -298,3 +298,16 @@ test("an example with limit 0 is a createCli issue", () => {
     "Example 1 fails the input schema",
   );
 });
+
+test("a List Command's example type keeps the input's catchall", () => {
+  const example = { q: "x", extra: 42 };
+  defineCommand({
+    description: "x",
+    input: z.object({ q: z.string().describe("q") }).catchall(z.string()),
+    output: z.array(z.number()),
+    list: { limit: 5 },
+    // @ts-expect-error the catchall takes strings only
+    examples: [{ input: example }],
+    run: () => [],
+  });
+});
