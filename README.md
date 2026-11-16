@@ -52,6 +52,7 @@ A full example lives in [`example/`](https://github.com/duyquangnvx/agentcli/tre
 These ship in the package, so `node_modules/agentcli/` holds the ones for the installed version.
 
 - [Add a command](docs/how-to/add-a-command.md): input, positionals, examples, effect, `env`, `errors`, and registering it in `createCli`.
+- [Test a CLI](docs/how-to/test-a-cli.md): `cli.run` and what it returns, a fake server, stdin, the environment and the env file.
 - [The `agent-friendly-cli` skill](.agents/skills/agent-friendly-cli/SKILL.md): the conventions every agentcli feature serves, for designing or reviewing a CLI.
 
 ## What the calling agent gets
