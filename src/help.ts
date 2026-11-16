@@ -12,6 +12,8 @@ import {
   commandPath,
   GLOBAL_FLAGS,
   type GlobalName,
+  HELP_COMMAND,
+  hasHelpAlias,
   isGlobalName,
 } from "./command-line.ts";
 import { envFields } from "./env.ts";
@@ -159,6 +161,8 @@ export function groupHelp(
     command.description + (effectOf(command) === "destructive" ? " (destructive)" : ""),
   ]);
   const globals = Object.keys(GLOBAL_FLAGS).filter(isGlobalName).map(globalRow);
+  const alias =
+    path.length === 0 && hasHelpAlias(tree) ? ` or "${meta.name} ${HELP_COMMAND} <command>"` : "";
   return [
     path.length
       ? ""
@@ -167,7 +171,7 @@ export function groupHelp(
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,
     treeEnv(path, tree, envFile),
-    `Run "${meta.name} <command> --help" for a command's flags and examples.`,
+    `Run "${meta.name} <command> --help"${alias} for a command's flags and examples.`,
     OUTPUT_CONTRACT,
   ]
     .filter(Boolean)
