@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.1.3 (2026-11-16)
+
 ### Fixed
 
 - A field whose schema is a union of strings, such as `z.union([z.iso.date(), z.literal("none")])`, is a string flag: it takes a bare value, `--due 2026-12-01`, help shows `<string>`, and examples render it unquoted. It used to be a JSON flag, shown as `--due <json>` with `--due '"2026-12-01"'` in examples. The same holds for a union of numbers or of booleans.
