@@ -144,6 +144,14 @@ export function createCli(config: CliConfig): Cli {
     const json = !options.isTTY || wantsJson(config.commands, argv);
     let hint = usageHint(meta.name);
     let output: Output;
+    let callEnded = false;
+    // A task the command left running may still log; the framework's own line must stay last on stderr.
+    const callIo: Io = {
+      ...io,
+      err: (text) => {
+        if (!callEnded) io.err(text);
+      },
+    };
 
     try {
       const { path, node, rest } = resolve(config.commands, argv);
@@ -151,12 +159,13 @@ export function createCli(config: CliConfig): Cli {
       const line = isCommand(node) ? commandLineOf(node) : undefined;
       hint = usageHint(at.label, line?.usage(at.prefix));
       const parsed = (line ?? GROUP_LINE).parse(rest, at.label);
-      const { result, ...mode } = await reply(at, node, parsed, io, options);
+      const { result, ...mode } = await reply(at, node, parsed, callIo, options);
       output = toOutput(result, { json, ...mode });
     } catch (error) {
       output = toOutput({ kind: "error", error, usageHint: hint }, { json });
     }
 
+    callEnded = true;
     output.stderr.forEach(io.err);
     output.stdout.forEach(io.out);
     const { stdout: _stdout, stderr: _stderr, ...rest } = output;

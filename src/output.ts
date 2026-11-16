@@ -106,21 +106,22 @@ function errorOutput(result: Extract<Result, { kind: "error" }>, mode: Readonly<
 function successOutput(result: Readonly<Outcome>, mode: Readonly<Mode>): Output {
   const shown = result.kind === "dryRun" ? result.changes : result.data;
   const data = mode.fields ? project(shown, mode.fields) : shown;
-  if (mode.json) return jsonSuccess(result, data ?? null);
+  if (mode.json) return jsonSuccess(result, data);
   const render = result.kind === "done" && !mode.fields ? mode.render : undefined;
   return {
-    stdout: [render ? render(data) : JSON.stringify(data, null, 2)],
+    stdout: [render ? render(data) : (JSON.stringify(data, null, 2) ?? "null")],
     stderr: noticesOf(result),
     exitCode: ExitCode.ok,
   };
 }
 
 function jsonSuccess(result: Readonly<Outcome>, data: unknown): Output {
+  const line = JSON.stringify(data);
   const output: Output = {
-    stdout: [JSON.stringify(data)],
+    stdout: [line ?? "null"],
     stderr: [],
     exitCode: ExitCode.ok,
-    data,
+    data: line === undefined ? null : data,
   };
   if (result.kind === "dryRun") {
     return { ...output, stderr: [JSON.stringify({ dryRun: true })], dryRun: true };
