@@ -28,6 +28,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** A short flag such as `-v` is an `UNKNOWN_FLAG` error instead of a positional value. Callers pass a value that starts with a dash after `--`.
 - **Breaking:** `--fields` naming a path outside the command's `output` schema fails with `UNKNOWN_FIELD` before the command runs, instead of returning `{}`. Callers fix the path from the valid ones the hint lists.
 - A usage error without its own hint shows the command's usage line in the hint.
+- **Breaking:** A switch, the command's own or global, followed by the argument `true` or `false` fails as `UNEXPECTED_ARGUMENT` with a hint naming the switch's forms, instead of the word becoming a positional value. Callers write `--all=false` or `--no-all`, and put a positional that is literally `true` or `false` before the switch or after `--`.
 - Command help names `--fields` and points to the root help for the output format and exit codes.
 - A line a command logs after its call has ended, such as from a task it left running, is dropped, so the framework's own line stays last on stderr.
 - A request from `plan` with a method that is not safe, such as POST, fails as `UNSAFE_METHOD_IN_PLAN` instead of `INTERNAL`, and root `--schema` lists the code.

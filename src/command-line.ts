@@ -184,7 +184,10 @@ type Token =
   | { type: "loose"; raw: string }
   | { type: "missingValue"; name: string }
   | { type: "short"; raw: string }
+  | { type: "switchValue"; flag: string; raw: string }
   | { type: "unknown"; name: string };
+
+const SWITCH_VALUES: readonly string[] = ["true", "false"];
 
 // A negative number such as -3 stays a positional value.
 const SHORT_FLAG = /^-[A-Za-z]/;
@@ -205,42 +208,55 @@ function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>
       const following = rest[i + 1];
       const long = longFlag(token, following, byKey);
       if (long.tookNext) i++;
-      tokens.push(long.token);
+      tokens.push(...long.tokens);
     }
   }
   return tokens;
 }
 
-/** Reads one `--name` or `--name=value` token; `following` is the token after it, taken when the flag needs a value. */
+interface LongFlag {
+  tokens: Token[];
+  tookNext: boolean;
+}
+
+/** Reads one `--name` or `--name=value` token; `following` is the token after it, taken when the flag needs a value or is a `true` or `false` after a switch. */
 function longFlag(
   token: string,
   following: string | undefined,
   byKey: ReadonlyMap<string, FieldSpec>,
-): { token: Token; tookNext: boolean } {
+): LongFlag {
   const eq = token.indexOf("=");
   const name = token.slice(2, eq === -1 ? undefined : eq);
   const inline = eq === -1 ? undefined : token.slice(eq + 1);
-  const valued = (make: (raw: string) => Token): { token: Token; tookNext: boolean } => {
+  const valued = (make: (raw: string) => Token): LongFlag => {
     const raw = inline ?? following;
-    if (raw === undefined) return { token: { type: "missingValue", name }, tookNext: false };
-    return { token: make(raw), tookNext: inline === undefined };
+    if (raw === undefined) return { tokens: [{ type: "missingValue", name }], tookNext: false };
+    return { tokens: [make(raw)], tookNext: inline === undefined };
   };
-  const done = (t: Token) => ({ token: t, tookNext: false });
+  const done = (t: Token): LongFlag => ({ tokens: [t], tookNext: false });
+  const switched = (t: Token, flag: string): LongFlag =>
+    inline === undefined && following !== undefined && SWITCH_VALUES.includes(following)
+      ? { tokens: [t, { type: "switchValue", flag, raw: following }], tookNext: true }
+      : done(t);
 
   const field = byKey.get(camel(name)) ?? byKey.get(name);
   const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
   const globalName = camel(name);
   if (field?.kind === "boolean") {
     const value = inline === undefined ? true : coerce("boolean", inline, token);
-    return done({ type: "flag", field, value });
+    return switched({ type: "flag", field, value }, field.flag);
   }
   if (field) return valued((raw) => ({ type: "field", field, raw }));
-  if (negated?.kind === "boolean") return done({ type: "flag", field: negated, value: false });
+  if (negated?.kind === "boolean")
+    return switched({ type: "flag", field: negated, value: false }, negated.flag);
   if (!isGlobalName(globalName)) return done({ type: "unknown", name });
   if (GLOBAL_FLAGS[globalName].takesValue) {
     return valued((raw) => ({ type: "global", name: globalName, raw, on: raw !== "false" }));
   }
-  return done({ type: "global", name: globalName, raw: inline ?? "", on: inline !== "false" });
+  return switched(
+    { type: "global", name: globalName, raw: inline ?? "", on: inline !== "false" },
+    `--${kebab(globalName)}`,
+  );
 }
 
 const validFlags = (fields: readonly FieldSpec[]): string[] => [
@@ -326,6 +342,12 @@ function parseArgs(
         break;
       case "missingValue":
         throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
+      case "switchValue":
+        throw frameworkError(
+          "UNEXPECTED_ARGUMENT",
+          `Unexpected argument "${token.raw}" for "${label}".`,
+          { hint: `${token.flag} takes no value: write ${token.flag}, or ${token.flag}=false.` },
+        );
       case "short":
       case "unknown":
         throw rejectFlag(token, fields, label);

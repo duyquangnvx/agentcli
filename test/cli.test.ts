@@ -375,3 +375,37 @@ test("--json as the value of a flag does not switch a TTY to JSON", async () => 
   const r = await run(["add", "--title", "--json"], { isTTY: true });
   expect(r.stdout).toBe("Added #1: --json");
 });
+
+test("a switch followed by true or false is a usage error, and nothing is created", async () => {
+  for (const argv of [
+    ["add", "--json", "false"],
+    ["add", "--dry-run", "true"],
+  ]) {
+    const r = await run(argv);
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("UNEXPECTED_ARGUMENT");
+  }
+  expect((await run(["list", "--all"])).data).toEqual([]);
+});
+
+test("a switch followed by true or false gets a hint naming the switch's forms", async () => {
+  const r = await run(["list", "--all", "false"]);
+  expect(r.error).toMatchObject({
+    code: "UNEXPECTED_ARGUMENT",
+    hint: "--all takes no value: write --all, or --all=false.",
+  });
+});
+
+test("a switch's own forms and a literal true after -- keep working", async () => {
+  expect((await run(["list", "--all=false"])).exitCode).toBe(0);
+  expect((await run(["list", "--no-all"])).exitCode).toBe(0);
+  expect((await run(["add", "--", "true"])).data.title).toBe("true");
+});
+
+test("--json followed by false still selects JSON output for the error", async () => {
+  const r = await run(["list", "--json", "false"], { isTTY: true });
+  expect(r.exitCode).toBe(2);
+  expect(JSON.parse(r.stderr.trim().split("\n").at(-1) ?? "")).toMatchObject({
+    error: { code: "UNEXPECTED_ARGUMENT" },
+  });
+});
