@@ -28,7 +28,7 @@ export type Envelope<T = unknown> =
   | ({ ok: true; data: T } & SuccessExtras)
   | { ok: false; error: ErrorBody };
 
-export const OUTPUT_CONTRACT =
+export const OUTPUT_CONTRACT: string =
   'Output: piped or with --json, stdout is one JSON line: {"ok":true,"data":…} or ' +
   '{"ok":false,"error":{"code","message","hint","retryable"}}. A partial result adds "next" with the ' +
   'command that fetches the rest; a --dry-run result adds "dryRun":true. Logs go to stderr. ' +

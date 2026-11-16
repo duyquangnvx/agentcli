@@ -21,6 +21,46 @@
   },
   "overrides": [
     {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../example/**", "../test/**"],
+                    "message": "The framework must not depend on the example or the tests. Move what you need into src/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["example/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/src/**", "!**/src/index.js"],
+                    "message": "The example uses agentcli as a user would: import from src/index.js, and export from there what it needs."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       // Tests read the loosely typed envelope data without narrowing it.
       "includes": ["test/**"],
       "linter": {
