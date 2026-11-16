@@ -14,7 +14,7 @@ import {
   isGlobalName,
 } from "./command-line.ts";
 import { envFields } from "./env.ts";
-import { ExitCode } from "./errors.ts";
+import { type ErrorCodeDef, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
 import { kebab } from "./util.ts";
@@ -182,12 +182,23 @@ export interface CommandDescription {
   input: JsonSchema;
   output?: JsonSchema;
   env?: JsonSchema;
-  errors?: Record<string, { exitCode: number; description: string }>;
+  errors?: PublishedErrors;
   examples: string[];
 }
 
+type PublishedErrors = Record<string, { exitCode: number; description: string }>;
+
+const publishErrors = (errors: Readonly<Record<string, ErrorCodeDef>>): PublishedErrors =>
+  Object.fromEntries(
+    Object.entries(errors).map(([code, { exit, description }]) => [
+      code,
+      { exitCode: ExitCode[exit], description },
+    ]),
+  );
+
 export interface CliDescription extends CliMeta {
   globalFlags: Record<string, string>;
+  errors: PublishedErrors;
   commands: CommandDescription[];
 }
 
@@ -207,14 +218,7 @@ function describeCommand(
     input: toJsonSchema(command.input, "input"),
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.env && { env: toJsonSchema(command.env, "input") }),
-    ...(command.errors && {
-      errors: Object.fromEntries(
-        Object.entries(command.errors).map(([code, { exit, description }]) => [
-          code,
-          { exitCode: ExitCode[exit], description },
-        ]),
-      ),
-    }),
+    ...(command.errors && { errors: publishErrors(command.errors) }),
     examples: command.examples.map((ex) => line.show(prefix, ex.input)),
   };
 }
@@ -233,6 +237,7 @@ export function describe(
     globalFlags: Object.fromEntries(
       Object.entries(GLOBAL_FLAGS).map(([k, v]) => [`--${kebab(k)}`, v.description]),
     ),
+    errors: publishErrors(FRAMEWORK_ERRORS),
     commands: flatten(node, path).map((entry) => describeCommand(meta, entry.path, entry.command)),
   };
 }

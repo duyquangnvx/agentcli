@@ -9,7 +9,7 @@ import {
 } from "./command.ts";
 import { type CommandPath, commandLineOf } from "./command-line.ts";
 import { type EnvSource, envFromFile, readEnv } from "./env.ts";
-import { CliError, UsageError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
 import { createFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
 import { collectInput, type Stdin } from "./input.ts";
@@ -32,7 +32,7 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
   const checked = schema.safeParse(value);
   if (checked.success) return checked.data;
   const first = checked.error.issues[0];
-  throw new CliError("OUTPUT_INVALID", message, {
+  throw frameworkError("OUTPUT_INVALID", message, {
     hint: "This is a bug in the CLI, not in how it was called.",
     details: { path: first?.path.join("."), message: first?.message },
     cause: checked.error,
@@ -42,12 +42,12 @@ function conform(schema: z.ZodType, value: unknown, message: string): unknown {
 function checkGates({ command, dryRun, yes }: Call, label: string): void {
   const effect = effectOf(command);
   if (dryRun && effect === "read") {
-    throw new UsageError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
+    throw frameworkError("DRY_RUN_UNSUPPORTED", `"${label}" only reads, so it has no dry run.`, {
       hint: "Run it without --dry-run; it changes nothing.",
     });
   }
   if (effect === "destructive" && !yes && !dryRun) {
-    throw new UsageError(
+    throw frameworkError(
       "CONFIRMATION_REQUIRED",
       `"${label}" is destructive and needs confirmation.`,
       {

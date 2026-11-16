@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { type AnyCommand, type CommandTree, flatten } from "./command.ts";
 import { type CommandLine, commandLineOf, GLOBAL_FLAGS } from "./command-line.ts";
 import { envFields } from "./env.ts";
-import { UsageError } from "./errors.ts";
+import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
@@ -60,7 +60,7 @@ function roundTrip(
   try {
     values = line.parse(line.render(input), label).values;
   } catch (error) {
-    if (error instanceof UsageError) return error.message;
+    if (error instanceof CliError) return error.message;
     throw error;
   }
   const result = schema.safeParse(values);
@@ -132,6 +132,9 @@ function errorCodeIssues(command: AnyCommand): string[] {
   return Object.entries(command.errors ?? {}).flatMap(([code, { description }]) => [
     ...(UPPER_SNAKE.test(code) ? [] : [`Error code "${code}" is not UPPER_SNAKE_CASE.`]),
     ...(description?.trim() ? [] : [`Error code "${code}" has no description.`]),
+    ...(Object.hasOwn(FRAMEWORK_ERRORS, code)
+      ? [`Error code "${code}" is one the framework already uses.`]
+      : []),
   ]);
 }
 

@@ -1,4 +1,4 @@
-import { CliError, ExitCode } from "./errors.ts";
+import { CliError, ExitCode, frameworkError } from "./errors.ts";
 import type { Outcome } from "./invoke.ts";
 import { kebab, project } from "./util.ts";
 
@@ -67,7 +67,7 @@ function errorBody(error: unknown, usageHint: string): { body: ErrorBody; exitCo
   const known =
     error instanceof CliError
       ? error
-      : new CliError("INTERNAL", error instanceof Error ? error.message : String(error));
+      : frameworkError("INTERNAL", error instanceof Error ? error.message : String(error));
   const hint = known.exitCode === ExitCode.usage && !known.hint ? usageHint : known.hint;
   const body: ErrorBody = {
     code: known.code,

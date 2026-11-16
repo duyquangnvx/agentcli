@@ -11,6 +11,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `CliError` takes a `cause` option.
 - A command declares the environment variables it reads as an `env` Zod object. They are checked before the command runs: a missing one fails with usage error `MISSING_ENV`, a malformed one with `ENV_INVALID`. Command help, root help and each command in `--schema` show them. `createCli` requires each variable to have a `.describe()`, an UPPER_SNAKE name, a type a string can satisfy, and one description across commands.
 - A command declares its Error Codes as `errors`, each with its Exit Class name and a description: `{ NOT_FOUND: { exit: "notFound", description: "…" } }`. `--schema` publishes them per command as `errors: { CODE: { exitCode, description } }`, and command help lists them under `Errors:`. `createCli` requires each code to be UPPER_SNAKE and described.
+- Root `--schema` publishes every Error Code the framework throws, such as `UNKNOWN_FLAG` and `INTERNAL`, as `errors` in the same shape as a command's. `createCli` rejects a command that declares one of them.
 
 ### Changed
 

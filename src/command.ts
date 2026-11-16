@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ExitCode } from "./errors.ts";
+import type { ErrorCodeDef } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 
 export interface Context<E = z.output<NoEnv>> {
@@ -37,11 +37,6 @@ export interface Example<I extends z.ZodObject> {
 type NoEnv = z.ZodObject<Record<never, never>>;
 
 export type Effect = "read" | "write" | "destructive";
-
-export interface ErrorCodeDef {
-  exit: Exclude<keyof typeof ExitCode, "ok">;
-  description: string;
-}
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
 type MaybeTruncated<O extends z.ZodType, I extends z.ZodObject> =

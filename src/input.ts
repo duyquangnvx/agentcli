@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.ts";
 import { commandLineOf } from "./command-line.ts";
-import { UsageError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
 
 /** Content for `--input -`; undefined when stdin is a terminal. */
 export type Stdin = string | (() => Promise<string>) | undefined;
@@ -12,7 +12,7 @@ async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unk
   let text: string;
   if (spec === "-") {
     if (stdin === undefined) {
-      throw new UsageError("STDIN_IS_TTY", "--input - needs piped stdin, but none is available.", {
+      throw frameworkError("STDIN_IS_TTY", "--input - needs piped stdin, but none is available.", {
         hint: "Pipe JSON into the command, pass it inline, or use --input @file.json.",
       });
     }
@@ -22,7 +22,7 @@ async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unk
     text = await readFile(path, "utf8").catch((error: unknown) => {
       const code = error instanceof Error && "code" in error ? String(error.code) : String(error);
       const reason = code === "ENOENT" ? "not found" : `unreadable (${code})`;
-      throw new UsageError("INVALID_INPUT", `--input file ${reason}: ${path}`, {
+      throw frameworkError("INVALID_INPUT", `--input file ${reason}: ${path}`, {
         cause: error,
       });
     });
@@ -33,13 +33,13 @@ async function readInput(spec: string, stdin: Stdin): Promise<Record<string, unk
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new UsageError("INVALID_JSON", "--input is not valid JSON.", {
+    throw frameworkError("INVALID_JSON", "--input is not valid JSON.", {
       hint: "Pass a JSON object inline, @path/to/file.json, or - to read stdin.",
       cause: error,
     });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new UsageError("INVALID_INPUT", "--input must be a JSON object.");
+    throw frameworkError("INVALID_INPUT", "--input must be a JSON object.");
   }
   return parsed as Record<string, unknown>;
 }
@@ -50,7 +50,7 @@ function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown
   const known = new Set(line.fields.map((f) => f.key));
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
   if (unknown.length) {
-    throw new UsageError("UNKNOWN_FLAG", `Unknown input field(s): ${unknown.join(", ")}.`, {
+    throw frameworkError("UNKNOWN_FLAG", `Unknown input field(s): ${unknown.join(", ")}.`, {
       hint: `Valid fields: ${[...known].join(", ")}.`,
     });
   }
@@ -65,7 +65,7 @@ function validateInput(command: AnyCommand, raw: Readonly<Record<string, unknown
       message: missing ? "required" : issue.message,
     };
   });
-  throw new UsageError(
+  throw frameworkError(
     "INVALID_INPUT",
     `Invalid input: ${issues.map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`).join("; ")}.`,
     { details: { issues } },

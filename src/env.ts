@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.ts";
-import { CliError, ExitCode, UsageError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
 import { type FieldSpec, fieldsFrom } from "./schema.ts";
 import { isErrnoException } from "./util.ts";
 
@@ -16,12 +16,11 @@ async function contentOf(path: string): Promise<string> {
     return await readFile(path, "utf8");
   } catch (error) {
     if (isErrnoException(error) && error.code === "ENOENT") return "";
-    throw new CliError(
+    throw frameworkError(
       "ENV_FILE_UNREADABLE",
       `Cannot read the env file ${path}${isErrnoException(error) ? ` (${error.code})` : ""}.`,
       {
         hint: `Make ${path} a readable file, or remove it and set the variables in the environment.`,
-        exitCode: ExitCode.permission,
         cause: error,
       },
     );
@@ -80,7 +79,7 @@ export function readEnv(
   const [code, adjective, verb, list] = missing.length
     ? (["MISSING_ENV", "Missing", "Set", missing] as const)
     : (["ENV_INVALID", "Invalid", "Fix", invalid] as const);
-  throw new UsageError(
+  throw frameworkError(
     code,
     `${adjective} environment ${list.length === 1 ? "variable" : "variables"}: ${list.join(", ")}.`,
     {

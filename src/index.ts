@@ -6,7 +6,6 @@ export type {
   CommandTree,
   Context,
   Effect,
-  ErrorCodeDef,
   Example,
   ReadContext,
   ReadDef,
@@ -14,6 +13,7 @@ export type {
   WriteDef,
 } from "./command.ts";
 export { defineCommand } from "./command.ts";
+export type { ErrorCodeDef } from "./errors.ts";
 export { CliError, ExitCode, UsageError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
 export type { ErrorBody } from "./output.ts";

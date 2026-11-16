@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+import { frameworkError } from "../src/errors.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const fetchTodo = defineCommand({
@@ -74,6 +75,48 @@ test("an error code that is not UPPER_SNAKE or has no description fails createCl
         "Invalid command definitions:",
         '  sloppy: Error code "notFound" is not UPPER_SNAKE_CASE.',
         '  sloppy: Error code "GONE" has no description.',
+      ].join("\n"),
+    ),
+  );
+});
+
+test("root --schema publishes the framework's error codes once, in a command's shape", async () => {
+  const errors = (await cli.run(["--schema"])).data.errors;
+  expect(errors.UNKNOWN_FLAG).toEqual({ exitCode: 2, description: expect.any(String) });
+  expect(errors.UNAVAILABLE).toMatchObject({ exitCode: 4 });
+  expect(errors.ENV_FILE_UNREADABLE).toMatchObject({ exitCode: 5 });
+  expect(errors.INTERNAL).toMatchObject({ exitCode: 1 });
+  expect((await cli.run(["fetch", "--schema"])).data.errors).not.toHaveProperty("UNKNOWN_FLAG");
+});
+
+// The @ts-expect-error line is the assertion: typecheck fails if the framework can throw a code its table lacks.
+test("the framework throws only codes from its table, with the table's exit code", () => {
+  // @ts-expect-error not in the table.
+  const unlisted = () => frameworkError("NOT_IN_TABLE", "Nope.");
+  expect(unlisted).toBeTypeOf("function");
+  expect(frameworkError("ENV_FILE_UNREADABLE", "Cannot read.")).toMatchObject({
+    code: "ENV_FILE_UNREADABLE",
+    exitCode: 5,
+  });
+});
+
+test("a command that declares a framework code fails createCli", () => {
+  const clash = defineCommand({
+    description: "Fail.",
+    input: z.object({}),
+    errors: {
+      INTERNAL: { exit: "failure", description: "Crashed." },
+      UNKNOWN_FLAG: { exit: "usage", description: "Bad flag." },
+    },
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { clash } })).toThrow(
+    new Error(
+      [
+        "Invalid command definitions:",
+        '  clash: Error code "INTERNAL" is one the framework already uses.',
+        '  clash: Error code "UNKNOWN_FLAG" is one the framework already uses.',
       ].join("\n"),
     ),
   );
