@@ -10,7 +10,14 @@ const todo = ["node", fileURLToPath(new URL("../example/todo.ts", import.meta.ur
 test("the example CLI passes every output check", async () => {
   const { ran, failures } = await checkConformance({ command: todo });
   expect(failures).toEqual([]);
-  expect(ran).toEqual(["deadline", "stdout-json", "error-line", "no-ansi"]);
+  expect(ran).toEqual([
+    "deadline",
+    "stdout-json",
+    "error-line",
+    "internal-error",
+    "undeclared-code",
+    "no-ansi",
+  ]);
 });
 
 const SCHEMA = {
@@ -229,3 +236,29 @@ test(
   },
   DEADLINE_TEST_MS,
 );
+
+test("an example ending in INTERNAL fails internal-error, naming the argv", async () => {
+  const { failures } = await check('argv[0] === "show" ? fail("INTERNAL", 1) : out("{}")');
+  expect(failures).toEqual([
+    {
+      check: "internal-error",
+      argv: ["show", "a b"],
+      expected: "no framework failure-class code",
+      actual: "INTERNAL",
+    },
+  ]);
+});
+
+test("a failure with a code missing from --schema fails undeclared-code", async () => {
+  const { failures } = await check(
+    '({ show: () => fail("NOT_FOUND", 3), make: () => fail("GONE", 3), wipe: () => out("{}") })[argv[0]]()',
+  );
+  expect(failures.filter((f) => f.check === "undeclared-code")).toEqual([
+    {
+      check: "undeclared-code",
+      argv: ["make", "--dry-run"],
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: "GONE",
+    },
+  ]);
+});
