@@ -187,7 +187,12 @@ export interface CommandDescription {
   output?: JsonSchema;
   env?: JsonSchema;
   errors?: PublishedErrors;
-  examples: string[];
+  examples: PublishedExample[];
+}
+
+interface PublishedExample {
+  line: string;
+  argv: string[];
 }
 
 type PublishedErrors = Record<string, { exitCode: number; description: string }>;
@@ -223,7 +228,10 @@ function describeCommand(
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.env && { env: toJsonSchema(command.env, "input") }),
     ...(command.errors && { errors: publishErrors(command.errors) }),
-    examples: command.examples.map((ex) => line.show(prefix, ex.input)),
+    examples: command.examples.map((ex) => ({
+      line: line.show(prefix, ex.input),
+      argv: [...path, ...line.render(ex.input)],
+    })),
   };
 }
 

@@ -42,6 +42,10 @@
                   {
                     "group": ["**/setup", "**/setup/**"],
                     "message": "agentcli/setup is an optional entry built on the public API; the rest of src/ must not depend on it."
+                  },
+                  {
+                    "group": ["**/testkit", "**/testkit/**"],
+                    "message": "agentcli/testkit checks a CLI from outside; the rest of src/ must not depend on it."
                   }
                 ]
               }
@@ -62,6 +66,54 @@
                   {
                     "group": ["**", "!./*", "!../index.ts", "!node:*", "!node:*/**", "!zod"],
                     "message": "agentcli/setup is built on the public API: import ../index.ts, its own files, zod and node: builtins only, and export from src/index.ts what it needs."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/testkit/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!./*", "!../index.ts", "!node:*", "!node:*/**", "!zod"],
+                    "message": "checkConformance is black-box: import ../index.ts, its own files, zod and node: builtins only. Only docs.ts may read a Cli's definition."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/testkit/docs.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**",
+                      "!./*",
+                      "!../index.ts",
+                      "!../command-line.ts",
+                      "!node:*",
+                      "!node:*/**",
+                      "!zod"
+                    ],
+                    "message": "docs.ts reads a Cli's definition: import ../command-line.ts, ../index.ts, its own files, zod and node: builtins only."
                   }
                 ]
               }

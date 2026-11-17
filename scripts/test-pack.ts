@@ -15,9 +15,7 @@ const repo = resolve(import.meta.dirname, "..");
 const tsc = join(repo, "node_modules/.bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
 
-const CONSUMER = `import { fileURLToPath } from "node:url";
-import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { globalSetup } from "@duyquangnvx/agentcli/setup";
+const HELLO = `import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const greet = defineCommand({
@@ -29,7 +27,20 @@ const greet = defineCommand({
   run: ({ name }) => ({ greeting: \`Hello, \${name}\` }),
 });
 
-const cli = createCli({ name: "hello", version: "1.0.0", commands: { greet } });
+export const cli = createCli({ name: "hello", version: "1.0.0", commands: { greet } });
+`;
+
+const HELLO_BIN = `import { cli } from "./hello.ts";
+
+await cli.main();
+`;
+
+const CONSUMER = `import { fileURLToPath } from "node:url";
+import { createCli } from "@duyquangnvx/agentcli";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
+import { cli } from "./hello.ts";
+
 const result = await cli.run(["greet", "Ada"]);
 const expected = '{"greeting":"Hello, Ada"}';
 if (result.stdout.trim() !== expected) {
@@ -43,6 +54,13 @@ const tool = createCli({ name: "tool", version: "1.0.0", commands: { setup, upda
 const refused = await tool.run(["update", "--dry-run"]);
 if (refused.error?.code !== "NOT_GLOBAL_INSTALL" || refused.error.hint !== setupLine) {
   throw new Error(\`update from a non-global package printed \${refused.stderr}\`);
+}
+
+const { failures } = await checkConformance({
+  command: [process.execPath, fileURLToPath(new URL("hello-bin.ts", import.meta.url))],
+});
+if (failures.length > 0) {
+  throw new Error(\`checkConformance failed the packed hello CLI: \${JSON.stringify(failures)}\`);
 }
 `;
 
@@ -58,7 +76,7 @@ const TSCONFIG = {
     noEmit: true,
     allowImportingTsExtensions: true,
   },
-  include: ["consumer.ts", "snippets/*.ts"],
+  include: ["consumer.ts", "hello.ts", "hello-bin.ts", "snippets/*.ts"],
 };
 
 const HOW_TO_DIR = "docs/how-to";
@@ -100,6 +118,8 @@ try {
 
   writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
   writeFileSync(join(work, "consumer.ts"), CONSUMER);
+  writeFileSync(join(work, "hello.ts"), HELLO);
+  writeFileSync(join(work, "hello-bin.ts"), HELLO_BIN);
   mkdirSync(join(work, "tool"));
   writeFileSync(join(work, "tool/package.json"), JSON.stringify(TOOL_PACKAGE));
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));

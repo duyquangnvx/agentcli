@@ -397,6 +397,21 @@ test("--schema exposes JSON Schema for one command or all", async () => {
   ]);
 });
 
+test("--schema lists each example as its line and the argv after the CLI name", async () => {
+  const add = (await run(["add", "--schema"])).data;
+  expect(add.examples).toEqual([
+    { line: "todo add 'Buy milk'", argv: ["add", "Buy milk"] },
+    {
+      line: "todo add 'File taxes' --priority high --tags money --tags q4",
+      argv: ["add", "File taxes", "--priority", "high", "--tags", "money", "--tags", "q4"],
+    },
+  ]);
+  const byArgv = await run(add.examples[0].argv);
+  await run(["remove", "1", "--yes"]);
+  const byLine = await run(["add", "Buy milk"]);
+  expect(byArgv.stdout).toBe(byLine.stdout);
+});
+
 test("todo done and remove publish NOT_FOUND with exit code 3", async () => {
   for (const command of ["done", "remove"]) {
     expect((await run([command, "--schema"])).data.errors).toEqual({

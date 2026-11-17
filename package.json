@@ -13,6 +13,10 @@
     "./setup": {
       "types": "./dist/setup/index.d.ts",
       "default": "./dist/setup/index.js"
+    },
+    "./testkit": {
+      "types": "./dist/testkit/index.d.ts",
+      "default": "./dist/testkit/index.js"
     }
   },
   "files": [
