@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-**What to build:** The `agentcli/auth` subpath with `oauth(...)` returning `{ login, logout, auth }`; the `auth` Resource reading only the `tokenEnv` variable, declaring its Error Codes, failing `AUTH_REQUIRED` when unset, and `ctx.auth.rejected()`. `login` and `logout` are placeholders until 03 and 05. The Biome boundary, `exports` and `test:pack`. See `../spec.md`.
+**What to build:** The `agentcli/auth` subpath with `oauth(...)` returning `{ login, logout, status, auth }`; the `auth` Resource reading only the `tokenEnv` variable, declaring its Error Codes, failing `AUTH_REQUIRED` when unset, and `ctx.auth.rejected()`. `login`, `logout` and `status` are placeholders until 03 and 05. The Biome boundary, `exports` and `test:pack`. See `../spec.md`.
 
 **Blocked by:** ../../resources/issues/01-define-and-use-a-resource.md, ../../calling-conventions/issues/01-ctx-fail.md, ../../testkit/issues/01-spawn-and-output-checks.md
 

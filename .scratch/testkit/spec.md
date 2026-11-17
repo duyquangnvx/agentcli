@@ -37,7 +37,7 @@ Status: ready-for-agent
 | `no-ansi` | No example prints an ANSI escape on stdout or stderr when piped. |
 | `usage-exit` | An unknown command and an unknown flag exit 2. |
 | `stdin-closed` | Every example, run with stdin an open pipe the parent never writes, ends within `CALL_DEADLINE_MS`. |
-| `pipe-closed` | Every `read` example, with the parent's read end of its stdout closed right after spawn (before the child writes), prints no stack on stderr and exits 0; and exits 0 with stderr closed the same way. |
+| `pipe-closed` | Every `read` example, with the parent's read end of its stdout closed right after spawn (before the child writes), prints no stack on stderr and exits with the code it has with both pipes open; and exits with that code with stderr closed the same way. |
 | `list-limit` | A List Command's first example plus `--limit 1` returns at most one item, and the command path in its `next.command` is a command in `--schema`. |
 | `destructive-guard` | A `destructive` example with no confirmation flag, without `--dry-run`, without the caller's `env` and in the temporary folder, exits 2 with `CONFIRMATION_REQUIRED`. |
 
@@ -49,7 +49,7 @@ Checks for `2>&1` belong to the [output-under-pipes](../output-under-pipes/spec.
 
 ### Framework changes
 
-- A closed stdout or stderr (EPIPE) ends the process silently with exit 0: the reader has what it wanted. Under `2>&1 | head -c N` the first write to fail is on stderr.
+- A write to a closed stdout or stderr (EPIPE) is dropped silently, and the call exits with its own code: 0 for a success, whose reader has what it wanted, and the failure's Exit Class for a failure, so `set -o pipefail` still sees it. Under `2>&1 | head -c N` the first write to fail is on stderr.
 - `--schema` marks each List Command with `list: { limit }`, and publishes each example as its line and its `argv`.
 - The Command Line's `render` no longer adds `--yes`, so no example, `next` or hint carries a confirmation flag.
 

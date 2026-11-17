@@ -16,7 +16,7 @@ A CLI that calls an API on the Operator's behalf needs them to sign in once, fro
 ### Interface
 
 - `agentcli/auth` exports `oauth({ clientId, metadata, scope?, tokenEnv })`. `metadata` holds `tokenEndpoint`, `deviceAuthorizationEndpoint` and optional `revocationEndpoint`, the RFC 8414 / RFC 8628 §4 metadata names in camelCase, so an author copies them from a provider's `.well-known/oauth-authorization-server` when it has one. Discovery is not fetched: many providers publish none. `tokenEnv` names the variable that overrides stored tokens (such as `ACME_TOKEN`).
-- It returns `{ login, logout, auth }`: two commands the author places in the tree and a Resource that API commands list in `uses`.
+- It returns `{ login, logout, status, auth }`: three commands the author places in the tree and a Resource that API commands list in `uses`.
 - `src/auth/` imports only the public entry, `node:*` and the internal `src/home.ts`, enforced by Biome as for `setup`. It has no dependencies: the token store, the lock and the device flow are ours.
 
 ### Token store
@@ -27,7 +27,7 @@ A CLI that calls an API on the Operator's behalf needs them to sign in once, fro
 - A lock whose pid is dead, or older than `LOCK_STALE_MS` (60 000), is taken over by renaming it aside, then creating anew with `O_EXCL`; of two processes taking over at once, only one create succeeds. `LOCK_STALE_MS` is twice `ctx.fetch`'s default deadline (30 s), so a live holder mid-refresh is never taken over.
 - Waiting polls every `LOCK_POLL_MS` (50) and stops on `ctx.signal` and after `LOCK_WAIT_MS` (45 000, longer than one refresh), failing `UNAVAILABLE`.
 - A file that cannot be read or parsed fails `TOKEN_STORE_UNREADABLE` (failure) with a fixed message and a hint running `logout`; a provider response that cannot be parsed fails `AUTH_PROVIDER_INVALID` (failure). Neither carries text from the file, the response or the cause.
-- `login` and `logout` share the store internally; they do not `use` `auth`, whose `create` fails while signed out.
+- `login`, `logout` and `status` share the store internally; they do not `use` `auth`, whose `create` fails while signed out.
 
 ### `auth` Resource
 
@@ -71,16 +71,25 @@ A CLI that calls an API on the Operator's behalf needs them to sign in once, fro
 - `apply` revokes the refresh token, or the access token when there is none, when `revocationEndpoint` is set (RFC 7009, with `token_type_hint`), logging a failed revocation, then clears `tokens.json` and `device.json` under the lock. A damaged store is cleared without revoking. Signed out already is success.
 - A `login` already polling when `logout` runs may still store its set on approval; `logout` again signs out.
 
+### `status`
+
+An agent checks whether it is signed in, and which token a command will send, without `login`, which starts a flow when signed out. Running against the wrong identity is a correct command with the wrong effect.
+
+- `effect: "read"`. It declares `tokenEnv` as `auth` does and reads only local state: it never calls the provider or refreshes, so it never fails on a lost connection.
+- Output is a tagged union, never holding a token: `{ signedIn: false }` or `{ signedIn: true, source: "env" | "store", expiresAt? }`. With the `tokenEnv` variable set, `source` is `"env"` whatever the store holds, since `auth` ignores the store then.
+- A stored set past `expiresAt` still reads `signedIn: true` with its `expiresAt`: whether it refreshes shows on the next command using `auth`. A pending flow alone reads `signedIn: false`.
+- A damaged store fails `TOKEN_STORE_UNREADABLE`, as `auth` does.
+
 ### Testing
 
 - A fake RFC 8628 / RFC 6749 server through `RunOptions.fetch`, covering the optional fields both ways: with and without `interval`, `expires_in`, `refresh_token` in a refresh answer, and `verification_uri_complete`.
 - Concurrency is tested with concurrent `cli.run` calls in one process, and with a lock file left by a dead pid.
 - The testkit's checks pass on a fixture CLI using `oauth`.
-- An eval task with a fake provider that approves after a delay, scored on whether tokens end up stored and how many calls it took: the two-call flow assumes an agent relays the code and calls again. The example CLI gains `login` and `logout` against a fake provider the harness starts as its own process.
+- An eval task with a fake provider that approves after a delay, scored on whether tokens end up stored and how many calls it took: the two-call flow assumes an agent relays the code and calls again. The example CLI gains `login`, `logout` and `status` against a fake provider the harness starts as its own process.
 
 ### Docs
 
-- `docs/how-to/` gains "Sign in to an API": `oauth`, placing `login` and `logout`, `uses: { auth }`, `await ctx.auth.rejected()` on a 401, `tokenEnv` in the environment or the env file, what an agent sees at each step, and asking only for the scopes the commands need: `--confirm` guards against a wrong choice, the token's permissions against the rest.
+- `docs/how-to/` gains "Sign in to an API": `oauth`, placing `login`, `logout` and `status`, `uses: { auth }`, `await ctx.auth.rejected()` on a 401, `tokenEnv` in the environment or the env file, what an agent sees at each step, and asking only for the scopes the commands need: `--confirm` guards against a wrong choice, the token's permissions against the rest.
 
 ## Out of scope
 

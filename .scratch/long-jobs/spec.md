@@ -42,7 +42,7 @@ A command that starts work on a server, such as a deployment, either blocks with
 
 ### Docs
 
-- `docs/how-to/` gains "Add a long-running command": the status union, a read job with `done`, a write job returning `ctx.resume`, a failed job as a declared error, and the agent's view of `next`.
+- `docs/how-to/` gains "Add a long-running command": the status union, a read job with `done`, a write job returning `ctx.resume`, a failed job as a declared error, and the agent's view of `next`. It tells an agent on a harness that does not move a long command to the background (Codex, Gemini CLI, below) to pass `--wait 60`, and a CLI with Job Commands says the same in its Skill.
 
 ### Harnesses
 

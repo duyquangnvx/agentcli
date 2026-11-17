@@ -34,7 +34,7 @@ Skills and how-tos are written by hand, so they drift from the commands: a renam
 - A placeholder such as `<title>` or `<id>` passes wherever a value or a command goes.
 - A documented `--input` with inline JSON, as [calling conventions](../calling-conventions/spec.md) rules.
 - A relative link to a file that does not exist, including `docs/...` from a `SKILL.md`, resolved as it will be once installed. URLs and `#anchors` are not checked.
-- A `SKILL.md` whose frontmatter `name` differs from its folder's name or has no `description`.
+- A `SKILL.md` whose frontmatter `name` differs from its folder's name or is not 1–64 lowercase letters, digits and single hyphens, or whose `description` is missing or over 1,024 characters: the limits of the [Agent Skills spec](https://agentskills.io/specification). The `description` is all a harness keeps in context to choose the Skill, so it stays short.
 
 ### Applied to agentcli itself
 

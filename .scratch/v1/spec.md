@@ -23,7 +23,7 @@ Each rule links its ADR and names the testkit check that shows it, or the type o
 Caller-facing:
 
 - stdout holds only data; the Framework Line (`error`, `next` or `dryRun`) is the last line of stderr and is written before the data ([ADR 0006](../../docs/adr/0006-stdout-only-data.md), [output-under-pipes](../output-under-pipes/spec.md)).
-- The Error Line, the Exit Classes, and Error Codes as stable names, the framework's included: `FRAMEWORK_ERRORS` (`INTERNAL`, `OUTPUT_INVALID`, `UNSAFE_METHOD_IN_PLAN`, `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNKNOWN_FIELD`, `MISSING_VALUE`, `UNEXPECTED_ARGUMENT`, `INVALID_INPUT`, `INVALID_JSON`, `STDIN_IS_TTY`, `DRY_RUN_UNSUPPORTED`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_MISMATCH`, `MISSING_ENV`, `ENV_INVALID`, `ENV_FILE_UNREADABLE`, `FILE_NOT_FOUND`, `NOT_A_FILE`, `FILE_ACCESS_DENIED`, `UNAVAILABLE`, `UNANSWERED`), `SETUP_ERRORS` (`NOT_GLOBAL_INSTALL`, `NPM_FAILED`, `PACKAGE_NOT_FOUND`, `SKILL_MISSING`, `SKILL_CONFLICT`, `WRITE_DENIED`) and the `auth` Resource's (`AUTH_REQUIRED`, `LOGIN_DENIED`, `TOKEN_STORE_UNREADABLE`, `AUTH_PROVIDER_INVALID`) ([ADR 0004](../../docs/adr/0004-the-rerun-is-the-retry.md)).
+- The Error Line, the Exit Classes, and Error Codes as stable names, the framework's included: `FRAMEWORK_ERRORS` (`INTERNAL`, `OUTPUT_INVALID`, `UNSAFE_METHOD_IN_PLAN`, `UNKNOWN_COMMAND`, `UNKNOWN_FLAG`, `UNKNOWN_FIELD`, `MISSING_VALUE`, `UNEXPECTED_ARGUMENT`, `INVALID_INPUT`, `INVALID_JSON`, `STDIN_IS_TTY`, `DRY_RUN_UNSUPPORTED`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_MISMATCH`, `MISSING_ENV`, `ENV_INVALID`, `ENV_FILE_UNREADABLE`, `FILE_NOT_FOUND`, `NOT_A_FILE`, `FILE_ACCESS_DENIED`, `UNAVAILABLE`, `UNANSWERED`), `SETUP_ERRORS` (`NOT_GLOBAL_INSTALL`, `NPM_FAILED`, `PACKAGE_NOT_FOUND`, `SKILL_MISSING`, `SKILL_CONFLICT`, `WRITE_DENIED`) the `auth` Resource's (`AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `AUTH_PROVIDER_INVALID`) and `login`'s `LOGIN_DENIED` ([ADR 0004](../../docs/adr/0004-the-rerun-is-the-retry.md)).
 - An unknown command or flag is a usage error, never auto-corrected.
 - The Command Line grammar: comma-split array flags ([ADR 0008](../../docs/adr/0008-commas-split-array-flags.md)), a switch never takes the next argument, `--input @file|-`, `--limit` and `--cursor`, `--dry-run`, `--confirm`, `--wait`, `--json`, `--fields`, `--help`, `--schema`.
 - The `--schema` shape: `effect`, `target`, `errors`, `examples` (each its line and `argv`), `list: { limit }`, `job`, `docs`, `skills`.
@@ -32,8 +32,8 @@ Caller-facing:
 - A Target never comes from a default, a config file or the env file; a `destructive` call restates it in `--confirm` ([ADR 0010](../../docs/adr/0010-confirm-names-the-target.md)).
 - A job waits until done or the wait ends: `MAX_WAIT_S` = `DEFAULT_WAIT_S` = 600, `--wait` only lowers it, and a wait that runs out, or SIGTERM while polling, returns the latest status as data with `next` and exit 0 ([ADR 0012](../../docs/adr/0012-next-continues-a-result.md)).
 - A call cancelled by SIGINT or SIGTERM that ends within the grace returns its own outcome and Error Line; past the grace it exits 130 or 143 with no Error Line ([resources](../resources/spec.md)).
-- No prompts; a closed pipe ends the call silently with exit 0.
-- The data of the library commands: `setup` and `update` ([setup](../setup/spec.md), [skills](../skills/spec.md)), and `login`'s `pending | signed-in` union, whose `pending` carries `next` ([sign-in](../sign-in/spec.md)).
+- No prompts; a write to a closed stdout or stderr is dropped silently, and the call exits with its own code ([testkit](../testkit/spec.md)).
+- The data of the library commands: `setup` and `update` ([setup](../setup/spec.md), [skills](../skills/spec.md)), `login`'s `pending | signed-in` union, whose `pending` carries `next`, and `status`'s `signedIn` union ([sign-in](../sign-in/spec.md)).
 
 Operator-facing:
 
