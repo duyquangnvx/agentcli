@@ -180,14 +180,20 @@ test("update refuses a global install that is a symlink, as from npm link", asyn
   expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
 });
 
-test("update from a dev build checks the real npm and changes nothing", async () => {
-  const packageDir = await scratch();
-  await writePackage(packageDir, { name: "agentcli-no-such-tool", version: "1.0.0" });
-  const { setup, update } = globalSetup({ packageDir, home: await scratch() });
-  const cli = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
-  const r = await cli.run(["update", "--dry-run"]);
-  expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
-});
+const REAL_NPM_TIMEOUT_MS = 30_000;
+
+test(
+  "update from a dev build checks the real npm and changes nothing",
+  async () => {
+    const packageDir = await scratch();
+    await writePackage(packageDir, { name: "agentcli-no-such-tool", version: "1.0.0" });
+    const { setup, update } = globalSetup({ packageDir, home: await scratch() });
+    const cli = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+    const r = await cli.run(["update", "--dry-run"]);
+    expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
 
 test.each([
   ["on", "1.2.0", "1.2.0"],
@@ -211,8 +217,6 @@ test("update installs a release over its own prerelease", async () => {
 afterEach(() => {
   vi.unstubAllEnvs();
 });
-
-const REAL_NPM_TIMEOUT_MS = 30_000;
 
 const withRealNpmPrefix = (m: Machine): Machine => ({
   ...m,
