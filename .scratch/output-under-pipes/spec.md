@@ -6,7 +6,7 @@ The decided half is [ticket 01](issues/01-framework-line-first.md), ready for an
 
 ## Why
 
-Agents often run `cli 2>&1 | head -c N`. Under that call, a log line mixes into the data, `head` can cut off what the framework writes, and a large result on one line cannot be paged by Claude Code's Read, which pages by lines with a 25,000-token cap per call (official docs, 2026-11-17). Sprint 4 of [the completion map](../completion/map.md).
+Agents often run `cli 2>&1 | head -c N`. Under that call, a log line mixes into the data, `head` can cut off what the framework writes, and a large result on one line cannot be paged by Claude Code's Read, which pages by lines with a 25,000-token cap per call (official docs, 2026-11-17). A bare call is no different: Claude Code's Bash tool shows stdout and stderr merged in time order, as under `2>&1` (stderr probe, map Notes). Sprint 4 of [the completion map](../completion/map.md).
 
 ## Decisions
 

@@ -11,7 +11,7 @@ Skills and how-tos are written by hand, so they drift from the commands: a renam
 ### Interface
 
 - `agentcli/testkit` exports `checkDocs({ cli, files? }): Promise<{ failures: Failure[] }>`. It reads the Skills and docs the CLI declares ([skills](../skills/spec.md)); `files` adds paths such as `README.md`, globbed by the caller. An author asserts `toEqual([])` on `failures`.
-- `Failure` is the testkit's, a tagged union on `check`. `checkDocs` adds `doc-command`, `doc-link` and `doc-skill`, each with `file` and `line`.
+- `Failure` is the testkit's; this sprint turns it into a tagged union on `check`. `checkDocs` adds `doc-command`, `doc-link` and `doc-skill`, each with `file` and `line`.
 - `src/testkit/docs.ts` alone in the testkit may import internal `command-line.ts`, and what it needs to read a Cli's definition (declared Skills, docs, `packageDir`), so it parses with the parser the binary uses and works only for a CLI built on agentcli. A second parser built from JSON Schema would drift from the first. The rest of the testkit stays black-box, importing only the public entry, `zod` and `node:*` ([testkit](../testkit/spec.md)).
 - `createCli` never parses doc contents; command lines are checked in the author's tests.
 
