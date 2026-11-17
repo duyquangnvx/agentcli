@@ -7,7 +7,7 @@ import { z } from "zod";
 const CALL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
 
-const CHECKS = ["deadline", "stdout-json", "error-line", "no-ansi"] as const;
+const CHECKS = ["deadline", "stdout-json", "error-line", "no-ansi", "pipe-closed"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export interface Failure {
@@ -63,6 +63,7 @@ const ErrorLine = z.object({
 interface Example {
   readonly argv: string[];
   readonly errors: PublishedErrors;
+  readonly read: boolean;
 }
 
 /** Spawns the binary and checks what it prints against the agentcli runtime contract. */
@@ -82,9 +83,13 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     const schemaCall = await call(spawner, ["--schema"]);
     const examples = examplesOf(schemaCall);
     const calls = await Promise.all(examples.map((example) => call(spawner, example.argv)));
+    const pipeClosed = await Promise.all(
+      calls.map((c, i) => (examples[i]?.read ? checkPipeClosed(spawner, c) : [])),
+    );
     const judged = [
       judgeDeadline(schemaCall),
       ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
+      ...pipeClosed.flat(),
     ];
     return {
       ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
@@ -103,6 +108,7 @@ function examplesOf(schemaCall: Call): Example[] {
     command.examples.map((example) => ({
       argv: command.effect === "read" ? example.argv : [...example.argv, "--dry-run"],
       errors: { ...parsed.data.errors, ...command.errors },
+      read: command.effect === "read",
     })),
   );
 }
@@ -140,6 +146,39 @@ function judge(c: Call, errors: PublishedErrors): Judged {
 
 type Finding = Omit<Failure, "argv">;
 type Exited = Extract<Call, { kind: "exited" }>;
+type ClosedPipe = "stdout" | "stderr";
+
+const STACK_FRAME = /^\s+at /m;
+
+function checkPipeClosed(spawner: Spawner, open: Call): Promise<Judged[]> {
+  if (open.kind === "killed") return Promise.resolve([]);
+  return Promise.all(
+    (["stdout", "stderr"] as const).map(async (pipe) =>
+      judgePipeClosed(await call(spawner, open.argv, pipe), pipe, open.exitCode),
+    ),
+  );
+}
+
+function judgePipeClosed(c: Call, pipe: ClosedPipe, openExitCode: number): Judged {
+  if (c.kind === "killed") return judgeDeadline(c);
+  const fail = (expected: string, actual: string): Failure => ({
+    check: "pipe-closed",
+    argv: c.argv,
+    expected: `with ${pipe} closed, ${expected}`,
+    actual,
+  });
+  return {
+    ran: ["deadline", "pipe-closed"],
+    failures: [
+      ...(pipe === "stdout" && STACK_FRAME.test(c.stderr)
+        ? [fail("no stack on stderr", c.stderr)]
+        : []),
+      ...(c.exitCode === openExitCode
+        ? []
+        : [fail(`exit code ${openExitCode}, as with both pipes open`, `exit code ${c.exitCode}`)]),
+    ],
+  };
+}
 
 function stdoutJson(c: Exited): Finding[] {
   if (parseJson(c.stdout) !== undefined) return [];
@@ -183,7 +222,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function call(spawner: Spawner, argv: string[]): Promise<Call> {
+function call(spawner: Spawner, argv: string[], closed?: ClosedPipe): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   return new Promise((resolve, reject) => {
     const child = spawn(file, [...args, ...argv], {
@@ -192,6 +231,7 @@ function call(spawner: Spawner, argv: string[]): Promise<Call> {
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    if (closed !== undefined) child[closed].destroy();
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
