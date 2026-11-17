@@ -4,7 +4,7 @@ Status: ready-for-agent
 
 ## Why
 
-Two gaps against the 2026-11-16 draft. An author states a failure's exit code twice, in the command's `errors` and again at `new CliError(code, msg, { exitCode })`, and the two can disagree. And help and README advertise `--input '<json>'`, though inline JSON is the costly path for an agent: Microsoft measured 4 to 11 times more per task, mostly shell-escaping mistakes. Sprint 1b of [the completion map](../completion/map.md).
+Two gaps against the [2026-11-16 draft](../completion/draft-2026-11-16.md). An author states a failure's exit code twice, in the command's `errors` and again at `new CliError(code, msg, { exitCode })`, and the two can disagree. And help and README advertise `--input '<json>'`, though inline JSON is the costly path for an agent: Microsoft measured 4 to 11 times more per task, mostly shell-escaping mistakes. Sprint 1b of [the completion map](../completion/map.md).
 
 ## Decisions
 

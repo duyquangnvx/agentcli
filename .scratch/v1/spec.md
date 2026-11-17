@@ -4,7 +4,7 @@ Status: needs-info
 
 ## Why
 
-From 1.0 the runtime contract is a public API under semver, so CLIs built on agentcli can rely on it. Phase 4 of the 2026-11-16 draft. Sprint 9 of [the completion map](../completion/map.md).
+From 1.0 the runtime contract is a public API under semver, so CLIs built on agentcli can rely on it. Phase 4 of the [2026-11-16 draft](../completion/draft-2026-11-16.md). Sprint 9 of [the completion map](../completion/map.md).
 
 ## Decisions
 
