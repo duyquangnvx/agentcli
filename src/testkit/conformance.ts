@@ -7,7 +7,14 @@ import { z } from "zod";
 const CALL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
 
-const CHECKS = ["deadline", "stdout-json", "error-line", "no-ansi"] as const;
+const CHECKS = [
+  "deadline",
+  "stdout-json",
+  "error-line",
+  "no-ansi",
+  "list-limit",
+  "destructive-guard",
+] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export interface Failure {
@@ -49,6 +56,8 @@ const CliSchema = z.object({
   errors: PublishedErrors,
   commands: z.array(
     z.object({
+      command: z.string(),
+      list: z.object({ limit: z.number() }).optional(),
       effect: z.enum(["read", "write", "destructive"]),
       errors: PublishedErrors.optional(),
       examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })),
@@ -69,22 +78,33 @@ interface Example {
 export async function checkConformance(options: ConformanceOptions): Promise<Conformance> {
   const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
   try {
-    const spawner: Spawner = {
+    const isolated: Spawner = {
       command: options.command,
       env: {
         ...(process.env.PATH !== undefined && { PATH: process.env.PATH }),
         HOME: home,
         XDG_CONFIG_HOME: home,
-        ...options.env,
       },
+      cwd: home,
+    };
+    const spawner: Spawner = {
+      ...isolated,
+      env: { ...isolated.env, ...options.env },
       cwd: options.cwd ?? home,
     };
     const schemaCall = await call(spawner, ["--schema"]);
-    const examples = examplesOf(schemaCall);
+    const schema = schemaOf(schemaCall);
+    const examples = examplesOf(schema);
     const calls = await Promise.all(examples.map((example) => call(spawner, example.argv)));
+    const listCalls = await Promise.all(listLimitArgvs(schema).map((argv) => call(spawner, argv)));
+    const guardCalls = await Promise.all(
+      destructiveArgvs(schema).map((argv) => call(isolated, argv)),
+    );
     const judged = [
       judgeDeadline(schemaCall),
       ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
+      ...listCalls.map((c) => judgeListLimit(c, schema)),
+      ...guardCalls.map(judgeDestructiveGuard),
     ];
     return {
       ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
@@ -95,16 +115,85 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
   }
 }
 
-function examplesOf(schemaCall: Call): Example[] {
-  if (schemaCall.kind === "killed" || schemaCall.exitCode !== 0) return [];
+type CliSchema = z.infer<typeof CliSchema>;
+
+function schemaOf(schemaCall: Call): CliSchema | undefined {
+  if (schemaCall.kind === "killed" || schemaCall.exitCode !== 0) return undefined;
   const parsed = CliSchema.safeParse(parseJson(schemaCall.stdout));
-  if (!parsed.success) return [];
-  return parsed.data.commands.flatMap((command) =>
+  return parsed.success ? parsed.data : undefined;
+}
+
+function examplesOf(schema: CliSchema | undefined): Example[] {
+  if (schema === undefined) return [];
+  return schema.commands.flatMap((command) =>
     command.examples.map((example) => ({
       argv: command.effect === "read" ? example.argv : [...example.argv, "--dry-run"],
-      errors: { ...parsed.data.errors, ...command.errors },
+      errors: { ...schema.errors, ...command.errors },
     })),
   );
+}
+
+function listLimitArgvs(schema: CliSchema | undefined): string[][] {
+  return (schema?.commands ?? []).flatMap((command) => {
+    const example = command.examples[0];
+    return command.list && example ? [[...example.argv, "--limit", "1"]] : [];
+  });
+}
+
+function destructiveArgvs(schema: CliSchema | undefined): string[][] {
+  return (schema?.commands ?? [])
+    .filter((command) => command.effect === "destructive")
+    .flatMap((command) => command.examples.map((example) => example.argv));
+}
+
+function judgeDestructiveGuard(c: Call): Judged {
+  if (c.kind === "killed") return judgeDeadline(c);
+  const lastLine = c.stderr.trimEnd().split("\n").at(-1) ?? "";
+  const line = ErrorLine.safeParse(parseJson(lastLine));
+  const guarded =
+    c.exitCode === 2 && line.success && line.data.error.code === "CONFIRMATION_REQUIRED";
+  return {
+    ran: ["deadline", "destructive-guard"],
+    failures: guarded
+      ? []
+      : [
+          {
+            check: "destructive-guard",
+            argv: c.argv,
+            expected: "exit code 2 with CONFIRMATION_REQUIRED",
+            actual: `exit code ${c.exitCode}: ${lastLine || c.stdout}`,
+          },
+        ],
+  };
+}
+
+const NextLine = z.object({ next: z.object({ command: z.string() }) });
+
+function judgeListLimit(c: Call, schema: CliSchema | undefined): Judged {
+  if (c.kind === "killed") return judgeDeadline(c);
+  if (c.exitCode !== 0) return { ran: ["deadline"], failures: [] };
+  const fail = (expected: string, actual: string): Failure => ({
+    check: "list-limit",
+    argv: c.argv,
+    expected,
+    actual,
+  });
+  const data = parseJson(c.stdout);
+  const next = NextLine.safeParse(parseJson(c.stderr.trimEnd().split("\n").at(-1) ?? ""));
+  const paths = (schema?.commands ?? []).map((command) => command.command.split(" "));
+  const nextPath = next.success ? next.data.next.command.split(" ").slice(1) : [];
+  const namesCommand = paths.some((path) => path.every((word, i) => nextPath[i] === word));
+  return {
+    ran: ["deadline", "list-limit"],
+    failures: [
+      ...(Array.isArray(data) && data.length <= 1
+        ? []
+        : [fail("at most one item with --limit 1", c.stdout)]),
+      ...(!next.success || namesCommand
+        ? []
+        : [fail("next.command names a command in --schema", next.data.next.command)]),
+    ],
+  };
 }
 
 interface Judged {

@@ -187,6 +187,7 @@ export interface CommandDescription {
   output?: JsonSchema;
   env?: JsonSchema;
   errors?: PublishedErrors;
+  list?: { limit: number };
   examples: PublishedExample[];
 }
 
@@ -228,6 +229,7 @@ function describeCommand(
     ...(command.output && { output: toJsonSchema(command.output, "output") }),
     ...(command.env && { env: toJsonSchema(command.env, "input") }),
     ...(command.errors && { errors: publishErrors(command.errors) }),
+    ...(command.list && { list: { limit: command.list.limit } }),
     examples: command.examples.map((ex) => ({
       line: line.show(prefix, ex.input),
       argv: [...path, ...line.render(ex.input)],
