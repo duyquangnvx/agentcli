@@ -1,6 +1,6 @@
 # Completion: the finished agentcli
 
-The end state agentcli is built toward, from the [2026-11-16 architecture & roadmap draft](draft-2026-11-16.md), read as a delta on the shipped v0.1.3. Sprints are build order by dependency, not releases. Each sprint becomes `.scratch/<feature>/spec.md` with tickets once grilled.
+The end state agentcli is built toward, from the [2026-11-16 architecture & roadmap draft](draft-2026-11-16.md), read as a delta on the shipped v0.1.3. Sprints are build order by dependency, not releases. Each sprint becomes `.scratch/<feature>/spec.md` with tickets once grilled. Where the sprints land in the code: [architecture](architecture.md).
 
 ## Notes
 

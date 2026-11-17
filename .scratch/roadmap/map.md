@@ -9,7 +9,7 @@ Candidates drawn from comparing agentcli with [cli-for-agent](https://github.com
 
 ## Decisions so far
 
-Items 1–5 were grilled into [the architecture spec](../architecture/spec.md), with [ADR 0006](../../docs/adr/0006-stdout-only-data.md) and [ADR 0007](../../docs/adr/0007-list-commands.md). Item 4 waits for a named CLI; item 6 stays open.
+Items 1–5 were grilled into [the architecture spec](../completion/architecture.md), with [ADR 0006](../../docs/adr/0006-stdout-only-data.md) and [ADR 0007](../../docs/adr/0007-list-commands.md). Item 4 waits for a named CLI; item 6 stays open.
 
 ## Fog
 

@@ -2,7 +2,7 @@
 
 ## Why
 
-The yardstick's checklist says list commands are bounded by default and support `--limit`; today the bound is left to each author, and `ctx.truncated` lets any command point `next` anywhere. See [ADR 0007](../../docs/adr/0007-list-commands.md), which moves to `accepted` when ticket 02 lands. Item 2 of [the architecture spec](../architecture/spec.md).
+The yardstick's checklist says list commands are bounded by default and support `--limit`; today the bound is left to each author, and `ctx.truncated` lets any command point `next` anywhere. See [ADR 0007](../../docs/adr/0007-list-commands.md), which moves to `accepted` when ticket 02 lands. Item 2 of [the architecture spec](../completion/architecture.md).
 
 ## Decisions
 

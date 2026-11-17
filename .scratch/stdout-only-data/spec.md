@@ -2,7 +2,7 @@
 
 ## Why
 
-The Envelope puts errors on stdout, so a composed call fails silently: `cli | jq -r .url` prints `null`, `ID=$(cli …)` hands the error text on as an id, `cli > out.json` hides the error in the file. See [ADR 0006](../../docs/adr/0006-stdout-only-data.md); it moves to `accepted` when ticket 02 lands. Item 1 of [the architecture spec](../architecture/spec.md).
+The Envelope puts errors on stdout, so a composed call fails silently: `cli | jq -r .url` prints `null`, `ID=$(cli …)` hands the error text on as an id, `cli > out.json` hides the error in the file. See [ADR 0006](../../docs/adr/0006-stdout-only-data.md); it moves to `accepted` when ticket 02 lands. Item 1 of [the architecture spec](../completion/architecture.md).
 
 ## Decisions
 

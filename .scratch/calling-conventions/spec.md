@@ -26,6 +26,10 @@ Two gaps against the [2026-11-16 draft](../completion/draft-2026-11-16.md). An a
 - [docs-lint](../docs-lint/spec.md) fails a documented `--input` whose value starts with `{` or `[`.
 - Object fields stay JSON flags; ADR 0008's `--tags '["a,b"]'` for an item holding a comma stays, as the one rendering that needs it.
 
+### Compile once
+
+The last ticket, a refactor with no behaviour change: `createCli` compiles each command once into what the framework adds to it, and every module reads that instead of branching on definition fields, so Target, Resources and Job Commands each land in one module. See [the architecture](../completion/architecture.md).
+
 ## Out of scope
 
 - Measuring inline JSON in the eval: ADR 0008's escaping cases settle it, and the help change costs nothing if inline JSON turns out cheap.

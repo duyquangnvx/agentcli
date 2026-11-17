@@ -13,4 +13,5 @@ Status: ready-for-agent
 - [ ] A 503 on the third check prints an Error Line whose hint names `acme deploy status <id>`
 - [ ] SIGTERM after `apply` returned prints the latest status and `next` `acme deploy status <id>`, exit 0
 - [ ] `deploy --dry-run` never calls the deploy or status endpoints
+- [ ] With a variable only `deploy status` declares unset, `deploy` fails `MISSING_ENV` before the deploy endpoint is called; a Resource both use is created once; `deploy --help` and `--schema` list `deploy status`'s Error Codes
 - [ ] `--schema` shows `job: { resume: "deploy status" }` on `deploy`
