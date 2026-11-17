@@ -309,7 +309,13 @@ test("help is plain text; examples are generated from typed inputs", async () =>
   expect(add.stdout).toMatch(/Usage: todo add <title> \[flags\]/);
   expect(add.stdout).toMatch(/--priority <low\|medium\|high>\s+Urgency \(default: "medium"\)/);
   expect(add.stdout).toMatch(/todo add 'File taxes' --priority high --tags money --tags q4/);
-  expect((await run(["remove", "--help"])).stdout).toMatch(/todo remove 3 --yes/);
+  expect((await run(["remove", "--help"])).stdout).toMatch(/todo remove 3\n/);
+});
+
+test("a destructive command's examples carry no confirmation flag", async () => {
+  expect((await run(["remove", "--schema"])).data.examples).toEqual([
+    { line: "todo remove 3", argv: ["remove", "3"] },
+  ]);
 });
 
 test("help <command> prints the same help as --help", async () => {
@@ -410,6 +416,16 @@ test("--schema lists each example as its line and the argv after the CLI name", 
   await run(["remove", "1", "--yes"]);
   const byLine = await run(["add", "Buy milk"]);
   expect(byArgv.stdout).toBe(byLine.stdout);
+});
+
+test("--schema marks the List Command with its limit and no other command", async () => {
+  const { commands } = (await run(["--schema"])).data;
+  expect(commands.map((c: { command: string; list?: unknown }) => [c.command, c.list])).toEqual([
+    ["add", undefined],
+    ["list", { limit: 50 }],
+    ["done", undefined],
+    ["remove", undefined],
+  ]);
 });
 
 test("todo done and remove publish NOT_FOUND with exit code 3", async () => {

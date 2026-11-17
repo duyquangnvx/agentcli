@@ -7,8 +7,12 @@ import { checkConformance } from "../src/testkit/index.ts";
 
 const todo = ["node", fileURLToPath(new URL("../example/todo.ts", import.meta.url))];
 
-test("the example CLI passes every output check", async () => {
-  const { ran, failures } = await checkConformance({ command: todo });
+const openTodo = (id: number) => ({ id, title: `T${id}`, priority: "low", tags: [], done: false });
+
+test("the example CLI passes every check", async () => {
+  const store = join(scratch, "todos.json");
+  await writeFile(store, JSON.stringify([openTodo(1), openTodo(2)]));
+  const { ran, failures } = await checkConformance({ command: todo, env: { TODO_FILE: store } });
   expect(failures).toEqual([]);
   expect(ran).toEqual([
     "deadline",
@@ -21,6 +25,8 @@ test("the example CLI passes every output check", async () => {
     "usage-exit",
     "stdin-closed",
     "pipe-closed",
+    "list-limit",
+    "destructive-guard",
   ]);
 });
 
@@ -56,20 +62,27 @@ afterEach(async () => {
 
 const CONFORMING_USAGE = `
 if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
-if (!["show", "make", "wipe"].includes(argv[0]) || argv.some((a) => a.startsWith("--") && a !== "--dry-run")) {
+if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
   fail("USAGE", 2);
   process.exit();
 }`;
 
-/**
- * A binary that answers `--schema` with `schema`, logs each other call, answers `--help` and usage
- * errors with `usage`, then runs `body`.
- */
+interface FakeOptions {
+  /** What `--schema` prints: an object as JSON, a string verbatim. */
+  schema?: object | string;
+  /** Whether `wipe` without `--dry-run` fails as CONFIRMATION_REQUIRED before `body` runs. */
+  guarded?: boolean;
+  /** Runs before `body` to answer `--help` and usage errors. */
+  usage?: string;
+}
+
+/** A binary that answers `--schema` with SCHEMA, logs each other call, then runs `body`. */
 async function fake(
   body: string,
-  { usage = CONFORMING_USAGE, schema = JSON.stringify(SCHEMA) } = {},
+  { schema = SCHEMA, guarded = true, usage = CONFORMING_USAGE }: FakeOptions = {},
 ): Promise<string[]> {
   const file = join(scratch, "fake.mjs");
+  const schemaText = typeof schema === "string" ? schema : JSON.stringify(schema);
   await writeFile(
     file,
     `import { appendFileSync, existsSync, fstatSync } from "node:fs";
@@ -78,11 +91,19 @@ for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
 }
 if (argv[0] === "--schema") {
-  process.stdout.write(${JSON.stringify(schema)});
+  process.stdout.write(${JSON.stringify(schemaText)});
   process.exit(0);
 }
+const commands = (() => {
+  try {
+    return JSON.parse(${JSON.stringify(schemaText)}).commands.map((c) => c.command);
+  } catch {
+    return [];
+  }
+})();
+const LOG = ${JSON.stringify(log)};
 const stdin = fstatSync(0).isCharacterDevice() ? "eof" : "pipe";
-appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
+appendFileSync(LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
 const out = (text) => process.stdout.write(text + "\\n");
 const err = (text) => process.stderr.write(text + "\\n");
 const fail = (code, exitCode) => {
@@ -90,7 +111,10 @@ const fail = (code, exitCode) => {
   process.exitCode = exitCode;
 };
 ${usage}
+if (${guarded} && argv[0] === "wipe" && !argv.includes("--dry-run")) fail("CONFIRMATION_REQUIRED", 2);
+else {
 ${body}
+}
 `,
   );
   return [process.execPath, file];
@@ -186,19 +210,21 @@ test("an ANSI escape on stdout or stderr fails no-ansi", async () => {
   }
 });
 
-test("write and destructive examples run only with --dry-run", async () => {
+test("write examples run only with --dry-run, destructive ones also with no flag added", async () => {
   await check('out("{}")');
   const argvs = new Set((await exampleCalls()).map((c) => JSON.stringify(c.argv)));
   expect([...argvs].sort()).toEqual([
     JSON.stringify(["make", "--dry-run"]),
     JSON.stringify(["show", "a b"]),
     JSON.stringify(["wipe", "--dry-run"]),
+    JSON.stringify(["wipe"]),
   ]);
 });
 
 test("a call sees only PATH, HOME, XDG_CONFIG_HOME and the caller's env", async () => {
   await withParentEnv({ TESTKIT_LEAK: "secret" }, () => check('out("{}")'));
-  for (const { env } of await calls()) {
+  const guard = (c: Logged) => c.argv.join(" ") === "wipe";
+  for (const { env } of (await calls()).filter((c) => !guard(c))) {
     expect(
       Object.keys(env)
         .filter((key) => !NODE_ADDED.has(key))
@@ -252,6 +278,7 @@ test("each example is spawned once for the output checks and judged by each", as
     "usage-exit",
     "stdin-closed",
     "pipe-closed",
+    "destructive-guard",
   ]);
 });
 
@@ -284,6 +311,7 @@ test(
       "no-ansi",
       "usage-exit",
       "stdin-closed",
+      "destructive-guard",
     ]);
   },
   DEADLINE_TEST_MS,
@@ -316,7 +344,7 @@ const READS_STDIN = `
 if (stdin === "pipe") {
   const { spawn } = await import("node:child_process");
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-  appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: [], stdin, pid: child.pid, cwd: "", env: {} }) + "\\n");
+  appendFileSync(LOG, JSON.stringify({ argv: [], stdin, pid: child.pid, cwd: "", env: {} }) + "\\n");
 }
 process.stdin.resume();
 process.stdin.on("end", () => out("{}"));`;
@@ -412,4 +440,82 @@ test("a read example that crashes on a closed stdout fails pipe-closed", async (
       actual: "exit code 1",
     }),
   ]);
+});
+
+const LIST_SCHEMA = {
+  ...SCHEMA,
+  commands: [
+    {
+      command: "items",
+      effect: "read",
+      list: { limit: 50 },
+      examples: [
+        { line: "fake items --tag a", argv: ["items", "--tag", "a"] },
+        { line: "fake items", argv: ["items"] },
+      ],
+    },
+  ],
+};
+
+const checkList = async (body: string) =>
+  checkConformance({ command: await fake(body, { schema: LIST_SCHEMA }), env: { FAKE_LOG: log } });
+
+test("a List Command's first example runs once more with --limit 1", async () => {
+  const { ran, failures } = await checkList('out("[]")');
+  expect(failures).toEqual([]);
+  expect(ran).toContain("list-limit");
+  expect((await calls()).map((c) => c.argv)).toContainEqual([
+    "items",
+    "--tag",
+    "a",
+    "--limit",
+    "1",
+  ]);
+});
+
+test("a List Command that ignores --limit fails list-limit", async () => {
+  const { failures } = await checkList('out("[1,2]")');
+  expect(failures).toEqual([
+    {
+      check: "list-limit",
+      argv: ["items", "--tag", "a", "--limit", "1"],
+      expected: "at most one item with --limit 1",
+      actual: "[1,2]\n",
+    },
+  ]);
+});
+
+test("a next.command naming no known command fails list-limit", async () => {
+  const next = (command: string) =>
+    `out("[1]"); err(JSON.stringify({ next: { cursor: "1", command: "${command}" } }))`;
+  expect((await checkList(next("fake items --limit 1 --cursor 1"))).failures).toEqual([]);
+  expect((await checkList(next("fake list --limit 1 --cursor 1"))).failures).toEqual([
+    expect.objectContaining({ check: "list-limit", actual: "fake list --limit 1 --cursor 1" }),
+  ]);
+});
+
+test("a destructive command that runs without confirmation fails destructive-guard", async () => {
+  const { failures } = await checkConformance({
+    command: await fake('out("{}")', { guarded: false }),
+    env: { FAKE_LOG: log },
+  });
+  expect(failures).toEqual([
+    {
+      check: "destructive-guard",
+      argv: ["wipe"],
+      expected: "exit code 2 with CONFIRMATION_REQUIRED",
+      actual: "exit code 0: {}\n",
+    },
+  ]);
+});
+
+test("destructive-guard runs the example in the temporary folder without the caller's env", async () => {
+  const { ran, failures } = await check('out("{}")');
+  expect(failures).toEqual([]);
+  expect(ran).toContain("destructive-guard");
+  const guard = (await calls()).filter((c) => c.argv.join(" ") === "wipe");
+  expect(guard).toHaveLength(1);
+  const { cwd, env } = guard[0] as Logged;
+  expect(env.FAKE_LOG).toBeUndefined();
+  expect(basename(cwd)).toBe(basename(env.HOME ?? ""));
 });

@@ -517,7 +517,7 @@ function build(
   function render(input: Readonly<Record<string, unknown>>): string[] {
     const leading = renderPositionals(input, positionals, byKey);
     const rest = fields.filter((field) => !leading.placed.has(field.key));
-    return [...leading.argv, ...renderFlags(input, rest), ...(kinds.destructive ? ["--yes"] : [])];
+    return [...leading.argv, ...renderFlags(input, rest)];
   }
 
   return {
