@@ -62,16 +62,22 @@ interface Spawner {
 const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
 type PublishedErrors = z.infer<typeof PublishedErrors>;
 
+const PublishedCommand = z.object({
+  command: z.string(),
+  errors: PublishedErrors.optional(),
+  examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })),
+});
+
 const CliSchema = z.object({
   errors: PublishedErrors,
   commands: z.array(
-    z.object({
-      command: z.string(),
-      list: z.object({ limit: z.number() }).optional(),
-      effect: z.enum(["read", "write", "destructive"]),
-      errors: PublishedErrors.optional(),
-      examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })),
-    }),
+    z.union([
+      PublishedCommand.extend({
+        effect: z.literal("read"),
+        list: z.object({ limit: z.number() }).optional(),
+      }),
+      PublishedCommand.extend({ effect: z.enum(["write", "destructive"]) }),
+    ]),
   ),
 });
 
@@ -171,10 +177,10 @@ function examplesOf(schema: CliSchema): Example[] {
 function listLimitCalls(schema: CliSchema): Omit<Example, "read">[] {
   return schema.commands.flatMap((command) => {
     const example = command.examples[0];
-    if (!command.list || !example) return [];
+    if (command.effect !== "read" || !command.list || !example) return [];
     return [
       {
-        argv: [...byEffect(command, example.argv), "--limit", "1"],
+        argv: [...example.argv, "--limit", "1"],
         errors: { ...schema.errors, ...command.errors },
       },
     ];

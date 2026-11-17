@@ -520,7 +520,7 @@ test("destructive-guard runs the example in the temporary folder without the cal
   expect(basename(cwd)).toBe(basename(env.HOME ?? ""));
 });
 
-test("a write or destructive List Command runs with --limit 1 only beside --dry-run", async () => {
+test("a write or destructive command never gets --limit, even when its --schema marks it a list", async () => {
   const listing = (command: string, effect: string) => ({
     command,
     effect,
@@ -535,15 +535,8 @@ test("a write or destructive List Command runs with --limit 1 only beside --dry-
     command: await fake('out("[]")', { schema }),
     env: { FAKE_LOG: log },
   });
-  expect(ran).toContain("list-limit");
-  const limited = (await calls()).filter((c) => c.argv.includes("--limit"));
-  expect(limited.map((c) => c.argv)).toEqual(
-    expect.arrayContaining([
-      ["archive", "--dry-run", "--limit", "1"],
-      ["purge", "--dry-run", "--limit", "1"],
-    ]),
-  );
-  expect(limited).toHaveLength(2);
+  expect(ran).not.toContain("list-limit");
+  expect((await calls()).filter((c) => c.argv.includes("--limit"))).toEqual([]);
 });
 
 const KILL_GRACE_TEST_MS = 6_000;
