@@ -1,13 +1,25 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 
 const CALL_DEADLINE_MS = 10_000;
+const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
+const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
+const USAGE_EXIT_CODE = 2;
 const KILL_GRACE_MS = 5_000;
 
-const CHECKS = ["deadline", "stdout-json", "error-line", "no-ansi"] as const;
+const CHECKS = [
+  "deadline",
+  "help",
+  "stdout-json",
+  "error-line",
+  "no-ansi",
+  "usage-exit",
+  "stdin-closed",
+] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export interface Failure {
@@ -79,26 +91,45 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
       },
       cwd: options.cwd ?? home,
     };
-    const schemaCall = await call(spawner, ["--schema"]);
+    const [schemaCall, helpCall, ...usageCalls] = await Promise.all([
+      call(spawner, ["--schema"]),
+      call(spawner, ["--help"]),
+      call(spawner, [UNKNOWN_COMMAND]),
+      call(spawner, [UNKNOWN_FLAG]),
+    ]);
     const examples = examplesOf(schemaCall);
-    const calls = await Promise.all(examples.map((example) => call(spawner, example.argv)));
-    const judged = [
-      judgeDeadline(schemaCall),
-      ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
+    const generic = [
+      judgeOwn("help", helpCall, help, examples !== undefined),
+      ...usageCalls.map((c) => judgeOwn("usage-exit", c, usageExit, examples !== undefined)),
     ];
-    return {
-      ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
-      failures: judged.flatMap((j) => j.failures),
-    };
+    if (examples === undefined) return summarize(generic);
+    const [calls, stdinCalls] = await Promise.all([
+      Promise.all(examples.map((example) => call(spawner, example.argv))),
+      Promise.all(examples.map((example) => call(spawner, example.argv, "open"))),
+    ]);
+    return summarize([
+      judgeDeadline(schemaCall),
+      ...generic,
+      ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
+      ...stdinCalls.map(judgeStdinClosed),
+    ]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
 }
 
-function examplesOf(schemaCall: Call): Example[] {
-  if (schemaCall.kind === "killed" || schemaCall.exitCode !== 0) return [];
+function summarize(judged: Judged[]): Conformance {
+  return {
+    ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
+    failures: judged.flatMap((j) => j.failures),
+  };
+}
+
+/** `undefined` when the binary's `--schema` is not agentcli-shaped. */
+function examplesOf(schemaCall: Call): Example[] | undefined {
+  if (schemaCall.kind === "killed" || schemaCall.exitCode !== 0) return undefined;
   const parsed = CliSchema.safeParse(parseJson(schemaCall.stdout));
-  if (!parsed.success) return [];
+  if (!parsed.success) return undefined;
   return parsed.data.commands.flatMap((command) =>
     command.examples.map((example) => ({
       argv: command.effect === "read" ? example.argv : [...example.argv, "--dry-run"],
@@ -127,6 +158,21 @@ function judgeDeadline(c: Call): Judged {
   };
 }
 
+function judgeStdinClosed(c: Call): Judged {
+  if (c.kind === "exited") return { ran: ["stdin-closed"], failures: [] };
+  return {
+    ran: ["stdin-closed"],
+    failures: [
+      {
+        check: "stdin-closed",
+        argv: c.argv,
+        expected: `exits within ${CALL_DEADLINE_MS} ms with stdin an open pipe nobody writes`,
+        actual: "waited on stdin; killed",
+      },
+    ],
+  };
+}
+
 function judge(c: Call, errors: PublishedErrors): Judged {
   if (c.kind === "killed") return judgeDeadline(c);
   const failures = [...(c.exitCode === 0 ? stdoutJson(c) : errorLine(c, errors)), ...noAnsi(c)].map(
@@ -140,6 +186,43 @@ function judge(c: Call, errors: PublishedErrors): Judged {
 
 type Finding = Omit<Failure, "argv">;
 type Exited = Extract<Call, { kind: "exited" }>;
+
+/** A killed call fails `deadline`, or the check itself when `deadline` does not run. */
+function judgeOwn(
+  check: CheckId,
+  c: Call,
+  findings: (c: Exited) => Finding[],
+  withDeadline: boolean,
+): Judged {
+  if (c.kind === "killed") {
+    const judged = judgeDeadline(c);
+    if (withDeadline) return judged;
+    return { ran: [check], failures: judged.failures.map((f) => ({ ...f, check })) };
+  }
+  return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+}
+
+function usageExit(c: Exited): Finding[] {
+  if (c.exitCode === USAGE_EXIT_CODE) return [];
+  return [
+    {
+      check: "usage-exit",
+      expected: `exit code ${USAGE_EXIT_CODE}`,
+      actual: `exit code ${c.exitCode}`,
+    },
+  ];
+}
+
+function help(c: Exited): Finding[] {
+  if (c.exitCode === 0 && c.stdout.trim() !== "") return [];
+  return [
+    {
+      check: "help",
+      expected: "exit code 0 and text on stdout",
+      actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
+    },
+  ];
+}
 
 function stdoutJson(c: Exited): Finding[] {
   if (parseJson(c.stdout) !== undefined) return [];
@@ -183,15 +266,16 @@ function parseJson(text: string): unknown {
   }
 }
 
-function call(spawner: Spawner, argv: string[]): Promise<Call> {
+function call(spawner: Spawner, argv: string[], stdin: "eof" | "open" = "eof"): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   return new Promise((resolve, reject) => {
+    // Node's spawn overloads cannot narrow a stdin chosen at runtime; stdout and stderr are pipes.
     const child = spawn(file, [...args, ...argv], {
       cwd: spawner.cwd,
       env: spawner.env,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+      stdio: [stdin === "eof" ? "ignore" : "pipe", "pipe", "pipe"],
+    }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -215,6 +299,7 @@ function call(spawner: Spawner, argv: string[]): Promise<Call> {
     child.on("close", (code, signal) => {
       clearTimeout(deadline);
       clearTimeout(kill);
+      child.stdin?.destroy();
       if (killed) return resolve({ kind: "killed", argv });
       resolve({
         kind: "exited",

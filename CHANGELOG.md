@@ -7,6 +7,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Added
 
 - `agentcli/testkit` exports `checkConformance({ command, env?, cwd? })`, which spawns the CLI's binary and checks its output against the agentcli contract: a success prints one JSON value on stdout (`stdout-json`), a failure prints nothing on stdout and ends stderr with an Error Line whose code's Exit Class is the exit code (`error-line`), nothing prints an ANSI escape when piped (`no-ansi`), and every call ends within 10 s (`deadline`). It runs each example from `--schema`, `write` and `destructive` ones only with `--dry-run`, in a temporary folder with only `PATH`, `HOME` and `XDG_CONFIG_HOME` from the environment plus `env`, and returns `{ ran, failures }`.
+- `checkConformance` checks that `--help` exits 0 and prints help (`help`), that an unknown command and an unknown flag exit 2 (`usage-exit`), and that every example ends within 10 s with stdin an open pipe nobody writes (`stdin-closed`). A binary whose `--schema` is not agentcli-shaped gets only `help` and `usage-exit`.
 
 ### Changed
 

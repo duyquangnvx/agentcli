@@ -10,7 +10,15 @@ const todo = ["node", fileURLToPath(new URL("../example/todo.ts", import.meta.ur
 test("the example CLI passes every output check", async () => {
   const { ran, failures } = await checkConformance({ command: todo });
   expect(failures).toEqual([]);
-  expect(ran).toEqual(["deadline", "stdout-json", "error-line", "no-ansi"]);
+  expect(ran).toEqual([
+    "deadline",
+    "help",
+    "stdout-json",
+    "error-line",
+    "no-ansi",
+    "usage-exit",
+    "stdin-closed",
+  ]);
 });
 
 const SCHEMA = {
@@ -43,24 +51,39 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-/** A binary that answers `--schema` with SCHEMA, logs each other call, then runs `body`. */
-async function fake(body: string): Promise<string[]> {
+const CONFORMING_USAGE = `
+if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
+if (!["show", "make", "wipe"].includes(argv[0]) || argv.some((a) => a.startsWith("--") && a !== "--dry-run")) {
+  fail("USAGE", 2);
+  process.exit();
+}`;
+
+/**
+ * A binary that answers `--schema` with `schema`, logs each other call, answers `--help` and usage
+ * errors with `usage`, then runs `body`.
+ */
+async function fake(
+  body: string,
+  { usage = CONFORMING_USAGE, schema = JSON.stringify(SCHEMA) } = {},
+): Promise<string[]> {
   const file = join(scratch, "fake.mjs");
   await writeFile(
     file,
-    `import { appendFileSync, existsSync } from "node:fs";
+    `import { appendFileSync, existsSync, fstatSync } from "node:fs";
 const argv = process.argv.slice(2);
 if (argv[0] === "--schema") {
-  process.stdout.write(${JSON.stringify(JSON.stringify(SCHEMA))});
+  process.stdout.write(${JSON.stringify(schema)});
   process.exit(0);
 }
-appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv, cwd: process.cwd(), env: process.env }) + "\\n");
+const stdin = fstatSync(0).isCharacterDevice() ? "eof" : "pipe";
+appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
 const out = (text) => process.stdout.write(text + "\\n");
 const err = (text) => process.stderr.write(text + "\\n");
 const fail = (code, exitCode) => {
   err(JSON.stringify({ error: { code, message: "Failed.", retryable: false } }));
   process.exitCode = exitCode;
 };
+${usage}
 ${body}
 `,
   );
@@ -69,6 +92,8 @@ ${body}
 
 interface Logged {
   argv: string[];
+  stdin: "eof" | "pipe";
+  pid: number;
   cwd: string;
   env: Record<string, string>;
 }
@@ -79,6 +104,13 @@ async function calls(): Promise<Logged[]> {
     .trimEnd()
     .split("\n")
     .map((line) => JSON.parse(line) as Logged);
+}
+
+const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
+
+/** The calls that run an example under the default conditions. */
+async function exampleCalls(): Promise<Logged[]> {
+  return (await calls()).filter((c) => EXAMPLE_COMMANDS.has(c.argv[0] ?? "") && c.stdin === "eof");
 }
 
 async function withParentEnv(vars: Record<string, string>, body: () => Promise<unknown>) {
@@ -94,8 +126,8 @@ async function withParentEnv(vars: Record<string, string>, body: () => Promise<u
   }
 }
 
-const check = async (body: string) =>
-  checkConformance({ command: await fake(body), env: { FAKE_LOG: log } });
+const check = async (body: string, options?: Parameters<typeof fake>[1]) =>
+  checkConformance({ command: await fake(body, options), env: { FAKE_LOG: log } });
 
 test("a binary that conforms has no failures", async () => {
   const { failures } = await check('out("{}")');
@@ -150,7 +182,7 @@ test("an ANSI escape on stdout or stderr fails no-ansi", async () => {
 
 test("write and destructive examples run only with --dry-run", async () => {
   await check('out("{}")');
-  const argvs = (await calls()).map((c) => c.argv);
+  const argvs = (await exampleCalls()).map((c) => c.argv);
   expect(argvs.sort()).toEqual([
     ["make", "--dry-run"],
     ["show", "a b"],
@@ -201,18 +233,18 @@ test("each example is spawned once and judged by every output check", async () =
   const { ran, failures } = await check(
     'if (argv[0] === "show") { out("x"); out("\\u001b[1m"); } else { out("{}") }',
   );
-  expect((await calls()).filter((c) => c.argv[0] === "show")).toHaveLength(1);
+  expect((await exampleCalls()).filter((c) => c.argv[0] === "show")).toHaveLength(1);
   expect(failures.map((f) => [f.check, f.argv])).toEqual([
     ["stdout-json", ["show", "a b"]],
     ["no-ansi", ["show", "a b"]],
   ]);
-  expect(ran).toEqual(["deadline", "stdout-json", "no-ansi"]);
+  expect(ran).toEqual(["deadline", "help", "stdout-json", "no-ansi", "usage-exit", "stdin-closed"]);
 });
 
 const DEADLINE_TEST_MS = 20_000;
 
 test(
-  "a call that never exits is killed and fails deadline alone",
+  "a call that never exits is killed and fails deadline, and stdin-closed for its stdin call",
   async () => {
     const { ran, failures } = await check(
       'if (argv[0] === "show") { out("partial \\u001b[1m"); setInterval(() => {}, 1000); } else out("{}");',
@@ -224,8 +256,100 @@ test(
         expected: "exits within 10000 ms",
         actual: "still running; killed",
       },
+      {
+        check: "stdin-closed",
+        argv: ["show", "a b"],
+        expected: "exits within 10000 ms with stdin an open pipe nobody writes",
+        actual: "waited on stdin; killed",
+      },
     ]);
-    expect(ran).toEqual(["deadline", "stdout-json", "no-ansi"]);
+    expect(ran).toEqual([
+      "deadline",
+      "help",
+      "stdout-json",
+      "no-ansi",
+      "usage-exit",
+      "stdin-closed",
+    ]);
+  },
+  DEADLINE_TEST_MS,
+);
+
+test("a --help that exits 1 or prints nothing fails help", async () => {
+  for (const usage of [
+    `if (argv[0] === "--help") { out("Usage: fake"); process.exit(1); }${CONFORMING_USAGE}`,
+    `if (argv[0] === "--help") process.exit(0);${CONFORMING_USAGE}`,
+  ]) {
+    const { ran, failures } = await check('out("{}")', { usage });
+    expect(ran).toContain("help");
+    expect(failures).toEqual([expect.objectContaining({ check: "help", argv: ["--help"] })]);
+  }
+});
+
+test("an unknown command or unknown flag that exits 1 fails usage-exit", async () => {
+  const usage = `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }
+if (!["show", "make", "wipe"].includes(argv[0])) { fail("USAGE", 1); process.exit(); }`;
+  const { ran, failures } = await check('out("{}")', { usage });
+  expect(ran).toContain("usage-exit");
+  expect(failures).toHaveLength(2);
+  expect(failures).toEqual([
+    expect.objectContaining({ check: "usage-exit", actual: "exit code 1" }),
+    expect.objectContaining({ check: "usage-exit", actual: "exit code 1" }),
+  ]);
+});
+
+const READS_STDIN = `
+if (stdin === "pipe") {
+  const { spawn } = await import("node:child_process");
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  appendFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: [], stdin, pid: child.pid, cwd: "", env: {} }) + "\\n");
+}
+process.stdin.resume();
+process.stdin.on("end", () => out("{}"));`;
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test(
+  "a binary that reads stdin to the end fails stdin-closed alone, and its process group is killed",
+  async () => {
+    const { ran, failures } = await check(READS_STDIN);
+    expect(ran).toContain("stdin-closed");
+    expect(failures.map((f) => [f.check, f.argv]).sort()).toEqual([
+      ["stdin-closed", ["make", "--dry-run"]],
+      ["stdin-closed", ["show", "a b"]],
+      ["stdin-closed", ["wipe", "--dry-run"]],
+    ]);
+    const piped = (await calls()).filter((c) => c.stdin === "pipe");
+    expect(piped).toHaveLength(6);
+    expect(piped.filter((c) => isAlive(c.pid))).toEqual([]);
+  },
+  DEADLINE_TEST_MS,
+);
+
+test("a binary whose --schema is not agentcli-shaped gets only help and usage-exit", async () => {
+  for (const schema of ["Usage: fake <command>", JSON.stringify({ commands: "none" })]) {
+    const { ran, failures } = await check('out("{}")', { schema });
+    expect(failures).toEqual([]);
+    expect(ran).toEqual(["help", "usage-exit"]);
+  }
+});
+
+test(
+  "a binary that is not agentcli-shaped and hangs on --help fails help",
+  async () => {
+    const usage = `if (argv[0] === "--help") setInterval(() => {}, 1000);\nelse {${CONFORMING_USAGE}\n}`;
+    const { ran, failures } = await check('out("{}")', { schema: "", usage });
+    expect(ran).toEqual(["help", "usage-exit"]);
+    expect(failures).toEqual([
+      expect.objectContaining({ check: "help", argv: ["--help"], actual: "still running; killed" }),
+    ]);
   },
   DEADLINE_TEST_MS,
 );
