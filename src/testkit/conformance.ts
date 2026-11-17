@@ -7,7 +7,15 @@ import { z } from "zod";
 const CALL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
 
-const CHECKS = ["deadline", "stdout-json", "error-line", "no-ansi", "pipe-closed"] as const;
+const CHECKS = [
+  "deadline",
+  "stdout-json",
+  "error-line",
+  "internal-error",
+  "undeclared-code",
+  "no-ansi",
+  "pipe-closed",
+] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export interface Failure {
@@ -135,11 +143,21 @@ function judgeDeadline(c: Call): Judged {
 
 function judge(c: Call, errors: PublishedErrors): Judged {
   if (c.kind === "killed") return judgeDeadline(c);
-  const failures = [...(c.exitCode === 0 ? stdoutJson(c) : errorLine(c, errors)), ...noAnsi(c)].map(
-    (f) => ({ ...f, argv: c.argv }),
-  );
+  const failed = c.exitCode !== 0;
+  const failures = [
+    ...(failed
+      ? [...errorLine(c, errors), ...internalError(c), ...undeclaredCode(c, errors)]
+      : stdoutJson(c)),
+    ...noAnsi(c),
+  ].map((f) => ({ ...f, argv: c.argv }));
   return {
-    ran: ["deadline", c.exitCode === 0 ? "stdout-json" : "error-line", "no-ansi"],
+    ran: [
+      "deadline",
+      ...(failed
+        ? (["error-line", "internal-error", "undeclared-code"] as const)
+        : ["stdout-json" as const]),
+      "no-ansi",
+    ],
     failures,
   };
 }
@@ -201,6 +219,32 @@ function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
       ? []
       : [fail(`exit code ${exitCode}, the Exit Class of its code`, `exit code ${c.exitCode}`)]),
   ];
+}
+
+const FAILURE_CLASS_CODES = new Set(["INTERNAL", "OUTPUT_INVALID", "UNSAFE_METHOD_IN_PLAN"]);
+
+function internalError(c: Exited): Finding[] {
+  const code = errorCode(c);
+  if (code === undefined || !FAILURE_CLASS_CODES.has(code)) return [];
+  return [{ check: "internal-error", expected: "no framework failure-class code", actual: code }];
+}
+
+function undeclaredCode(c: Exited, errors: PublishedErrors): Finding[] {
+  const code = errorCode(c);
+  if (code === undefined || Object.hasOwn(errors, code)) return [];
+  return [
+    {
+      check: "undeclared-code",
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: code,
+    },
+  ];
+}
+
+function errorCode(c: Exited): string | undefined {
+  const lastLine = c.stderr.trimEnd().split("\n").at(-1) ?? "";
+  const line = ErrorLine.safeParse(parseJson(lastLine));
+  return line.success ? line.data.error.code : undefined;
 }
 
 const ANSI_ESCAPE = "\u001b";
