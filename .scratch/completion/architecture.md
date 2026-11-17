@@ -54,6 +54,8 @@ function compile(command: AnyCommand, tree: CommandTree): { compiled?: Compiled;
 
 One package. Core flat in `src/`; a folder exists only where an import boundary does (map: Layout).
 
+No `src/core/`: it would add no rule the flat layout lacks ("`src/*.ts` imports nothing in `src/*/`" is one Biome rule), and "core" names a layer, not a feature. Split when a second transport for the same Command is real, such as MCP: a transport-free core (`command`, `compile`, `invoke`, `scope`, `job`) and `cli/` (argv, help, output, `--schema`).
+
 ```
 src/
   index.ts          public entry: createCli, defineCommand, defineResource, CliError, types
