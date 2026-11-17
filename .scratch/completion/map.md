@@ -48,5 +48,5 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 ## Fog
 
 - Sprint 4: which log and list-format variants win, once the eval runs.
-- Sprint 8: no real OAuth provider tried yet; its spike ticket comes first. The planned Facebook Page CLI is a candidate; whether Facebook Login for Devices follows RFC 8628 closely enough for the two-call flow is unverified.
+- Sprint 8: no real OAuth provider tried yet; its spike ticket, against ztask, comes first. Facebook Login for Devices departs from RFC 8628 (its own polling endpoint, `app_id|client_token`, `error_subcode` answers), so the planned Facebook Page CLI needs an adapter, decided once it is built.
 - After the last sprint: review every decision and spec for a design narrowed to one case where the need is general (as the app context first was to `{ api }`).

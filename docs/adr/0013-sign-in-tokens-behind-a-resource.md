@@ -13,7 +13,7 @@ Token storage, refresh, locking and the device flow are ours, in `src/auth/`, wi
 ## Considered Options
 
 - Writing tokens to the env file under the declared variable: rejected, for exposure and rotation above.
-- The OS keychain by default: rejected, `@napi-rs/keyring` is a native addon that can break an `npx` install, and macOS may show an access dialog an agent cannot answer. An author may still opt in.
+- The OS keychain by default: rejected, `@napi-rs/keyring` is a native addon that can break an `npx` install, and macOS may show an access dialog an agent cannot answer.
 - Access token only, sign in again when it expires: rejected, a person would be called back every hour.
 - One blocking device-flow call: rejected, as above.
 - `cli-auth` (Logto): rejected, its only release is a beta whose lock waits forever on a stale file, its device flow blocks, and what remains after replacing both is a few dozen lines.
