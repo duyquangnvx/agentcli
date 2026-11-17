@@ -40,6 +40,14 @@ _Avoid_: validation error, bad request
 A call of a `write` or `destructive` command that reports what would change without changing it.
 _Avoid_: preview, simulation, plan mode
 
+**Target**:
+The named thing a `write` or `destructive` command changes, such as an environment or an account. The caller names it on every call; it never comes from a default or a file.
+_Avoid_: scope, destination, context
+
+**Resource**:
+A value commands share and must release, such as a database connection, an API client or a lock. A command names the Resources it uses; each is made once per call before the command runs and released after it.
+_Avoid_: context, service, dependency
+
 **List Command**:
 A command declared to return a bounded page of items by default, with a standard way to ask for more per call and to fetch the rest.
 _Avoid_: paginated command, collection command
@@ -55,6 +63,10 @@ _Avoid_: failed request, lost request
 **Operator**:
 The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
 _Avoid_: admin, user
+
+**Skill**:
+The document a CLI ships and installs into the agent's skill folders. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
+_Avoid_: manual, prompt, agent docs
 
 **Setup Line**:
 The one command, `npx -y <registry flag> <name>@latest setup`, that takes a machine with nothing installed to a working CLI with its skill.
