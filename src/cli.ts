@@ -186,6 +186,8 @@ export function createCli(config: CliConfig): Cli {
     },
 
     async main(argv = process.argv.slice(2)) {
+      dropEpipe(process.stdout);
+      dropEpipe(process.stderr);
       const { exitCode } = await execute(
         argv,
         {
@@ -204,4 +206,11 @@ export function createCli(config: CliConfig): Cli {
 
     schema: () => describe(meta, [], config.commands),
   };
+}
+
+// A reader that closes the pipe early, such as `| head`, has what it wanted; the call keeps its own exit code.
+function dropEpipe(stream: NodeJS.WriteStream): void {
+  stream.on("error", (error) => {
+    if (!(error instanceof Error && "code" in error && error.code === "EPIPE")) throw error;
+  });
 }

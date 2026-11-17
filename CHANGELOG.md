@@ -8,10 +8,16 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `agentcli/testkit` exports `checkConformance({ command, env?, cwd? })`, which spawns the CLI's binary and checks its output against the agentcli contract: a success prints one JSON value on stdout (`stdout-json`), a failure prints nothing on stdout and ends stderr with an Error Line whose code's Exit Class is the exit code (`error-line`), nothing prints an ANSI escape when piped (`no-ansi`), and every call ends within 10 s (`deadline`). It runs each example from `--schema`, `write` and `destructive` ones only with `--dry-run`, in a temporary folder with only `PATH`, `HOME` and `XDG_CONFIG_HOME` from the environment plus `env`, and returns `{ ran, failures }`.
 - `checkConformance` checks that `--help` exits 0 and prints help (`help`), that an unknown command and an unknown flag exit 2 (`usage-exit`), and that every example ends within 10 s with stdin an open pipe nobody writes (`stdin-closed`). A binary whose `--schema` is not agentcli-shaped gets only `help` and `usage-exit`.
+- `checkConformance` runs `pipe-closed`: each `read` example, with the reader's end of its stdout closed before it writes, prints no stack and exits with the code it has with both pipes open, and exits with that code with stderr closed the same way.
+- `checkConformance` fails an example that ends in a framework failure-class code, `INTERNAL`, `OUTPUT_INVALID` or `UNSAFE_METHOD_IN_PLAN` (`internal-error`), and a failure whose code is missing from the command's `errors` and the framework's codes in `--schema` (`undeclared-code`).
 
 ### Changed
 
 - **Breaking:** `--schema` publishes each example as `{ line, argv }`, with `argv` the words after the CLI name, instead of the bare line. Read `.line` where you read the string.
+
+### Fixed
+
+- A write to a closed stdout or stderr is dropped silently, and the call exits with its own code: `todo list | head -c 10` used to print a `write EPIPE` stack and exit 1. A failure keeps its Exit Class, so `set -o pipefail` still sees it.
 
 ## v0.1.3 (2026-11-16)
 

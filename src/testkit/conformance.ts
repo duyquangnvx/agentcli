@@ -16,9 +16,12 @@ const CHECKS = [
   "help",
   "stdout-json",
   "error-line",
+  "internal-error",
+  "undeclared-code",
   "no-ansi",
   "usage-exit",
   "stdin-closed",
+  "pipe-closed",
 ] as const;
 export type CheckId = (typeof CHECKS)[number];
 
@@ -75,6 +78,7 @@ const ErrorLine = z.object({
 interface Example {
   readonly argv: string[];
   readonly errors: PublishedErrors;
+  readonly read: boolean;
 }
 
 /** Spawns the binary and checks what it prints against the agentcli runtime contract. */
@@ -105,13 +109,17 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     if (examples === undefined) return summarize(generic);
     const [calls, stdinCalls] = await Promise.all([
       Promise.all(examples.map((example) => call(spawner, example.argv))),
-      Promise.all(examples.map((example) => call(spawner, example.argv, "open"))),
+      Promise.all(examples.map((example) => call(spawner, example.argv, { stdin: "open" }))),
     ]);
+    const pipeClosed = await Promise.all(
+      calls.map((c, i) => (examples[i]?.read ? checkPipeClosed(spawner, c) : [])),
+    );
     return summarize([
       judgeDeadline(schemaCall),
       ...generic,
       ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
       ...stdinCalls.map(judgeStdinClosed),
+      ...pipeClosed.flat(),
     ]);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -134,6 +142,7 @@ function examplesOf(schemaCall: Call): Example[] | undefined {
     command.examples.map((example) => ({
       argv: command.effect === "read" ? example.argv : [...example.argv, "--dry-run"],
       errors: { ...parsed.data.errors, ...command.errors },
+      read: command.effect === "read",
     })),
   );
 }
@@ -175,17 +184,65 @@ function judgeStdinClosed(c: Call): Judged {
 
 function judge(c: Call, errors: PublishedErrors): Judged {
   if (c.kind === "killed") return judgeDeadline(c);
-  const failures = [...(c.exitCode === 0 ? stdoutJson(c) : errorLine(c, errors)), ...noAnsi(c)].map(
-    (f) => ({ ...f, argv: c.argv }),
-  );
+  const failed = c.exitCode !== 0;
+  const failures = [
+    ...(failed
+      ? [...errorLine(c, errors), ...internalError(c), ...undeclaredCode(c, errors)]
+      : stdoutJson(c)),
+    ...noAnsi(c),
+  ].map((f) => ({ ...f, argv: c.argv }));
   return {
-    ran: ["deadline", c.exitCode === 0 ? "stdout-json" : "error-line", "no-ansi"],
+    ran: [
+      "deadline",
+      ...(failed
+        ? (["error-line", "internal-error", "undeclared-code"] as const)
+        : ["stdout-json" as const]),
+      "no-ansi",
+    ],
     failures,
   };
 }
 
 type Finding = Omit<Failure, "argv">;
 type Exited = Extract<Call, { kind: "exited" }>;
+type ClosedPipe = "stdout" | "stderr";
+
+interface Conditions {
+  readonly stdin?: "open";
+  readonly closed?: ClosedPipe;
+}
+
+const STACK_FRAME = /^\s+at /m;
+
+function checkPipeClosed(spawner: Spawner, open: Call): Promise<Judged[]> {
+  if (open.kind === "killed") return Promise.resolve([]);
+  return Promise.all(
+    (["stdout", "stderr"] as const).map(async (pipe) =>
+      judgePipeClosed(await call(spawner, open.argv, { closed: pipe }), pipe, open.exitCode),
+    ),
+  );
+}
+
+function judgePipeClosed(c: Call, pipe: ClosedPipe, openExitCode: number): Judged {
+  if (c.kind === "killed") return judgeDeadline(c);
+  const fail = (expected: string, actual: string): Failure => ({
+    check: "pipe-closed",
+    argv: c.argv,
+    expected: `with ${pipe} closed, ${expected}`,
+    actual,
+  });
+  return {
+    ran: ["deadline", "pipe-closed"],
+    failures: [
+      ...(pipe === "stdout" && STACK_FRAME.test(c.stderr)
+        ? [fail("no stack on stderr", c.stderr)]
+        : []),
+      ...(c.exitCode === openExitCode
+        ? []
+        : [fail(`exit code ${openExitCode}, as with both pipes open`, `exit code ${c.exitCode}`)]),
+    ],
+  };
+}
 
 /** A killed call fails `deadline`, or the check itself when `deadline` does not run. */
 function judgeOwn(
@@ -247,6 +304,32 @@ function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
   ];
 }
 
+const FAILURE_CLASS_CODES = new Set(["INTERNAL", "OUTPUT_INVALID", "UNSAFE_METHOD_IN_PLAN"]);
+
+function internalError(c: Exited): Finding[] {
+  const code = errorCode(c);
+  if (code === undefined || !FAILURE_CLASS_CODES.has(code)) return [];
+  return [{ check: "internal-error", expected: "no framework failure-class code", actual: code }];
+}
+
+function undeclaredCode(c: Exited, errors: PublishedErrors): Finding[] {
+  const code = errorCode(c);
+  if (code === undefined || Object.hasOwn(errors, code)) return [];
+  return [
+    {
+      check: "undeclared-code",
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: code,
+    },
+  ];
+}
+
+function errorCode(c: Exited): string | undefined {
+  const lastLine = c.stderr.trimEnd().split("\n").at(-1) ?? "";
+  const line = ErrorLine.safeParse(parseJson(lastLine));
+  return line.success ? line.data.error.code : undefined;
+}
+
 const ANSI_ESCAPE = "\u001b";
 
 function noAnsi(c: Exited): Finding[] {
@@ -266,7 +349,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function call(spawner: Spawner, argv: string[], stdin: "eof" | "open" = "eof"): Promise<Call> {
+function call(spawner: Spawner, argv: string[], conditions: Conditions = {}): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   return new Promise((resolve, reject) => {
     // Node's spawn overloads cannot narrow a stdin chosen at runtime; stdout and stderr are pipes.
@@ -274,8 +357,9 @@ function call(spawner: Spawner, argv: string[], stdin: "eof" | "open" = "eof"): 
       cwd: spawner.cwd,
       env: spawner.env,
       detached: true,
-      stdio: [stdin === "eof" ? "ignore" : "pipe", "pipe", "pipe"],
+      stdio: [conditions.stdin === "open" ? "pipe" : "ignore", "pipe", "pipe"],
     }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+    if (conditions.closed !== undefined) child[conditions.closed].destroy();
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
