@@ -42,11 +42,11 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 | 5 | Target | One Target field per command, `--confirm <value>` replacing `--yes`, every dry run handing back the call to run, `output` required on writes | 1, 3 |
 | 6 | Resources and cancellation | `defineResource` and `uses`, read-only clients during `plan`, `signal` wired into `ctx.fetch` | 1b |
 | 7 | Long jobs | Wait until done by default, `--wait <s>` lowers it, `next` to the status command, the framework polls | 6 |
-| 8 | Sign-in | `agentcli/auth`: two-call device flow, tokens in a locked file behind the `auth` Resource, no runtime dependency; a spike against a real provider first | 6, 7 |
+| 8 | Sign-in | `agentcli/auth`: two-call device flow, tokens in a locked file behind the `auth` Resource, no runtime dependency; built to the RFCs, then checked against a real provider | 6, 7 |
 | 9 | Version 1.0 | `docs/contract.md`, semver on the contract, two real CLIs through testkit and eval | all |
 
 ## Fog
 
 - Sprint 4: which log and list-format variants win, once the eval runs.
-- Sprint 8: no real OAuth provider tried yet; its spike ticket, against ztask, comes first. Facebook Login for Devices departs from RFC 8628 (its own polling endpoint, `app_id|client_token`, `error_subcode` answers), so the planned Facebook Page CLI needs an adapter, decided once it is built.
+- Sprint 8: no real OAuth provider tried yet; the design follows the RFCs, and a check against ztask's sign-in comes before the how-to.
 - After the last sprint: review every decision and spec for a design narrowed to one case where the need is general (as the app context first was to `{ api }`).
