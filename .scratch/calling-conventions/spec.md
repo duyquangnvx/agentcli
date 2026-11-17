@@ -12,6 +12,7 @@ Two gaps against the [2026-11-16 draft](../completion/draft-2026-11-16.md). An a
 
 - `ctx.fail(code, message, { hint?, details? })` returns a `CliError` to throw. `code` is typed as a key of the command's `errors`; its Exit Class, and so `retryable`, come from that declaration.
 - `CliError` loses its `exitCode` option. A `CliError` thrown with a code the command did not declare fails as `INTERNAL`, naming the code, so the author sees it on the first run; the testkit's `undeclared-code` reports it from outside.
+- `ctx.fail` takes an optional `run: { command, input }`, typed by that command's input and rendered by the Command Line module into the hint, as `next` is, so a renamed command is a type error rather than a stale hint.
 - `UsageError` stays for code shared across commands that is not tied to one declaration, with exit 2.
 - Framework errors keep their own table.
 

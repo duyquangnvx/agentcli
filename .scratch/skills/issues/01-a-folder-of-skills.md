@@ -12,4 +12,6 @@ Status: ready-for-agent
 - [ ] An existing `~/.agents/skills/tracker` not in the record fails `SKILL_CONFLICT`, exit 1, and is left as it was
 - [ ] `setup --dry-run` lists the Skills it would install
 - [ ] A command reads `ctx.cli.version`
+- [ ] `globalSetup({ then: login })` gives `setup` data `then: "acme login"`
+- [ ] With `CLAUDE_CONFIG_DIR` set, the default link goes under it
 - [ ] `docs/how-to/ship-a-cli.md` updated; a `**Breaking:**` line in CHANGELOG for `globalSetup`'s removed options

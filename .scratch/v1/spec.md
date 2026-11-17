@@ -11,6 +11,8 @@ From 1.0 the runtime contract is a public API under semver, so CLIs built on age
 - `docs/contract.md` states the runtime contract, linking each rule to its ADR: stdout holds only data, the Error Line, Exit Classes, the framework line before data, `next`, dry run and `--confirm`, `--wait`, no prompts, a closed pipe.
 - From 1.0, a change to anything in `docs/contract.md` is a major version.
 - The testkit's checks are the executable form of `docs/contract.md`: each rule names its check.
+- A field may be marked `.meta({ deprecated: true })`: help and `--schema` show it as deprecated and it is still accepted, so a CLI can rename a flag after 1.0 without breaking the Skills that call the old name.
+- AGENTS.md's "Project status" changes with the release: breaking changes to `docs/contract.md` are no longer welcome.
 
 ## Gate
 

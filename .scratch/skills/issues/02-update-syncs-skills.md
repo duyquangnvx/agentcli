@@ -10,4 +10,6 @@ Status: ready-for-agent
 - [ ] `update --dry-run` lists add, replace and remove without changing anything
 - [ ] Without `skills.json`, `update` installs the CLI and touches no skill folder
 - [ ] A Skill folder another CLI recorded is never removed
+- [ ] With the record at v1 and the CLI already at v2 from `npm i -g`, `update` syncs the Skills and rewrites the record to v2
+- [ ] While the record and the running version differ, root `--help` shows the stale-Skills line; once they match it does not
 - [ ] A `### Changed` line in CHANGELOG

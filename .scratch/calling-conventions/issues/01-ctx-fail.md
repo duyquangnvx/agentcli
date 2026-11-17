@@ -10,4 +10,5 @@ Status: ready-for-agent
 - [ ] `ctx.fail("NOPE", ...)` is a type error in a command not declaring it
 - [ ] `new CliError("NOPE", ...)` thrown from a command that does not declare it fails `INTERNAL` naming `NOPE`
 - [ ] `exitCode` on `CliError` options is a type error
+- [ ] `ctx.fail("AUTH_REQUIRED", msg, { run: { command: login, input: {} } })` renders `todo login` in the hint; a wrong input for `login` is a type error
 - [ ] A `**Breaking:**` line in CHANGELOG

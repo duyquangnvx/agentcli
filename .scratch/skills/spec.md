@@ -14,12 +14,15 @@ Status: ready-for-agent
 - `createCli` reports, with its other issues: a Skill folder without `SKILL.md`, two Skills with one name, a Skill holding its own `docs` folder, and a declared path not covered by `package.json` `files`.
 - `ctx.cli` is a read-only `{ name, version, packageDir, skills, docs }` on every command's context.
 - `globalSetup()` drops `packageDir` and `skill`; `setup` and `update` read `ctx.cli`. `registry`, `npm`, `home` and `links` stay.
+- `globalSetup({ then: login })` names the command an operator runs after `setup`, typed as a command; `setup`'s data carries `then`, rendered by the Command Line module. Not `next`: it points at a write (ADR 0012).
+- The default link folder is `$CLAUDE_CONFIG_DIR/skills` when that variable is set, else `~/.claude/skills`.
 
 ### Installing Skills
 
-- `setup` installs every declared Skill: a copy in `~/.agents/skills/<name>` and a link in each `links` folder, as ADR 0009 did for one. It records the names in `~/.config/<cli>/skills.json`.
+- `setup` installs every declared Skill: a copy in `~/.agents/skills/<name>` and a link in each `links` folder, as ADR 0009 did for one. It records the names and the CLI's version in `~/.config/<cli>/skills.json`.
 - A Skill folder already present and not in that record fails the call as `SKILL_CONFLICT`, exit 1, naming the path; nothing is replaced.
 - `update`, once `setup` has run, installs new Skills, replaces recorded ones, removes recorded ones no longer declared (links included), and rewrites the record. With no record it leaves Skills alone.
+- A CLI upgraded outside `update` (`npm i -g`, `npx …@latest`) leaves the recorded version behind the running one. `update` then syncs the Skills even though the CLI is already the latest, and root `--help` shows `Skills from v<recorded>; run <cli> update` while the two differ. Nothing is written to stderr, so ADR 0006's last line stays the framework's.
 - `--dry-run` on both lists the Skills to add, replace and remove.
 
 ### Docs
