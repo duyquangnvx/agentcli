@@ -18,7 +18,10 @@ test("the example CLI passes every check", async () => {
     "deadline",
     "stdout-json",
     "error-line",
+    "internal-error",
+    "undeclared-code",
     "no-ansi",
+    "pipe-closed",
     "list-limit",
     "destructive-guard",
   ]);
@@ -70,6 +73,9 @@ async function fake(
     file,
     `import { appendFileSync, existsSync } from "node:fs";
 const argv = process.argv.slice(2);
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
+}
 if (argv[0] === "--schema") {
   process.stdout.write(${JSON.stringify(JSON.stringify(schema))});
   process.exit(0);
@@ -173,12 +179,12 @@ test("an ANSI escape on stdout or stderr fails no-ansi", async () => {
 
 test("write examples run only with --dry-run, destructive ones also with no flag added", async () => {
   await check('out("{}")');
-  const argvs = (await calls()).map((c) => c.argv);
-  expect(argvs.sort()).toEqual([
-    ["make", "--dry-run"],
-    ["show", "a b"],
-    ["wipe"],
-    ["wipe", "--dry-run"],
+  const argvs = new Set((await calls()).map((c) => JSON.stringify(c.argv)));
+  expect([...argvs].sort()).toEqual([
+    JSON.stringify(["make", "--dry-run"]),
+    JSON.stringify(["show", "a b"]),
+    JSON.stringify(["wipe", "--dry-run"]),
+    JSON.stringify(["wipe"]),
   ]);
 });
 
@@ -222,16 +228,16 @@ test("with no cwd, every call runs in the temporary folder", async () => {
   }
 });
 
-test("each example is spawned once and judged by every output check", async () => {
+test("each example is spawned once for the output checks and judged by each", async () => {
   const { ran, failures } = await check(
     'if (argv[0] === "show") { out("x"); out("\\u001b[1m"); } else { out("{}") }',
   );
-  expect((await calls()).filter((c) => c.argv[0] === "show")).toHaveLength(1);
+  expect((await calls()).filter((c) => c.argv[0] === "show")).toHaveLength(3);
   expect(failures.map((f) => [f.check, f.argv])).toEqual([
     ["stdout-json", ["show", "a b"]],
     ["no-ansi", ["show", "a b"]],
   ]);
-  expect(ran).toEqual(["deadline", "stdout-json", "no-ansi", "destructive-guard"]);
+  expect(ran).toEqual(["deadline", "stdout-json", "no-ansi", "pipe-closed", "destructive-guard"]);
 });
 
 const DEADLINE_TEST_MS = 20_000;
@@ -254,6 +260,52 @@ test(
   },
   DEADLINE_TEST_MS,
 );
+
+test("an example ending in INTERNAL fails internal-error, naming the argv", async () => {
+  const { failures } = await check('argv[0] === "show" ? fail("INTERNAL", 1) : out("{}")');
+  expect(failures).toEqual([
+    {
+      check: "internal-error",
+      argv: ["show", "a b"],
+      expected: "no framework failure-class code",
+      actual: "INTERNAL",
+    },
+  ]);
+});
+
+test("a failure with a code missing from --schema fails undeclared-code", async () => {
+  const { failures } = await check(
+    '({ show: () => fail("NOT_FOUND", 3), make: () => fail("GONE", 3), wipe: () => out("{}") })[argv[0]]()',
+  );
+  expect(failures.filter((f) => f.check === "undeclared-code")).toEqual([
+    {
+      check: "undeclared-code",
+      argv: ["make", "--dry-run"],
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: "GONE",
+    },
+  ]);
+});
+
+test("a read example that crashes on a closed stdout fails pipe-closed", async () => {
+  const { failures } = await check(
+    'process.stdout.on("error", (error) => { throw error; }); out("{}")',
+  );
+  expect(failures).toEqual([
+    expect.objectContaining({
+      check: "pipe-closed",
+      argv: ["show", "a b"],
+      expected: "with stdout closed, no stack on stderr",
+      actual: expect.stringContaining("EPIPE"),
+    }),
+    expect.objectContaining({
+      check: "pipe-closed",
+      argv: ["show", "a b"],
+      expected: "with stdout closed, exit code 0, as with both pipes open",
+      actual: "exit code 1",
+    }),
+  ]);
+});
 
 const LIST_SCHEMA = {
   ...SCHEMA,
