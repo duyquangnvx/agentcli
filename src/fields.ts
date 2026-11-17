@@ -54,3 +54,24 @@ function checkField(output: JsonSchema, field: string, label: string): void {
     at = next;
   }
 }
+
+/** Keep only the given dot-paths. Arrays are projected element-wise at any depth. */
+export function project(data: unknown, fields: readonly string[]): unknown {
+  return pick(
+    data,
+    fields.map((field) => field.split(".")),
+  );
+}
+
+function pick(data: unknown, paths: readonly (readonly string[])[]): unknown {
+  if (Array.isArray(data)) return data.map((item) => pick(item, paths));
+  if (data === null || typeof data !== "object") return data;
+  const out: Record<string, unknown> = {};
+  for (const head of new Set(paths.flatMap((path) => path.slice(0, 1)))) {
+    if (!(head in data)) continue;
+    const value = (data as Record<string, unknown>)[head];
+    const deeper = paths.filter((path) => path[0] === head).map((path) => path.slice(1));
+    out[head] = deeper.some((path) => path.length === 0) ? value : pick(value, deeper);
+  }
+  return out;
+}

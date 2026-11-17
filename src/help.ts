@@ -19,8 +19,7 @@ import {
 import { envFields } from "./env.ts";
 import { type ErrorCodeDef, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
-import { type FieldSpec, type JsonSchema, toJsonSchema } from "./schema.ts";
-import { kebab } from "./util.ts";
+import { type FieldSpec, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
 
 export interface CliMeta {
   readonly name: string;

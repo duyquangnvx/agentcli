@@ -6,7 +6,7 @@ import { frameworkError } from "./errors.ts";
 import { createFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
 import { collectInput, type Stdin } from "./input.ts";
-import type { Next } from "./output.ts";
+import type { Outcome } from "./output.ts";
 
 export interface Call {
   readonly command: AnyCommand;
@@ -17,10 +17,6 @@ export interface Call {
   readonly yes: boolean;
   readonly carried: Carried;
 }
-
-export type Outcome =
-  | { kind: "dryRun"; changes: unknown }
-  | { kind: "done"; data: unknown; next?: Next };
 
 const BUG_HINT = "This is a bug in the CLI, not in how it was called.";
 

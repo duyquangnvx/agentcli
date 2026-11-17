@@ -3,9 +3,8 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.ts";
-import { frameworkError } from "./errors.ts";
+import { frameworkError, isErrnoException } from "./errors.ts";
 import { type FieldSpec, fieldsFrom } from "./schema.ts";
-import { isErrnoException } from "./util.ts";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 

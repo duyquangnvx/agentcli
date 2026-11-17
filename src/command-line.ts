@@ -1,7 +1,6 @@
 import { type AnyCommand, type CommandTree, effectOf, inputOf, isCommand } from "./command.ts";
 import { type CliError, frameworkError } from "./errors.ts";
-import { type FieldSpec, fieldsFrom, type Kind } from "./schema.ts";
-import { camel, itemAt, kebab, shellQuote, suggest } from "./util.ts";
+import { type FieldSpec, fieldsFrom, type Kind, kebab } from "./schema.ts";
 
 /** Flags the framework owns. Input schemas may not use these keys. */
 export const GLOBAL_FLAGS = {
@@ -565,4 +564,45 @@ export function wantsJson(tree: CommandTree, argv: readonly string[]): boolean {
     if (token.type === "global" && token.name === "json") json = token.on;
   }
   return json;
+}
+
+const camel = (s: string): string => s.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+
+function shellQuote(value: string): string {
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new RangeError(`No item at index ${index} of ${items.length}.`);
+  return item;
+}
+
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row.push(
+        Math.min(
+          itemAt(prev, j) + 1,
+          itemAt(row, j - 1) + 1,
+          itemAt(prev, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1),
+        ),
+      );
+    }
+    prev = row;
+  }
+  return itemAt(prev, b.length);
+}
+
+/** Closest candidate within a small edit distance, for "did you mean" hints. */
+function suggest(input: string, candidates: readonly string[]): string | undefined {
+  let best: string | undefined;
+  let bestDistance = Math.max(2, Math.floor(input.length / 3)) + 1;
+  for (const candidate of candidates) {
+    const d = distance(input, candidate);
+    if (d < bestDistance) [best, bestDistance] = [candidate, d];
+  }
+  return best;
 }

@@ -1,8 +1,7 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { CliError, frameworkError } from "./errors.ts";
-import { isErrnoException } from "./util.ts";
+import { CliError, frameworkError, isErrnoException } from "./errors.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
 

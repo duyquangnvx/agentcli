@@ -1,6 +1,6 @@
 import { CliError, ExitCode, frameworkError } from "./errors.ts";
-import type { Outcome } from "./invoke.ts";
-import { kebab, project } from "./util.ts";
+import { project } from "./fields.ts";
+import { kebab } from "./schema.ts";
 
 export interface ErrorBody {
   /** Stable machine-readable code, e.g. `NOT_FOUND`. */
@@ -18,6 +18,10 @@ export interface Next {
   cursor: string;
   command: string;
 }
+
+export type Outcome =
+  | { kind: "dryRun"; changes: unknown }
+  | { kind: "done"; data: unknown; next?: Next };
 
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +

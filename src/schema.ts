@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { kebab } from "./util.ts";
 
 export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
 
@@ -73,3 +72,5 @@ export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
     };
   });
 }
+
+export const kebab = (s: string): string => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);

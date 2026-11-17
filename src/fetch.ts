@@ -1,5 +1,4 @@
-import { type CliError, frameworkError } from "./errors.ts";
-import { isErrnoException } from "./util.ts";
+import { type CliError, frameworkError, isErrnoException } from "./errors.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
