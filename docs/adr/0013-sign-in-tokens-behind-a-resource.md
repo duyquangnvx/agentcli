@@ -4,11 +4,11 @@ status: proposed
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 
-`agentcli/auth` signs a person in with OAuth and keeps the token set (access, refresh, expiry) in `~/.config/<cli>/` with mode 0600 under a file lock, never in the environment or the env file of ADR 0005. Commands get a token from the `auth` Resource (ADR 0011), which refreshes it when it nears expiry; a token variable set in the environment still wins, for CI and personal access tokens. A long-lived token in the environment is visible to every child process, the agent's included, and a refresh token rotates on each use, which an env file meant for an operator's hand-written values cannot hold safely. The lock matters because agents run commands in parallel, and two refreshes with one single-use refresh token sign the person out.
+`agentcli/auth` signs a person in with the OAuth device flow and keeps the token set (access, refresh, expiry) in the CLI's config folder, the file mode 0600 in a folder of mode 0700, under a file lock, never in the environment or the env file of ADR 0005. Commands get a token from the `auth` Resource (ADR 0011), which refreshes it in `create` when it nears expiry, before any `plan` runs (ADR 0001); a token variable set in the environment still wins, for CI and personal access tokens. A long-lived token in the environment is visible to every child process, the agent's included, and a refresh token rotates on each use, which an env file meant for an operator's hand-written values cannot hold safely. The lock matters because agents run commands in parallel, and two refreshes with one single-use refresh token sign the person out; a lock left by a killed process is taken over once stale, and waiting for it ends at a timeout or a signal.
 
-On a machine with a display, `login` opens the browser (authorization code with PKCE on a loopback listener). Over SSH, without a display, or with `--device`, it uses the device flow in two calls: the first returns the user code and URL at once and stores the device code, the second waits for approval. One blocking call would hide the code from the agent until the harness backgrounds it two minutes later, while the person waits.
+`login` takes two calls: the first returns the user code and URL at once and stores the device code; it ends with `next` repeating the same call (ADR 0012), which waits for approval. One blocking call would hide the code from the agent until the harness backgrounds it two minutes later, while the person waits.
 
-Token refresh, storage, locking and the browser flow come from `cli-auth` (Logto, MIT, no runtime dependencies), pinned to an exact version and used only inside `src/auth/`. Its device flow runs as one blocking call, so the two-call flow is ours.
+Token storage, refresh, locking and the device flow are ours, in `src/auth/`, with no runtime dependency.
 
 ## Considered Options
 
@@ -16,4 +16,5 @@ Token refresh, storage, locking and the browser flow come from `cli-auth` (Logto
 - The OS keychain by default: rejected, `@napi-rs/keyring` is a native addon that can break an `npx` install, and macOS may show an access dialog an agent cannot answer. An author may still opt in.
 - Access token only, sign in again when it expires: rejected, a person would be called back every hour.
 - One blocking device-flow call: rejected, as above.
-- Vendoring `cli-auth`: rejected while it is maintained; we would own refresh and locking.
+- `cli-auth` (Logto): rejected, its only release is a beta whose lock waits forever on a stale file, its device flow blocks, and what remains after replacing both is a few dozen lines.
+- A browser flow (authorization code with PKCE on a loopback listener): deferred until a CLI needs it. It blocks the agent with nothing to show, can open a browser on a screen nobody watches, and cannot be cancelled; if it returns, only when stdin and stdout are both a TTY.

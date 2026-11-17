@@ -24,17 +24,17 @@ Each step goes wrong in practice. These lessons come from the earlier `@duyquang
 ```ts
 import { globalSetup } from "agentcli/setup";
 
-const { setup, update } = globalSetup({
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
-  skill: "skills/ztask",
-});
+const { setup, update } = globalSetup();
 
-createCli({ ..., commands: { ...others, setup, update } });
+createCli({
+  ...,
+  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  commands: { ...others, setup, update },
+});
 ```
 
-- `packageDir` is the consumer's package root, resolved with `import.meta.url`. It gives the package's `name`, `version` and `publishConfig.registry`. `globalSetup` reads and validates its `package.json` once, at startup. A missing `name` or `version` throws.
-- `skill` is a folder relative to `packageDir` that holds `SKILL.md`. The skill's name is the folder's base name. Leave it out for a CLI with no skill: `setup` then only installs.
-- `src/setup/` imports only `../index.ts`, its own files, `zod` and Node builtins. `zod` is a peer dependency every consumer already has, so agentcli does not re-export it. The rest of `src/` never imports `./setup/`. A Biome rule enforces both, as `.scratch/architecture/spec.md` item 4 says.
+- `setup` and `update` read the package's `name`, `version`, `publishConfig.registry` and declared Skills from `ctx.cli`, set by `createCli`'s `packageDir`. Declaring Skills and syncing them is [skills](../skills/spec.md).
+- `src/setup/` imports only `../index.ts`, the internal `../home.ts` (the config folder), its own files, `zod` and Node builtins. `zod` is a peer dependency every consumer already has, so agentcli does not re-export it. The rest of `src/` never imports `./setup/`. A Biome rule enforces both, as `.scratch/architecture/spec.md` item 4 says.
 - `package.json` adds `"./setup"` to `exports`. `test-pack.ts` imports `agentcli/setup` from the packed package and builds a CLI with it.
 
 ### The Setup Line
@@ -47,8 +47,8 @@ npx -y <registry flag> <name>@latest setup
 
 - `<registry flag>` comes from `publishConfig.registry` when there is one: `--@scope:registry=<url>` for a scoped name, `--registry=<url>` otherwise. Without one, there is no flag.
 - `globalSetup`'s `registry` option replaces `publishConfig.registry` for installing, for a package that publishes to one registry, such as a project registry, and is installed from another, such as a group-wide proxy.
-- `setup`'s first example and its description show it, so help, `--schema` and the consumer's README carry the same line. `--schema` publishes no example descriptions, so the description carries it there.
-- `globalSetup` returns it as `setupLine`, so a test can check that the README and the skill hold it.
+- `setup`'s help does not show it: an agent reading it already has the CLI. `update`'s `NOT_GLOBAL_INSTALL` hint carries it, built at run time.
+- `agentcli/setup` exports `setupLineOf(packageDir, { registry? })`, so a test can check that the README and the Skill hold it.
 
 ### `setup`
 
@@ -57,11 +57,11 @@ npx -y <registry flag> <name>@latest setup
 - `plan`:
   - asks the registry for `<name>@latest` with `npm view`;
   - finds the npm global prefix as npm resolves it, printed by a child of `npm exec -g` in a pinned shell (`/bin/sh`, or `cmd.exe` on Windows), since npm redacts UUID-like strings in all it prints itself, `npm prefix -g` included; global mode keeps a project's `.npmrc` and workspaces out of it, and anything but one absolute path is `NPM_FAILED` with what npm printed in `details.stdout`;
-  - lists the skill's targets;
-  - returns `{ package, from, latest, prefix, skill: { from, copy, links } | null }`.
+  - plans the Skill sync of [skills](../skills/spec.md);
+  - returns `{ package, from, latest, prefix }` with the sync's add, replace and remove.
 - `apply`:
   1. installs `<name>@<latest>` globally, even when it is already on that version, so a broken install is repaired;
-  2. copies the skill from the **installed** package, not from the running one. Under `npx`, the running copy is a cache that npm may clear.
+  2. syncs the Skills from the **installed** package, not from the running one. Under `npx`, the running copy is a cache that npm may clear.
 - It runs from anywhere: under `npx`, a global install, or a linked dev build.
 
 ### `update`
@@ -70,7 +70,7 @@ npx -y <registry flag> <name>@latest setup
 
 - It upgrades only an npm global install. The running `packageDir` must be `<prefix>/lib/node_modules/<name>`, or `<prefix>/node_modules/<name>` on Windows, as a real directory, not a symlink. Anything else is `NOT_GLOBAL_INSTALL` (usage), with the Setup Line as its hint. A linked dev build or an `npx` run is never overwritten.
 - If the running version equals `latest`, or is newer, it changes nothing and says so in `data`. It never downgrades.
-- Otherwise it installs `latest`. It then copies the skill again, only if the skill was already at its target, so that `update` never adds what the Operator did not ask for.
+- Otherwise it installs `latest`, then syncs the Skills when `setup` left a record ([skills](../skills/spec.md)).
 
 ### Which npm
 
@@ -80,11 +80,11 @@ The npm beside the running Node: `<dirname(process.execPath)>/npm`, run as `proc
 
 | Target | What |
 |---|---|
-| `~/.agents/skills/<skill>` | a copy, made beside the target and swapped in once complete, replacing any earlier copy |
-| `~/.claude/skills/<skill>` | a symlink to `../../.agents/skills/<skill>`, replacing an earlier copy or link |
+| `~/.agents/skills/<skill>` | a copy, made beside the target and swapped in once complete, replacing a recorded copy |
+| `~/.claude/skills/<skill>` | a symlink to `../../.agents/skills/<skill>`, replacing a recorded copy or link |
 
 - `~/.agents/skills/` is the harness-neutral home. Claude Code reads only `~/.claude/skills/`, so it gets a link.
-- `links` defaults to `["~/.claude/skills"]` and is an option, so a CLI can add another harness's folder without a change here.
+- `links` defaults to `["~/.claude/skills"]` (`$CLAUDE_CONFIG_DIR/skills` when set) and is an option, so a CLI can add another harness's folder without a change here.
 - If a symlink fails, as on Windows without developer mode, `setup` falls back to a copy.
 
 ### The seam
@@ -101,6 +101,7 @@ Declared on both commands:
 | `NPM_FAILED` | failure | npm exited non-zero, and `details` holds its argv and the last lines of its stderr; or it printed anything but one absolute path as the global prefix, and `details` holds its argv and stdout |
 | `PACKAGE_NOT_FOUND` | failure | `npm view` of the package answered E404 (an E404 from `install`, as for a missing dependency, stays `NPM_FAILED`): the registry has no such package; `details` hold `package` and `registry` (null for npm's configured one); the hint says to check the name and registry or publish the package first |
 | `SKILL_MISSING` | failure | the installed package has no `<skill>/SKILL.md`, so the skill already on the machine stays; the hint tells the author to list the skill folder in `package.json` `files` |
+| `SKILL_CONFLICT` | failure | a copy or link path the sync would write exists and is not in the CLI's record; `details.path` names it; checked in `plan`, so nothing is installed |
 | `WRITE_DENIED` | permission | `EACCES` or `EPERM` from any filesystem step, from the plan's checks to writing the prefix or the skill; the hint names `<path>` |
 
 A registry that cannot be reached shows up as `NPM_FAILED`, with npm's own words in `details`. npm does not tell the cases apart reliably, so guessing `UNAVAILABLE` would mislead.
@@ -111,7 +112,7 @@ A registry that cannot be reached shows up as `NPM_FAILED`, with npm's own words
   - `files` listing the skill folder;
   - `publishConfig.registry`;
   - `globalSetup`;
-  - the Setup Line in the README and the skill.
+  - the Setup Line in the README and the Skill, checked with `setupLineOf`.
 - README "Guides" links it.
 - ADR 0009 records the npm beside the running Node, the install-then-copy-from-installed order, and the `.agents` copy with a `.claude` link.
 

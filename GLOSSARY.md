@@ -32,6 +32,18 @@ _Avoid_: envelope, error response
 The category of a call's outcome, encoded as its process exit code so a caller can branch before parsing: ok, failure, usage, not found, retryable, permission.
 _Avoid_: status, error type
 
+**Framework Line**:
+The one JSON line the framework writes last on stderr, keyed `error`, `next` or `dryRun`. An Error Line is one kind.
+_Avoid_: meta, envelope, trailer
+
+**Job Command**:
+A command whose work goes on outside the call, such as a deploy. It waits until the work is done or its wait runs out, then continues through `next` at the status command that reports on that work.
+_Avoid_: async command, background task
+
+**Contract**:
+The behaviour every agentcli CLI promises its callers: its streams, Framework Lines, Exit Classes, global flags and Command Line grammar. It is versioned by semver and checked by the testkit.
+_Avoid_: spec, protocol
+
 **Usage Error**:
 A failure caused by how the command was called; the same call with corrected arguments or environment can succeed.
 _Avoid_: validation error, bad request
@@ -41,12 +53,16 @@ A call of a `write` or `destructive` command that reports what would change with
 _Avoid_: preview, simulation, plan mode
 
 **Target**:
-The named thing a `write` or `destructive` command changes, such as an environment or an account. The caller names it on every call; it never comes from a default or a file.
+The named thing a `write` or `destructive` command changes, such as an environment or an account. The caller names it on every call; it never comes from a default, a config file or the env file.
 _Avoid_: scope, destination, context
 
 **Resource**:
 A value commands share and must release, such as a database connection, an API client or a lock. A command names the Resources it uses; each is made once per call before the command runs and released after it.
 _Avoid_: context, service, dependency
+
+**Context**:
+What a command receives for one call besides its input: its environment, the logger, the cancellation signal, `fetch`, the way to fail with a declared Error Code, and the Resources it uses.
+_Avoid_: app context, ctx object
 
 **List Command**:
 A command declared to return a bounded page of items by default, with a standard way to ask for more per call and to fetch the rest.

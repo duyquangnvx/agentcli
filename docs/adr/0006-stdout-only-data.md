@@ -8,8 +8,12 @@ A call prints its data, and nothing else, as one JSON value on stdout (`null` wh
 
 In JSON mode the framework writes at most one line of its own to stderr, a JSON object with one key (`error`, `next` or `dryRun`), after every log line, so a script reads the last line. On a TTY these stay text.
 
+Under `2>&1` that line lands before the data, since stderr is written first. It is kept there: `| head -c N` and Claude Code's 2,000-character preview of a saved large result both keep the head, and a failure has no data, so its Error Line is last either way. The cost is that `| tail` drops a `next`.
+
 ## Considered Options
 
 - Keep the Envelope: rejected, one stream to parse does not pay for the silent failures above.
 - Error as a bare `{code,…}` line: rejected, the `error` key tells it apart from `next` and from log text on the same stream.
 - Empty stdout when a command returns nothing: rejected, `JSON.parse("")` throws, and stdout should always parse.
+- Writing the framework's line after the data under `2>&1`: rejected, `| head -c N` and a head-only preview would cut it off.
+- A token-compressed format such as TOON: rejected, JSON is the only format and agents read it with `jq`.

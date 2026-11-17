@@ -2,10 +2,11 @@
 
 Status: ready-for-agent
 
-**What to build:** The `pipe-closed` check, which pipes each `read` example into a reader that closes after 1 byte, and the framework fix it exposes: a closed stdout ends the process silently with exit 0. See `../spec.md`.
+**What to build:** The `pipe-closed` check, which closes the parent's read end of each `read` example's stdout right after spawn, before the child writes (and, in a second call, its stderr), and the framework fix it exposes: a closed stdout or stderr ends the process silently with exit 0. See `../spec.md`.
 
 **Blocked by:** 01
 
-- [ ] Before the fix, `pipe-closed` fails on the example CLI with a large list, naming the EPIPE stack
-- [ ] After it, `todo list | head -c 1` prints no stack and the CLI exits 0
+- [ ] On the example CLI with an empty store, `pipe-closed` fails before the fix, naming the EPIPE stack, and passes after it
+- [ ] A fake binary that crashes on EPIPE fails `pipe-closed`
+- [ ] `todo list` spawned with its stdout closed prints no stack and exits 0; spawned with its stderr closed, it exits 0
 - [ ] A `### Fixed` line in CHANGELOG

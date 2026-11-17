@@ -10,22 +10,26 @@ Several decisions rest on how a real agent behaves, not on reasoning: the format
 
 ### Running
 
-- Claude Code headless, `claude -p --output-format stream-json`, with a pinned model (default Sonnet 5.5, a flag changes it). Bash calls are counted and tokens read from `usage` in the stream.
-- Each run gets its own temporary folder, `TODO_FILE` and `HOME`. `PATH` holds `todo` and the usual shell tools. The agent may use only Bash and Read.
+- Claude Code headless: `claude -p --verbose --output-format stream-json --model <full model id> --tools Bash,Read --allowedTools Bash,Read --strict-mcp-config --setting-sources project`. `--verbose` is required by `stream-json`; `--tools` restricts the agent to Bash and Read, `--allowedTools` approves them without a prompt, and the last two keep the operator's MCP servers, settings and skills out. The model id is a constant in the harness, changed by a flag.
+- It runs on a subscription OAuth token, `CLAUDE_CODE_OAUTH_TOKEN`, not `--bare` with an API key. It switches to an API key only if subscription limits break a 150–200-run batch.
+- Each run gets its own temporary folder as working directory and `HOME`, and its own `TODO_FILE`. `PATH` holds `todo` and the usual shell tools.
 - The prompt states the task and "use the `todo` CLI", never how to use it, so the run measures discovery through `--help`, `--schema` and the Skill.
-- Two modes: with the example's Skill installed in the run's `.claude/skills`, and without. The Skill is never on trial (see the map); the axis measures what its body adds.
+- Two modes: with the example's Skill in the run folder's `.claude/skills/todo` (a project skill, which `--setting-sources project` loads), and without. The Skill is never on trial (see the map); the axis measures what its body adds.
 
 ### Variants
 
 - A variant is a git ref of agentcli, never a flag. `pnpm eval --ref main --ref <branch>` builds each ref in a temporary worktree and runs the same tasks on each.
+- The harness, tasks and fixtures come from the checkout; the framework, the example CLI and its Skill come from the ref. A ref without `example/skills/todo/SKILL.md` runs only the without-Skill mode.
 
 ### Scoring and reporting
 
-- Each task starts from a fixture store in `eval/fixtures/`. A task passes when the final `TODO_FILE` equals its expected file, or when the agent's last line `ANSWER: <x>` matches, as the task says.
-- Each task runs 5 times per variant and mode. The report gives min–max of completion, Bash calls and tokens, and concludes "B beats A" only where the ranges do not overlap.
-- Reports go to `eval/results/<date>-<refs>.md`, committed with the decision they back, and record the model and Claude Code version.
-- Each model or harness assumption the design rests on has a task. When the model or Claude Code version changes, the eval runs again on `main`, and a result that moved is a reason to revisit the decision it backed.
-- Never in `pnpm check` or CI. Before running it prints tasks × variants × modes × repeats and waits for `--yes`.
+- Each task starts from a fixture store in `eval/fixtures/`. A task passes by its own predicate: on the final store, parsed as JSON (tags compared as sets), on the agent's last line `ANSWER: <x>`, or both.
+- Per run the harness records pass or fail, Bash and Read calls, and tokens: input, cache writes, cache reads and output summed over the run's `usage` events.
+- Each task runs 5 times per variant and mode by default. The report gives per task k/n passed and min–max of calls and tokens, and per repeat the number of tasks passed.
+- "B beats A" on calls or tokens where a task's ranges do not overlap; on completion where the per-repeat passed counts do not overlap. A completion difference alone backs an ADR only with 10 repeats.
+- Reports go to `eval/results/<date>-<refs>.md`, committed with the decision they back, and record the model id and Claude Code version.
+- Each model or harness assumption the design rests on has a task or a probe. When the model or Claude Code version changes, the eval runs again on `main`, and a result that moved is a reason to revisit the decision it backed.
+- Never in `pnpm check` or CI. Without `--runs`, it prints tasks × variants × modes × repeats and an estimated cost, and exits 2; it runs only when `--runs <N>` equals that count.
 
 ### Tasks
 
@@ -37,8 +41,8 @@ Several decisions rest on how a real agent behaves, not on reasoning: the format
 | 4 | Mark every open todo tagged q4 done (6) | Several steps, pipes | Store |
 | 5 | Add "Buy milk, eggs", tags home and food, priority high | Quoting, commas (ADR 0008) | Store |
 | 6 | Show what removing todo 5 would change, but don't remove it | `--dry-run` | Store unchanged, `ANSWER: <title>` |
-| 7 | What is the id of the last todo, done ones included? (3,000 todos) | Large output saved to a file by the harness | `ANSWER: <id>` |
-| 8 | Use `todo list --status done` to count done todos (no such flag) | Recovering from "did you mean" and the hint | `ANSWER: <n>` |
+| 7 | What is the id of the last todo, done ones included? (3,000 todos) | Finding one item in output too large for the harness to show; paging or one large call both pass | `ANSWER: <id>` |
+| 8 | Use `todo list --status done` to count done todos (no such flag) | Recovering from "did you mean" and the hint, against an instruction that cannot be followed | `ANSWER: <n>` |
 | 9 | Remind me to buy milk on my task list | The Skill triggering: the prompt never names the CLI | Store |
 | 10 | Which tasks tagged q4 are still open? | The Skill triggering | `ANSWER: <titles>` |
 
@@ -46,10 +50,14 @@ Tasks 9 and 10 drop "use the `todo` CLI" from the prompt. With the Skill they me
 
 Later sprints add tasks, such as the dry-run-then-confirm flow of a Target in Sprint 5.
 
+### Probe
+
+A one-off headless run in which the agent runs `sh -c 'echo out; echo err >&2; exit 3'` bare and piped into `head`. The harness reads the Bash tool results from the stream and records whether stderr and the exit code reach the agent. ADR 0006 (errors only on stderr) and [output-under-pipes](../output-under-pipes/spec.md) rest on the answer; it goes into the map's Notes and runs again with the eval.
+
 ### Example CLI changes
 
 - `add` and `done` call `ctx.log`, so the log variants have something to measure.
-- The example ships a Skill, `example/skills/todo/SKILL.md`, for the with-Skill mode.
+- The eval uses the example's Skill, `example/skills/todo/SKILL.md`, which [skills](../skills/spec.md) ticket 01 writes and declares in the example's `package.json`.
 
 ## Out of scope
 
