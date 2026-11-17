@@ -519,3 +519,99 @@ test("destructive-guard runs the example in the temporary folder without the cal
   expect(env.FAKE_LOG).toBeUndefined();
   expect(basename(cwd)).toBe(basename(env.HOME ?? ""));
 });
+
+test("a write or destructive List Command runs with --limit 1 only beside --dry-run", async () => {
+  const listing = (command: string, effect: string) => ({
+    command,
+    effect,
+    list: { limit: 50 },
+    examples: [{ line: `fake ${command}`, argv: [command] }],
+  });
+  const schema = {
+    ...SCHEMA,
+    commands: [listing("archive", "write"), listing("purge", "destructive")],
+  };
+  const { ran } = await checkConformance({
+    command: await fake('out("[]")', { schema }),
+    env: { FAKE_LOG: log },
+  });
+  expect(ran).toContain("list-limit");
+  const limited = (await calls()).filter((c) => c.argv.includes("--limit"));
+  expect(limited.map((c) => c.argv)).toEqual(
+    expect.arrayContaining([
+      ["archive", "--dry-run", "--limit", "1"],
+      ["purge", "--dry-run", "--limit", "1"],
+    ]),
+  );
+  expect(limited).toHaveLength(2);
+});
+
+const KILL_GRACE_TEST_MS = 6_000;
+
+test(
+  "a grandchild that ignores SIGTERM is killed after the grace even when the child has exited",
+  async () => {
+    const pids = join(scratch, "grandchildren");
+    const body = `if (argv[0] === "show") {
+  const { spawn } = await import("node:child_process");
+  const grandchild = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"], { stdio: "ignore" });
+  appendFileSync(${JSON.stringify(pids)}, grandchild.pid + "\\n");
+  setInterval(() => {}, 1000);
+} else out("{}");`;
+    await check(body);
+    const grandchildren = (await readFile(pids, "utf8")).trimEnd().split("\n").map(Number);
+    expect(grandchildren.length).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, KILL_GRACE_TEST_MS));
+    try {
+      expect(grandchildren.filter(isAlive)).toEqual([]);
+    } finally {
+      for (const pid of grandchildren.filter(isAlive)) process.kill(pid, "SIGKILL");
+    }
+  },
+  DEADLINE_TEST_MS + KILL_GRACE_TEST_MS,
+);
+
+test("a List Command whose --limit 1 call breaks the failure contract fails list-limit", async () => {
+  const schema = {
+    ...LIST_SCHEMA,
+    commands: LIST_SCHEMA.commands.map((command) => ({
+      ...command,
+      errors: { NOT_FOUND: { exitCode: 3, description: "No such item." } },
+    })),
+  };
+  const failing = async (failure: string) =>
+    (
+      await checkConformance({
+        command: await fake(`if (argv.includes("--limit")) { ${failure} } else out("[]");`, {
+          schema,
+        }),
+        env: { FAKE_LOG: log },
+      })
+    ).failures;
+  const argv = ["items", "--tag", "a", "--limit", "1"];
+  expect(await failing('fail("NOT_FOUND", 3);')).toEqual([]);
+  expect(await failing('fail("INTERNAL", 1);')).toEqual([
+    { check: "list-limit", argv, expected: "no framework failure-class code", actual: "INTERNAL" },
+  ]);
+  expect(await failing('err("boom"); process.exitCode = 1;')).toEqual([
+    {
+      check: "list-limit",
+      argv,
+      expected: "an Error Line as the last line of stderr",
+      actual: "boom",
+    },
+  ]);
+});
+
+test("a Next Line whose next has no string command fails list-limit", async () => {
+  const line = '{"next":{"cursor":"1","command":123}}';
+  const { failures } = await checkList(`out("[1]"); err(${JSON.stringify(line)})`);
+  expect(failures).toEqual([
+    {
+      check: "list-limit",
+      argv: ["items", "--tag", "a", "--limit", "1"],
+      expected: "a Next Line whose next.command is a string",
+      actual: line,
+    },
+  ]);
+});

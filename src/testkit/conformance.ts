@@ -123,7 +123,8 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     const pipeClosed = await Promise.all(
       calls.map((c, i) => (examples[i]?.read ? checkPipeClosed(spawner, c) : [])),
     );
-    const listCalls = await Promise.all(listLimitArgvs(schema).map((argv) => call(spawner, argv)));
+    const lists = listLimitCalls(schema);
+    const listCalls = await Promise.all(lists.map((list) => call(spawner, list.argv)));
     const guardCalls = await Promise.all(
       destructiveArgvs(schema).map((argv) => call(isolated, argv)),
     );
@@ -133,7 +134,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
       ...calls.map((c, i) => judge(c, examples[i]?.errors ?? {})),
       ...stdinCalls.map(judgeStdinClosed),
       ...pipeClosed.flat(),
-      ...listCalls.map((c) => judgeListLimit(c, schema)),
+      ...listCalls.map((c, i) => judgeListLimit(c, schema, lists[i]?.errors ?? {})),
       ...guardCalls.map(judgeDestructiveGuard),
     ]);
   } finally {
@@ -160,18 +161,28 @@ function schemaOf(schemaCall: Call): CliSchema | undefined {
 function examplesOf(schema: CliSchema): Example[] {
   return schema.commands.flatMap((command) =>
     command.examples.map((example) => ({
-      argv: command.effect === "read" ? example.argv : [...example.argv, "--dry-run"],
+      argv: byEffect(command, example.argv),
       errors: { ...schema.errors, ...command.errors },
       read: command.effect === "read",
     })),
   );
 }
 
-function listLimitArgvs(schema: CliSchema | undefined): string[][] {
-  return (schema?.commands ?? []).flatMap((command) => {
+function listLimitCalls(schema: CliSchema): Omit<Example, "read">[] {
+  return schema.commands.flatMap((command) => {
     const example = command.examples[0];
-    return command.list && example ? [[...example.argv, "--limit", "1"]] : [];
+    if (!command.list || !example) return [];
+    return [
+      {
+        argv: [...byEffect(command, example.argv), "--limit", "1"],
+        errors: { ...schema.errors, ...command.errors },
+      },
+    ];
   });
+}
+
+function byEffect(command: CliSchema["commands"][number], argv: string[]): string[] {
+  return command.effect === "read" ? argv : [...argv, "--dry-run"];
 }
 
 function destructiveArgvs(schema: CliSchema | undefined): string[][] {
@@ -203,9 +214,18 @@ function judgeDestructiveGuard(c: Call): Judged {
 
 const NextLine = z.object({ next: z.object({ command: z.string() }) });
 
-function judgeListLimit(c: Call, schema: CliSchema | undefined): Judged {
+function judgeListLimit(c: Call, schema: CliSchema, errors: PublishedErrors): Judged {
   if (c.kind === "killed") return judgeDeadline(c);
-  if (c.exitCode !== 0) return { ran: ["deadline"], failures: [] };
+  if (c.exitCode !== 0) {
+    return {
+      ran: ["deadline", "list-limit"],
+      failures: [...errorLine(c, errors), ...internalError(c)].map((f) => ({
+        ...f,
+        check: "list-limit",
+        argv: c.argv,
+      })),
+    };
+  }
   const fail = (expected: string, actual: string): Failure => ({
     check: "list-limit",
     argv: c.argv,
@@ -213,8 +233,11 @@ function judgeListLimit(c: Call, schema: CliSchema | undefined): Judged {
     actual,
   });
   const data = parseJson(c.stdout);
-  const next = NextLine.safeParse(parseJson(c.stderr.trimEnd().split("\n").at(-1) ?? ""));
-  const paths = (schema?.commands ?? []).map((command) => command.command.split(" "));
+  const lastLine = c.stderr.trimEnd().split("\n").at(-1) ?? "";
+  const lastJson = parseJson(lastLine);
+  const hasNext = typeof lastJson === "object" && lastJson !== null && "next" in lastJson;
+  const next = NextLine.safeParse(lastJson);
+  const paths = schema.commands.map((command) => command.command.split(" "));
   const nextPath = next.success ? next.data.next.command.split(" ").slice(1) : [];
   const namesCommand = paths.some((path) => path.every((word, i) => nextPath[i] === word));
   return {
@@ -223,6 +246,9 @@ function judgeListLimit(c: Call, schema: CliSchema | undefined): Judged {
       ...(Array.isArray(data) && data.length <= 1
         ? []
         : [fail("at most one item with --limit 1", c.stdout)]),
+      ...(hasNext && !next.success
+        ? [fail("a Next Line whose next.command is a string", lastLine)]
+        : []),
       ...(!next.success || namesCommand
         ? []
         : [fail("next.command names a command in --schema", next.data.next.command)]),
@@ -448,14 +474,13 @@ function call(spawner: Spawner, argv: string[], conditions: Conditions = {}): Pr
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
     let killed = false;
-    let kill: NodeJS.Timeout | undefined;
     const signalGroup = (signal: NodeJS.Signals): void => {
       if (child.pid !== undefined) killGroup(child.pid, signal);
     };
     const deadline = setTimeout(() => {
       killed = true;
       signalGroup("SIGTERM");
-      kill = setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
+      setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
     }, CALL_DEADLINE_MS);
     child.on("error", (error) => {
       clearTimeout(deadline);
@@ -465,7 +490,6 @@ function call(spawner: Spawner, argv: string[], conditions: Conditions = {}): Pr
     });
     child.on("close", (code, signal) => {
       clearTimeout(deadline);
-      clearTimeout(kill);
       child.stdin?.destroy();
       if (killed) return resolve({ kind: "killed", argv });
       resolve({
