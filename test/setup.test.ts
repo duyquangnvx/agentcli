@@ -473,8 +473,8 @@ test("setup replaces an earlier copy and an earlier link, linking .claude relati
   const link = join(m.home, ".claude/skills/tool");
   await mkdir(copy, { recursive: true });
   await writeFile(join(copy, "stale.md"), "from 0.9.0");
-  await mkdir(link, { recursive: true });
-  await writeFile(join(link, "SKILL.md"), "an old copy");
+  await mkdir(join(m.home, ".claude/skills"), { recursive: true });
+  await symlink(copy, link, "dir");
   await recordEarlier(m);
 
   const r = await setupCli(m, await npxCache()).run(["setup"]);

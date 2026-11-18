@@ -1,8 +1,7 @@
-import { lstat, readlink, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { rm } from "node:fs/promises";
 import { deniedAsWriteDenied } from "./errors.ts";
 import type { SkillsRecord } from "./record.ts";
-import { exists, hashOf, placeSkill, type SkillPlan } from "./skills.ts";
+import { exists, hashOf, isUnchanged, placeSkill, type SkillPlan } from "./skills.ts";
 
 export interface SkillRemoval {
   name: string;
@@ -40,19 +39,6 @@ export function planSync(declared: readonly SkillPlan[], record: SkillsRecord | 
       .filter(({ paths }) => paths.length > 0),
   };
 }
-
-const pointsAt = async (link: string, copy: string): Promise<boolean> =>
-  (await lstat(link)).isSymbolicLink() && resolve(dirname(link), await readlink(link)) === copy;
-
-/** A recorded path is ours to delete while a copy holds what was written, and a link still points at its copy. */
-const isUnchanged = async (
-  path: string,
-  { copy, hash }: { copy: string; hash: string },
-): Promise<boolean> => {
-  if (path !== copy && (await pointsAt(path, copy))) return true;
-  const stats = await lstat(path);
-  return stats.isDirectory() && (await hashOf(path)) === hash;
-};
 
 const removeRecorded = async (
   removals: readonly SkillRemoval[],

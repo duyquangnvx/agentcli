@@ -11,7 +11,7 @@ import {
   rm,
   symlink,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
 
@@ -136,3 +136,16 @@ export async function hashOf(dir: string): Promise<string> {
   }
   return hash.digest("hex");
 }
+
+const pointsAt = async (link: string, copy: string): Promise<boolean> =>
+  (await lstat(link)).isSymbolicLink() && resolve(dirname(link), await readlink(link)) === copy;
+
+/** A recorded path is ours to delete while a copy holds what was written, and a link still points at its copy. */
+export const isUnchanged = async (
+  path: string,
+  { copy, hash }: { copy: string; hash: string },
+): Promise<boolean> => {
+  if (path !== copy && (await pointsAt(path, copy))) return true;
+  const stats = await lstat(path);
+  return stats.isDirectory() && (await hashOf(path)) === hash;
+};

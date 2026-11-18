@@ -9,7 +9,7 @@ import {
   skillsRecordPath,
 } from "../home.ts";
 import { deniedAsWriteDenied, recordInvalid, skillConflict } from "./errors.ts";
-import { exists, type SkillPlan } from "./skills.ts";
+import { exists, isUnchanged, type SkillPlan } from "./skills.ts";
 
 export type { SkillsRecord } from "../home.ts";
 
@@ -44,17 +44,29 @@ export async function writeRecord(path: string, record: SkillsRecord): Promise<v
   }, path);
 }
 
-/** Fails as SKILL_CONFLICT on the first copy or link path of `skills` that exists and `record` does not hold. */
+type RecordedSkill = SkillsRecord["skills"][string];
+
+/** Whether `path` may be written: absent, or recorded and, for a link, still pointing at its recorded copy. */
+const isOurs = async (path: string, entry: RecordedSkill | undefined): Promise<boolean> => {
+  if (!(await exists(path))) return true;
+  if (entry === undefined) return false;
+  return path === entry.copy || (await isUnchanged(path, entry));
+};
+
+/** Fails as SKILL_CONFLICT on the first copy or link path of `skills` that exists and `record` does not hold, or a recorded link no longer pointing at its copy. */
 export async function assertNoConflict(
   skills: readonly SkillPlan[],
   record: SkillsRecord | null,
   cliName: string,
 ): Promise<void> {
-  const recorded = new Set(
-    Object.values(record?.skills ?? {}).flatMap(({ copy, links }) => [copy, ...links]),
+  const owners = new Map(
+    Object.values(record?.skills ?? {}).flatMap((entry) =>
+      [entry.copy, ...entry.links].map((path) => [path, entry] as const),
+    ),
   );
   for (const path of skills.flatMap(({ copy, links }) => [copy, ...links])) {
-    if (recorded.has(path)) continue;
-    if (await deniedAsWriteDenied(() => exists(path), path)) throw skillConflict(path, cliName);
+    if (!(await deniedAsWriteDenied(() => isOurs(path, owners.get(path)), path))) {
+      throw skillConflict(path, cliName);
+    }
   }
 }

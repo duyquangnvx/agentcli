@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, readlink, writeFile } from "node:fs/promises";
+import { readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -165,4 +165,31 @@ test("setup gives each Skill a docs link to the installed package's docs folder"
   expect(await readFile(join(linkOf(m, "tracker"), "docs/deploy.md"), "utf8")).toBe(
     "# Deploy\n\ndeploy of 1.0.0",
   );
+});
+
+test("update fails as SKILL_CONFLICT over a recorded link repointed away from its copy, and leaves it", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  const mine = await scratch();
+  await rm(linkOf(m, "tracker"));
+  await symlink(mine, linkOf(m, "tracker"), "dir");
+  m.release("2.0.0", V2);
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: linkOf(m, "tracker") });
+  expect(await readlink(linkOf(m, "tracker"))).toBe(mine);
+  expect(m.calls.filter((args) => args[0] === "install")).toHaveLength(1);
+});
+
+test("update leaves a dropped Skill's link repointed away from its copy, and lists it as kept", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  const mine = await scratch();
+  await rm(linkOf(m, "tracker-old"));
+  await symlink(mine, linkOf(m, "tracker-old"), "dir");
+  m.release("2.0.0", V2);
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data.skills.kept).toEqual([linkOf(m, "tracker-old")]);
+  expect(await readlink(linkOf(m, "tracker-old"))).toBe(mine);
 });
