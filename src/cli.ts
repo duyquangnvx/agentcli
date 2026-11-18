@@ -15,6 +15,7 @@ import { readDocs } from "./docs.ts";
 import { type EnvSource, envFilePath } from "./env.ts";
 import { checkFields } from "./fields.ts";
 import { type CliMeta, commandHelp, describe, groupHelp, type PackageContents } from "./help.ts";
+import { staleSkillsLine } from "./home.ts";
 import type { Stdin } from "./input.ts";
 import { invoke } from "./invoke.ts";
 import {
@@ -120,6 +121,15 @@ export function createCli(config: CliConfig): Cli {
     skills: cli.skills,
   });
 
+  async function treeHelp(
+    path: readonly string[],
+    tree: CommandTree,
+    options: RunOptions,
+  ): Promise<string> {
+    const stale = path.length ? "" : await staleSkillsLine(cli, options.env ?? {}, homedir());
+    return groupHelp(meta, path, tree, options.envFile, contents().docs, stale);
+  }
+
   async function reply(
     at: CommandPath,
     node: AnyCommand | CommandTree,
@@ -143,7 +153,7 @@ export function createCli(config: CliConfig): Cli {
       return {
         result: {
           kind: "text",
-          text: groupHelp(meta, path, node, options.envFile, contents().docs),
+          text: await treeHelp(path, node, options),
         },
       };
     if (globals.help)

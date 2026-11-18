@@ -1,38 +1,25 @@
 import { z } from "zod";
-import { configDirOf } from "../home.ts";
 import { type Command, defineCommand } from "../index.ts";
 import { SETUP_ERRORS } from "./errors.ts";
 import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
-import {
-  assertNoConflict,
-  readRecord,
-  recordEnv,
-  recordOf,
-  recordPath,
-  writeRecord,
-} from "./record.ts";
-import {
-  CLAUDE_CONFIG_DIR,
-  linkFoldersOf,
-  placeSkill,
-  type SkillPlan,
-  skillPlans,
-} from "./skills.ts";
+import { assertNoConflict, readRecord, recordEnv, recordPathOf, writeRecord } from "./record.ts";
+import { CLAUDE_CONFIG_DIR, linkFoldersOf, skillPlans } from "./skills.ts";
+import { declaredIn, planSync, recordOf, runSync, type SkillSync } from "./sync.ts";
 
 interface SetupPlan {
   package: string;
   from: string;
   latest: string;
   prefix: string;
-  skills: SkillPlan[];
+  skills: SkillSync;
 }
 
 export function setupCommand({ npm, home, links, packageOf }: Installer): Command {
   return defineCommand({
     description:
-      "Install the latest version of this CLI globally, with every Skill it declares, and record the Skills.",
+      "Install the latest version of this CLI globally, sync the Skills it declares, and record them.",
     effect: "write",
     input: z.object({}),
     env: recordEnv.extend({ CLAUDE_CONFIG_DIR }),
@@ -44,9 +31,10 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       const latest = await pkgNpm.latestVersion();
       const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
-      const skills = skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env));
-      const record = await readRecord(recordPath(configDirOf(ctx.cli.name, ctx.env, home)));
-      await assertNoConflict(skills, record, ctx.cli.name);
+      const declared = skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env));
+      const record = await readRecord(recordPathOf(ctx.cli.name, ctx.env, home));
+      const skills = planSync(declared, record);
+      await assertNoConflict(declaredIn(skills), record, ctx.cli.name);
       return { package: pkg.name, from: pkg.version, latest, prefix, skills };
     },
     apply: async (plan, ctx) => {
@@ -54,17 +42,16 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
       await packageNpm(npm, pkg).install(plan.latest);
       const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
-      const skills = skillPlans(
+      const declared = skillPlans(
         installed.skills,
         installed.dir,
         home,
         linkFoldersOf(links, ctx.env),
       );
-      for (const skill of skills) await placeSkill(skill);
-      await writeRecord(
-        recordPath(configDirOf(ctx.cli.name, ctx.env, home)),
-        recordOf(installed.version, skills),
-      );
+      const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
+      const record = await readRecord(recordPath);
+      const skills = await runSync(planSync(declared, record), record);
+      await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
       return { ...plan, skills };
     },
   });

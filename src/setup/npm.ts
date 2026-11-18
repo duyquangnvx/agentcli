@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
 import { CliError } from "../index.ts";
 import { packageNotFound, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
@@ -79,8 +80,20 @@ const PRINT_GLOBAL_PREFIX =
     ? ["exec", "-g", "--script-shell=cmd.exe", "-c", "echo %npm_config_global_prefix%"]
     : ["exec", "-g", "--script-shell=/bin/sh", "-c", 'echo "$npm_config_global_prefix"'];
 
+const SkillList = z.array(z.string().min(1));
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
 export interface PackageNpm {
   latestVersion(): Promise<string>;
+  /** The Skill folders `version` declares in its `agentcli.skills`, read from the registry. */
+  skillsOf(version: string): Promise<string[]>;
   globalPrefix(): Promise<string>;
   install(version: string): Promise<void>;
 }
@@ -103,6 +116,17 @@ export const packageNpm = (npm: NpmRunner, pkg: Package): PackageNpm => {
       if (result.exitCode === 0) return result.stdout.trim();
       if (NOT_FOUND.test(result.stderr)) throw packageNotFound(pkg.name, pkg.registry);
       throw npmFailed(result.argv, result);
+    },
+    skillsOf: async (version) => {
+      const args = ["view", `${pkg.name}@${version}`, "agentcli.skills", "--json"];
+      const stdout = await stdoutOf(args);
+      if (stdout === "") return [];
+      const parsed = SkillList.safeParse(parseJson(stdout));
+      if (parsed.success) return parsed.data;
+      throw new CliError("NPM_FAILED", "npm did not print a list of Skill folders.", {
+        hint: "Read what npm printed in details.stdout.",
+        details: { argv: ["npm", ...args, ...pkg.registryFlags], stdout },
+      });
     },
     globalPrefix: async () => {
       const stdout = await stdoutOf(PRINT_GLOBAL_PREFIX);

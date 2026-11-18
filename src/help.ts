@@ -163,6 +163,7 @@ export function groupHelp(
   tree: CommandTree,
   envFile: string | undefined,
   docs: Docs | null,
+  staleSkills = "",
 ): string {
   const commands = flatten(tree, path).map(({ path: p, command }): [string, string] => [
     p.join(" "),
@@ -175,6 +176,7 @@ export function groupHelp(
     path.length
       ? ""
       : `${meta.name} ${meta.version}${meta.description ? ` — ${meta.description}` : ""}`,
+    path.length ? "" : staleSkills,
     `Usage: ${commandPath(meta.name, path).label} <command> [flags]`,
     `Commands:\n${table(commands)}`,
     `Global flags:\n${table(globals)}`,

@@ -1,4 +1,16 @@
-import { cp, lstat, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
@@ -88,4 +100,20 @@ export async function placeSkill({ from, copy, links }: SkillPlan): Promise<void
   if (!(await deniedAsWriteDenied(() => exists(skillFile)))) throw skillMissing(skillFile);
   await deniedAsWriteDenied(() => replaceWithCopy(from, copy), copy);
   for (const link of links) await deniedAsWriteDenied(() => replaceWithLink(copy, link), link);
+}
+
+/** A digest of every file's path and content, and every symlink's target, under `dir`. */
+export async function hashOf(dir: string): Promise<string> {
+  const hash = createHash("sha256");
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  const paths = entries
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort((a, b) => (a < b ? -1 : Number(a > b)));
+  for (const path of paths) {
+    const stats = await lstat(path);
+    hash.update(`${relative(dir, path)}\0`);
+    if (stats.isSymbolicLink()) hash.update(`-> ${await readlink(path)}\0`);
+    else if (stats.isFile()) hash.update(`${stats.size}\0`).update(await readFile(path));
+  }
+  return hash.digest("hex");
 }
