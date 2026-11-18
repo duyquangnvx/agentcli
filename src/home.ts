@@ -32,10 +32,7 @@ const SkillsRecordSchema: z.ZodType<SkillsRecord> = z.object({
 export const skillsRecordPath = (configDir: string): string => join(configDir, "skills.json");
 
 export class InvalidSkillsRecord extends Error {
-  constructor(
-    readonly path: string,
-    reason: string,
-  ) {
+  constructor(path: string, reason: string) {
     super(`${path} is not a skills record: ${reason}`);
   }
 }
