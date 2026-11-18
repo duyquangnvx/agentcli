@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
@@ -197,5 +197,36 @@ test("the example CLI declares its todo Skill and docs", async () => {
   expect(data).toMatchObject({
     skills: [{ name: "todo", path: join(exampleDir, "skills/todo") }],
     docs: join(exampleDir, "docs"),
+  });
+});
+
+test("a Skill whose SKILL.md is a folder fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { skills: ["skills/acme"] } },
+    files: ["skills/acme/SKILL.md/README.md"],
+  });
+
+  expect(createFrom(dir)).toThrow(`Invalid package.json:\n  Skill "skills/acme" has no SKILL.md.`);
+});
+
+test("ctx.cli carries absolute Skill and docs paths for a relative packageDir", async () => {
+  const dir = await packageWith({
+    manifest: {
+      version: "1.0.0",
+      files: ["skills", "docs"],
+      agentcli: { skills: ["skills/acme"], docs: "docs" },
+    },
+    files: ["skills/acme/SKILL.md", "docs/guide.md"],
+  });
+  const cli = createCli({ name: "acme", packageDir: relative(process.cwd(), dir), commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toEqual({
+    name: "acme",
+    version: "1.0.0",
+    packageDir: dir,
+    skills: [{ name: "acme", path: join(dir, "skills/acme") }],
+    docs: join(dir, "docs"),
   });
 });

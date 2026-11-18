@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, join, posix } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 import { z } from "zod";
 
 export interface Skill {
@@ -52,12 +52,15 @@ function isShipped(path: string, files: readonly string[] | undefined): boolean 
 const isFolder = (path: string): boolean =>
   statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
+const isFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
 function skillIssues(packageDir: string, declared: readonly string[]): string[] {
   const named = new Map<string, string>();
   return declared.flatMap((skill) => {
     const issues: string[] = [];
     const dir = join(packageDir, skill);
-    if (!existsSync(join(dir, "SKILL.md"))) issues.push(`Skill "${skill}" has no SKILL.md.`);
+    if (!isFile(join(dir, "SKILL.md"))) issues.push(`Skill "${skill}" has no SKILL.md.`);
     if (existsSync(join(dir, "docs")))
       issues.push(
         `Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`,
@@ -70,7 +73,8 @@ function skillIssues(packageDir: string, declared: readonly string[]): string[] 
   });
 }
 
-export function readCliPackage(name: string, packageDir: string): CliPackage {
+export function readCliPackage(name: string, givenDir: string): CliPackage {
+  const packageDir = resolve(givenDir);
   const path = join(packageDir, "package.json");
   const parsed = Manifest.safeParse(JSON.parse(readFileSync(path, "utf8")));
   if (!parsed.success) {
