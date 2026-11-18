@@ -596,6 +596,21 @@ test("setup writes skills.json under XDG_CONFIG_HOME when it is set", async () =
   expect(existsSync(join(m.home, ".config"))).toBe(false);
 });
 
+test("setup links each Skill under CLAUDE_CONFIG_DIR when it is set, and records that link", async () => {
+  const m = await machine();
+  const claude = await scratch();
+  const r = await setupCli(m, await npxCache()).run(["setup"], {
+    env: { CLAUDE_CONFIG_DIR: claude },
+  });
+  expect(r.error).toBeUndefined();
+  const link = join(claude, "skills/tool");
+  expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+  expect(existsSync(join(m.home, ".claude"))).toBe(false);
+  expect(await readRecord(join(m.home, ".config/tool/skills.json"))).toMatchObject({
+    skills: { tool: { links: [link] } },
+  });
+});
+
 test("setup of a CLI without Skills installs it and records no Skills", async () => {
   const m = await machine({ skills: [] });
   const cli = setupCli(m, await npxCache("1.1.0", []));
@@ -616,6 +631,13 @@ test("setup --help describes setup without a Setup Line", async () => {
   expect(r.exitCode).toBe(0);
   expect(r.stdout).toContain("Skill");
   expect(r.stdout).not.toContain("npx");
+});
+
+test("setup --help and update --help list CLAUDE_CONFIG_DIR", async () => {
+  const m = await machine();
+  const cli = setupCli(m, m.globalDir);
+  expect((await cli.run(["setup", "--help"])).stdout).toContain("CLAUDE_CONFIG_DIR");
+  expect((await cli.run(["update", "--help"])).stdout).toContain("CLAUDE_CONFIG_DIR");
 });
 
 test("setup from a package that does not ship its skill keeps the skill in place and fails as SKILL_MISSING", async () => {

@@ -6,7 +6,13 @@ import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
 import { recordOf, recordPath, writeRecord } from "./record.ts";
-import { placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
+import {
+  CLAUDE_CONFIG_DIR,
+  linkFoldersOf,
+  placeSkill,
+  type SkillPlan,
+  skillPlans,
+} from "./skills.ts";
 
 interface SetupPlan {
   package: string;
@@ -29,6 +35,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
         .describe(
           "Holds the CLI's config folder, where skills.json records the Skills. Default ~/.config.",
         ),
+      CLAUDE_CONFIG_DIR,
     }),
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
@@ -43,7 +50,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
         from: pkg.version,
         latest,
         prefix,
-        skills: skillPlans(pkg.skills, globalDir, home, links),
+        skills: skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env)),
       };
     },
     apply: async (plan, ctx) => {
@@ -51,7 +58,12 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
       await packageNpm(npm, pkg).install(plan.latest);
       const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
-      const skills = skillPlans(installed.skills, installed.dir, home, links);
+      const skills = skillPlans(
+        installed.skills,
+        installed.dir,
+        home,
+        linkFoldersOf(links, ctx.env),
+      );
       for (const skill of skills) await placeSkill(skill);
       await writeRecord(
         recordPath(configDirOf(ctx.cli.name, ctx.env, home)),
