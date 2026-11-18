@@ -338,3 +338,43 @@ test.each(["save", "start"])(
     expect(events).toEqual(["dispose"]);
   },
 );
+
+test("a signal while a dry run's input is checked, after the resources exist, starts no plan", async () => {
+  const cancel = new AbortController();
+  const events: string[] = [];
+  let created = false;
+  const conn = defineResource({
+    create: () => {
+      created = true;
+      return "conn";
+    },
+    dispose: () => {
+      events.push("dispose");
+    },
+  });
+  const save = defineCommand({
+    description: "Save.",
+    input: z.object({
+      name: z
+        .string()
+        .transform((name) => {
+          if (created) cancel.abort("SIGTERM");
+          return name;
+        })
+        .describe("Name"),
+    }),
+    effect: "write",
+    output: z.null(),
+    uses: { conn },
+    examples: [{ input: { name: "a" } }],
+    plan: () => {
+      events.push("plan");
+      return {};
+    },
+    apply: () => null,
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { save } });
+  const r = await cli.run(["save", "--name", "a", "--dry-run"], { signal: cancel.signal });
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect(events).toEqual(["dispose"]);
+});

@@ -62,7 +62,7 @@ export interface Scope {
   values(uses: readonly Used[]): Readonly<Record<string, unknown>>;
   /** Runs `plan`, with every resource's `fetch` read-only meanwhile. */
   planning<T>(plan: () => Promise<T>): Promise<T>;
-  /** Throws `Cancelled` once the call is cancelled or the scope is closing, so no further phase starts. */
+  /** Throws `Cancelled` once the call is cancelled or the scope is closing; called right before `run`, `plan`, `apply` or the first check starts. */
   proceed(): void;
 }
 

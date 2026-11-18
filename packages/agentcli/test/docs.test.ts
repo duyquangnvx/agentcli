@@ -134,3 +134,22 @@ test("a file's title skips headings inside fenced code blocks, and keeps a # tha
     },
   });
 });
+
+test("a fence line with text after it does not close the block it is in", async () => {
+  const dir = await packageWith({
+    "docs/nested.md": "```md\n```still code\n# Fake\n```\n# Real\n",
+    "docs/tilde.md": "~~~~\n~~~\n# Fake\n~~~~ text\n# Fake too\n~~~~\n# Real\n",
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+
+  const { data } = await cli.run(["--schema"]);
+
+  expect(data).toMatchObject({
+    docs: {
+      files: [
+        { path: "nested.md", title: "Real" },
+        { path: "tilde.md", title: "Real" },
+      ],
+    },
+  });
+});

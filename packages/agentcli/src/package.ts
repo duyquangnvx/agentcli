@@ -82,19 +82,21 @@ function parseFile(path: string): Parsed {
   }
 }
 
-// CommonMark: an ATX heading is up to six `#` and a space, a closing `#` run counts only after whitespace, and a fence opens with three backticks or tildes.
+// CommonMark: an ATX heading is up to six `#` and a space, a closing `#` run counts only after whitespace, a fence opens with three backticks or tildes, and only a bare run of the same character, as long or longer, closes it.
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
 const CLOSING_HASHES = /(?:^|[ \t]+)#+$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 function firstHeading(markdown: string): string | null {
   let fence: string | undefined;
   for (const line of markdown.split(/\r?\n/)) {
-    const marker = FENCE.exec(line)?.[1];
     if (fence !== undefined) {
-      if (marker?.startsWith(fence.charAt(0)) && marker.length >= fence.length) fence = undefined;
+      const closing = CLOSING_FENCE.exec(line)?.[1];
+      if (closing?.startsWith(fence.charAt(0)) && closing.length >= fence.length) fence = undefined;
       continue;
     }
+    const marker = FENCE.exec(line)?.[1];
     if (marker !== undefined) {
       fence = marker;
       continue;

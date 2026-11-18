@@ -244,3 +244,49 @@ test("a status input that throws on the resumed input still leads back to the jo
     retryable: false,
   });
 });
+
+test.each([1, 2, 3, 4, 5])(
+  "a signal during the status input's parse number %i after apply starts no check",
+  async (at) => {
+    const cancel = new AbortController();
+    const checks: string[] = [];
+    let applied = false;
+    let parses = 0;
+    const status = defineCommand({
+      description: "Show.",
+      input: z.object({
+        id: z
+          .string()
+          .transform((id) => {
+            if (applied && ++parses === at) cancel.abort("SIGINT");
+            return id;
+          })
+          .describe("Id"),
+      }),
+      output: z.string(),
+      job: { done: () => true },
+      examples: [{ input: { id: "d7" } }],
+      run: () => {
+        checks.push("check");
+        return "done";
+      },
+    });
+    const start = defineCommand({
+      description: "Start.",
+      input: z.object({}),
+      effect: "write",
+      job: { resume: status },
+      examples: [{ input: {} }],
+      plan: () => ({}),
+      apply: (_changes, ctx) => {
+        applied = true;
+        return ctx.resume({ id: "d7" });
+      },
+    });
+    const cli = createCli({ name: "x", version: "1.0.0", commands: { start, status } });
+    const r = await cli.run(["start"], { signal: cancel.signal });
+    expect(cancel.signal.aborted).toBe(true);
+    expect(checks).toEqual([]);
+    expect([r.exitCode, r.error?.code]).toEqual([130, "CANCELLED"]);
+  },
+);

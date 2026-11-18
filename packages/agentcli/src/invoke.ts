@@ -232,6 +232,7 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
   const check = async (): Promise<unknown> =>
     conform(status, await shape.run(input, ctx), call.label);
   const { runtime } = call;
+  call.scope.proceed();
   const polled = await poll(check, shape.done, {
     startedAt: call.startedAt,
     waitS,
@@ -278,6 +279,7 @@ async function planned(
   const dryRun = call.switches.has("dryRun")
     ? dryRunOf(command, call.given, label, call.runtime.cli.name)
     : undefined;
+  call.scope.proceed();
   const changes: unknown = await call.scope.planning(async () =>
     plan(input, { ...ctx, fetch: readOnly(ctx.fetch) }),
   );
@@ -324,7 +326,6 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
   }
   const line = commandLine(cliName, status, given, carriedOf(call));
   call.runtime.onStarted({ kind: "line", line });
-  call.scope.proceed();
   return follow(call, {
     status,
     input: splitWait(status.input.parse(given)).rest,
@@ -334,6 +335,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
 }
 
 async function runRead(call: Call, shape: ShapeOf<"read">): Promise<Outcome> {
+  call.scope.proceed();
   const data: unknown = await shape.run(call.input, call.ctx);
   return { kind: "done", data: projected(conform(call.command, data, call.label), call.paths) };
 }
@@ -350,6 +352,7 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
   const { command, label, paths } = call;
   const called = listInput(call.input);
   const { limit } = called;
+  call.scope.proceed();
   const data: unknown = await shape.run(called, {
     ...call.ctx,
     page: (items, cursor) => new Page(items, cursor),
