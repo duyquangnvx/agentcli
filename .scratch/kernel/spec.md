@@ -242,6 +242,7 @@ The Outcome is a tagged union that only the Output module prints: done (data, op
 - **The docs folder's files and headings are read once, by `createCli`** (slice 11), so help and `--schema` print compiled data. Only root help and root `--schema` name the docs; a group's do not.
 - **No phase starts once the call is cancelled or its scope is closing** (final review): the scope's `proceed()` is checked between `plan` and `apply`, and between a write job's `apply` and its first check, so a `plan` that settles after the signal, even past the grace when the scope is disposed, never reaches `apply`. Between checks the poll already stops on the signal. A call stopped this way exits 130 or 143, with a `CANCELLED` Error Line when a write job's job was started. This narrows slice 09's "a call that ends within the grace keeps its outcome" to a phase that was already running.
 - **A write job's way back is recorded as soon as `apply` returns `ctx.resume`** (final review), as the status command and the raw input, before the input is checked or rendered, and replaced by the rendered call once that succeeds. So a status input whose transform throws still fails with the way back.
+- **`--confirm` always takes a value, whatever the Target's type** (final review): a boolean Target is confirmed with `--confirm true` or `--confirm false`, never `--confirm` alone or `--no-confirm`, and a dry run hands it back that way. A switch would let `--enabled --confirm` confirm without repeating the Target, which is the point of `--confirm`.
 
 ### Package metadata
 

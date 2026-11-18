@@ -486,3 +486,47 @@ test("an effect widened to write or destructive cannot skip the target", () => {
   });
   expect(typed.effect).toBe("destructive");
 });
+
+/** A destructive command whose Target is a boolean, recording what it was told to set. */
+function switches() {
+  const set: boolean[] = [];
+  const toggle = defineCommand({
+    description: "Turn publishing on or off.",
+    input: z.object({ enabled: z.boolean().describe("Publish or not") }),
+    output: z.object({ enabled: z.boolean() }),
+    effect: "destructive",
+    target: "enabled",
+    examples: [{ input: { enabled: false } }],
+    plan: ({ enabled }) => ({ enabled }),
+    apply: ({ enabled }) => {
+      set.push(enabled);
+      return { enabled };
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { toggle } });
+  return { cli, set };
+}
+
+test("--confirm takes a value for a boolean Target, true or false", async () => {
+  const { cli, set } = switches();
+  expect((await cli.run(["toggle", "--enabled", "--confirm", "true"])).exitCode).toBe(0);
+  expect((await cli.run(["toggle", "--no-enabled", "--confirm", "false"])).exitCode).toBe(0);
+  expect(set).toEqual([true, false]);
+});
+
+test("--confirm is never a switch nor negated, whatever the Target's type", async () => {
+  const { cli, set } = switches();
+  const bare = await cli.run(["toggle", "--enabled", "--confirm"]);
+  const negatedConfirm = await cli.run(["toggle", "--no-enabled", "--no-confirm"]);
+  expect([bare.exitCode, bare.error?.code]).toEqual([2, "MISSING_VALUE"]);
+  expect([negatedConfirm.exitCode, negatedConfirm.error?.code]).toEqual([2, "UNKNOWN_FLAG"]);
+  expect(set).toEqual([]);
+});
+
+test("a dry run of a boolean Target hands back --confirm with its value", async () => {
+  const { cli } = switches();
+  const r = await cli.run(["toggle", "--no-enabled", "--dry-run"]);
+  expect(r.dryRun).toEqual({ command: "x toggle --no-enabled --confirm false" });
+  const help = (await cli.run(["toggle", "--help"])).stdout;
+  expect(help).toContain("Destructive: requires --confirm <enabled>.");
+});

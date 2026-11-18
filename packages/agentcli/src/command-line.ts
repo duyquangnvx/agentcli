@@ -16,6 +16,12 @@ const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_
 
 const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name].takesValue;
 
+const isConfirm = (field: InputField): boolean =>
+  field.owner === "framework" && field.key === CONFIRM;
+
+/** A boolean field is a switch, `--name` or `--no-name`; `--confirm` always takes the Target's value, whatever its type. */
+const isSwitch = (field: InputField): boolean => field.kind === "boolean" && !isConfirm(field);
+
 /** What the parser reads words against: a command's fields and the global flags it takes. */
 export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
 
@@ -216,7 +222,7 @@ interface LongFlag {
 function longFlag(
   word: string,
   following: string | undefined,
-  byKey: ReadonlyMap<string, FieldSpec>,
+  byKey: ReadonlyMap<string, InputField>,
   { globals, refused }: Grammar,
 ): LongFlag {
   const eq = word.indexOf("=");
@@ -236,12 +242,12 @@ function longFlag(
   const field = byKey.get(camel(name)) ?? byKey.get(name);
   const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
   const globalName = camel(name);
-  if (field?.kind === "boolean") {
+  if (field && isSwitch(field)) {
     const value = inline === undefined ? true : coerce("boolean", inline, word);
     return switched({ type: "flag", field, value }, field.flag);
   }
   if (field) return valued((raw) => ({ type: "field", field, raw }));
-  if (negated?.kind === "boolean") {
+  if (negated && isSwitch(negated)) {
     return switched({ type: "flag", field: negated, value: false }, negated.flag);
   }
   const refusal = refused.find((each) => each.flag === globalName);
@@ -439,18 +445,15 @@ function renderPositionals(
 
 function renderFlags(
   input: Readonly<Record<string, unknown>>,
-  fields: readonly FieldSpec[],
+  fields: readonly InputField[],
 ): string[] {
   return fields.flatMap((field) => {
     const value = input[field.key];
     if (value === undefined || isDefault(field, value)) return [];
-    if (field.kind === "boolean") return [value ? field.flag : negated(field)];
+    if (isSwitch(field)) return [value ? field.flag : negated(field)];
     return spell(field, value).flatMap((item) => [field.flag, item]);
   });
 }
-
-const isConfirm = (field: InputField): boolean =>
-  field.owner === "framework" && field.key === CONFIRM;
 
 function renderFields(
   command: Compiled,
