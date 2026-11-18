@@ -188,11 +188,29 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
   });
 }
 
-const holdsNul = (value: unknown): boolean => {
-  if (typeof value === "string") return value.includes("\u0000");
-  if (typeof value === "object" && value !== null) return Object.values(value).some(holdsNul);
-  return false;
-};
+// A shell argument is a C string of bytes: NUL ends it, and a lone surrogate has no UTF-8 encoding.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** What in `word` no shell argument carries byte for byte, if anything. */
+function uncarried(word: string): string | undefined {
+  if (word.includes("\u0000")) return "a NUL character";
+  if (LONE_SURROGATE.test(word)) return "a lone surrogate";
+  return undefined;
+}
+
+/** Why a rendered word of `input` cannot be a shell argument, naming the field it renders. */
+function shellIssue(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string | undefined {
+  for (const field of command.fields) {
+    if (input[field.key] === undefined) continue;
+    const words = render(command, { [field.key]: input[field.key] });
+    const what = words.map(uncarried).find((found) => found !== undefined);
+    if (what) return `${field.flag} holds ${what}, which a shell argument cannot carry`;
+  }
+  return undefined;
+}
 
 /** A field's value through the field's own schema, so a coercion or transform reads the same on both sides. */
 const fieldValue = (
@@ -210,8 +228,8 @@ function roundTrip(
   input: Readonly<Record<string, unknown>>,
   label: string,
 ): string | undefined {
-  const nul = command.fields.find((field) => holdsNul(input[field.key]));
-  if (nul) return `${nul.flag} holds a NUL character, which a shell argument cannot carry`;
+  const uncarriable = shellIssue(command, input);
+  if (uncarriable) return uncarriable;
   let values: Readonly<Record<string, unknown>>;
   try {
     values = parse(command, render(command, input), label).values;

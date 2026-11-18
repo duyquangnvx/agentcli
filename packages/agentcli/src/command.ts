@@ -140,8 +140,18 @@ export interface WriteDef<
   readonly run?: never;
   /** Reads state and returns everything `apply` will do, without changing anything. */
   plan(input: z.output<I>, ctx: Context<R, EnvOf<E>>): C | Promise<C>;
-  /** Makes the changes `plan` returned. */
-  apply(changes: NoInfer<C>, ctx: Context<R, EnvOf<E>>): Result<O>;
+  /** Makes the changes `plan` returned. A property, not a method, so its parameter is checked strictly against them. */
+  readonly apply: (changes: NoInfer<C>, ctx: Context<R, EnvOf<E>>) => Result<O>;
+}
+
+/** A write command as a tree holds it, whatever its changes: a method's parameter is bivariant, so every `WriteDef` fits. */
+interface WriteCommand<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+> extends Omit<WriteDef<I, O, R, E, unknown>, "apply"> {
+  apply(changes: unknown, ctx: Context<R, EnvOf<E>>): Result<O>;
 }
 
 export type Command<
@@ -149,7 +159,7 @@ export type Command<
   O extends z.ZodType = z.ZodType,
   R extends ErrorCodes = ErrorCodes,
   E extends z.ZodObject = z.ZodObject,
-> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E> | WriteDef<I, O, R, E, unknown>) & {
+> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E> | WriteCommand<I, O, R, E>) & {
   readonly kind: "command";
 };
 
@@ -181,7 +191,7 @@ export function defineCommand(
   def:
     | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
     | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
-    | WriteDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, unknown>,
+    | WriteCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>,
 ): Command {
   return { ...def, kind: "command" };
 }

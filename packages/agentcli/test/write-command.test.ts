@@ -304,3 +304,55 @@ test("the effect decides whether a command has run or plan and apply, and plan's
   });
   expect(write.effect).toBe("write");
 });
+
+const posting = (input: z.ZodObject) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      post: defineCommand({
+        description: "Post.",
+        input,
+        output: z.null(),
+        effect: "write",
+        examples: [{ input: {} }],
+        plan: () => ({}),
+        apply: () => null,
+      }),
+    },
+  });
+
+test("a dry run whose input holds a lone surrogate fails as INVALID_INPUT", async () => {
+  const cli = posting(z.object({ title: z.string().optional().describe("Title") }));
+  const r = await cli.run(["post", "--input", "-", "--dry-run"], { stdin: '{"title":"a\\ud800"}' });
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    message: expect.stringMatching(
+      /--title holds a lone surrogate, which a shell argument cannot carry/,
+    ),
+  });
+});
+
+test("a NUL inside an object field is JSON-escaped in its word, so the dry run hands back the call", async () => {
+  const cli = posting(
+    z.object({ body: z.object({ text: z.string() }).optional().describe("Body") }),
+  );
+  const r = await cli.run(["post", "--input", "-", "--dry-run"], {
+    stdin: '{"body":{"text":"a\\u0000b"}}',
+  });
+  expect(r.exitCode).toBe(0);
+  expect(r.dryRun).toEqual({ command: `x post --body '{"text":"a\\u0000b"}'` });
+});
+
+test("apply may not declare a narrower parameter than plan returns", () => {
+  defineCommand({
+    description: "x",
+    input: z.object({}),
+    output: z.number(),
+    examples: [{ input: {} }],
+    effect: "write",
+    plan: () => ({ n: 1 }),
+    // @ts-expect-error plan's changes have no missing field
+    apply: (changes: { n: number; missing: string }) => changes.missing.length,
+  });
+});

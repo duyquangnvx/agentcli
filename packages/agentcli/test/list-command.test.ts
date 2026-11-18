@@ -509,3 +509,57 @@ test("a value --input gives as a string to a coercing field keeps the call valid
   expect(r.next).toEqual({ command: "x items --n 5 --cursor c2", cursor: "c2" });
   expect((await coerced.run(r.next?.command.split(" ").slice(1) ?? [])).exitCode).toBe(0);
 });
+
+const LONE_SURROGATE = "a\ud800b";
+
+test("a cursor holding a lone surrogate fails as OUTPUT_INVALID, since no shell argument carries it", async () => {
+  const r = await pagedWith(LONE_SURROGATE).run(["items"]);
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
+  expect(r.error?.message).toMatch(
+    /--cursor holds a lone surrogate, which a shell argument cannot carry/,
+  );
+});
+
+test("an example holding a lone surrogate is a createCli issue", () => {
+  const lone = defineCommand({
+    description: "x",
+    input: z.object({ q: z.string().describe("Query") }),
+    examples: [{ input: { q: LONE_SURROGATE } }],
+    run: () => null,
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { lone } })).toThrow(
+    "lone: Example 1 does not survive its command line: --q holds a lone surrogate, which a shell argument cannot carry",
+  );
+});
+
+test("a run hint holding a lone surrogate fails the call as INTERNAL", async () => {
+  const failing = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items,
+      get: defineCommand({
+        description: "Get one.",
+        input: z.object({}),
+        errors: { GONE: { exit: "notFound", description: "It is gone." } },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          throw ctx.fail("GONE", "Gone.", { run: { command: items, input: { tag: "\udc00" } } });
+        },
+      }),
+    },
+  });
+  const r = await failing.run(["get"]);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toMatch(/--tag holds a lone surrogate/);
+});
+
+test("an example whose object field holds a NUL renders it JSON-escaped and is valid", () => {
+  const escaped = defineCommand({
+    description: "x",
+    input: z.object({ body: z.object({ text: z.string() }).describe("Body") }),
+    examples: [{ input: { body: { text: "a\u0000b" } } }],
+    run: () => null,
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { escaped } })).not.toThrow();
+});
