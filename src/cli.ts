@@ -11,9 +11,10 @@ import {
   resolve,
   wantsJson,
 } from "./command-line.ts";
+import { readDocs } from "./docs.ts";
 import { type EnvSource, envFilePath } from "./env.ts";
 import { checkFields } from "./fields.ts";
-import { type CliMeta, commandHelp, describe, groupHelp } from "./help.ts";
+import { type CliMeta, commandHelp, describe, groupHelp, type PackageContents } from "./help.ts";
 import type { Stdin } from "./input.ts";
 import { invoke } from "./invoke.ts";
 import {
@@ -114,6 +115,11 @@ export function createCli(config: CliConfig): Cli {
   const cli = declared.info;
   const meta: CliMeta = { name: cli.name, version: cli.version, description: config.description };
 
+  const contents = (): PackageContents => ({
+    docs: cli.docs === null ? null : readDocs(cli.docs),
+    skills: cli.skills,
+  });
+
   async function reply(
     at: CommandPath,
     node: AnyCommand | CommandTree,
@@ -131,12 +137,13 @@ export function createCli(config: CliConfig): Cli {
         render: () => meta.version,
       };
     }
-    if (globals.schema) return { result: { kind: "done", data: describe(meta, path, node) } };
+    if (globals.schema)
+      return { result: { kind: "done", data: describe(meta, path, node, contents) } };
     if (!isCommand(node))
       return {
         result: {
           kind: "text",
-          text: groupHelp(meta, path, node, options.envFile),
+          text: groupHelp(meta, path, node, options.envFile, contents().docs),
         },
       };
     if (globals.help)
@@ -240,7 +247,7 @@ export function createCli(config: CliConfig): Cli {
       process.exitCode = exitCode;
     },
 
-    schema: () => describe(meta, [], config.commands),
+    schema: () => describe(meta, [], config.commands, contents),
   };
 }
 

@@ -13,6 +13,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `checkConformance` fails an example that ends in a framework failure-class code, `INTERNAL`, `OUTPUT_INVALID` or `UNSAFE_METHOD_IN_PLAN` (`internal-error`), and a failure whose code is missing from the command's `errors` and the framework's codes in `--schema` (`undeclared-code`).
 - `checkConformance` runs a List Command's first example with `--limit 1` and fails `list-limit` when it returns more than one item or its `next.command` names no command in `--schema`. It runs each `destructive` example with no confirmation flag, without `env` and in the temporary folder, and fails `destructive-guard` unless it exits 2 with `CONFIRMATION_REQUIRED`.
 - `--schema` marks each List Command with `list: { limit }`, its declared default limit.
+- Root `--help` ends with `Docs: <path>` and a line per Markdown file directly in the declared docs folder, with its first heading. Root `--schema` adds `docs: { path, files: [{ path, title }] }`, absent without a docs folder, and `skills: [{ name, path }]`. `createCli` fails when the declared docs folder does not exist.
 
 ### Changed
 
