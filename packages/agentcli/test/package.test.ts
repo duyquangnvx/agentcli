@@ -1,0 +1,224 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { expect, test } from "vitest";
+import { z } from "zod";
+import { createCli, defineCommand } from "../src/index.ts";
+
+const about = defineCommand({
+  description: "Show what the CLI knows about itself.",
+  input: z.object({}),
+  examples: [{ input: {} }],
+  run: (_input, ctx) => ctx.cli,
+});
+
+interface Layout {
+  readonly manifest: Readonly<Record<string, unknown>>;
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+async function packageWith({ manifest, files = {} }: Layout): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name: "acme", ...manifest }));
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(join(dir, file, ".."), { recursive: true });
+    await writeFile(join(dir, file), content);
+  }
+  return dir;
+}
+
+test("ctx.cli names the CLI, its version from package.json, its package folder and its docs folder", async () => {
+  const dir = await packageWith({
+    manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
+    files: { "docs/guide.md": "# Guide\n" },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toEqual({
+    name: "acme",
+    version: "2.3.4",
+    packageDir: dir,
+    docs: join(dir, "docs"),
+  });
+});
+
+test("ctx.cli holds absolute paths for a relative packageDir", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
+    files: { "docs/guide.md": "" },
+  });
+  const cli = createCli({
+    name: "acme",
+    packageDir: relative(process.cwd(), dir),
+    commands: { about },
+  });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toMatchObject({ packageDir: dir, docs: join(dir, "docs") });
+});
+
+test("ctx.cli of a CLI given a version has no package folder and no docs", async () => {
+  const cli = createCli({ name: "acme", version: "1.0.0", commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toEqual({ name: "acme", version: "1.0.0", packageDir: null, docs: null });
+});
+
+test("ctx.cli of a package without agentcli.docs has no docs", async () => {
+  const dir = await packageWith({ manifest: { version: "1.0.0" } });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toEqual({ name: "acme", version: "1.0.0", packageDir: dir, docs: null });
+});
+
+test("--version prints the version package.json declares", async () => {
+  const dir = await packageWith({ manifest: { version: "2.3.4" } });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const { data } = await cli.run(["--version"]);
+
+  expect(data).toBe("2.3.4");
+});
+
+// The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
+test("createCli takes a name and exactly one of version or packageDir", () => {
+  const options = (config: Parameters<typeof createCli>[0]) => config;
+
+  // @ts-expect-error the version comes from package.json when packageDir is given
+  options({ name: "acme", version: "1.0.0", packageDir: ".", commands: { about } });
+  // @ts-expect-error a CLI needs a version or a packageDir
+  options({ name: "acme", commands: { about } });
+  // @ts-expect-error a CLI needs a name with packageDir
+  options({ packageDir: ".", commands: { about } });
+  // @ts-expect-error a CLI needs a name with version
+  options({ version: "1.0.0", commands: { about } });
+
+  expect(options({ name: "acme", packageDir: ".", commands: { about } }).packageDir).toBe(".");
+});
+
+const createFrom = (dir: string) => () =>
+  createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+const invalidPackage = (...lines: readonly string[]) =>
+  new Error(["Invalid package.json:", ...lines.map((line) => `  ${line}`)].join("\n"));
+
+test("an agentcli.docs that is not a path fails createCli, naming the field", async () => {
+  const dir = await packageWith({ manifest: { version: "1.0.0", agentcli: { docs: ["docs"] } } });
+
+  expect(createFrom(dir)).toThrow(/^Invalid package\.json:\n {2}.*agentcli\.docs/);
+});
+
+test("a declared docs folder that does not exist fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { docs: "docs" } },
+    files: { "doc/guide.md": "" },
+  });
+
+  expect(createFrom(dir)).toThrow(invalidPackage(`Docs folder "docs" does not exist.`));
+});
+
+test("a declared docs path that is a file fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { docs: "docs" } },
+    files: { docs: "not a folder" },
+  });
+
+  expect(createFrom(dir)).toThrow(invalidPackage(`Docs folder "docs" does not exist.`));
+});
+
+test("a docs folder that package.json files does not ship fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["dist", "docs-old"], agentcli: { docs: "docs" } },
+    files: { "docs/guide.md": "" },
+  });
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`"docs" is not in "files", so the published package lacks it.`),
+  );
+});
+
+test.each([
+  ["a parent folder", ["share"], "share/docs"],
+  ["the path itself", ["./docs/"], "docs"],
+  ["a glob", ["doc?"], "docs"],
+  ["no files field", undefined, "./docs/"],
+])("a docs folder covered by %s does not fail createCli", async (_, files, docs) => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", ...(files && { files }), agentcli: { docs } },
+    files: { "share/docs/guide.md": "", "docs/guide.md": "" },
+  });
+
+  expect(createFrom(dir)).not.toThrow();
+});
+
+test.each([
+  ["malformed", "skills/acme"],
+  ["naming folders that do not exist or ship", ["skills/acme", "extra/acme"]],
+])("agentcli.skills %s is ignored", async (_, skills) => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["docs"], agentcli: { skills, docs: "docs" } },
+    files: { "docs/guide.md": "" },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toEqual({
+    name: "acme",
+    version: "1.0.0",
+    packageDir: dir,
+    docs: join(dir, "docs"),
+  });
+});
+
+test("command issues and package.json issues are reported together", async () => {
+  const dir = await packageWith({ manifest: { version: "1.0.0", agentcli: { docs: "docs" } } });
+  const bare = defineCommand({
+    description: "",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+
+  expect(() => createCli({ name: "acme", packageDir: dir, commands: { bare } })).toThrow(
+    new Error(
+      [
+        "Invalid command definitions:",
+        "  bare: Command has no description.",
+        "Invalid package.json:",
+        `  Docs folder "docs" does not exist.`,
+      ].join("\n"),
+    ),
+  );
+});
+
+test("a package.json without a version fails createCli, naming the file and the field", async () => {
+  const dir = await packageWith({ manifest: {} });
+
+  expect(createFrom(dir)).toThrow(
+    new RegExp(`^Invalid package\\.json:\\n  ${join(dir, "package.json")}: version: `),
+  );
+});
+
+test("a packageDir without package.json fails createCli, naming the file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`${join(dir, "package.json")} cannot be read: it does not exist.`),
+  );
+});
+
+test("a package.json that is not JSON fails createCli, naming the file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  await writeFile(join(dir, "package.json"), "{ version: 1 ");
+
+  expect(createFrom(dir)).toThrow(
+    new RegExp(`^Invalid package\\.json:\\n  ${join(dir, "package.json")} is not JSON: `),
+  );
+});

@@ -25,15 +25,19 @@ import {
   SIGNAL_EXIT,
   type SignalName,
 } from "./output.ts";
+import { type CliPackage, type Docs, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
-export interface CliConfig {
+/** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
+export type CliConfig = {
   readonly name: string;
-  readonly version: string;
   readonly commands: CommandTree;
-}
+} & (
+  | { readonly version: string; readonly packageDir?: never }
+  | { readonly packageDir: string; readonly version?: never }
+);
 
 export interface RunOptions {
   /** Text for a person instead of JSON, as when stdout is a terminal. Default false. */
@@ -115,16 +119,36 @@ interface JobWatch {
   started(): Started | undefined;
 }
 
+/** A CLI given a `version` has no package to read. */
+function knownPackage(config: CliConfig): CliPackage {
+  if (config.packageDir === undefined) {
+    const info = { name: config.name, version: config.version, packageDir: null, docs: null };
+    return { kind: "read", info, docs: null };
+  }
+  return readPackage(config.name, config.packageDir);
+}
+
+const issueSection = (title: string, issues: readonly string[]): string[] =>
+  issues.length ? [title, ...issues.map((issue) => `  ${issue}`)] : [];
+
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
 export function createCli(config: CliConfig): Cli {
+  const known = knownPackage(config);
   const tree = compileTree(config.commands);
   const { commands } = tree;
   const issues = [...tree.issues, ...commandIssues(commands)];
-  if (issues.length > 0) {
-    throw new Error(["Invalid command definitions:", ...issues.map((i) => `  ${i}`)].join("\n"));
+  if (issues.length > 0 || known.kind === "invalid") {
+    throw new Error(
+      [
+        ...issueSection("Invalid command definitions:", issues),
+        ...issueSection("Invalid package.json:", known.kind === "invalid" ? known.issues : []),
+      ].join("\n"),
+    );
   }
+  const cli = known.info;
+  const docsAt = (path: readonly string[]): Docs | null => (path.length ? null : known.docs);
   const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
   const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
   const helpAlias = hasHelpAlias(config.commands);
@@ -139,15 +163,17 @@ export function createCli(config: CliConfig): Cli {
     envFile: string | undefined,
   ): Reply {
     if (switches.has("version")) {
-      return { outcome: { kind: "done", data: config.version }, render: String };
+      return { outcome: { kind: "done", data: cli.version }, render: String };
     }
     if (switches.has("schema")) {
-      return { outcome: { kind: "done", data: describeGroup(config, under(path)) } };
+      return {
+        outcome: { kind: "done", data: describeGroup({ ...cli, docs: docsAt(path) }, under(path)) },
+      };
     }
     return {
       outcome: {
         kind: "help",
-        text: groupHelp({ ...config, helpAlias, envFile }, path, under(path)),
+        text: groupHelp({ ...cli, helpAlias, envFile, docs: docsAt(path) }, path, under(path)),
       },
     };
   }
@@ -159,10 +185,10 @@ export function createCli(config: CliConfig): Cli {
     envFile: string | undefined,
   ): Reply | undefined {
     if (switches.has("schema")) {
-      return { outcome: { kind: "done", data: describeCommand(config, command) } };
+      return { outcome: { kind: "done", data: describeCommand(cli, command) } };
     }
     if (switches.has("help")) {
-      return { outcome: { kind: "help", text: commandHelp({ ...config, envFile }, command) } };
+      return { outcome: { kind: "help", text: commandHelp({ ...cli, envFile }, command) } };
     }
     return undefined;
   }
@@ -186,13 +212,13 @@ export function createCli(config: CliConfig): Cli {
     const failed = way ? new JobStarted(error, way) : error;
     const failure = classify(failed, command?.errors ?? {}, labelOf(path));
     return failure.exit === "usage" && failure.hint === undefined
-      ? { ...failure, hint: usageHint(config, path, command) }
+      ? { ...failure, hint: usageHint(cli, path, command) }
       : failure;
   }
 
   async function call(
     argv: readonly string[],
-    context: Omit<Runtime, "commandLine" | "cliName" | "onStarted">,
+    context: Omit<Runtime, "commandLine" | "cli" | "onStarted">,
     job: JobWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
@@ -211,7 +237,7 @@ export function createCli(config: CliConfig): Cli {
       return {
         outcome: await invoke(command, parsed, label, {
           ...context,
-          cliName: config.name,
+          cli,
           commandLine: lineOf,
           onStarted: (way) => job.start(called, way),
         }),

@@ -19,6 +19,7 @@ import { openFile } from "./files.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import { type Clock, poll } from "./job.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
+import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
 import type { FieldSpec } from "./schema.ts";
 import {
@@ -32,8 +33,8 @@ import {
 import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
-  /** The CLI's name, which every rendered Command Line starts with. */
-  readonly cliName: string;
+  /** What `ctx.cli` holds; its name starts every rendered Command Line. */
+  readonly cli: CliInfo;
   readonly log: (message: string) => void;
   /** The Command Line that calls `command` with `input`, for a hint. */
   readonly commandLine: (command: Command, input: Readonly<Record<string, unknown>>) => string;
@@ -258,7 +259,7 @@ async function runReadJob(call: Call): Promise<Outcome> {
           `A job still running hands back its call as a Command Line, but this one ${issue}.`,
         );
       }
-      return commandLine(call.runtime.cliName, call.command, given, carriedOf(call));
+      return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
     },
   });
 }
@@ -275,7 +276,7 @@ async function planned(
 ): Promise<Planned> {
   const { command, label, ctx } = call;
   const dryRun = call.switches.has("dryRun")
-    ? dryRunOf(command, call.given, label, call.runtime.cliName)
+    ? dryRunOf(command, call.given, label, call.runtime.cli.name)
     : undefined;
   const changes: unknown = await call.scope.planning(async () =>
     plan(input, { ...ctx, fetch: readOnly(ctx.fetch) }),
@@ -307,7 +308,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
   const status = shape.resume;
   const given = without(resumed.input, WAIT);
   const issue = commandLineIssue(status, given, label);
-  const { cliName } = call.runtime;
+  const cliName = call.runtime.cli.name;
   const line = issue ? undefined : commandLine(cliName, status, given, carriedOf(call));
   call.runtime.onStarted(
     line === undefined
@@ -356,7 +357,7 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
     data: projected(conformed, paths),
     next:
       page &&
-      nextOf(command, call.given, page.cursor, label, call.runtime.cliName, carriedOf(call)),
+      nextOf(command, call.given, page.cursor, label, call.runtime.cli.name, carriedOf(call)),
   };
 }
 
@@ -401,6 +402,7 @@ export async function invoke(
         log: runtime.log,
         fetch,
         openFile,
+        cli: runtime.cli,
         signal: runtime.signal,
         fail: (code, message, { run, ...failOptions } = {}) => {
           if (!run) return new CliError(code, message, failOptions);

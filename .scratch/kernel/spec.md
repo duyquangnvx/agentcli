@@ -236,6 +236,10 @@ type Shape =
 13. **Cancellation:** the call ends with its own outcome within `ABORT_GRACE_MS` of a signal, or else exits 130/143 with no Framework Line. The one exception: once a write job's `apply` started a job, the call still ends stderr with an Error Line, `CANCELLED`, whose hint names the status command, so a caller never loses the job.
 
 The Outcome is a tagged union that only the Output module prints: done (data, optional `next`), dry run (changes, command), failed (error), cancelled (signal), or help (text printed as is in both modes, exit 0).
+- **`CliConfig` is `{ name, commands }` with exactly one of `version` or `packageDir`** (slice 11), a union whose other key is `never`, so passing both or neither is a type error. `CliInfo`, what `ctx.cli` holds, is exported.
+- **`ctx.cli` is on a command's Context, not on a resource's** (slice 11), as the spec names it. A resource that needs the config folder, such as auth's tokens, gets it when an extension package asks for it.
+- **A `package.json` that is missing, not JSON or without a `version` is a `createCli` issue**, listed under `Invalid package.json:` with the docs issues and after the command issues, naming the file (slice 11). It is input at the boundary, so it fails with a clear line rather than a stack; a read error other than a missing file still throws.
+- **The docs folder's files and headings are read once, by `createCli`** (slice 11), so help and `--schema` print compiled data. Only root help and root `--schema` name the docs; a group's do not.
 
 ### Package metadata
 

@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import type { CliInfo } from "./package.ts";
 import type {
   EnvOf,
   EnvOfUses,
@@ -29,6 +30,8 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   openFile(path: string): Promise<File>;
   /** Aborted when the call is cancelled, by SIGINT or SIGTERM; `fetch` already follows it. */
   readonly signal: AbortSignal;
+  /** The CLI's name, version, package folder and docs folder. */
+  readonly cli: CliInfo;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
   fail<I extends z.ZodObject>(
     code: keyof R & string,

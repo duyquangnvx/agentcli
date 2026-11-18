@@ -17,6 +17,7 @@ import {
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
+import type { Docs } from "./package.ts";
 import { type FieldSpec, isSchema, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
 
 export interface CliMeta {
@@ -46,9 +47,15 @@ const ALL_GLOBALS = Object.keys(GLOBAL_FLAGS).filter((name): name is GlobalName 
 const section = (title: string, rows: readonly (readonly [string, string])[]): string =>
   rows.length ? `${title}:\n${table(rows)}` : "";
 
-/** Help for the root or a group: the commands under `path`. */
+function docsSection(docs: Docs | null): string {
+  if (!docs) return "";
+  const rows = docs.files.map((file): [string, string] => [file.path, file.title ?? ""]);
+  return [`Docs: ${docs.path}`, ...(rows.length ? [table(rows)] : [])].join("\n");
+}
+
+/** Help for the root or a group: the commands under `path`, and the docs folder at the root. */
 export function groupHelp(
-  cli: HelpMeta & { readonly helpAlias: boolean },
+  cli: HelpMeta & { readonly helpAlias: boolean; readonly docs: Docs | null },
   path: readonly string[],
   commands: readonly Compiled[],
 ): string {
@@ -67,6 +74,7 @@ export function groupHelp(
     ),
     `Run "${cli.name} <command> --help"${cli.helpAlias ? ` or "${cli.name} help <command>"` : ""} for a command's flags and examples.`,
     OUTPUT_CONTRACT,
+    docsSection(cli.docs),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -216,6 +224,8 @@ export interface CliDescription extends CliMeta {
   readonly globalFlags: Readonly<Record<string, string>>;
   readonly errors: PublishedErrors;
   readonly commands: readonly CommandDescription[];
+  /** Set at the root of a CLI that declares a docs folder. */
+  readonly docs?: Docs;
 }
 
 const publishErrors = (errors: ErrorCodes): PublishedErrors =>
@@ -275,8 +285,11 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
   };
 }
 
-/** What `--schema` prints for the root or a group: the commands under it and the framework's own codes. */
-export function describeGroup(cli: CliMeta, commands: readonly Compiled[]): CliDescription {
+/** What `--schema` prints for the root or a group: the commands under it, the framework's own codes, and the docs folder at the root. */
+export function describeGroup(
+  cli: CliMeta & { readonly docs: Docs | null },
+  commands: readonly Compiled[],
+): CliDescription {
   return {
     name: cli.name,
     version: cli.version,
@@ -285,5 +298,6 @@ export function describeGroup(cli: CliMeta, commands: readonly Compiled[]): CliD
     ),
     errors: publishErrors(FRAMEWORK_ERRORS),
     commands: commands.map((command) => describeCommand(cli, command)),
+    ...(cli.docs ? { docs: cli.docs } : {}),
   };
 }

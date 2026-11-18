@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, expect, test } from "vitest";
 import { cli as todo } from "../cli.ts";
 
@@ -169,4 +170,19 @@ test("remove's help shows its example as a dry run and asks for --confirm <id>",
   expect((await cli.run([])).stdout).toMatch(
     /\n {2}remove +Remove a todo by its id\. \(destructive\)/,
   );
+});
+
+const DOCS = fileURLToPath(new URL("../docs", import.meta.url));
+
+test("root --help ends with the docs folder and the store guide", async () => {
+  expect((await cli.run(["--help"])).stdout).toMatch(
+    new RegExp(`\\n\\nDocs: ${DOCS}\\n  store\\.md  The todo store$`),
+  );
+});
+
+test("root --schema names the docs folder and the store guide", async () => {
+  expect((await cli.run(["--schema"])).data).toMatchObject({
+    version: "0.1.0",
+    docs: { path: DOCS, files: [{ path: "store.md", title: "The todo store" }] },
+  });
 });
