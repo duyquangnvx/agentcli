@@ -22,7 +22,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Removed
 
 - **Breaking:** The `@duyquangnvx/agentcli/setup` entry, with `globalSetup`: the package has no subpath exports. `setup` and `update` move to a sibling package; a CLI that imports `@duyquangnvx/agentcli/setup` stays on v0.1.3 until that package ships.
-- The package no longer ships the `agent-friendly-cli` skill under `.agents/skills/`. It stays in the [agentcli repo](https://github.com/duyquangnvx/agentcli/tree/main/.agents/skills/agent-friendly-cli).
+- **Breaking:** The package no longer ships the `agent-friendly-cli` skill under `.agents/skills/`. Read it from the [agentcli repo](https://github.com/duyquangnvx/agentcli/tree/main/.agents/skills/agent-friendly-cli) instead of `node_modules`.
 
 ## v0.1.3 (2026-11-16)
 

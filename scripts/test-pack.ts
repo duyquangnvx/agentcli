@@ -56,10 +56,30 @@ const run = (command: string, args: string[], cwd: string): void => {
   execFileSync(command, args, { cwd, stdio: ["ignore", "ignore", "inherit"] });
 };
 
+const ENTRY_FIELDS = ["main", "types", "exports", "bin"];
+
+const Entries = z.json();
+type Entries = z.infer<typeof Entries>;
+
+const pathsIn = (value: Entries): string[] => {
+  if (typeof value === "string") return value.includes("*") ? [] : [value];
+  if (Array.isArray(value)) return value.flatMap(pathsIn);
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap(pathsIn);
+};
+
 const assertShipped = (installed: string, manifest: Manifest): void => {
-  const missing = manifest.files.filter((file) => !existsSync(join(installed, file)));
+  const packed = z
+    .record(z.string(), Entries)
+    .parse(JSON.parse(readFileSync(join(installed, "package.json"), "utf8")));
+  const named = ENTRY_FIELDS.flatMap((field) => pathsIn(packed[field] ?? null));
+  const missing = [...manifest.files, ...named].filter(
+    (path) => !existsSync(join(installed, path)),
+  );
   if (missing.length > 0) {
-    throw new Error(`The installed ${manifest.name} lacks ${missing.join(", ")} from its "files".`);
+    throw new Error(
+      `The installed ${manifest.name} lacks ${missing.join(", ")}, which its package.json names.`,
+    );
   }
 };
 
