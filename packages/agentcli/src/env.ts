@@ -45,24 +45,39 @@ async function withFile(path: string, source: EnvSource): Promise<EnvSource> {
 
 interface Checked {
   readonly values: EnvValues;
-  /** The variables to name, set or not; never their values. */
-  readonly bad: readonly string[];
+  /** Declared variables that are required but not set; never their values. */
+  readonly missing: readonly string[];
+  /** Declared variables a check failed on otherwise; never their values. */
+  readonly invalid: readonly string[];
 }
 
 function check(schema: z.ZodObject, source: EnvSource): Checked {
+  const names = Object.keys(schema.shape);
   const declared = Object.fromEntries(
-    Object.keys(schema.shape).flatMap((name) => {
+    names.flatMap((name) => {
       const value = source[name];
       return isSet(value) ? [[name, value]] : [];
     }),
   );
-  const parsed = schema.safeParse(declared);
-  if (parsed.success) return { values: parsed.data, bad: [] };
-  // An issue without a path comes from a refinement across variables, so it implicates every one that is set.
-  const bad = parsed.error.issues.flatMap((issue) =>
-    issue.path.length ? [String(issue.path[0])] : Object.keys(declared),
+  let parsed: ReturnType<typeof schema.safeParse>;
+  try {
+    parsed = schema.safeParse(declared);
+  } catch {
+    // An author's transform or refinement threw; its message may quote the value, so it is dropped.
+    return { values: {}, missing: [], invalid: names };
+  }
+  if (parsed.success) return { values: parsed.data, missing: [], invalid: [] };
+  const on = parsed.error.issues.map((issue) => issue.path[0]);
+  const single = on.filter(
+    (head): head is string => typeof head === "string" && names.includes(head),
   );
-  return { values: {}, bad };
+  // An issue not on one declared variable comes from a refinement across them, so it implicates them all.
+  const across = on.some((head) => typeof head !== "string" || !names.includes(head));
+  return {
+    values: {},
+    missing: single.filter((name) => !isSet(source[name])),
+    invalid: across ? names : single.filter((name) => isSet(source[name])),
+  };
 }
 
 /** The command's variables, parsed; one failure names every missing or invalid one but never shows a value. */
@@ -74,13 +89,12 @@ export async function readEnv(
   if (!env.variables.length) return {};
   const source = envFile === undefined ? processEnv : await withFile(envFile, processEnv);
   const checked = env.schemas.map((schema) => check(schema, source));
-  const names = [...new Set(checked.flatMap(({ bad }) => bad))];
-  if (!names.length) {
+  const missing = [...new Set(checked.flatMap((c) => c.missing))];
+  const invalid = [...new Set(checked.flatMap((c) => c.invalid))];
+  if (!missing.length && !invalid.length) {
     return Object.fromEntries(checked.flatMap(({ values }) => Object.entries(values)));
   }
 
-  const missing = names.filter((name) => !isSet(source[name]));
-  const invalid = names.filter((name) => isSet(source[name]));
   const described = (list: readonly string[]) =>
     list
       .map((name) => {

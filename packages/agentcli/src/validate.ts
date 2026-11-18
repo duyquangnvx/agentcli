@@ -27,10 +27,14 @@ function looksLikeCredential(key: string): boolean {
   );
 }
 
-function isCoerced(schema: z.core.$ZodType): boolean {
+const isZod = (value: unknown): value is z.core.$ZodType => value instanceof z.core.$ZodType;
+
+/** Whether the schema, or a union branch or wrapped schema in it, coerces what it is given. */
+function coerces(schema: z.core.$ZodType): boolean {
   const def = schema._zod.def;
   if ("coerce" in def && def.coerce === true) return true;
-  return "innerType" in def && def.innerType instanceof z.core.$ZodType && isCoerced(def.innerType);
+  if ("innerType" in def && isZod(def.innerType)) return coerces(def.innerType);
+  return "options" in def && Array.isArray(def.options) && def.options.filter(isZod).some(coerces);
 }
 
 const ANNOTATIONS: readonly string[] = ["description", "default"];
@@ -45,7 +49,7 @@ function admitsString(schema: JsonSchema): boolean {
 
 // Read from the input JSON Schema rather than by parsing a sample, so author transforms and refinements never run in createCli.
 const acceptsStrings = (schema: z.ZodType): boolean =>
-  isCoerced(schema) || admitsString(toJsonSchema(schema, "input"));
+  coerces(schema) || admitsString(toJsonSchema(schema, "input"));
 
 const firstIssue = (error: z.ZodError): string => {
   const first = error.issues[0];

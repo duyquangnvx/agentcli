@@ -205,3 +205,66 @@ test("--schema publishes env as JSON Schema", async () => {
     },
   });
 });
+
+const SECRET = "s3cr3t-invalid-json";
+
+const runWithEnv = (env: z.ZodObject, values: Readonly<Record<string, string>>) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Read env.",
+        input: z.object({}),
+        env,
+        examples: [{ input: {} }],
+        run: () => "ran",
+      }),
+    },
+  }).run(["go"], { env: values });
+
+const leaks = (r: Awaited<ReturnType<typeof runWithEnv>>, secret: string) =>
+  JSON.stringify(r).includes(secret);
+
+test("a throw while parsing env fails ENV_INVALID naming the schema's variables, never the thrown text", async () => {
+  const r = await runWithEnv(
+    z.object({
+      TOKEN: z
+        .string()
+        .transform((s): unknown => JSON.parse(s))
+        .describe("Token"),
+    }),
+    { TOKEN: SECRET },
+  );
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({ code: "ENV_INVALID", hint: "Fix TOKEN (Token) and re-run." });
+  expect(leaks(r, SECRET)).toBe(false);
+});
+
+test("an issue whose path is not a declared variable names the schema's variables, not the path", async () => {
+  const r = await runWithEnv(
+    z.object({ TOKEN: z.string().describe("Token") }).superRefine(({ TOKEN }, ctx) => {
+      ctx.addIssue({ code: "custom", message: "bad", path: [TOKEN.slice(0, 6)] });
+    }),
+    { TOKEN: SECRET },
+  );
+  expect(r.error).toMatchObject({ code: "ENV_INVALID", hint: "Fix TOKEN (Token) and re-run." });
+  expect(leaks(r, SECRET.slice(0, 6))).toBe(false);
+});
+
+test("a refinement without a path fails ENV_INVALID even when no variable is set", async () => {
+  const r = await runWithEnv(
+    z
+      .object({
+        A: z.string().optional().describe("First"),
+        B: z.string().optional().describe("Second"),
+      })
+      .refine(({ A, B }) => Boolean(A) || Boolean(B)),
+    {},
+  );
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "ENV_INVALID",
+    hint: "Fix A (First), B (Second) and re-run.",
+  });
+});

@@ -310,3 +310,16 @@ test("one env variable described differently by two commands fails createCli", (
     ),
   );
 });
+
+test("an env variable whose union has a branch that takes strings passes createCli", () => {
+  expect(
+    creatingCliWith({
+      go: withEnv(
+        z.object({
+          VALUE: z.union([z.coerce.number(), z.coerce.boolean()]).describe("Value"),
+          MAYBE: z.union([z.number(), z.coerce.number()]).optional().describe("Maybe"),
+        }),
+      ),
+    }),
+  ).not.toThrow();
+});

@@ -88,3 +88,43 @@ test("command help names --fields; root help says it is not checked in a dry run
   );
   expect((await cli.run([])).stdout).toMatch(/--fields <value> {2,}.*not checked in a dry run/);
 });
+
+test("--fields accepts a path any branch of a union takes, merged at every depth", async () => {
+  const union = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      get: defineCommand({
+        description: "Union of nested objects.",
+        input: z.object({}),
+        output: z.union([
+          z.object({ data: z.object({ id: z.number() }) }),
+          z.object({ data: z.object({ name: z.string() }) }),
+        ]),
+        examples: [{ input: {} }],
+        run: () => ({ data: { id: 1 } }),
+      }),
+    },
+  });
+  expect((await union.run(["get", "--fields", "data.id"])).data).toEqual({ data: { id: 1 } });
+  expect((await union.run(["get", "--fields", "data.name"])).exitCode).toBe(0);
+  expect((await union.run(["get", "--fields", "data.idd"])).error?.code).toBe("UNKNOWN_FIELD");
+});
+
+test("--fields checks the items of a tuple as it does an array's", async () => {
+  const tuple = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      pair: defineCommand({
+        description: "A tuple.",
+        input: z.object({}),
+        output: z.tuple([z.object({ id: z.number() })]),
+        examples: [{ input: {} }],
+        run: (): [{ id: number }] => [{ id: 1 }],
+      }),
+    },
+  });
+  expect((await tuple.run(["pair", "--fields", "id"])).data).toEqual([{ id: 1 }]);
+  expect((await tuple.run(["pair", "--fields", "typo"])).error?.code).toBe("UNKNOWN_FIELD");
+});

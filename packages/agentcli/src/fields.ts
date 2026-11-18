@@ -15,19 +15,29 @@ const variantsOf = (schema: JsonSchema): JsonSchema[] | undefined => {
   return Array.isArray(variants) ? variants.filter(isSchema) : undefined;
 };
 
+/** A path is selectable when either side takes it. */
+function merged(a: Selectable, b: Selectable): Selectable {
+  if (a.open || b.open) return ANY_FIELD;
+  const fields: Record<string, Selectable> = { ...a.fields };
+  for (const [key, value] of Object.entries(b.fields)) {
+    const earlier = fields[key];
+    fields[key] = earlier ? merged(earlier, value) : value;
+  }
+  return { open: false, fields };
+}
+
+const anyOf = (schemas: readonly JsonSchema[]): Selectable =>
+  schemas.map(selectableOf).reduce(merged, NO_FIELDS);
+
 /** What `--fields` can select from data that fits `schema`, read from its output JSON Schema. */
 export function selectableOf(schema: JsonSchema): Selectable {
-  if (schema.type === "array") return selectableOf(isSchema(schema.items) ? schema.items : {});
-  const variants = variantsOf(schema);
-  if (variants) {
-    const parts = variants.filter((variant) => variant.type !== "null").map(selectableOf);
-    const fields: Record<string, Selectable> = {};
-    for (const part of parts) {
-      if (part.open) return ANY_FIELD;
-      Object.assign(fields, part.fields);
-    }
-    return { open: false, fields };
+  if (schema.type === "array") {
+    const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems.filter(isSchema) : [];
+    const items = isSchema(schema.items) ? [schema.items] : [];
+    return prefix.length || items.length ? anyOf([...prefix, ...items]) : ANY_FIELD;
   }
+  const variants = variantsOf(schema);
+  if (variants) return anyOf(variants.filter((variant) => variant.type !== "null"));
   if (isSchema(schema.properties)) {
     if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
       return ANY_FIELD;
