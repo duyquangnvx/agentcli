@@ -73,9 +73,13 @@ const removeRecorded = async (
   return kept;
 };
 
-export async function runSync(sync: SkillSync, record: SkillsRecord | null): Promise<SyncResult> {
+export async function runSync(
+  sync: SkillSync,
+  record: SkillsRecord | null,
+  docs: string | null,
+): Promise<SyncResult> {
   const kept = await removeRecorded(sync.remove, record);
-  for (const skill of declaredIn(sync)) await placeSkill(skill);
+  for (const skill of declaredIn(sync)) await placeSkill(skill, docs);
   return { ...sync, kept };
 }
 

@@ -6,7 +6,9 @@ const Manifest = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
   publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
-  agentcli: z.object({ skills: z.array(z.string().min(1)).optional() }).optional(),
+  agentcli: z
+    .object({ skills: z.array(z.string().min(1)).optional(), docs: z.string().min(1).optional() })
+    .optional(),
 });
 
 export interface Package {
@@ -15,6 +17,8 @@ export interface Package {
   readonly version: string;
   /** Skill folders relative to `dir`, as `agentcli.skills` declares them. */
   readonly skills: readonly string[];
+  /** Absolute path of the docs folder `agentcli.docs` declares, or null. */
+  readonly docs: string | null;
   /** Where it installs from; null for npm's configured registry. */
   readonly registry: string | null;
   readonly registryFlags: readonly string[];
@@ -38,6 +42,7 @@ export function readPackage(dir: string, installRegistry?: string): Package {
     name,
     version,
     skills: agentcli?.skills ?? [],
+    docs: agentcli?.docs === undefined ? null : join(dir, agentcli.docs),
     registry: registry ?? null,
     registryFlags: registry ? [registryFlag(name, registry)] : [],
   };

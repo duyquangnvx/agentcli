@@ -11,7 +11,7 @@ import {
   rm,
   symlink,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
 
@@ -72,11 +72,24 @@ export const exists = async (path: string): Promise<boolean> => {
   }
 };
 
-const replaceWithCopy = async (from: string, to: string): Promise<void> => {
+const DOCS = "docs";
+
+/** Links `skill/docs` to `docs` by a path relative to `copy`, where `skill` will be moved, or copies `docs` where a link fails. */
+const placeDocs = async (docs: string, skill: string, copy: string): Promise<void> => {
+  const target = join(skill, DOCS);
+  try {
+    await symlink(relative(copy, docs), target, "dir");
+  } catch {
+    await cp(docs, target, { recursive: true });
+  }
+};
+
+const replaceWithCopy = async (from: string, to: string, docs: string | null): Promise<void> => {
   await mkdir(dirname(to), { recursive: true });
   const staging = await mkdtemp(join(dirname(to), `.${basename(to)}-`));
   try {
     await cp(from, join(staging, "skill"), { recursive: true });
+    if (docs !== null) await placeDocs(docs, join(staging, "skill"), to);
     await rm(to, { recursive: true, force: true });
     await rename(join(staging, "skill"), to);
   } finally {
@@ -94,26 +107,32 @@ const replaceWithLink = async (copy: string, link: string): Promise<void> => {
   }
 };
 
-/** Copies the skill to its target and points each link at that copy, replacing what was there. */
-export async function placeSkill({ from, copy, links }: SkillPlan): Promise<void> {
+/** Copies the skill to its target with `docs` reaching the package's docs folder, and points each link at that copy, replacing what was there. */
+export async function placeSkill(
+  { from, copy, links }: SkillPlan,
+  docs: string | null,
+): Promise<void> {
   const skillFile = join(from, "SKILL.md");
   if (!(await deniedAsWriteDenied(() => exists(skillFile)))) throw skillMissing(skillFile);
-  await deniedAsWriteDenied(() => replaceWithCopy(from, copy), copy);
+  await deniedAsWriteDenied(() => replaceWithCopy(from, copy, docs), copy);
   for (const link of links) await deniedAsWriteDenied(() => replaceWithLink(copy, link), link);
 }
 
-/** A digest of every file's path and content, and every symlink's target, under `dir`. */
+const isDocs = (path: string): boolean => path === DOCS || path.startsWith(`${DOCS}${sep}`);
+
+/** A digest of every file's path and content, and every symlink's target, under the Skill folder `dir`, except the `docs` a sync writes. */
 export async function hashOf(dir: string): Promise<string> {
   const hash = createHash("sha256");
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   const paths = entries
-    .map((entry) => join(entry.parentPath, entry.name))
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
+    .filter((path) => !isDocs(path))
     .sort((a, b) => (a < b ? -1 : Number(a > b)));
   for (const path of paths) {
-    const stats = await lstat(path);
-    hash.update(`${relative(dir, path)}\0`);
-    if (stats.isSymbolicLink()) hash.update(`-> ${await readlink(path)}\0`);
-    else if (stats.isFile()) hash.update(`${stats.size}\0`).update(await readFile(path));
+    const stats = await lstat(join(dir, path));
+    hash.update(`${path}\0`);
+    if (stats.isSymbolicLink()) hash.update(`-> ${await readlink(join(dir, path))}\0`);
+    else if (stats.isFile()) hash.update(`${stats.size}\0`).update(await readFile(join(dir, path)));
   }
   return hash.digest("hex");
 }

@@ -73,7 +73,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
         home,
         linkFoldersOf(links, ctx.env),
       );
-      const skills = await runSync(planSync(declared, record), record);
+      const skills = await runSync(planSync(declared, record), record, installed.docs);
       await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
       return { ...plan, skills };
     },

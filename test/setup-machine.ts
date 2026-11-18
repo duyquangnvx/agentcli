@@ -9,17 +9,20 @@ interface Manifest {
   version: string;
   registry?: string;
   skills?: readonly string[];
+  docs?: string;
 }
 
 export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
 
 export const writePackage = async (
   dir: string,
-  { name, version, registry, skills = [] }: Manifest,
+  { name, version, registry, skills = [], docs }: Manifest,
 ): Promise<void> => {
   await mkdir(dir, { recursive: true });
   const publishConfig = registry ? { publishConfig: { registry } } : {};
-  const manifest = { name, version, files: ["skills"], agentcli: { skills }, ...publishConfig };
+  const files = docs ? ["skills", docs] : ["skills"];
+  const agentcli = docs ? { skills, docs } : { skills };
+  const manifest = { name, version, files, agentcli, ...publishConfig };
   await writeFile(join(dir, "package.json"), JSON.stringify(manifest));
 };
 
@@ -44,7 +47,9 @@ export const installTo = async (
   { skills = [SKILL], ships = true }: { skills?: readonly string[]; ships?: boolean } = {},
 ): Promise<void> => {
   await rm(dir, { recursive: true, force: true });
-  await writePackage(dir, { ...SCOPED, version, skills });
+  await writePackage(dir, { ...SCOPED, version, skills, docs: "docs" });
+  await mkdir(join(dir, "docs"));
+  await writeFile(join(dir, "docs", "deploy.md"), `# Deploy\n\ndeploy of ${version}`);
   if (!ships) return;
   for (const skill of skills) {
     await mkdir(join(dir, skill), { recursive: true });

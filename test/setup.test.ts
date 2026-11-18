@@ -158,7 +158,14 @@ test("update installs a release over its own prerelease", async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.mocked(symlink).mockReset();
 });
+
+const failSymlinks = (): void => {
+  vi.mocked(symlink).mockRejectedValue(
+    Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }),
+  );
+};
 
 const withRealNpmPrefix = (m: Machine): Machine => ({
   ...m,
@@ -480,13 +487,49 @@ test("setup replaces an earlier copy and an earlier link, linking .claude relati
 test("setup copies the skill into a link folder where a symlink cannot be made", async () => {
   const m = await machine();
   const link = join(m.home, ".claude/skills/tool");
-  vi.mocked(symlink).mockRejectedValueOnce(
-    Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }),
-  );
+  failSymlinks();
   const r = await setupCli(m, await npxCache()).run(["setup"]);
   expect(r.exitCode).toBe(0);
   expect((await lstat(link)).isDirectory()).toBe(true);
   expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
+test("where a symlink cannot be made, each Skill's docs is a copy, and update replaces it with the new version's", async () => {
+  const m = await machine({ installed: "1.0.0", latest: "1.0.0" });
+  failSymlinks();
+  const set = await setupCli(m, m.globalDir).run(["setup"]);
+  expect(set.error).toBeUndefined();
+  const docs = join(m.home, ".agents/skills/tool/docs");
+  expect((await lstat(docs)).isDirectory()).toBe(true);
+  expect(await readFile(join(docs, "deploy.md"), "utf8")).toBe("# Deploy\n\ndeploy of 1.0.0");
+  m.release("2.0.0", [SKILL]);
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data.skills.kept).toEqual([]);
+  expect(await readFile(join(docs, "deploy.md"), "utf8")).toBe("# Deploy\n\ndeploy of 2.0.0");
+  expect(await readFile(join(m.home, ".claude/skills/tool/docs/deploy.md"), "utf8")).toBe(
+    "# Deploy\n\ndeploy of 2.0.0",
+  );
+});
+
+test("update removes a dropped Skill's link folder copy, whose docs link a copy cannot keep relative", async () => {
+  const m = await machine({ installed: "1.0.0", latest: "1.0.0", skills: TWO_SKILLS });
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(symlink).mockImplementation(async (target, path, type) => {
+    if (String(path).includes(".claude")) {
+      throw Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" });
+    }
+    return fs.symlink(target, path, type);
+  });
+  const set = await setupCli(m, m.globalDir).run(["setup"]);
+  expect(set.error).toBeUndefined();
+  m.release("2.0.0", ["skills/tracker"]);
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data.skills.kept).toEqual([]);
+  expect(existsSync(join(m.home, ".claude/skills/tracker-admin"))).toBe(false);
 });
 
 test("setup records the installed version and every copy and link it wrote in skills.json", async () => {

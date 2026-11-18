@@ -50,7 +50,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       );
       const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
       const record = await readRecord(recordPath);
-      const skills = await runSync(planSync(declared, record), record);
+      const skills = await runSync(planSync(declared, record), record, installed.docs);
       await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
       return { ...plan, skills };
     },

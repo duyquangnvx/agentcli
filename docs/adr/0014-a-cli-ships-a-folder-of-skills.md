@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A CLI declares its Skills and docs in `package.json`, and owns the Skills it installed

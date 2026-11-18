@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, readlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { expect, test } from "vitest";
 import {
   cliAt,
@@ -153,5 +153,16 @@ test("root --help of a global install names the recorded Skills' version until u
   expect((await updateCli(m).run(["update"], { env })).error).toBeUndefined();
   expect((await cliAt(m, m.globalDir).run(["--help"], { env })).stdout).not.toContain(
     "Skills from",
+  );
+});
+
+test("setup gives each Skill a docs link to the installed package's docs folder", async () => {
+  const m = await setUpAt("1.0.0", ["skills/tracker"]);
+
+  const docs = join(m.home, ".agents/skills/tracker/docs");
+  expect(isAbsolute(await readlink(docs))).toBe(false);
+  expect(await readFile(join(docs, "deploy.md"), "utf8")).toBe("# Deploy\n\ndeploy of 1.0.0");
+  expect(await readFile(join(linkOf(m, "tracker"), "docs/deploy.md"), "utf8")).toBe(
+    "# Deploy\n\ndeploy of 1.0.0",
   );
 });
