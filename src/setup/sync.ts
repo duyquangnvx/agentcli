@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { deniedAsWriteDenied } from "./errors.ts";
-import type { SkillsRecord } from "./record.ts";
+import { type SkillsRecord, writeRecord } from "./record.ts";
 import { exists, hashOf, isUnchanged, placeSkill, type SkillPlan } from "./skills.ts";
 
 export interface SkillRemoval {
@@ -59,27 +59,69 @@ const removeRecorded = async (
   return kept;
 };
 
-export async function runSync(
-  sync: SkillSync,
+type RecordedSkill = SkillsRecord["skills"][string];
+
+const union = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])];
+
+/** Every path `skills` may write, added to `record` before any is written, so a sync failing midway leaves none unrecorded. */
+async function intentOf(
   record: SkillsRecord | null,
-  docs: string | null,
-): Promise<SyncResult> {
-  const kept = await removeRecorded(sync.remove, record);
-  for (const skill of declaredIn(sync)) await placeSkill(skill, docs);
-  return { ...sync, kept };
+  skills: readonly SkillPlan[],
+  installed: { version: string; dir: string },
+): Promise<SkillsRecord> {
+  const entries: [string, RecordedSkill][] = [];
+  for (const { name, from, copy, links } of skills) {
+    const earlier = record?.skills[name];
+    entries.push([
+      name,
+      {
+        copy,
+        links: union(earlier?.links ?? [], links),
+        hash: earlier?.hash ?? (await deniedAsWriteDenied(() => hashOf(from), from)),
+      },
+    ]);
+  }
+  return {
+    version: record?.version ?? installed.version,
+    packageDir: installed.dir,
+    skills: { ...record?.skills, ...Object.fromEntries(entries) },
+  };
 }
 
-export async function recordOf(
+const entryOf = async ({ copy, links }: SkillPlan): Promise<RecordedSkill> => ({
+  copy,
+  links,
+  hash: await deniedAsWriteDenied(() => hashOf(copy), copy),
+});
+
+async function recordOf(
   version: string,
   packageDir: string,
   skills: readonly SkillPlan[],
 ): Promise<SkillsRecord> {
-  const entries: [string, SkillsRecord["skills"][string]][] = [];
-  for (const { name, copy, links } of skills) {
-    entries.push([
-      name,
-      { copy, links, hash: await deniedAsWriteDenied(() => hashOf(copy), copy) },
-    ]);
-  }
+  const entries: [string, RecordedSkill][] = [];
+  for (const skill of skills) entries.push([skill.name, await entryOf(skill)]);
   return { version, packageDir, skills: Object.fromEntries(entries) };
+}
+
+/** Runs `sync` and records in `recordPath` the paths it wrote; skills.json holds every one of them even when the sync fails midway. */
+export async function syncSkills(
+  sync: SkillSync,
+  record: SkillsRecord | null,
+  recordPath: string,
+  installed: { version: string; dir: string; docs: string | null },
+): Promise<SyncResult> {
+  const declared = declaredIn(sync);
+  let current = await intentOf(record, declared, installed);
+  await writeRecord(recordPath, current);
+  const kept = await removeRecorded(sync.remove, record);
+  for (const skill of declared) {
+    await placeSkill(skill, installed.docs);
+    const placed = await entryOf(skill);
+    const links = union(current.skills[skill.name]?.links ?? [], placed.links);
+    current = { ...current, skills: { ...current.skills, [skill.name]: { ...placed, links } } };
+    await writeRecord(recordPath, current);
+  }
+  await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
+  return { ...sync, kept };
 }

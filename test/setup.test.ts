@@ -726,3 +726,24 @@ test.each([
   );
   expect(r.stderr).not.toContain("    at ");
 });
+
+test.skipIf(process.platform === "win32")(
+  "setup re-run after a link folder denied its write succeeds over the copies the failed run wrote",
+  async () => {
+    const m = await machine({ skills: TWO_SKILLS });
+    const links = join(m.home, ".claude/skills");
+    await mkdir(links, { recursive: true });
+    await chmod(links, 0o555);
+    try {
+      const failed = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+      expect(failed.error?.code).toBe("WRITE_DENIED");
+      expect(existsSync(join(m.home, ".agents/skills/tracker"))).toBe(true);
+    } finally {
+      await chmod(links, 0o755);
+    }
+
+    const r = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+    expect(r.error).toBeUndefined();
+    expect(await readlink(join(links, "tracker-admin"))).toBe("../../.agents/skills/tracker-admin");
+  },
+);

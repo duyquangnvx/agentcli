@@ -5,9 +5,9 @@ import { deniedAsWriteDenied, notGlobalInstall, SETUP_ERRORS } from "./errors.ts
 import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage, setupLineFor } from "./package.ts";
-import { assertNoConflict, readRecord, recordEnv, recordPathOf, writeRecord } from "./record.ts";
+import { assertNoConflict, readRecord, recordEnv, recordPathOf } from "./record.ts";
 import { CLAUDE_CONFIG_DIR, exists, linkFoldersOf, skillPlans } from "./skills.ts";
-import { declaredIn, NO_SYNC, planSync, recordOf, runSync, type SkillSync } from "./sync.ts";
+import { declaredIn, NO_SYNC, planSync, syncSkills, type SkillSync } from "./sync.ts";
 import { compareVersions } from "./version.ts";
 
 interface UpdatePlan {
@@ -73,8 +73,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
         home,
         linkFoldersOf(links, ctx.env),
       );
-      const skills = await runSync(planSync(declared, record), record, installed.docs);
-      await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
+      const skills = await syncSkills(planSync(declared, record), record, recordPath, installed);
       return { ...plan, skills };
     },
   });

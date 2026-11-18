@@ -4,9 +4,9 @@ import { SETUP_ERRORS } from "./errors.ts";
 import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
-import { assertNoConflict, readRecord, recordEnv, recordPathOf, writeRecord } from "./record.ts";
+import { assertNoConflict, readRecord, recordEnv, recordPathOf } from "./record.ts";
 import { CLAUDE_CONFIG_DIR, linkFoldersOf, skillPlans } from "./skills.ts";
-import { declaredIn, planSync, recordOf, runSync, type SkillSync } from "./sync.ts";
+import { declaredIn, planSync, syncSkills, type SkillSync } from "./sync.ts";
 
 interface SetupPlan {
   package: string;
@@ -50,8 +50,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       );
       const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
       const record = await readRecord(recordPath, ctx.cli.name);
-      const skills = await runSync(planSync(declared, record), record, installed.docs);
-      await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
+      const skills = await syncSkills(planSync(declared, record), record, recordPath, installed);
       return { ...plan, skills };
     },
   });
