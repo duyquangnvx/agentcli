@@ -507,12 +507,23 @@ function joinErrors(declared: readonly Declared[]): { errors: ErrorCodes; issues
   };
 }
 
+/** Every input key is a declared field with a flag, so an input that keeps unknown keys cannot be called as typed. */
+function inputIssues(input: z.ZodObject): string[] {
+  const { catchall } = input.def;
+  return catchall === undefined || catchall._zod.def.type === "never"
+    ? []
+    : [
+        "Input accepts keys it does not declare, which have no flag; use z.object() or z.strictObject().",
+      ];
+}
+
 function definitionIssues(
   definition: Command,
   job: JobDecl,
   statusOf: (definition: unknown) => Compiled | undefined,
 ): string[] {
   return [
+    ...inputIssues(definition.input),
     ...(definition.list
       ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
       : effectIssues(definition, job)),

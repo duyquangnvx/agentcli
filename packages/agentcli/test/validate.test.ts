@@ -326,3 +326,31 @@ test("an env variable whose union has a branch that takes strings passes createC
     }),
   ).not.toThrow();
 });
+
+test.each([
+  ["z.looseObject", z.looseObject({ id: z.string().describe("Id") })],
+  ["passthrough", z.object({ id: z.string().describe("Id") }).passthrough()],
+  ["catchall", z.object({ id: z.string().describe("Id") }).catchall(z.string())],
+])("an input that accepts unknown keys, by %s, fails createCli", (_, input) => {
+  const show = defineCommand({
+    description: "Show.",
+    input,
+    examples: [{ input: { id: "a" } }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ show })).toThrow(
+    invalid(
+      "show: Input accepts keys it does not declare, which have no flag; use z.object() or z.strictObject().",
+    ),
+  );
+});
+
+test("a strict input object passes createCli", () => {
+  const show = defineCommand({
+    description: "Show.",
+    input: z.strictObject({ id: z.string().describe("Id") }),
+    examples: [{ input: { id: "a" } }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ show })).not.toThrow();
+});
