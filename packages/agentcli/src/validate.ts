@@ -1,6 +1,6 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { isDefault, parse, render } from "./command-line.ts";
+import { parse, render } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
@@ -194,7 +194,17 @@ const holdsNul = (value: unknown): boolean => {
   return false;
 };
 
-/** Why `input` does not come back from its own Command Line, or undefined when it does. Compared before the schema, so a default computed per call never differs. */
+/** A field's value through the field's own schema, so a coercion or transform reads the same on both sides. */
+const fieldValue = (
+  command: Compiled,
+  key: string,
+  value: unknown,
+): { readonly ok: true; readonly data: unknown } | { readonly ok: false } => {
+  const result = command.input.shape[key]?.safeParse(value);
+  return result?.success ? { ok: true, data: result.data } : { ok: false };
+};
+
+/** Why `input` does not come back from its own Command Line, or undefined when it does. Only the fields `input` holds are compared, so a default computed per call never differs. */
 function roundTrip(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
@@ -211,11 +221,14 @@ function roundTrip(
   }
   const result = command.input.safeParse(values);
   if (!result.success) return firstIssue(result.error);
-  const changed = command.fields.find((field) => {
-    const given = input[field.key];
-    const back = values[field.key];
-    return !isDeepStrictEqual(back, given) && !(back === undefined && isDefault(field, given));
-  });
+  const changed = command.fields.find(
+    (field) =>
+      Object.hasOwn(input, field.key) &&
+      !isDeepStrictEqual(
+        fieldValue(command, field.key, values[field.key]),
+        fieldValue(command, field.key, input[field.key]),
+      ),
+  );
   return changed ? `${changed.flag} parses back as ${inspect(values[changed.key])}` : undefined;
 }
 

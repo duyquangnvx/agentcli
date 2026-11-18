@@ -498,3 +498,14 @@ test("a run hint holding a NUL character fails the call as INTERNAL instead of p
   expect(r.error?.code).toBe("INTERNAL");
   expect(r.error?.message).toMatch(/--tag holds a NUL character/);
 });
+
+test("a value --input gives as a string to a coercing field keeps the call valid and next runnable", async () => {
+  const coerced = pagedWith(
+    "c2",
+    z.object({ n: z.coerce.number().optional().describe("A number") }),
+  );
+  const r = await coerced.run(["items", "--input", '{"n":"5"}']);
+  expect(r.exitCode).toBe(0);
+  expect(r.next).toEqual({ command: "x items --n 5 --cursor c2", cursor: "c2" });
+  expect((await coerced.run(r.next?.command.split(" ").slice(1) ?? [])).exitCode).toBe(0);
+});
