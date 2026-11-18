@@ -5,7 +5,14 @@ import { SETUP_ERRORS } from "./errors.ts";
 import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
-import { recordOf, recordPath, writeRecord } from "./record.ts";
+import {
+  assertNoConflict,
+  readRecord,
+  recordEnv,
+  recordOf,
+  recordPath,
+  writeRecord,
+} from "./record.ts";
 import { placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
 
 interface SetupPlan {
@@ -22,14 +29,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       "Install the latest version of this CLI globally, with every Skill it declares, and record the Skills.",
     effect: "write",
     input: z.object({}),
-    env: z.object({
-      XDG_CONFIG_HOME: z
-        .string()
-        .optional()
-        .describe(
-          "Holds the CLI's config folder, where skills.json records the Skills. Default ~/.config.",
-        ),
-    }),
+    env: recordEnv,
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
     plan: async (_, ctx): Promise<SetupPlan> => {
@@ -38,13 +38,10 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       const latest = await pkgNpm.latestVersion();
       const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
-      return {
-        package: pkg.name,
-        from: pkg.version,
-        latest,
-        prefix,
-        skills: skillPlans(pkg.skills, globalDir, home, links),
-      };
+      const skills = skillPlans(pkg.skills, globalDir, home, links);
+      const record = await readRecord(recordPath(configDirOf(ctx.cli.name, ctx.env, home)));
+      await assertNoConflict(skills, record, ctx.cli.name);
+      return { package: pkg.name, from: pkg.version, latest, prefix, skills };
     },
     apply: async (plan, ctx) => {
       const pkg = packageOf(ctx.cli);
