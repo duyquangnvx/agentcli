@@ -112,3 +112,25 @@ test("root --schema of a CLI without packageDir has no docs", async () => {
 
   expect(data).not.toHaveProperty("docs");
 });
+
+test("a file's title skips headings inside fenced code blocks, and keeps a # that ends a word", async () => {
+  const dir = await packageWith({
+    "docs/fenced.md":
+      "Intro\n\n```sh\n# a shell comment\n```\n\n~~~\n# another\n~~~\n\n## Real title\n",
+    "docs/csharp.md": "# Using C#\n",
+    "docs/closed.md": "# Closed title ##\n",
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+
+  const { data } = await cli.run(["--schema"]);
+
+  expect(data).toMatchObject({
+    docs: {
+      files: [
+        { path: "closed.md", title: "Closed title" },
+        { path: "csharp.md", title: "Using C#" },
+        { path: "fenced.md", title: "Real title" },
+      ],
+    },
+  });
+});

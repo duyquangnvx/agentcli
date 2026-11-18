@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test } from "vitest";
@@ -221,4 +221,39 @@ test("a package.json that is not JSON fails createCli, naming the file", async (
   expect(createFrom(dir)).toThrow(
     new RegExp(`^Invalid package\\.json:\\n  ${join(dir, "package.json")} is not JSON: `),
   );
+});
+
+test("a docs folder outside the package fails createCli, even when files covers it", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["../shared-docs"], agentcli: { docs: "../shared-docs" } },
+  });
+  await mkdir(join(dir, "../shared-docs"), { recursive: true });
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`Docs folder "../shared-docs" is outside the package, so it cannot ship.`),
+  );
+});
+
+test("a docs folder linked to a folder outside the package fails createCli", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "agentcli-outside-"));
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
+  });
+  await symlink(outside, join(dir, "docs"));
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`Docs folder "docs" is outside the package, so it cannot ship.`),
+  );
+});
+
+test("a docs folder linked inside a linked package folder is accepted", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
+    files: { "real-docs/guide.md": "" },
+  });
+  await symlink(join(dir, "real-docs"), join(dir, "docs"));
+  const linked = join(await mkdtemp(join(tmpdir(), "agentcli-link-")), "pkg");
+  await symlink(dir, linked);
+
+  expect(createFrom(linked)).not.toThrow();
 });

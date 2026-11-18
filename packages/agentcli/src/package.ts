@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix, resolve } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, posix, resolve, sep } from "node:path";
 import { z } from "zod";
 import { errnoOf } from "./errors.ts";
 
@@ -56,6 +56,9 @@ function isShipped(path: string, files: readonly string[] | undefined): boolean 
   });
 }
 
+const isInside = (path: string, folder: string): boolean =>
+  realpathSync(path).startsWith(`${realpathSync(folder)}${sep}`);
+
 const isFolder = (path: string): boolean =>
   statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
@@ -79,7 +82,28 @@ function parseFile(path: string): Parsed {
   }
 }
 
-const HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/m;
+// CommonMark: an ATX heading is up to six `#` and a space, a closing `#` run counts only after whitespace, and a fence opens with three backticks or tildes.
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
+const CLOSING_HASHES = /(?:^|[ \t]+)#+$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+function firstHeading(markdown: string): string | null {
+  let fence: string | undefined;
+  for (const line of markdown.split(/\r?\n/)) {
+    const marker = FENCE.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (marker?.startsWith(fence.charAt(0)) && marker.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (marker !== undefined) {
+      fence = marker;
+      continue;
+    }
+    const title = HEADING.exec(line)?.[1]?.replace(CLOSING_HASHES, "").trim();
+    if (title) return title;
+  }
+  return null;
+}
 
 function readDocs(path: string): Docs {
   const files = readdirSync(path, { withFileTypes: true })
@@ -88,7 +112,7 @@ function readDocs(path: string): Docs {
     .sort()
     .map((name) => ({
       path: name,
-      title: HEADING.exec(readFileSync(join(path, name), "utf8"))?.[1] ?? null,
+      title: firstHeading(readFileSync(join(path, name), "utf8")),
     }));
   return { path, files };
 }
@@ -112,12 +136,15 @@ export function readPackage(name: string, givenDir: string): CliPackage {
   }
   const declared = normalize(agentcli.docs);
   const docs = join(packageDir, declared);
-  const issues = [
-    ...(isFolder(docs) ? [] : [`Docs folder "${declared}" does not exist.`]),
-    ...(isShipped(declared, files)
-      ? []
-      : [`"${declared}" is not in "files", so the published package lacks it.`]),
-  ];
+  if (!isFolder(docs))
+    return { kind: "invalid", issues: [`Docs folder "${declared}" does not exist.`] };
+  if (!isInside(docs, packageDir)) {
+    const issue = `Docs folder "${declared}" is outside the package, so it cannot ship.`;
+    return { kind: "invalid", issues: [issue] };
+  }
+  const issues = isShipped(declared, files)
+    ? []
+    : [`"${declared}" is not in "files", so the published package lacks it.`];
   if (issues.length) return { kind: "invalid", issues };
   return { kind: "read", info: { name, version, packageDir, docs }, docs: readDocs(docs) };
 }
