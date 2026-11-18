@@ -1,3 +1,4 @@
+import type { Skill } from "./cli-package.ts";
 import {
   type AnyCommand,
   type CommandTree,
@@ -16,6 +17,7 @@ import {
   hasHelpAlias,
   isGlobalName,
 } from "./command-line.ts";
+import type { Docs } from "./docs.ts";
 import { envFields } from "./env.ts";
 import { type ErrorCodeDef, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
@@ -149,11 +151,18 @@ ${table(alsoFlags(effect).map(globalRow))}`,
     .join("\n\n");
 }
 
+function docsSection(docs: Docs | null): string {
+  if (!docs) return "";
+  const rows = docs.files.map((file): [string, string] => [file.path, file.title ?? ""]);
+  return [`Docs: ${docs.path}`, ...(rows.length ? [table(rows)] : [])].join("\n");
+}
+
 export function groupHelp(
   meta: CliMeta,
   path: readonly string[],
   tree: CommandTree,
-  envFile?: string,
+  envFile: string | undefined,
+  docs: Docs | null,
 ): string {
   const commands = flatten(tree, path).map(({ path: p, command }): [string, string] => [
     p.join(" "),
@@ -172,6 +181,7 @@ export function groupHelp(
     treeEnv(path, tree, envFile),
     `Run "${meta.name} <command> --help"${alias} for a command's flags and examples.`,
     OUTPUT_CONTRACT,
+    path.length ? "" : docsSection(docs),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -210,6 +220,14 @@ export interface CliDescription extends CliMeta {
   globalFlags: Record<string, string>;
   errors: PublishedErrors;
   commands: CommandDescription[];
+  docs?: Docs;
+  skills?: readonly Skill[];
+}
+
+/** What the root `--help` and `--schema` say about the package beside its commands. */
+export interface PackageContents {
+  readonly docs: Docs | null;
+  readonly skills: readonly Skill[];
 }
 
 function describeCommand(
@@ -237,11 +255,16 @@ function describeCommand(
   };
 }
 
+function rootContents({ docs, skills }: PackageContents): Pick<CliDescription, "docs" | "skills"> {
+  return { ...(docs && { docs }), skills };
+}
+
 /** Machine-readable description of a command or a whole subtree. */
 export function describe(
   meta: CliMeta,
   path: readonly string[],
   node: AnyCommand | CommandTree,
+  contents: () => PackageContents,
 ): CommandDescription | CliDescription {
   if (isCommand(node)) return describeCommand(meta, path, node);
   return {
@@ -253,5 +276,6 @@ export function describe(
     ),
     errors: publishErrors(FRAMEWORK_ERRORS),
     commands: flatten(node, path).map((entry) => describeCommand(meta, entry.path, entry.command)),
+    ...(path.length === 0 && rootContents(contents())),
   };
 }

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, posix } from "node:path";
 import { z } from "zod";
 
@@ -49,6 +49,9 @@ function isShipped(path: string, files: readonly string[] | undefined): boolean 
   });
 }
 
+const isFolder = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
 function skillIssues(packageDir: string, declared: readonly string[]): string[] {
   const named = new Map<string, string>();
   return declared.flatMap((skill) => {
@@ -82,6 +85,9 @@ export function readCliPackage(name: string, packageDir: string): CliPackage {
   const declared = [...declaredSkills, ...(declaredDocs === undefined ? [] : [declaredDocs])];
   const issues = [
     ...skillIssues(packageDir, declaredSkills),
+    ...(declaredDocs !== undefined && !isFolder(join(packageDir, declaredDocs))
+      ? [`Docs folder "${declaredDocs}" does not exist.`]
+      : []),
     ...declared
       .filter((declaredPath) => !isShipped(declaredPath, files))
       .map(

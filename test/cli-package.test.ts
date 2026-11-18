@@ -121,6 +121,15 @@ test("a Skill holding its own docs folder fails createCli", async () => {
   );
 });
 
+test("a declared docs folder that does not exist fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { docs: "docs" } },
+    files: ["doc/guide.md"],
+  });
+
+  expect(createFrom(dir)).toThrow(`Invalid package.json:\n  Docs folder "docs" does not exist.`);
+});
+
 test("a declared path that package.json files does not ship fails createCli", async () => {
   const dir = await packageWith({
     manifest: {
