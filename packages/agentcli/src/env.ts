@@ -75,19 +75,19 @@ function check(schema: z.ZodObject, source: EnvSource): Checked {
   };
 }
 
-/** The command's variables, parsed; one failure names every missing or invalid one but never shows a value. */
+/** Each declaration's variables, parsed; one failure names every missing or invalid one but never shows a value. */
 export async function readEnv(
   env: CompiledEnv,
   processEnv: EnvSource,
   envFile: string | undefined,
-): Promise<EnvValues> {
-  if (!env.variables.length) return {};
+): Promise<ReadonlyMap<z.ZodObject, EnvValues>> {
+  if (!env.variables.length) return new Map();
   const source = envFile === undefined ? processEnv : await withFile(envFile, processEnv);
   const checked = env.schemas.map((schema) => check(schema, source));
   const missing = [...new Set(checked.flatMap((c) => c.missing))];
   const invalid = [...new Set(checked.flatMap((c) => c.invalid))];
   if (!missing.length && !invalid.length) {
-    return Object.fromEntries(checked.flatMap(({ values }) => Object.entries(values)));
+    return new Map(env.schemas.map((schema, i) => [schema, checked[i]?.values ?? {}]));
   }
 
   const described = (list: readonly string[]) =>

@@ -1,15 +1,17 @@
 import type { z } from "zod";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
-
-type NoErrors = Readonly<Record<never, never>>;
-
-type NoEnv = z.ZodObject<Record<never, never>>;
-
-/** The parsed variables of an env schema, without the index signature an empty `z.object({})` has, so reading an undeclared one is a type error. */
-export type EnvOf<E extends z.ZodObject> = {
-  readonly [K in keyof z.output<E> as string extends K ? never : K]: z.output<E>[K];
-};
+import type {
+  EnvOf,
+  EnvOfUses,
+  ErrorsOfUses,
+  NoEnv,
+  NoErrors,
+  NotReserved,
+  NoUses,
+  UsedValues,
+  Uses,
+} from "./resource.ts";
 
 export interface FailOptions<I extends z.ZodObject> extends CliErrorOptions {
   /** A call that helps, rendered into the hint as `Run: <command line>`. */
@@ -25,6 +27,8 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   readonly fetch: CtxFetch;
   /** The file at `path`, read only as `fetch` sends it; a path that is not a readable file fails the call. */
   openFile(path: string): Promise<File>;
+  /** Aborted when the call is cancelled, by SIGINT or SIGTERM; `fetch` already follows it. */
+  readonly signal: AbortSignal;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
   fail<I extends z.ZodObject>(
     code: keyof R & string,
@@ -77,6 +81,19 @@ export type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
   I["_zod"]["config"]
 >;
 
+/** The Context of a command that declares errors `R`, env `E` and uses `U`: the resources' errors and env joined in. */
+type ContextOf<R extends ErrorCodes, E extends z.ZodObject, U extends Uses> = Context<
+  R & ErrorsOfUses<U>,
+  EnvOf<E> & EnvOfUses<U>
+> &
+  UsedValues<U>;
+
+type ListContextOf<R extends ErrorCodes, E extends z.ZodObject, U extends Uses> = ListContext<
+  R & ErrorsOfUses<U>,
+  EnvOf<E> & EnvOfUses<U>
+> &
+  UsedValues<U>;
+
 type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
 
 interface BaseDef<
@@ -84,6 +101,7 @@ interface BaseDef<
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
+  U extends Uses,
   X extends z.ZodObject = I,
 > {
   /** One line: what the command does and when to use it. */
@@ -98,6 +116,8 @@ interface BaseDef<
   readonly errors?: R;
   /** The environment variables the command reads, each UPPER_SNAKE and `.describe()`d; checked before it runs. */
   readonly env?: E;
+  /** The resources the command needs, each put on its ctx under its key. */
+  readonly uses?: U & NotReserved<U>;
   readonly examples: readonly [Example<X>, ...Example<X>[]];
   /** Text shown to a person on a TTY. Piped output is always JSON. */
   render?(data: z.output<O>): string;
@@ -118,11 +138,12 @@ export interface ReadDef<
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
-> extends BaseDef<I, O, R, E> {
+  U extends Uses = NoUses,
+> extends BaseDef<I, O, R, E, U> {
   readonly effect?: "read";
   readonly list?: never;
   readonly target?: never;
-  run(input: z.output<I>, ctx: Context<R, EnvOf<E>>): Result<O>;
+  run(input: z.output<I>, ctx: ContextOf<R, E, U>): Result<O>;
 }
 
 /** A read command bounded by `--limit`, which the framework adds to its input with `--cursor`. */
@@ -131,7 +152,8 @@ export interface ListDef<
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
-> extends BaseDef<I, O, R, E, ListInputSchema<I>> {
+  U extends Uses = NoUses,
+> extends BaseDef<I, O, R, E, U, ListInputSchema<I>> {
   readonly effect?: "read";
   /** `limit` is the default of `--limit`, the most items one call returns. */
   readonly list: { readonly limit: number };
@@ -139,7 +161,7 @@ export interface ListDef<
   readonly output: O;
   run(
     input: z.output<I> & ListInput,
-    ctx: ListContext<R, EnvOf<E>>,
+    ctx: ListContextOf<R, E, U>,
   ): MaybePage<O> | Promise<MaybePage<O>>;
 }
 
@@ -150,14 +172,15 @@ interface ChangeDef<
   R extends ErrorCodes,
   E extends z.ZodObject,
   C,
-> extends BaseDef<I, O, R, E> {
+  U extends Uses,
+> extends BaseDef<I, O, R, E, U> {
   readonly list?: never;
   readonly output: O;
   readonly run?: never;
   /** Reads state and returns everything `apply` will do, without changing anything. */
-  plan(input: z.output<I>, ctx: Context<R, EnvOf<E>>): C | Promise<C>;
+  plan(input: z.output<I>, ctx: ContextOf<R, E, U>): C | Promise<C>;
   /** Makes the changes `plan` returned. A property, not a method, so its parameter is checked strictly against them. */
-  readonly apply: (changes: NoInfer<C>, ctx: Context<R, EnvOf<E>>) => Result<O>;
+  readonly apply: (changes: NoInfer<C>, ctx: ContextOf<R, E, U>) => Result<O>;
 }
 
 export type ChangeEffect = "write" | "destructive";
@@ -170,7 +193,8 @@ export type WriteDef<
   E extends z.ZodObject,
   C,
   F extends ChangeEffect = ChangeEffect,
-> = ChangeDef<I, O, R, E, C> & EffectOf<I, F>;
+  U extends Uses = NoUses,
+> = ChangeDef<I, O, R, E, C, U> & EffectOf<I, F>;
 
 /** Distributes over `F`, so an effect that may be destructive must name its target. */
 type EffectOf<I extends z.ZodObject, F extends ChangeEffect> = F extends "destructive"
@@ -184,10 +208,11 @@ interface ChangeCommand<
   R extends ErrorCodes,
   E extends z.ZodObject,
   F extends ChangeEffect,
-> extends Omit<ChangeDef<I, O, R, E, unknown>, "apply"> {
+  U extends Uses,
+> extends Omit<ChangeDef<I, O, R, E, unknown, U>, "apply"> {
   readonly effect: F;
   readonly target?: string;
-  apply(changes: unknown, ctx: Context<R, EnvOf<E>>): Result<O>;
+  apply(changes: unknown, ctx: ContextOf<R, E, U>): Result<O>;
 }
 
 export type Command<
@@ -195,11 +220,12 @@ export type Command<
   O extends z.ZodType = z.ZodType,
   R extends ErrorCodes = ErrorCodes,
   E extends z.ZodObject = z.ZodObject,
+  U extends Uses = Uses,
 > = (
-  | ReadDef<I, O, R, E>
-  | ListDef<I, O, R, E>
-  | ChangeCommand<I, O, R, E, "write">
-  | ChangeCommand<I, O, R, E, "destructive">
+  | ReadDef<I, O, R, E, U>
+  | ListDef<I, O, R, E, U>
+  | ChangeCommand<I, O, R, E, "write", U>
+  | ChangeCommand<I, O, R, E, "destructive", U>
 ) & {
   readonly kind: "command";
 };
@@ -216,24 +242,27 @@ export function defineCommand<
   F extends ChangeEffect,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
->(def: WriteDef<I, O, R, E, C, F>): WriteDef<I, O, R, E, C, F> & { readonly kind: "command" };
+  U extends Uses = NoUses,
+>(def: WriteDef<I, O, R, E, C, F, U>): WriteDef<I, O, R, E, C, F, U> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
->(def: ListDef<I, O, R, E>): ListDef<I, O, R, E> & { readonly kind: "command" };
+  U extends Uses = NoUses,
+>(def: ListDef<I, O, R, E, U>): ListDef<I, O, R, E, U> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodType = z.ZodUnknown,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
->(def: ReadDef<I, O, R, E>): ReadDef<I, O, R, E> & { readonly kind: "command" };
+  U extends Uses = NoUses,
+>(def: ReadDef<I, O, R, E, U>): ReadDef<I, O, R, E, U> & { readonly kind: "command" };
 export function defineCommand(
   def:
-    | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
-    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
-    | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect>,
+    | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
+    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
+    | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect, Uses>,
 ): Command {
   return { ...def, kind: "command" };
 }

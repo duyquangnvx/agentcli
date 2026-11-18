@@ -15,6 +15,8 @@ export const OUTPUT_CONTRACT: string =
   'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
+  "That last line is written before the data, so under 2>&1 it comes first. " +
+  "SIGINT or SIGTERM cancels the call: it ends with its own outcome within 2 s, or else exits 130 or 143 with no last line. " +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
@@ -30,12 +32,19 @@ export interface DryRun {
   readonly command: string;
 }
 
+/** The signals that cancel a call. */
+export type SignalName = "SIGINT" | "SIGTERM";
+
+// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
+export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
+
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
   | { readonly kind: "done"; readonly data: unknown; readonly next?: Next | undefined }
   | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
   | { readonly kind: "help"; readonly text: string }
-  | { readonly kind: "failed"; readonly failure: Failure };
+  | { readonly kind: "failed"; readonly failure: Failure }
+  | { readonly kind: "cancelled"; readonly signal: SignalName };
 
 export interface ErrorBody {
   /** Stable machine-readable code, e.g. `NOT_FOUND`. */
@@ -170,5 +179,7 @@ export function print(outcome: Outcome, mode: Mode): Printed {
       return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":
       return printFailure(outcome.failure, mode.json);
+    case "cancelled":
+      return { stdout: [], stderr: [], exitCode: SIGNAL_EXIT[outcome.signal] };
   }
 }

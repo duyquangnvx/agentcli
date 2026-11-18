@@ -18,7 +18,9 @@ import { checkPaths, pathsOf, project } from "./fields.ts";
 import { openFile } from "./files.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
+import type { Resource } from "./resource.ts";
 import type { FieldSpec } from "./schema.ts";
+import { activeEnv, activeResources, inScope, type Scope } from "./scope.ts";
 import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
@@ -32,6 +34,10 @@ export interface Runtime {
   /** The env file a command that declares `env` also reads, under the environment. */
   readonly envFile: string | undefined;
   readonly fetch: typeof fetch;
+  /** Aborted by SIGINT or SIGTERM, cancelling the call. */
+  readonly signal: AbortSignal;
+  /** Resources a test replaced, with their fakes. */
+  readonly replaced: ReadonlyMap<Resource, unknown>;
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -166,6 +172,7 @@ interface Call {
   readonly ctx: Context<ErrorCodes, EnvValues>;
   readonly paths: readonly string[] | undefined;
   readonly switches: Parsed["switches"];
+  readonly scope: Scope;
 }
 
 type ShapeOf<K extends Shape["kind"]> = Extract<Shape, { readonly kind: K }>;
@@ -183,7 +190,9 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   const dryRun = call.switches.has("dryRun")
     ? dryRunOf(command, call.given, label, call.runtime.cliName)
     : undefined;
-  const changes: unknown = await shape.plan(call.input, { ...ctx, fetch: readOnly(ctx.fetch) });
+  const changes: unknown = await call.scope.planning(async () =>
+    shape.plan(call.input, { ...ctx, fetch: readOnly(ctx.fetch) }),
+  );
   if (dryRun) return { kind: "dryRun", changes: projected(changes, paths), dryRun };
   const data: unknown = await shape.apply(changes, ctx);
   return { kind: "done", data: projected(conform(command, data, label), paths) };
@@ -227,28 +236,44 @@ export async function invoke(
   const flags = target ? without(values, CONFIRM) : values;
   const { given, parsed: input } = await inputOf(command, flags, options.input, runtime.readStdin);
   if (target) checkConfirm(command, target, values[CONFIRM], given, input);
-  const env = await readEnv(command.env, runtime.env, runtime.envFile);
-  const ctx: Context<ErrorCodes, EnvValues> = {
-    env,
-    log: runtime.log,
-    fetch: createFetch(runtime.fetch),
-    openFile,
-    fail: (code, message, { run, ...failOptions } = {}) => {
-      if (!run) return new CliError(code, message, failOptions);
-      const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
-      return new CliError(code, message, {
-        ...failOptions,
-        hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,
-      });
+  const resources = activeResources(command, runtime.replaced);
+  const env = await readEnv(activeEnv(command, resources), runtime.env, runtime.envFile);
+  const fetch = createFetch(runtime.fetch, runtime.signal);
+  return inScope(
+    {
+      resources,
+      replaced: runtime.replaced,
+      env,
+      fetch,
+      signal: runtime.signal,
+      log: runtime.log,
     },
-  };
-  const call: Call = { command, label, runtime, given, input, ctx, paths, switches };
-  switch (command.shape.kind) {
-    case "read":
-      return runRead(call, command.shape);
-    case "list":
-      return runList(call, command.shape);
-    case "write":
-      return runWrite(call, command.shape);
-  }
+    (scope) => {
+      const ctx: Context<ErrorCodes, EnvValues> = {
+        ...scope.values(command.uses),
+        env: Object.assign({}, ...env.values()),
+        log: runtime.log,
+        fetch,
+        openFile,
+        signal: runtime.signal,
+        fail: (code, message, { run, ...failOptions } = {}) => {
+          if (!run) return new CliError(code, message, failOptions);
+          const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
+          return new CliError(code, message, {
+            ...failOptions,
+            hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,
+          });
+        },
+      };
+      const call: Call = { command, label, runtime, given, input, ctx, paths, switches, scope };
+      switch (command.shape.kind) {
+        case "read":
+          return runRead(call, command.shape);
+        case "list":
+          return runList(call, command.shape);
+        case "write":
+          return runWrite(call, command.shape);
+      }
+    },
+  );
 }

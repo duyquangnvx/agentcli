@@ -5,7 +5,6 @@ export type {
   Command,
   CommandTree,
   Context,
-  EnvOf,
   Example,
   FailOptions,
   ListContext,
@@ -23,3 +22,14 @@ export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
+export type {
+  DisposeContext,
+  EnvOf,
+  Replacement,
+  Resource,
+  ResourceContext,
+  ResourceDef,
+  Uses,
+  ValueOf,
+} from "./resource.ts";
+export { defineResource, replace } from "./resource.ts";

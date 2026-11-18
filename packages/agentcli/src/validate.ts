@@ -61,7 +61,7 @@ export function commandIssues(commands: readonly Compiled[]): string[] {
   return [
     ...nameIssues(commands),
     ...commands.flatMap(definitionIssues),
-    ...envDescriptionIssues(commands),
+    ...envSchemaIssues(commands),
   ];
 }
 
@@ -77,26 +77,29 @@ function envIssues(command: Compiled): string[] {
   );
 }
 
-/** A variable two commands describe differently, which one help line and one hint cannot both state. */
-function envDescriptionIssues(commands: readonly Compiled[]): string[] {
-  const first = new Map<
-    string,
-    { readonly description: string | undefined; readonly at: string }
-  >();
+/** A variable declared with two JSON Schemas, by two commands or within one command's join, which one help line and one env file cannot both serve. */
+function envSchemaIssues(commands: readonly Compiled[]): string[] {
+  const first = new Map<string, { readonly schema: JsonSchema; readonly at: string }>();
   return commands.flatMap((command) => {
     const at = command.path.join(" ");
-    return command.env.variables.flatMap((variable) => {
-      const earlier = first.get(variable.key);
-      if (!earlier) {
-        first.set(variable.key, { description: variable.description, at });
-        return [];
-      }
-      return earlier.description === variable.description
-        ? []
-        : [
-            `${at}: Env variable "${variable.key}" is described differently in "${earlier.at}"; export one schema and reuse it.`,
-          ];
-    });
+    return command.env.schemas.flatMap((declaration) =>
+      Object.entries(declaration.shape).flatMap(([name, variable]) => {
+        const schema = toJsonSchema(variable, "input");
+        const earlier = first.get(name);
+        if (!earlier) {
+          first.set(name, { schema, at });
+          return [];
+        }
+        if (isDeepStrictEqual(earlier.schema, schema)) return [];
+        const where =
+          earlier.at === at
+            ? "with two different schemas"
+            : `with a different schema in "${earlier.at}"`;
+        return [
+          `${at}: Env variable "${name}" is declared ${where}; export one schema and reuse it.`,
+        ];
+      }),
+    );
   });
 }
 

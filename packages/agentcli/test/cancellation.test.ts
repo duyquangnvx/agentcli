@@ -1,0 +1,201 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { z } from "zod";
+import { createCli, defineCommand, defineResource } from "../src/index.ts";
+
+const ABORT_GRACE_MS = 2000;
+const API = "https://api.example.com";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A server that never answers: the request rejects with the abort reason once its signal fires, as undici does. */
+function hanging() {
+  let sent: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    sent = resolve;
+  });
+  const server: typeof fetch = (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      sent();
+    });
+  return { server, reached };
+}
+
+const send = defineCommand({
+  description: "Send a request.",
+  input: z.object({ method: z.string().describe("HTTP method") }),
+  positionals: ["method"],
+  examples: [{ input: { method: "GET" } }],
+  async run(input, ctx) {
+    return (await ctx.fetch(`${API}/items`, { method: input.method })).status;
+  },
+});
+
+test.each([
+  ["GET", "UNAVAILABLE", 4],
+  ["POST", "UNANSWERED", 1],
+])(
+  "a %s cancelled in flight fails %s and ends stderr with its Error Line",
+  async (method, code, exitCode) => {
+    const cli = createCli({ name: "x", version: "1.0.0", commands: { send } });
+    const { server, reached } = hanging();
+    const cancel = new AbortController();
+    const call = cli.run(["send", method], { fetch: server, signal: cancel.signal });
+    await reached;
+    cancel.abort("SIGTERM");
+    const r = await call;
+    expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
+    expect(r.error?.message).toBe(`${method} ${API}/items was cancelled before it answered.`);
+    expect(r.stderr.split("\n").at(-1)).toMatch(new RegExp(`^\\{"error":\\{"code":"${code}"`));
+  },
+);
+
+/** A command that never ends and ignores its signal, using a resource that records its dispose. */
+function stuck(events: string[]) {
+  let started: () => void = () => undefined;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const conn = defineResource({
+    create: () => "conn",
+    dispose: () => {
+      events.push("dispose");
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      wait: defineCommand({
+        description: "Wait forever.",
+        input: z.object({}),
+        uses: { conn },
+        examples: [{ input: {} }],
+        run: () => {
+          started();
+          return new Promise<never>(() => undefined);
+        },
+      }),
+    },
+  });
+  return { cli, running };
+}
+
+test.each([
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+])(
+  "a command ignoring %s exits %i after the grace, with no Error Line, its resources disposed",
+  async (signal, exitCode) => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const { cli, running } = stuck(events);
+    const cancel = new AbortController();
+    const call = cli.run(["wait"], { signal: cancel.signal });
+    await running;
+    cancel.abort(signal);
+    await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS - 1);
+    expect(events).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const r = await call;
+    expect(r).toMatchObject({ exitCode, stdout: "", stderr: "" });
+    expect(r.error).toBeUndefined();
+    expect(events).toEqual(["dispose"]);
+  },
+);
+
+test("a signal during the first of two creates starts no second create and disposes the first", async () => {
+  const events: string[] = [];
+  const cancel = new AbortController();
+  const first = defineResource({
+    create: async (ctx) => {
+      events.push("create first");
+      cancel.abort("SIGINT");
+      events.push(`signal aborted: ${ctx.signal.aborted}`);
+      return 1;
+    },
+    dispose: () => {
+      events.push("dispose first");
+    },
+  });
+  const second = defineResource({
+    create: () => {
+      events.push("create second");
+      return 2;
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Use both.",
+        input: z.object({}),
+        uses: { first, second },
+        examples: [{ input: {} }],
+        run: () => {
+          events.push("run");
+          return null;
+        },
+      }),
+    },
+  });
+  const r = await cli.run(["go"], { signal: cancel.signal });
+  expect([r.exitCode, r.stderr]).toEqual([130, ""]);
+  expect(events).toEqual(["create first", "signal aborted: true", "dispose first"]);
+});
+
+test("a call cancelled before it starts creates nothing and runs nothing", async () => {
+  const events: string[] = [];
+  const conn = defineResource({
+    create: () => {
+      events.push("create");
+      return null;
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Go.",
+        input: z.object({}),
+        uses: { conn },
+        examples: [{ input: {} }],
+        run: () => {
+          events.push("run");
+          return null;
+        },
+      }),
+    },
+  });
+  const r = await cli.run(["go"], { signal: AbortSignal.abort("SIGTERM") });
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect(events).toEqual([]);
+});
+
+test("a command that ends on its own within the grace keeps its outcome", async () => {
+  const cancel = new AbortController();
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Stop when told.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          cancel.abort("SIGINT");
+          return { stopped: ctx.signal.aborted };
+        },
+      }),
+    },
+  });
+  expect(await cli.run(["go"], { signal: cancel.signal })).toMatchObject({
+    exitCode: 0,
+    data: { stopped: true },
+  });
+});

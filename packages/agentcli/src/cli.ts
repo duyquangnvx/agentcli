@@ -11,11 +11,20 @@ import {
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
-import { classify, type Failure } from "./errors.ts";
+import { classify, errnoOf, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
-import { type DryRun, type ErrorBody, type Next, type Outcome, print } from "./output.ts";
+import {
+  type DryRun,
+  type ErrorBody,
+  type Next,
+  type Outcome,
+  print,
+  SIGNAL_EXIT,
+  type SignalName,
+} from "./output.ts";
+import type { Replacement } from "./resource.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
 export interface CliConfig {
@@ -35,6 +44,10 @@ export interface RunOptions {
   readonly envFile?: string;
   /** What `ctx.fetch` sends with, to fake the server. Default the global `fetch`. */
   readonly fetch?: typeof fetch;
+  /** Cancels the call, as `main` does on SIGINT or SIGTERM; abort it with `"SIGINT"` or `"SIGTERM"` as the reason. */
+  readonly signal?: AbortSignal;
+  /** Resources to swap for fakes: `[replace(db, fakeDb)]`. */
+  readonly resources?: readonly Replacement[];
 }
 
 export interface RunResult {
@@ -61,14 +74,20 @@ export interface Cli {
 interface Io {
   out(text: string): void;
   err(text: string): void;
+  /** Settles once what `err` wrote has left, so the data never overtakes it under `2>&1`. */
+  flushed(): Promise<void>;
 }
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
-interface Host extends Pick<Runtime, "readStdin" | "env" | "envFile" | "fetch"> {
+interface Host
+  extends Pick<Runtime, "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced"> {
   readonly isTTY: boolean;
 }
 
-type Ended = Omit<RunResult, "stdout" | "stderr">;
+interface Ended extends Omit<RunResult, "stdout" | "stderr"> {
+  /** A signal ended the call past its grace; the command may still be running. */
+  readonly cancelled: boolean;
+}
 
 interface Reply {
   readonly outcome: Outcome;
@@ -192,6 +211,8 @@ export function createCli(config: CliConfig): Cli {
       env: host.env,
       envFile: host.envFile,
       fetch: host.fetch,
+      signal: host.signal,
+      replaced: host.replaced,
     });
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
@@ -201,44 +222,95 @@ export function createCli(config: CliConfig): Cli {
       label: command ? labelOf(command.path) : config.name,
     });
     stderr.forEach(io.err);
+    if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
-    return rest;
+    return { ...rest, cancelled: outcome.kind === "cancelled" };
   }
 
   return {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const ended = await execute(
+      const { cancelled: _, ...ended } = await execute(
         argv,
-        { out: (text) => out.push(text), err: (text) => err.push(text) },
+        {
+          out: (text) => out.push(text),
+          err: (text) => err.push(text),
+          flushed: async () => undefined,
+        },
         {
           isTTY: options.isTTY ?? false,
           readStdin: stdinOf(options.stdin),
           env: options.env ?? {},
           envFile: options.envFile,
           fetch: options.fetch ?? fetch,
+          signal: options.signal ?? new AbortController().signal,
+          replaced: new Map(
+            (options.resources ?? []).map(({ resource, value }) => [resource, value]),
+          ),
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
     },
 
     async main(argv = process.argv.slice(2)) {
-      const { exitCode } = await execute(
-        argv,
-        {
-          out: (text) => process.stdout.write(`${text}\n`),
-          err: (text) => process.stderr.write(`${text}\n`),
-        },
-        {
-          isTTY: Boolean(process.stdout.isTTY),
-          readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
-          env: process.env,
-          envFile: envFilePath(config, process.env),
-          fetch,
-        },
-      );
-      process.exitCode = exitCode;
+      dropEpipe(process.stdout);
+      dropEpipe(process.stderr);
+      const cancel = new AbortController();
+      // A second signal means the caller will not wait for dispose.
+      const onSignal = (signal: SignalName) => {
+        if (cancel.signal.aborted) process.exit(SIGNAL_EXIT[signal]);
+        cancel.abort(signal);
+      };
+      const onSigint = () => onSignal("SIGINT");
+      const onSigterm = () => onSignal("SIGTERM");
+      process.on("SIGINT", onSigint);
+      process.on("SIGTERM", onSigterm);
+      try {
+        const { exitCode, cancelled } = await execute(
+          argv,
+          {
+            out: (text) => process.stdout.write(`${text}\n`),
+            err: (text) => process.stderr.write(`${text}\n`),
+            flushed: () => flushed(process.stderr),
+          },
+          {
+            isTTY: Boolean(process.stdout.isTTY),
+            readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
+            env: process.env,
+            envFile: envFilePath(config, process.env),
+            fetch,
+            signal: cancel.signal,
+            replaced: new Map(),
+          },
+        );
+        process.exitCode = exitCode;
+        // The command ignored the signal and may keep the process alive; the call is over.
+        if (cancelled) {
+          await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+          process.exit(exitCode);
+        }
+      } finally {
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+      }
     },
   };
 }
+
+const guarded = new WeakSet<NodeJS.WriteStream>();
+
+// A reader that closes the pipe early, such as `| head`, has what it wanted; the call keeps its own exit code.
+function dropEpipe(stream: NodeJS.WriteStream): void {
+  if (guarded.has(stream)) return;
+  guarded.add(stream);
+  stream.on("error", (error) => {
+    if (errnoOf(error) !== "EPIPE") throw error;
+  });
+}
+
+/** Settles once everything written to `stream` so far has left, or could not. */
+const flushed = (stream: NodeJS.WriteStream): Promise<void> =>
+  new Promise((resolve) => {
+    stream.write("", () => resolve());
+  });

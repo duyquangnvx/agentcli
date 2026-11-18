@@ -9,8 +9,15 @@ import type {
   ListShape,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
-import type { ErrorCodes, FrameworkCode } from "./errors.ts";
+import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import {
+  type DisposeContext,
+  RESERVED_KEYS,
+  type Resource,
+  type ResourceContext,
+  type Uses,
+} from "./resource.ts";
 import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
 
 /** Flags the framework owns. Input schemas may not use these keys. */
@@ -107,6 +114,21 @@ export type Effect = "read" | "write" | "destructive";
 /** The field the framework adds to a destructive command's input, repeating its Target. */
 export const CONFIRM = "confirm";
 
+/** A resource's field on a Context, and the resource that fills it. */
+export type Used = readonly [key: string, resource: Resource];
+
+/** A resource with what the framework needs to create and dispose it. */
+export interface CompiledResource {
+  /** Who it is: replacements and shared instances are keyed by it. */
+  readonly resource: Resource;
+  /** The `uses` key that first reached it, naming it in logs. */
+  readonly name: string;
+  readonly env: z.ZodObject | undefined;
+  readonly uses: readonly Used[];
+  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues>) => unknown;
+  readonly dispose: ((value: unknown, ctx: DisposeContext) => unknown) | undefined;
+}
+
 export interface Compiled {
   readonly path: readonly string[];
   readonly description: string;
@@ -120,8 +142,16 @@ export interface Compiled {
   /** Fields only a flag sets, never `--input`, as `confirm` restates the Target on the command line. */
   readonly flagOnly: readonly string[];
   readonly positionals: readonly string[];
+  /** Its own, and every used resource's, transitively. */
   readonly errors: ErrorCodes;
+  /** Its own, and every used resource's, transitively. */
   readonly env: CompiledEnv;
+  /** What the command's own `env` declares, without its resources'. */
+  readonly ownEnv: z.ZodObject | undefined;
+  /** The resources on its Context. */
+  readonly uses: readonly Used[];
+  /** Every resource it uses, transitively, once each, in the order they are created. */
+  readonly resources: readonly CompiledResource[];
   readonly examples: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
@@ -133,7 +163,7 @@ export interface Compiled {
   readonly refused: readonly Refusal[];
 }
 
-function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
+export function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
   const byName = new Map(
     schemas.flatMap(fieldsFrom).map((variable) => [variable.key, variable] as const),
   );
@@ -266,12 +296,104 @@ function shapeOf(definition: Command): { readonly shape: Shape; readonly input: 
   return { shape: { kind: "read", run: definition.run }, input: definition.input };
 }
 
+const isReserved = (key: string): boolean => RESERVED_KEYS.some((reserved) => reserved === key);
+
+/** Each `uses` entry, or why it cannot be one. */
+function usedOf(uses: Uses | undefined, at: string): { used: Used[]; issues: string[] } {
+  const entries = Object.entries(uses ?? {});
+  // A resource imported from a module still loading, in a circular import, is undefined at runtime.
+  const missing = entries.filter(
+    ([, resource]: readonly [string, unknown]) => resource === undefined,
+  );
+  return {
+    used: entries.filter(([, resource]: readonly [string, unknown]) => resource !== undefined),
+    issues: [
+      ...entries
+        .filter(([key]) => isReserved(key))
+        .map(([key]) => `${at}uses key "${key}" is a field the Context already has; rename it.`),
+      ...missing.map(
+        ([key]) =>
+          `${at}uses key "${key}" is undefined, as a circular import leaves it; define the resource in a module that does not import this one.`,
+      ),
+    ],
+  };
+}
+
+interface Joined {
+  readonly resources: readonly CompiledResource[];
+  readonly issues: readonly string[];
+}
+
+/** Every resource `used` needs, transitively, each after the ones it uses and once each. */
+function joinResources(used: readonly Used[]): Joined {
+  const resources: CompiledResource[] = [];
+  const issues: string[] = [];
+  const visit = (each: readonly Used[], prefix: string): void => {
+    for (const [key, resource] of each) {
+      if (resources.some((compiled) => compiled.resource === resource)) continue;
+      const name = `${prefix}${key}`;
+      const own = usedOf(resource.uses, `resource "${name}": `);
+      issues.push(...own.issues);
+      visit(own.used, `${name}.`);
+      resources.push({
+        resource,
+        name,
+        env: resource.env,
+        uses: own.used,
+        create: (ctx) => resource.create(ctx),
+        dispose: resource.dispose && ((value, ctx) => resource.dispose?.(value, ctx)),
+      });
+    }
+  };
+  visit(used, "");
+  return { resources, issues };
+}
+
+/** The command's codes and each resource's, or the codes declared with two Exit Classes. */
+function joinErrors(
+  own: ErrorCodes,
+  resources: readonly CompiledResource[],
+): { errors: ErrorCodes; issues: string[] } {
+  const declared: (readonly [string, ErrorCodeDef, string])[] = [
+    ...Object.entries(own).map(([code, def]) => [code, def, "the command"] as const),
+    ...resources.flatMap(({ resource, name }) =>
+      Object.entries(resource.errors ?? {}).map(
+        ([code, def]) => [code, def, `resource "${name}"`] as const,
+      ),
+    ),
+  ];
+  const first = new Map<string, readonly [ErrorCodeDef, string]>();
+  const issues: string[] = [];
+  for (const [code, def, by] of declared) {
+    const earlier = first.get(code);
+    if (!earlier) first.set(code, [def, by]);
+    else if (earlier[0].exit !== def.exit) {
+      issues.push(
+        `Error Code "${code}" is ${earlier[0].exit} in ${earlier[1]} and ${def.exit} in ${by}; give one code one Exit Class.`,
+      );
+    }
+  }
+  return {
+    errors: Object.fromEntries([...first].map(([code, [def]]) => [code, def])),
+    issues,
+  };
+}
+
 export function compile(definition: Command, path: readonly string[]): Compilation {
-  const issues = definition.list
-    ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
-    : effectIssues(definition);
+  const direct = usedOf(definition.uses, "");
+  const joined = joinResources(direct.used);
+  const { errors, issues: errorIssues } = joinErrors(definition.errors ?? {}, joined.resources);
+  const issues = [
+    ...(definition.list
+      ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
+      : effectIssues(definition)),
+    ...direct.issues,
+    ...joined.issues,
+    ...errorIssues,
+  ];
   if (issues.length) return { ok: false, issues };
   const { shape, input } = shapeOf(definition);
+  const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   return {
     ok: true,
     compiled: {
@@ -284,8 +406,11 @@ export function compile(definition: Command, path: readonly string[]): Compilati
       fields: inputFields(definition.input, input),
       flagOnly: definition.effect === "destructive" ? [CONFIRM] : [],
       positionals: definition.positionals ?? [],
-      errors: definition.errors ?? {},
-      env: envOf(definition.env ? [definition.env] : []),
+      errors,
+      env: envOf([...(definition.env ? [definition.env] : []), ...resourceEnv]),
+      ownEnv: definition.env,
+      uses: direct.used,
+      resources: joined.resources,
       examples: definition.examples,
       output: definition.output,
       selectable: definition.output

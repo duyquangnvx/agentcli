@@ -298,15 +298,18 @@ test("an env variable not UPPER_SNAKE_CASE or without .describe() fails createCl
   );
 });
 
-test("one env variable described differently by two commands fails createCli", () => {
+test.each([
+  ["described", z.string().describe("Token")],
+  ["checked", z.string().min(10).describe("API token")],
+])("one env variable %s differently by two commands fails createCli", (_how, other) => {
   expect(
     creatingCliWith({
       a: withEnv(z.object({ TOKEN: z.string().describe("API token") })),
-      b: withEnv(z.object({ TOKEN: z.string().describe("Token") })),
+      b: withEnv(z.object({ TOKEN: other })),
     }),
   ).toThrow(
     invalid(
-      'b: Env variable "TOKEN" is described differently in "a"; export one schema and reuse it.',
+      'b: Env variable "TOKEN" is declared with a different schema in "a"; export one schema and reuse it.',
     ),
   );
 });

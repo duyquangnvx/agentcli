@@ -1,12 +1,12 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Resources are declared by the commands that use them
 
 A value commands share and must close, such as a database connection or an API client, is a Resource: `defineResource({ env?, errors?, uses?, create, dispose? })`. A command or another resource lists the resources it needs in `uses`, and receives each as a typed field of `ctx`. A resource's environment joins the environment of each command that uses it, directly or through another resource, so `MISSING_ENV`, help and `--schema` stay per command as ADR 0003 requires. A resource's `errors` join the same way, so a code it throws, such as `AUTH_REQUIRED`, is declared on every command that can fail with it. One factory on `createCli`, as in the [2026-11-16 draft](../../.scratch/completion/draft-2026-11-16.md), would run for every command: its variables would block commands that never touch it, and a reader of a command file could not see what it depends on. `uses` costs one line per command and matches how `env` is declared.
 
-Each call creates one instance per resource definition, in dependency order, before `plan` or `run`, and disposes them in reverse order even when the command fails or is cancelled; `dispose` gets its own grace after a signal, so a slow command cannot use it up. A `dispose` that throws is logged and never changes the outcome, because failing a write that already applied would lead the caller to run it twice (ADR 0004).
+Each call creates one instance per resource definition, in dependency order, before `plan` or `run`, and disposes them in reverse order even when the command fails or is cancelled; `dispose` gets its own grace after a signal, so a slow command cannot use it up. A call still running 2 s after SIGINT or SIGTERM exits 130 or 143 with no Framework Line, once its resources are disposed. A `dispose` that throws is logged and never changes the outcome, because failing a write that already applied would lead the caller to run it twice (ADR 0004).
 
 ## Considered Options
 

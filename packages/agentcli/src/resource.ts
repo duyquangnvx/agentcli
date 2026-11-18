@@ -1,0 +1,132 @@
+import type { z } from "zod";
+import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
+import type { CtxFetch } from "./fetch.ts";
+
+export type NoErrors = Readonly<Record<never, never>>;
+
+export type NoEnv = z.ZodObject<Record<never, never>>;
+
+/** The parsed variables of an env schema, without the index signature an empty `z.object({})` has, so reading an undeclared one is a type error. */
+export type EnvOf<E extends z.ZodObject> = {
+  readonly [K in keyof z.output<E> as string extends K ? never : K]: z.output<E>[K];
+};
+
+/** Names a `uses` key cannot take, since the Context already has a field by that name. */
+export const RESERVED_KEYS = [
+  "env",
+  "log",
+  "fetch",
+  "openFile",
+  "signal",
+  "fail",
+  "cli",
+  "page",
+  "resume",
+  "again",
+] as const;
+
+type ReservedKey = (typeof RESERVED_KEYS)[number];
+
+/** Rules out the reserved keys in a `uses` object; a tree's commands, whose keys are any string, are not checked. */
+export type NotReserved<U extends Uses> = string extends keyof U
+  ? unknown
+  : { readonly [K in keyof U & ReservedKey]: never };
+
+/** What `create` gets besides the resources it uses. */
+export interface ResourceContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
+  /** The variables the resource declares in `env`, parsed. */
+  readonly env: V;
+  /** Progress and diagnostics. Goes to stderr, never into the result. */
+  log(message: string): void;
+  /** `ctx.fetch`; read-only while the command's `plan` runs. */
+  readonly fetch: CtxFetch;
+  /** Aborted when the call is cancelled, by SIGINT or SIGTERM. */
+  readonly signal: AbortSignal;
+  /** The error to throw for a failure the resource declares in `errors`. */
+  fail(code: keyof R & string, message: string, options?: CliErrorOptions): CliError;
+}
+
+export interface DisposeContext {
+  log(message: string): void;
+  /** Aborted when `dispose`'s grace runs out. */
+  readonly signal: AbortSignal;
+}
+
+// Only a type: it carries a resource's value, joined env and joined errors, and is never set.
+declare const carried: unique symbol;
+
+/** A value commands share and must close, such as a client; see `defineResource`. */
+export interface Resource<T = unknown, V = unknown, R extends ErrorCodes = ErrorCodes> {
+  readonly kind: "resource";
+  readonly env?: z.ZodObject | undefined;
+  readonly errors?: ErrorCodes | undefined;
+  readonly uses?: Uses | undefined;
+  create(ctx: ResourceContext<ErrorCodes, Readonly<Record<string, unknown>>>): unknown;
+  dispose?(value: T, ctx: DisposeContext): unknown;
+  readonly [carried]?: { readonly value: T; readonly env: V; readonly errors: R };
+}
+
+/** The resources a command or resource lists, by the field each takes on its Context. */
+export type Uses = Readonly<Record<string, Resource>>;
+
+export type NoUses = Readonly<Record<never, never>>;
+
+type Carried<X extends Resource> = NonNullable<X[typeof carried]>;
+
+/** The value `create` returns. */
+export type ValueOf<X extends Resource> = Carried<X>["value"];
+
+type Intersection<U> = (U extends unknown ? (each: U) => void : never) extends (
+  all: infer I,
+) => void
+  ? I
+  : never;
+
+/** The fields `uses` puts on a Context, typed from each `create`. */
+export type UsedValues<U extends Uses> = string extends keyof U
+  ? unknown
+  : { readonly [K in keyof U]: ValueOf<U[K]> };
+
+/** Every variable the used resources read, transitively. */
+export type EnvOfUses<U extends Uses> = Intersection<
+  { [K in keyof U]: Carried<U[K]>["env"] }[keyof U]
+>;
+
+/** Every Error Code the used resources declare, transitively. */
+export type ErrorsOfUses<U extends Uses> = Intersection<
+  { [K in keyof U]: Carried<U[K]>["errors"] }[keyof U]
+>;
+
+export interface ResourceDef<T, R extends ErrorCodes, E extends z.ZodObject, U extends Uses> {
+  /** The environment variables `create` reads, joined into every command that uses the resource. */
+  readonly env?: E;
+  /** The Error Codes the resource fails with, joined into every command that uses it. */
+  readonly errors?: R;
+  /** Other resources `create` needs, by the field each takes on its ctx. */
+  readonly uses?: U & NotReserved<U>;
+  /** Builds the value, once per call, before the command runs. */
+  create(ctx: ResourceContext<R, EnvOf<E>> & UsedValues<U>): T | Promise<T>;
+  /** Releases the value after the command ends, however it ended. */
+  dispose?(value: T, ctx: DisposeContext): void | Promise<void>;
+}
+
+export function defineResource<
+  T,
+  R extends ErrorCodes = NoErrors,
+  E extends z.ZodObject = NoEnv,
+  U extends Uses = NoUses,
+>(def: ResourceDef<T, R, E, U>): Resource<T, EnvOf<E> & EnvOfUses<U>, R & ErrorsOfUses<U>>;
+export function defineResource(def: ResourceDef<unknown, ErrorCodes, z.ZodObject, Uses>): Resource {
+  return { ...def, kind: "resource" };
+}
+
+/** A resource swapped for a value in a test: neither `create` nor `dispose` runs. */
+export interface Replacement {
+  readonly resource: Resource;
+  readonly value: unknown;
+}
+
+/** Replaces `resource` with `fake` in `cli.run`'s `resources`; `fake` is checked against `create`'s return type. */
+export function replace<X extends Resource>(resource: X, fake: ValueOf<X>): Replacement {
+  return { resource, value: fake };
+}

@@ -9,17 +9,20 @@ afterEach(() => {
   process.exitCode = 0;
 });
 
+/** Records each non-empty chunk written to `stream` with `label`, calling back as a real write does once written. */
+const recording = (stream: NodeJS.WriteStream, into: string[], label = "") =>
+  vi.spyOn(stream, "write").mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+    if (String(chunk)) into.push(`${label}${String(chunk)}`);
+    const callback = rest.find((arg) => typeof arg === "function");
+    if (callback) queueMicrotask(() => callback());
+    return true;
+  });
+
 const captured = () => {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-    stdout.push(String(chunk));
-    return true;
-  });
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-    stderr.push(String(chunk));
-    return true;
-  });
+  recording(process.stdout, stdout);
+  recording(process.stderr, stderr);
   return { stdout, stderr };
 };
 
@@ -115,18 +118,37 @@ test("main writes the next line, after the logs, before the data", async () => {
     },
   });
   const written: string[] = [];
-  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-    written.push(`stdout ${String(chunk)}`);
-    return true;
-  });
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-    written.push(`stderr ${String(chunk)}`);
-    return true;
-  });
+  recording(process.stdout, written, "stdout ");
+  recording(process.stderr, written, "stderr ");
   await cli.main(["items"]);
   expect(written).toEqual([
     "stderr fetching\n",
     'stderr {"next":{"command":"x items --cursor c2","cursor":"c2"}}\n',
     "stdout [1]\n",
   ]);
+});
+
+test("main installs its signal handlers for the call and removes them after", async () => {
+  const counts = () => [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
+  const before = counts();
+  let during: number[] = [];
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      get: defineCommand({
+        description: "Get one.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => {
+          during = counts();
+          return null;
+        },
+      }),
+    },
+  });
+  captured();
+  await cli.main(["get"]);
+  expect(during).toEqual(before.map((count) => count + 1));
+  expect(counts()).toEqual(before);
 });

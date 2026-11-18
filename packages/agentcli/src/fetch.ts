@@ -174,9 +174,13 @@ const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
 
 /** A thrown send or body read as the failure a caller can act on, judged by what may have reached the server. */
-function failureOf(request: Sent, error: unknown, signal: AbortSignal, timeoutMs: number): Error {
-  if (signal.aborted && error === signal.reason) {
-    return unanswered(request, `did not answer within ${timeoutMs} ms`, { cause: error });
+function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
+  if (deadline.signal.aborted && error === deadline.signal.reason) {
+    // A cancelled call leaves the request as a missed deadline does: sent, maybe applied.
+    const why = deadline.cancelled.aborted
+      ? "was cancelled before it answered"
+      : `did not answer within ${deadline.timeoutMs} ms`;
+    return unanswered(request, why, { cause: error });
   }
   // undici's own message can quote the whole URL, credentials and query included.
   if (!isNetworkError(error)) {
@@ -199,19 +203,28 @@ function refusalOf(request: Sent, response: Response): CliError | undefined {
   return undefined;
 }
 
-export function createFetch(send: typeof fetch): CtxFetch {
+interface Deadline {
+  /** Aborted by the deadline or the call's cancellation. */
+  readonly signal: AbortSignal;
+  readonly cancelled: AbortSignal;
+  readonly timeoutMs: number;
+}
+
+/** `fetch` under a deadline, cancelled with the call by `cancelled`. */
+export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetch {
   return async (input, init = {}) => {
     const { timeoutMs: base = DEFAULT_TIMEOUT_MS, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
     const request = sentOf(input, rest);
-    const signal = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
+    const deadline: Deadline = { signal, cancelled, timeoutMs };
     // Following a redirect resends or replaces a write that may already be applied, so the command decides.
     const redirect = IDEMPOTENT.has(request.method) ? rest.redirect : "manual";
     let response: Response;
     try {
       response = await send(input, { ...rest, ...(redirect ? { redirect } : {}), signal });
     } catch (error) {
-      throw failureOf(request, error, signal, timeoutMs);
+      throw failureOf(request, error, deadline);
     }
     const refusal = refusalOf(request, response);
     if (refusal) {
@@ -221,7 +234,7 @@ export function createFetch(send: typeof fetch): CtxFetch {
     try {
       return await buffered(response);
     } catch (error) {
-      throw failureOf(request, error, signal, timeoutMs);
+      throw failureOf(request, error, deadline);
     }
   };
 }
