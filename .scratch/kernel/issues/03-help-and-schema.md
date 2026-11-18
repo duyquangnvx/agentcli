@@ -23,4 +23,4 @@ Lines of these groups left to later slices, because what they observe arrives th
 - 09: "written before the data" in the output contract, once 09 fixes the Framework Line's order under `2>&1`.
 - 11: root help's and root `--schema`'s docs.
 
-`help help add` fails with `Unknown command "todo help".`, not the v0.1.3 `"help"`, since slice 02 names the CLI in every `UNKNOWN_COMMAND` message. A "did you mean" hint stays relative to the CLI, as the behaviour line spells it: `Did you mean "list"?`.
+`help help add` fails with `Unknown command "todo help".`, not the v0.1.3 `"help"`, since slice 02 names the CLI in every `UNKNOWN_COMMAND` message. `help <path> ...` is exactly `<path> --help ...`: the behaviour line "trailing args after `help add` are ignored" holds only for words the command's grammar takes (`help add false` gives `add`'s help), and an unknown flag or extra argument fails as it would after `--help`. `--schema help add` prints `add --schema`. A "did you mean" hint stays relative to the CLI, as the behaviour line spells it: `Did you mean "list"?`.

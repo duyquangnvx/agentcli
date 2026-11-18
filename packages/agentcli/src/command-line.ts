@@ -27,8 +27,6 @@ export interface Resolved {
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
-  /** The path began with the `help` alias, so the call asks for help and the words after the path are ignored. */
-  readonly helpAlias: boolean;
 }
 
 interface Walked extends Resolved {
@@ -60,7 +58,6 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const rest: string[] = [];
   let node: Command | CommandTree = tree;
   let aliasOpen = hasHelpAlias(tree);
-  let helpAlias = false;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const word = itemAt(argv, i);
@@ -73,7 +70,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
     const readsAsHelp = aliasOpen && word === HELP_COMMAND;
     aliasOpen = false;
     if (readsAsHelp) {
-      helpAlias = true;
+      rest.push("--help=true");
       continue;
     }
     const next: Command | CommandTree | undefined = Object.hasOwn(node, word)
@@ -84,14 +81,13 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
         path,
         node,
         rest: [...rest, ...argv.slice(i)],
-        helpAlias,
         unknown: { name: word, available: Object.keys(node) },
       };
     }
     path.push(word);
     node = next;
   }
-  return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
+  return { path, node, rest: [...rest, ...argv.slice(i)] };
 }
 
 /** The command the words name, or the group they stop at. */
@@ -256,19 +252,22 @@ const SYNONYMS: readonly Synonym[] = [
   { typed: ["--per-page", "--page-size", "--max", "--count", "-n"], flag: "--limit" },
 ];
 
-const synonymOf = (typed: string, valid: readonly string[]): Synonym | undefined =>
-  SYNONYMS.find((synonym) => synonym.typed.includes(typed) && valid.includes(synonym.flag));
+const synonymOf = (typed: string): Synonym | undefined =>
+  SYNONYMS.find((synonym) => synonym.typed.includes(typed));
 
-function unknownFlag(
-  message: string,
-  guesses: readonly string[],
+/** Flags spelled like `typed`; none for a synonym, which names its meaning even when the command lacks that flag. */
+function lookalikes(
+  token: Extract<Token, { type: "short" | "unknown" }>,
+  typed: string,
   valid: readonly string[],
-  more = "",
-): CliError {
-  const hint = guesses.length
-    ? `Did you mean ${guesses.join(" or ")}?`
-    : `Valid flags: ${valid.join(", ")}.`;
-  return frameworkError("UNKNOWN_FLAG", message, { hint: hint + more, details: { valid } });
+  synonym: Synonym | undefined,
+): string[] {
+  if (token.type === "short") {
+    const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
+    return synonym ? [] : valid.filter((flag) => flag.startsWith(initial));
+  }
+  const close = suggest(typed, valid);
+  return close && (!synonym || valid.includes(synonym.flag)) ? [close] : [];
 }
 
 function rejectFlag(
@@ -277,24 +276,24 @@ function rejectFlag(
   label: string,
 ): CliError {
   const valid = validFlags(grammar);
-  if (token.type === "short") {
-    const synonym = synonymOf(token.raw, valid);
-    const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
-    return unknownFlag(
-      `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
-      synonym ? [synonym.flag] : valid.filter((flag) => flag.startsWith(initial)),
-      valid,
-      `${synonym?.more ?? ""} To pass a value that starts with a dash, put it after --.`,
-    );
-  }
-  const typed = `--${token.name}`;
-  const guess = suggest(typed, valid);
-  const synonym = synonymOf(typed, valid);
-  return unknownFlag(
-    `Unknown flag ${typed} for "${label}".`,
-    [guess, synonym?.flag].filter((flag) => flag !== undefined),
-    valid,
-    guess ? undefined : synonym?.more,
+  const typed = token.type === "short" ? token.raw : `--${token.name}`;
+  const synonym = synonymOf(typed);
+  const taken = synonym && valid.includes(synonym.flag) ? synonym : undefined;
+  const spelled = lookalikes(token, typed, valid, synonym);
+  const guesses = [...spelled, ...(taken ? [taken.flag] : [])];
+  const hint = guesses.length
+    ? `Did you mean ${guesses.join(" or ")}?${spelled.length ? "" : (taken?.more ?? "")}`
+    : `Valid flags: ${valid.join(", ")}.`;
+  const short = token.type === "short";
+  return frameworkError(
+    "UNKNOWN_FLAG",
+    short
+      ? `Unknown flag ${typed} for "${label}"; only long flags are accepted.`
+      : `Unknown flag ${typed} for "${label}".`,
+    {
+      hint: short ? `${hint} To pass a value that starts with a dash, put it after --.` : hint,
+      details: { valid },
+    },
   );
 }
 
@@ -416,7 +415,7 @@ function renderFlags(
   return fields.flatMap((field) => {
     const value = input[field.key];
     if (value === undefined || isDefault(field, value)) return [];
-    if (field.kind === "boolean") return [value ? field.flag : `--no-${field.flag.slice(2)}`];
+    if (field.kind === "boolean") return [value ? field.flag : negated(field)];
     return spell(field, value).flatMap((item) => [field.flag, item]);
   });
 }
@@ -428,6 +427,12 @@ export function render(command: Compiled, input: Readonly<Record<string, unknown
   const rest = command.fields.filter((field) => !leading.placed.has(field.key));
   return [...leading.words, ...renderFlags(input, rest)];
 }
+
+const negated = (field: FieldSpec): string => `--no-${field.flag.slice(2)}`;
+
+/** The flag as a caller writes it: a boolean that only takes false is written negated. */
+export const spelledFlag = (field: FieldSpec): string =>
+  field.kind === "boolean" && field.constant === false ? negated(field) : field.flag;
 
 /** How a command is called, as help's first line shows it: `todo add <title> [flags]`. */
 export function usage(cliName: string, command: Compiled): string {

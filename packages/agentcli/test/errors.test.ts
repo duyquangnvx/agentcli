@@ -264,3 +264,37 @@ test("ctx.fail's run input is typed by the named command's input", () => {
     },
   });
 });
+
+test("ctx.fail's run whose input does not survive its Command Line fails as INTERNAL naming why", async () => {
+  const moded = defineCommand({
+    description: "Set a mode.",
+    input: z.object({
+      mode: z.enum(["fast", "slow"]).nullable().optional().describe("Mode"),
+    }),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      mode: moded,
+      go: defineCommand({
+        description: "Fail.",
+        input: z.object({}),
+        errors: { GONE: { exit: "notFound", description: "Gone." } },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          throw ctx.fail("GONE", "No.", { run: { command: moded, input: { mode: null } } });
+        },
+      }),
+    },
+  });
+  const r = await cli.run(["go"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "INTERNAL",
+    message: expect.stringMatching(/run.*mode/),
+  });
+  expect(r.error?.message).not.toMatch(/Run: /);
+});

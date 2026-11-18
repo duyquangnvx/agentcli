@@ -12,7 +12,7 @@ import { classify, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import { invoke } from "./invoke.ts";
 import { type ErrorBody, type Outcome, print } from "./output.ts";
-import { commandIssues } from "./validate.ts";
+import { commandIssues, commandLineIssue } from "./validate.ts";
 
 export interface CliConfig {
   readonly name: string;
@@ -99,6 +99,8 @@ export function createCli(config: CliConfig): Cli {
   const lineOf = (definition: Command, input: Readonly<Record<string, unknown>>): string => {
     const named = tree.of(definition);
     if (!named) throw new Error("ctx.fail's run names a command that is not in this CLI.");
+    const issue = commandLineIssue(named, input, labelOf(named.path));
+    if (issue) throw new Error(`ctx.fail's run input for "${labelOf(named.path)}" ${issue}`);
     return commandLine(config.name, named, input);
   };
 
@@ -115,13 +117,11 @@ export function createCli(config: CliConfig): Cli {
     let path: readonly string[] = [];
     try {
       const resolved = resolve(config.commands, argv, config.name);
-      const { node, rest, helpAlias } = resolved;
+      const { node, rest } = resolved;
       path = resolved.path;
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
-      const { values, switches } = helpAlias
-        ? { values: {}, switches: new Set<GlobalName>(["help"]) }
-        : parse(command ?? GROUP_GRAMMAR, rest, label);
+      const { values, switches } = parse(command ?? GROUP_GRAMMAR, rest, label);
       if (!command) return { ...groupReply(path, switches), command };
       const reply = commandReply(command, switches);
       if (reply) return { ...reply, command };

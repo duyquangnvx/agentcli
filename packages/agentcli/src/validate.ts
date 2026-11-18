@@ -146,13 +146,21 @@ function roundTrip(
     : undefined;
 }
 
+/** Why `input` cannot be handed to a caller as a Command Line of `command`, or undefined when it can. */
+export function commandLineIssue(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  label: string,
+): string | undefined {
+  const result = command.input.safeParse(input);
+  if (!result.success) return `fails the input schema: ${firstIssue(result.error)}`;
+  const broken = roundTrip(command, input, label);
+  return broken ? `does not survive its command line: ${broken}` : undefined;
+}
+
 function exampleIssues(command: Compiled, label: string): string[] {
   return command.examples.flatMap((example, index) => {
-    const result = command.input.safeParse(example.input);
-    if (!result.success) {
-      return [`Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`];
-    }
-    const broken = roundTrip(command, example.input, label);
-    return broken ? [`Example ${index + 1} does not survive its command line: ${broken}`] : [];
+    const issue = commandLineIssue(command, example.input, label);
+    return issue ? [`Example ${index + 1} ${issue}`] : [];
   });
 }

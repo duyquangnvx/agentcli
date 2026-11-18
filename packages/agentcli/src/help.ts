@@ -1,4 +1,4 @@
-import { argvOf, commandLine, usage } from "./command-line.ts";
+import { argvOf, commandLine, spelledFlag, usage } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
@@ -64,7 +64,7 @@ function flagRow(field: FieldSpec, positionals: readonly string[]): [string, str
   const at = positionals.indexOf(field.key);
   const notes = [presence(field), ...(at === -1 ? [] : [`positional ${at + 1}`])];
   return [
-    `${field.flag}${typeLabel(field)}`,
+    `${spelledFlag(field)}${typeLabel(field)}`,
     `${field.description ?? ""} (${notes.join(", ")})`.trim(),
   ];
 }

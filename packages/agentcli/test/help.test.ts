@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
@@ -69,16 +70,30 @@ test("help and -h read as --help, before or after the command", async () => {
   expect(await stdoutOf(["add", "-h"])).toBe(addHelp);
 });
 
-test("help reads as --help only as the first name, and ignores the words after the command", async () => {
+test("help reads as --help only as the first name of the path", async () => {
   const r = await cli.run(["help", "help", "add"]);
   expect(r.exitCode).toBe(2);
   expect(r.error).toMatchObject({
     code: "UNKNOWN_COMMAND",
     message: 'Unknown command "todo help".',
   });
-  expect(await stdoutOf(["help", "add", "a", "b", "--nope"])).toBe(
-    await stdoutOf(["add", "--help"]),
+  expect(await stdoutOf(["help", "add", "false"])).toBe(await stdoutOf(["add", "--help"]));
+});
+
+test("help <path> with other words is exactly <path> --help with them", async () => {
+  const same = async (alias: string[], spelled: string[]) => {
+    const [a, b] = [await cli.run(alias), await cli.run(spelled)];
+    expect(a).toEqual(b);
+    return a;
+  };
+  expect((await same(["--bogus", "help", "add"], ["--bogus", "add", "--help"])).error?.code).toBe(
+    "UNKNOWN_FLAG",
   );
+  expect((await same(["help", "add", "a", "b"], ["add", "--help", "a", "b"])).error?.code).toBe(
+    "UNEXPECTED_ARGUMENT",
+  );
+  const schema = await same(["--schema", "help", "add"], ["add", "--help", "--schema"]);
+  expect(schema.data).toEqual((await cli.run(["add", "--schema"])).data);
 });
 
 const nested = createCli({
@@ -162,7 +177,7 @@ test("<cmd> --schema describes the command with input and output JSON Schema", a
   expect(listed).not.toHaveProperty("positionals");
 });
 
-test("--schema lists examples as { line, argv }, and running argv gives what the line gives", async () => {
+test("--schema lists examples as { line, argv }", async () => {
   const { examples } = await schemaOf(["add"]);
   expect(examples).toEqual([
     { line: "todo add 'Buy milk'", argv: ["add", "Buy milk"] },
@@ -171,17 +186,29 @@ test("--schema lists examples as { line, argv }, and running argv gives what the
       argv: ["add", "File taxes", "--priority", "high", "--tags", "money", "--tags", "q4"],
     },
   ]);
-  const byArgv = await described.run([
-    "add",
-    "File taxes",
-    "--priority",
-    "high",
-    "--tags",
-    "money",
-    "--tags",
-    "q4",
-  ]);
-  expect(byArgv.data).toEqual({ title: "File taxes", priority: "high", tags: ["money", "q4"] });
+});
+
+/** The words a POSIX shell gives `line`, after the CLI name. */
+const shellWords = (line: string): string[] =>
+  execFileSync("sh", ["-c", `printf '%s\\0' ${line}`], { encoding: "utf8" })
+    .split("\0")
+    .slice(1, -1);
+
+test("an example's line, split by a shell, is its argv, and runs to its input", async () => {
+  const quoted = { title: "O'Brien's list", tags: ["a b", "c"] };
+  const quoting = createCli({
+    name: "todo",
+    version: "1.2.3",
+    commands: {
+      add: defineCommand({ ...add, examples: [{ input: quoted }, { input: { title: "x y" } }] }),
+    },
+  });
+  const examples = z
+    .array(z.object({ line: z.string(), argv: z.array(z.string()) }))
+    .parse((await schemaOf(["add"], quoting)).examples);
+  for (const { line, argv } of examples) expect(shellWords(line)).toEqual(argv);
+  const ran = await quoting.run(shellWords(examples[0]?.line ?? ""));
+  expect(ran.data).toEqual({ ...quoted, priority: "medium" });
 });
 
 test("root --schema lists the commands in definition order and the framework's Error Codes once", async () => {
@@ -267,4 +294,35 @@ test("help names a union of string schemas <string> and renders its example bare
   const help = await stdoutOf(["due", "--help"], dated);
   expect(help).toMatch(/--due <string> +Due date \(required\)/);
   expect(help).toMatch(/\n {2}x due --due 2026-12-01\n/);
+});
+
+test("help shows a boolean that only takes false in the form the parser accepts", async () => {
+  const off = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      sync: defineCommand({
+        description: "Sync.",
+        input: z.object({
+          disabled: z.literal(false).optional().describe("Turn off"),
+          dry: z.literal(true).optional().describe("Only look"),
+        }),
+        examples: [{ input: { disabled: false } }],
+        run: (input) => input,
+      }),
+    },
+  });
+  const help = await stdoutOf(["sync", "--help"], off);
+  expect(help).toMatch(/\n {2}--no-disabled +Turn off \(optional\)\n {2}--dry +Only look/);
+  expect((await off.run(["sync", "--no-disabled"])).data).toEqual({ disabled: false });
+});
+
+test("--version is taken at the root or a group, not with a command", async () => {
+  expect((await nested.run(["issue", "--version"])).data).toBe("1.0.0");
+  for (const argv of [
+    ["list", "--version"],
+    ["--version", "list"],
+  ]) {
+    expect((await cli.run(argv)).error?.code).toBe("UNKNOWN_FLAG");
+  }
 });

@@ -309,3 +309,21 @@ test("a usage error without a hint of its own gets the command's usage line", as
     hint: usage,
   });
 });
+
+test("a synonym whose flag the command lacks hints the valid flags, not a lookalike", async () => {
+  const lookalikes = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      draw: echo(
+        z.object({
+          tag: z.string().optional().describe("Tag"),
+          form: z.string().optional().describe("Shape"),
+        }),
+      ),
+    },
+  });
+  for (const argv of [["--max", "5"], ["--force"], ["-f"], ["-n", "5"]]) {
+    expect((await lookalikes.run(["draw", ...argv])).error?.hint).toMatch(/^Valid flags: --tag, /);
+  }
+});
