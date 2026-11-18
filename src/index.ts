@@ -1,5 +1,6 @@
 export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.ts";
 export { createCli } from "./cli.ts";
+export type { CliInfo, Skill } from "./cli-package.ts";
 export type {
   Command,
   CommandDef,

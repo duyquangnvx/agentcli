@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CliInfo } from "./cli-package.ts";
 import type { ErrorCodeDef } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 
@@ -11,6 +12,8 @@ export interface Context<E = z.output<NoEnv>> {
   readonly fetch: CtxFetch;
   /** A file to send as a `fetch` body or `FormData` part. A bad path fails before anything is sent. */
   openFile(path: string): Promise<File>;
+  /** The CLI's name, version, and the Skills and docs its `package.json` declares. */
+  readonly cli: CliInfo;
 }
 
 export class Page<T> {

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { CliInfo } from "./cli-package.ts";
 import { type AnyCommand, type Context, effectOf, inputOf, isRead, Page } from "./command.ts";
 import { type Carried, type CommandPath, commandLineOf } from "./command-line.ts";
 import { type EnvSource, envFromFile, readEnv } from "./env.ts";
@@ -68,6 +69,7 @@ export interface Runtime {
   readonly envFile?: string;
   readonly fetch: typeof fetch;
   readonly stdin: Stdin;
+  readonly cli: CliInfo;
 }
 
 /** Run one call: enforce its effect, then check its input and environment, run or plan/apply it, and check what it returns. */
@@ -83,6 +85,7 @@ export async function invoke(call: Call, runtime: Runtime): Promise<Outcome> {
     env: readEnv(command.env, source, runtime.envFile),
     fetch: createFetch(runtime.fetch),
     openFile,
+    cli: runtime.cli,
   };
 
   const limit = command.list ? (input as { limit: number }).limit : undefined;

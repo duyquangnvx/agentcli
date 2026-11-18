@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
+import { type CliInfo, readCliPackage } from "./cli-package.ts";
 import { type AnyCommand, type CommandTree, isCommand } from "./command.ts";
 import {
   type CommandPath,
@@ -25,11 +26,18 @@ import {
   usageHint,
 } from "./output.ts";
 import { toJsonSchema } from "./schema.ts";
-import { validateCommands } from "./validate.ts";
+import { commandIssues } from "./validate.ts";
 
-export interface CliConfig extends CliMeta {
+interface CliBase extends Omit<CliMeta, "version"> {
   readonly commands: CommandTree;
 }
+
+/** `packageDir` is the package root: `version` and the `agentcli` field come from its `package.json`. */
+export type CliConfig = CliBase &
+  (
+    | { readonly version: string; readonly packageDir?: never }
+    | { readonly packageDir: string; readonly version?: never }
+  );
 
 export interface RunOptions {
   /** Content for `--input -`. Leave unset when stdin is a terminal, so `--input -` fails instead of waiting. */
@@ -75,9 +83,36 @@ interface Io {
 /** A Result with how to show it; the JSON mode is decided before the call is known. */
 type Reply = { result: Result } & Omit<Mode, "json">;
 
+function definitionError(sections: readonly (readonly [string, readonly string[]])[]): Error {
+  const lines = sections
+    .filter(([, issues]) => issues.length > 0)
+    .flatMap(([heading, issues]) => [heading, ...issues.map((issue) => `  ${issue}`)]);
+  return new Error(lines.join("\n"));
+}
+
 export function createCli(config: CliConfig): Cli {
-  validateCommands(config.commands);
-  const { commands: _commands, ...meta } = config;
+  const declared =
+    config.packageDir === undefined
+      ? {
+          info: {
+            name: config.name,
+            version: config.version,
+            packageDir: null,
+            skills: [],
+            docs: null,
+          } satisfies CliInfo,
+          issues: [],
+        }
+      : readCliPackage(config.name, config.packageDir);
+  const issues = commandIssues(config.commands);
+  if (issues.length || declared.issues.length) {
+    throw definitionError([
+      ["Invalid command definitions:", issues],
+      ["Invalid package.json:", declared.issues],
+    ]);
+  }
+  const cli = declared.info;
+  const meta: CliMeta = { name: cli.name, version: cli.version, description: config.description };
 
   async function reply(
     at: CommandPath,
@@ -132,6 +167,7 @@ export function createCli(config: CliConfig): Cli {
         envFile: options.envFile,
         fetch: options.fetch ?? fetch,
         stdin: options.stdin,
+        cli,
       },
     );
     return { result: outcome, fields: globals.fields, render: node.render };

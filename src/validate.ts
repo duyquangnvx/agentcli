@@ -76,10 +76,10 @@ function roundTrip(
 
 type EnvDescriptions = Map<string, { description?: string; declaredIn: string }>;
 
-/** Fails unless every command is callable and self-explanatory to an agent that has only `--help` to go on. */
-export function validateCommands(tree: CommandTree): void {
+/** Why a command is not callable and self-explanatory to an agent that has only `--help` to go on, one line each. */
+export function commandIssues(tree: CommandTree): string[] {
   const envDescriptions: EnvDescriptions = new Map();
-  const issues = flatten(tree).flatMap(({ path, command }) => {
+  return flatten(tree).flatMap(({ path, command }) => {
     const label = path.join(" ");
     const line = commandLineOf(command);
     return [
@@ -90,9 +90,8 @@ export function validateCommands(tree: CommandTree): void {
       ...positionalIssues(line.fields, line.positionals),
       ...listIssues(command),
       ...exampleIssues(command, line, label),
-    ].map((message) => `  ${label}: ${message}`);
+    ].map((message) => `${label}: ${message}`);
   });
-  if (issues.length) throw new Error(["Invalid command definitions:", ...issues].join("\n"));
 }
 
 function fieldIssues(fields: readonly FieldSpec[]): string[] {
