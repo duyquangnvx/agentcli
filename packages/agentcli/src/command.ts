@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
+import type { CtxFetch } from "./fetch.ts";
 
 type NoErrors = Readonly<Record<never, never>>;
 
@@ -20,6 +21,10 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   readonly env: V;
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
+  /** `fetch`, sent once under a deadline; a failure the server did not answer fails the call as UNAVAILABLE or UNANSWERED. */
+  readonly fetch: CtxFetch;
+  /** The file at `path`, read only as `fetch` sends it; a path that is not a readable file fails the call. */
+  openFile(path: string): Promise<File>;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
   fail<I extends z.ZodObject>(
     code: keyof R & string,

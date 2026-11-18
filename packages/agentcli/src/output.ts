@@ -67,11 +67,14 @@ export interface Printed {
   readonly dryRun?: DryRun;
 }
 
-function describeBlob(_key: string, value: unknown): unknown {
+/** A value as its JSON shows it: a File or Blob, whose contents never print, as what describes it. */
+export function printable(value: unknown): unknown {
   if (value instanceof File) return { name: value.name, size: value.size, type: value.type };
   if (value instanceof Blob) return { size: value.size, type: value.type };
   return value;
 }
+
+const describeBlob = (_key: string, value: unknown): unknown => printable(value);
 
 function bodyOf(failure: Failure): ErrorBody {
   return {

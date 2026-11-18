@@ -32,7 +32,13 @@ export type FrameworkCode =
   | "CONFIRMATION_MISMATCH"
   | "MISSING_ENV"
   | "ENV_INVALID"
-  | "ENV_FILE_UNREADABLE";
+  | "ENV_FILE_UNREADABLE"
+  | "UNAVAILABLE"
+  | "UNANSWERED"
+  | "UNSAFE_METHOD_IN_PLAN"
+  | "FILE_NOT_FOUND"
+  | "NOT_A_FILE"
+  | "FILE_ACCESS_DENIED";
 
 export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
@@ -76,6 +82,24 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     exit: "permission",
     description: "The env file in the CLI's config folder exists but cannot be read.",
   },
+  UNAVAILABLE: {
+    exit: "retryable",
+    description:
+      "The server could not be reached, or turned the request away; re-running the same call is safe.",
+  },
+  UNANSWERED: {
+    exit: "failure",
+    description:
+      "A request that changes data got no answer, so it may have taken effect; check before re-running.",
+  },
+  UNSAFE_METHOD_IN_PLAN: {
+    exit: "failure",
+    description:
+      "The command's plan sent a request whose method may change data; a bug in the CLI.",
+  },
+  FILE_NOT_FOUND: { exit: "usage", description: "No file at the given path." },
+  NOT_A_FILE: { exit: "usage", description: "The given path is a directory or another non-file." },
+  FILE_ACCESS_DENIED: { exit: "permission", description: "The file exists but cannot be read." },
 };
 
 export interface CliErrorOptions {
@@ -110,6 +134,12 @@ export function frameworkError(
   raisedByFramework.set(error, FRAMEWORK_ERRORS[code]);
   return error;
 }
+
+/** The `code` Node and undici set on a system error, such as `ENOENT`. */
+export const errnoOf = (error: unknown): string | undefined =>
+  error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
 
 export interface Failure {
   readonly code: string;

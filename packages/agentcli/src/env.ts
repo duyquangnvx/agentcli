@@ -4,7 +4,7 @@ import { parseEnv } from "node:util";
 import type { z } from "zod";
 import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
-import { frameworkError } from "./errors.ts";
+import { errnoOf, frameworkError } from "./errors.ts";
 
 const ENV_FILE = ".env";
 
@@ -14,11 +14,6 @@ export const envFilePath = (cli: { readonly name: string }, env: EnvSource): str
 
 // Shells and CI pass an unset secret as an empty value.
 const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
-
-const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
 
 async function fileContent(path: string): Promise<string> {
   try {

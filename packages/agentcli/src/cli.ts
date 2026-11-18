@@ -33,6 +33,8 @@ export interface RunOptions {
   readonly env?: EnvSource;
   /** An env file a command that declares `env` also reads; the environment wins. Unset, no file is read. */
   readonly envFile?: string;
+  /** What `ctx.fetch` sends with, to fake the server. Default the global `fetch`. */
+  readonly fetch?: typeof fetch;
 }
 
 export interface RunResult {
@@ -62,7 +64,7 @@ interface Io {
 }
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
-interface Host extends Pick<Runtime, "readStdin" | "env" | "envFile"> {
+interface Host extends Pick<Runtime, "readStdin" | "env" | "envFile" | "fetch"> {
   readonly isTTY: boolean;
 }
 
@@ -189,6 +191,7 @@ export function createCli(config: CliConfig): Cli {
       readStdin: host.readStdin,
       env: host.env,
       envFile: host.envFile,
+      fetch: host.fetch,
     });
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
@@ -214,6 +217,7 @@ export function createCli(config: CliConfig): Cli {
           readStdin: stdinOf(options.stdin),
           env: options.env ?? {},
           envFile: options.envFile,
+          fetch: options.fetch ?? fetch,
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -231,6 +235,7 @@ export function createCli(config: CliConfig): Cli {
           readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
           env: process.env,
           envFile: envFilePath(config, process.env),
+          fetch,
         },
       );
       process.exitCode = exitCode;

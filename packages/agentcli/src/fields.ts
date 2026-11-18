@@ -1,4 +1,5 @@
 import { frameworkError } from "./errors.ts";
+import { printable } from "./output.ts";
 import { isSchema, type JsonSchema } from "./schema.ts";
 
 /** The paths `--fields` can name in a result: an open part, such as a record or a loose object, takes any path below it. */
@@ -93,7 +94,8 @@ function checkPath(selectable: Selectable, path: string, label: string): void {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
 
-function pick(data: unknown, paths: readonly (readonly string[])[]): unknown {
+function pick(value: unknown, paths: readonly (readonly string[])[]): unknown {
+  const data = printable(value);
   if (Array.isArray(data)) return data.map((item) => pick(item, paths));
   if (!isRecord(data)) return data;
   const heads = new Set(paths.flatMap((path) => path.slice(0, 1)));

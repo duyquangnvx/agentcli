@@ -224,6 +224,8 @@ test("root --schema lists the commands in definition order and the framework's E
       INTERNAL: { exitCode: 1, description: expect.any(String) },
       UNKNOWN_FLAG: { exitCode: 2, description: expect.any(String) },
       OUTPUT_INVALID: { exitCode: 1, description: expect.any(String) },
+      UNAVAILABLE: { exitCode: 4, description: expect.any(String) },
+      UNSAFE_METHOD_IN_PLAN: { exitCode: 1, description: expect.any(String) },
     }),
   });
   expect(

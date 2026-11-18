@@ -1,0 +1,321 @@
+import { createServer, type Server } from "node:http";
+import { expect, test } from "vitest";
+import { z } from "zod";
+import { createCli, defineCommand } from "../src/index.ts";
+
+const URL_BASE = "https://api.example.com";
+
+const get = defineCommand({
+  description: "Fetch a resource.",
+  input: z.object({ path: z.string().describe("Path to fetch") }),
+  positionals: ["path"],
+  examples: [{ input: { path: "/me" } }],
+  async run(input, ctx) {
+    const response = await ctx.fetch(`${URL_BASE}${input.path}`);
+    return { status: response.status, body: await response.json() };
+  },
+});
+
+const DEADLINE_MS = 50;
+
+const send = defineCommand({
+  description: "Send a request with any method.",
+  input: z.object({
+    method: z.string().describe("HTTP method"),
+    path: z.string().describe("Path to send to"),
+  }),
+  positionals: ["method", "path"],
+  examples: [{ input: { method: "POST", path: "/me/feed" } }],
+  async run(input, ctx) {
+    const response = await ctx.fetch(`${URL_BASE}${input.path}`, {
+      method: input.method,
+      timeoutMs: DEADLINE_MS,
+    });
+    return { status: response.status };
+  },
+});
+
+const cli = createCli({ name: "api", version: "1.0.0", commands: { get, send } });
+
+/** What undici rejects with when the socket fails: a TypeError whose cause holds the errno code. */
+const failingWith =
+  (code: string): typeof fetch =>
+  async () => {
+    throw new TypeError("fetch failed", {
+      cause: Object.assign(new Error(`socket failed: ${code}`), { code }),
+    });
+  };
+
+const refused = failingWith("ECONNREFUSED");
+const dropped = failingWith("UND_ERR_SOCKET");
+
+const answering =
+  (status: number, headers: Readonly<Record<string, string>> = {}): typeof fetch =>
+  async () =>
+    new Response("{}", { status, headers });
+
+test("a server's answer returns to the command as a Response", async () => {
+  const server: typeof fetch = async () => Response.json({ name: "Ann" }, { status: 200 });
+  const r = await cli.run(["get", "/me"], { fetch: server });
+  expect(r.data).toEqual({ status: 200, body: { name: "Ann" } });
+});
+
+test.each(["GET", "POST", "PATCH"])(
+  "a refused connection fails exit 4 UNAVAILABLE and retryable for a %s",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me/feed"], { fetch: refused });
+    expect(r.exitCode).toBe(4);
+    expect(r.error).toMatchObject({ code: "UNAVAILABLE", retryable: true });
+  },
+);
+
+test.each(["POST", "PATCH"])(
+  "a dropped connection on a %s fails exit 1 UNANSWERED, not retryable, and says to check first",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me/feed"], { fetch: dropped });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({ code: "UNANSWERED", retryable: false });
+    expect(r.error?.hint).toMatch(/may have taken effect/);
+  },
+);
+
+test.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])(
+  "a dropped connection on a %s fails exit 4 UNAVAILABLE, since resending it is safe",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me"], { fetch: dropped });
+    expect(r.exitCode).toBe(4);
+    expect(r.error?.code).toBe("UNAVAILABLE");
+  },
+);
+
+test.each([429, 503])(
+  "a %i fails exit 4 UNAVAILABLE even for a POST, since the server turned it away",
+  async (status) => {
+    const r = await cli.run(["send", "POST", "/me/feed"], { fetch: answering(status) });
+    expect(r.exitCode).toBe(4);
+    expect(r.error).toMatchObject({ code: "UNAVAILABLE", retryable: true });
+  },
+);
+
+test("another 5xx is UNANSWERED for a POST and UNAVAILABLE for a GET", async () => {
+  const post = await cli.run(["send", "POST", "/me/feed"], { fetch: answering(502) });
+  expect(post.exitCode).toBe(1);
+  expect(post.error?.code).toBe("UNANSWERED");
+  const read = await cli.run(["send", "GET", "/me"], { fetch: answering(500) });
+  expect(read.exitCode).toBe(4);
+  expect(read.error?.code).toBe("UNAVAILABLE");
+});
+
+test("a 4xx other than 429 returns to the command", async () => {
+  const r = await cli.run(["send", "POST", "/me/feed"], { fetch: answering(400) });
+  expect(r.data).toEqual({ status: 400 });
+});
+
+test("Retry-After as an HTTP date sets details.retryAt and the hint names it", async () => {
+  const r = await cli.run(["send", "GET", "/me"], {
+    fetch: answering(429, { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" }),
+  });
+  expect(r.error?.details).toEqual({ retryAt: "2026-10-21T07:28:00.000Z" });
+  expect(r.error?.hint).toContain("2026-10-21T07:28:00.000Z");
+});
+
+test("Retry-After in seconds counts from now", async () => {
+  const before = Date.now();
+  const r = await cli.run(["send", "GET", "/me"], {
+    fetch: answering(503, { "retry-after": "120" }),
+  });
+  const { retryAt } = z.object({ retryAt: z.string() }).parse(r.error?.details);
+  const at = Date.parse(retryAt);
+  expect(at).toBeGreaterThanOrEqual(before + 120_000);
+  expect(at).toBeLessThanOrEqual(Date.now() + 120_000);
+});
+
+const rejectOnAbort = (signal: AbortSignal | null | undefined): Promise<never> =>
+  new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+
+test("a server that never answers fails at the deadline, UNANSWERED for a POST and UNAVAILABLE for a GET", async () => {
+  const silent: typeof fetch = async (_input, init) => rejectOnAbort(init?.signal);
+  const post = await cli.run(["send", "POST", "/me/feed"], { fetch: silent });
+  expect(post.error?.code).toBe("UNANSWERED");
+  expect(post.error?.message).toContain(`${DEADLINE_MS} ms`);
+  const read = await cli.run(["send", "GET", "/me"], { fetch: silent });
+  expect(read.error?.code).toBe("UNAVAILABLE");
+});
+
+test("a body that stalls mid-stream fails at the deadline", async () => {
+  const stalls: typeof fetch = async (_input, init) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        },
+      }),
+    );
+  const r = await cli.run(["send", "POST", "/me/feed"], { fetch: stalls });
+  expect(r.error?.code).toBe("UNANSWERED");
+});
+
+/** A real server on a free local port, closed once `use` ends. */
+async function withServer<T>(
+  handle: Parameters<typeof createServer>[1],
+  use: (origin: string) => Promise<T>,
+): Promise<T> {
+  const server: Server = createServer(handle);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The server has no port.");
+  try {
+    return await use(`http://127.0.0.1:${address.port}`);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+const sendTo = createCli({
+  name: "api",
+  version: "1.0.0",
+  commands: {
+    send: defineCommand({
+      description: "Send a request to a URL and read its body.",
+      input: z.object({
+        method: z.string().describe("HTTP method"),
+        url: z.string().describe("Where to send it"),
+      }),
+      positionals: ["method", "url"],
+      examples: [{ input: { method: "GET", url: "http://localhost/" } }],
+      async run(input, ctx) {
+        const response = await ctx.fetch(input.url, {
+          method: input.method,
+          timeoutMs: DEADLINE_MS,
+        });
+        return response.text();
+      },
+    }),
+  },
+});
+
+test.each([
+  ["before its headers", false],
+  ["mid-body", true],
+])("a real server that stalls %s fails at the deadline", async (_when, headersFirst) => {
+  const r = await withServer(
+    (_request, response) => {
+      if (!headersFirst) return;
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.write("partial");
+    },
+    (origin) => sendTo.run(["send", "POST", `${origin}/stall`]),
+  );
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("UNANSWERED");
+  expect(r.error?.message).toContain(`${DEADLINE_MS} ms`);
+});
+
+const SECRET = "s3cret";
+
+const leaks = (r: { stdout: string; stderr: string }): boolean =>
+  `${r.stdout}\n${r.stderr}`.includes(SECRET);
+
+test.each([
+  ["refused", refused],
+  ["dropped", dropped],
+  ["a 502", answering(502)],
+  ["a 429", answering(429)],
+])("a failure after %s names the method and path but never the query", async (_name, server) => {
+  const r = await cli.run(["send", "POST", `/me/feed?access_token=${SECRET}`], { fetch: server });
+  expect(r.error?.message).toContain(`POST ${URL_BASE}/me/feed`);
+  expect(leaks(r)).toBe(false);
+});
+
+test("a URL fetch cannot send fails without printing its credentials or query", async () => {
+  const r = await sendTo.run(["send", "GET", `http://me:${SECRET}@127.0.0.1:9/x?token=${SECRET}`]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.message).toContain("GET http://127.0.0.1:9/x");
+  expect(leaks(r)).toBe(false);
+});
+
+test("each request is sent exactly once", async () => {
+  let calls = 0;
+  const counting: typeof fetch = async () => {
+    calls += 1;
+    return new Response("{}", { status: 502 });
+  };
+  await cli.run(["send", "GET", "/me"], { fetch: counting });
+  expect(calls).toBe(1);
+});
+
+test("the thrown error keeps the underlying error as its cause", async () => {
+  const seen: unknown[] = [];
+  const catching = defineCommand({
+    description: "Report the cause.",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    async run(_input, ctx) {
+      try {
+        await ctx.fetch(`${URL_BASE}/me`);
+      } catch (error) {
+        seen.push(error instanceof Error ? error.cause : undefined);
+      }
+      return null;
+    },
+  });
+  const c = createCli({ name: "c", version: "1", commands: { catching } });
+  await c.run(["catching"], { fetch: refused });
+  expect(seen[0]).toBeInstanceOf(TypeError);
+});
+
+const publishing = (planMethod: string) =>
+  createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      publish: defineCommand({
+        description: "Publish a post.",
+        input: z.object({}),
+        output: z.null(),
+        effect: "write",
+        examples: [{ input: {} }],
+        async plan(_input, ctx) {
+          await ctx.fetch(`${URL_BASE}/plan?token=${SECRET}`, { method: planMethod });
+          return {};
+        },
+        async apply(_changes, ctx) {
+          await ctx.fetch(`${URL_BASE}/apply`, { method: "POST" });
+          return null;
+        },
+      }),
+    },
+  });
+
+const recording =
+  (sent: string[]): typeof fetch =>
+  async (input, init) => {
+    sent.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+    return new Response("{}");
+  };
+
+test.each([[["publish"]], [["publish", "--dry-run"]]])(
+  "a POST from plan fails exit 1 UNSAFE_METHOD_IN_PLAN before it is sent: %j",
+  async (argv) => {
+    const sent: string[] = [];
+    const r = await publishing("post").run(argv, { fetch: recording(sent) });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({
+      code: "UNSAFE_METHOD_IN_PLAN",
+      message: expect.stringContaining(`POST ${URL_BASE}/plan`),
+    });
+    expect(leaks(r)).toBe(false);
+    expect(sent).toEqual([]);
+  },
+);
+
+test("a GET from plan and a POST from apply are sent", async () => {
+  const sent: string[] = [];
+  const r = await publishing("GET").run(["publish"], { fetch: recording(sent) });
+  expect(r.exitCode).toBe(0);
+  expect(sent).toEqual(["GET /plan", "POST /apply"]);
+});

@@ -13,7 +13,9 @@ import { CONFIRM, type Compiled, type EnvValues, type Shape } from "./compile.ts
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError } from "./errors.ts";
+import { createFetch, readOnly } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
+import { openFile } from "./files.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { FieldSpec } from "./schema.ts";
@@ -29,6 +31,7 @@ export interface Runtime {
   readonly env: EnvSource;
   /** The env file a command that declares `env` also reads, under the environment. */
   readonly envFile: string | undefined;
+  readonly fetch: typeof fetch;
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -180,7 +183,7 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   const dryRun = call.switches.has("dryRun")
     ? dryRunOf(command, call.given, label, call.runtime.cliName)
     : undefined;
-  const changes: unknown = await shape.plan(call.input, ctx);
+  const changes: unknown = await shape.plan(call.input, { ...ctx, fetch: readOnly(ctx.fetch) });
   if (dryRun) return { kind: "dryRun", changes: projected(changes, paths), dryRun };
   const data: unknown = await shape.apply(changes, ctx);
   return { kind: "done", data: projected(conform(command, data, label), paths) };
@@ -228,6 +231,8 @@ export async function invoke(
   const ctx: Context<ErrorCodes, EnvValues> = {
     env,
     log: runtime.log,
+    fetch: createFetch(runtime.fetch),
+    openFile,
     fail: (code, message, { run, ...failOptions } = {}) => {
       if (!run) return new CliError(code, message, failOptions);
       const line = `Run: ${runtime.commandLine(run.command, run.input)}`;

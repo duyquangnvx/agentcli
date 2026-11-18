@@ -34,6 +34,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- A request `ctx.fetch` cannot send, such as one to a URL holding a user and password, fails as `INTERNAL` with `<METHOD> <origin><path> could not be sent.` Its message used to be the `fetch` error's, which quoted the whole URL, credentials and query included.
 - A nullable string field, `z.string().nullable()`, is a string flag: `--name 123`, `--name false` and `--name null` pass the text as given, and help shows `<string>`. It used to be a JSON flag, so the first two failed as `INVALID_INPUT` and `--name null` set null. Pass null through `--input`.
 - A write to a closed stdout or stderr is dropped silently, and the call exits with its own code: `todo list | head -c 10` used to print a `write EPIPE` stack and exit 1. A failure keeps its Exit Class, so `set -o pipefail` still sees it.
 

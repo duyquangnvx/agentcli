@@ -21,4 +21,5 @@ export type { EnvSource } from "./config-dir.ts";
 export { configDir } from "./config-dir.ts";
 export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError } from "./errors.ts";
+export type { CtxFetch, FetchInit } from "./fetch.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
