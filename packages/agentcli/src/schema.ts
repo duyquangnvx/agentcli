@@ -18,7 +18,7 @@ export interface FieldSpec {
 
 export type JsonSchema = Readonly<Record<string, unknown>>;
 
-const isSchema = (value: unknown): value is JsonSchema =>
+export const isSchema = (value: unknown): value is JsonSchema =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const schemasIn = (value: unknown): JsonSchema[] =>

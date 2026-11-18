@@ -2,7 +2,8 @@ import type { z } from "zod";
 import type { Command, CommandTree, Context, Example } from "./command.ts";
 import { isCommand } from "./command.ts";
 import type { ErrorCodes } from "./errors.ts";
-import { type FieldSpec, fieldsFrom } from "./schema.ts";
+import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
 
 /** Flags the framework owns. Input schemas may not use these keys. */
 export const GLOBAL_FLAGS = {
@@ -12,10 +13,26 @@ export const GLOBAL_FLAGS = {
     takesValue: false,
     description: "Print JSON: data on stdout, errors on stderr (default when stdout is not a TTY)",
   },
+  input: {
+    takesValue: true,
+    description: "Whole input as JSON from @file or - (stdin). Flags override it",
+  },
+  fields: {
+    takesValue: true,
+    description:
+      "Comma-separated dot-paths to keep in the result, checked against the output schema (not checked in a dry run)",
+  },
   version: { takesValue: false, description: "Print the version" },
 } as const;
 
 export type GlobalName = keyof typeof GLOBAL_FLAGS;
+
+/** A global flag that takes a value, such as `--input @file.json`. */
+export type OptionName = {
+  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends true ? K : never;
+}[GlobalName];
+
+export type SwitchName = Exclude<GlobalName, OptionName>;
 
 interface ReadShape {
   readonly kind: "read";
@@ -39,6 +56,8 @@ export interface Compiled {
   readonly examples: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
+  /** The paths `--fields` can name in the result. */
+  readonly selectable: Selectable;
   readonly render: ((data: unknown) => string) | undefined;
   /** The global flags the command takes besides its input. */
   readonly globals: readonly GlobalName[];
@@ -56,8 +75,11 @@ export function compile(definition: Command, path: readonly string[]): Compiled 
     errors: definition.errors ?? {},
     examples: definition.examples,
     output: definition.output,
+    selectable: definition.output
+      ? selectableOf(toJsonSchema(definition.output, "output"))
+      : ANY_FIELD,
     render: definition.render,
-    globals: ["help", "schema", "json"],
+    globals: ["help", "schema", "json", "input", "fields"],
   };
 }
 

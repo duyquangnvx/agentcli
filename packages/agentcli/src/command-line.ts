@@ -1,9 +1,17 @@
 import { type Command, type CommandTree, isCommand } from "./command.ts";
-import { type Compiled, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
+import {
+  type Compiled,
+  GLOBAL_FLAGS,
+  type GlobalName,
+  type OptionName,
+  type SwitchName,
+} from "./compile.ts";
 import { type CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 
 const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
+
+const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name].takesValue;
 
 /** What the parser reads words against: a command's fields and the global flags it takes. */
 export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals">;
@@ -19,7 +27,9 @@ export interface Parsed {
   /** The input fields' values. `--json` is read before parsing, by `wantsJson`. */
   readonly values: Readonly<Record<string, unknown>>;
   /** The global switches the words turned on. */
-  readonly switches: ReadonlySet<GlobalName>;
+  readonly switches: ReadonlySet<SwitchName>;
+  /** The values of the global flags that take one, such as `--input`. */
+  readonly options: Readonly<Partial<Record<OptionName, string>>>;
 }
 
 export interface Resolved {
@@ -160,7 +170,8 @@ function assigned(
 type Token =
   | { readonly type: "field"; readonly field: FieldSpec; readonly raw: string }
   | { readonly type: "flag"; readonly field: FieldSpec; readonly value: unknown }
-  | { readonly type: "global"; readonly name: GlobalName; readonly on: boolean }
+  | { readonly type: "global"; readonly name: SwitchName; readonly on: boolean }
+  | { readonly type: "option"; readonly name: OptionName; readonly raw: string }
   | { readonly type: "loose"; readonly raw: string }
   | { readonly type: "missingValue"; readonly name: string }
   | { readonly type: "short"; readonly raw: string }
@@ -230,6 +241,9 @@ function longFlag(
   }
   if (!isGlobalName(globalName) || !globals.includes(globalName)) {
     return done({ type: "unknown", name });
+  }
+  if (isOptionName(globalName)) {
+    return valued((raw) => ({ type: "option", name: globalName, raw }));
   }
   return switched({ type: "global", name: globalName, on: inline !== "false" }, `--${name}`);
 }
@@ -310,7 +324,8 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
   const { positionals } = grammar;
   const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const values: Record<string, unknown> = {};
-  const switches = new Set<GlobalName>();
+  const switches = new Set<SwitchName>();
+  const options: Partial<Record<OptionName, string>> = {};
   const loose: string[] = [];
 
   for (const token of tokenize(rest, grammar)) {
@@ -327,6 +342,9 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
       case "global":
         if (token.on) switches.add(token.name);
         else switches.delete(token.name);
+        break;
+      case "option":
+        options[token.name] = token.raw;
         break;
       case "missingValue":
         throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
@@ -351,7 +369,7 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
     values[field.key] = assigned(field, raw, values[field.key], "positional");
   }
 
-  return { values, switches };
+  return { values, switches, options };
 }
 
 /** Whether `--json` asks for JSON output, read without failing so a usage error can still print as JSON. */

@@ -15,7 +15,7 @@ function table(rows: readonly (readonly [string, string])[]): string {
 }
 
 const globalRow = (name: GlobalName): [string, string] => [
-  `--${kebab(name)}`,
+  `--${kebab(name)}${GLOBAL_FLAGS[name].takesValue ? " <value>" : ""}`,
   GLOBAL_FLAGS[name].description,
 ];
 

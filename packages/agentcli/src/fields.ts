@@ -1,0 +1,106 @@
+import { frameworkError } from "./errors.ts";
+import { isSchema, type JsonSchema } from "./schema.ts";
+
+/** The paths `--fields` can name in a result: an open part, such as a record or a loose object, takes any path below it. */
+export type Selectable =
+  | { readonly open: true }
+  | { readonly open: false; readonly fields: Readonly<Record<string, Selectable>> };
+
+export const ANY_FIELD: Selectable = { open: true };
+const NO_FIELDS: Selectable = { open: false, fields: {} };
+const SCALAR_TYPES: readonly unknown[] = ["string", "number", "integer", "boolean", "null"];
+
+const variantsOf = (schema: JsonSchema): JsonSchema[] | undefined => {
+  const variants = schema.anyOf ?? schema.oneOf ?? schema.allOf;
+  return Array.isArray(variants) ? variants.filter(isSchema) : undefined;
+};
+
+/** What `--fields` can select from data that fits `schema`, read from its output JSON Schema. */
+export function selectableOf(schema: JsonSchema): Selectable {
+  if (schema.type === "array") return selectableOf(isSchema(schema.items) ? schema.items : {});
+  const variants = variantsOf(schema);
+  if (variants) {
+    const parts = variants.filter((variant) => variant.type !== "null").map(selectableOf);
+    const fields: Record<string, Selectable> = {};
+    for (const part of parts) {
+      if (part.open) return ANY_FIELD;
+      Object.assign(fields, part.fields);
+    }
+    return { open: false, fields };
+  }
+  if (isSchema(schema.properties)) {
+    if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
+      return ANY_FIELD;
+    }
+    return {
+      open: false,
+      fields: Object.fromEntries(
+        Object.entries(schema.properties).map(([key, value]) => [
+          key,
+          selectableOf(isSchema(value) ? value : {}),
+        ]),
+      ),
+    };
+  }
+  if (SCALAR_TYPES.includes(schema.type) || schema.enum !== undefined || "const" in schema) {
+    return NO_FIELDS;
+  }
+  return ANY_FIELD;
+}
+
+/** The dot-paths of a `--fields` value. */
+export const pathsOf = (value: string): string[] => value.split(",").map((path) => path.trim());
+
+/** Rejects a path the output schema rules out, before the command runs. */
+export function checkPaths(selectable: Selectable, paths: readonly string[], label: string): void {
+  for (const path of paths) checkPath(selectable, path, label);
+}
+
+function checkPath(selectable: Selectable, path: string, label: string): void {
+  const segments = path.split(".");
+  let at = selectable;
+  for (const [index, segment] of segments.entries()) {
+    if (at.open) return;
+    const next = Object.hasOwn(at.fields, segment) ? at.fields[segment] : undefined;
+    if (next === undefined) {
+      const parent = segments.slice(0, index);
+      const valid = Object.keys(at.fields).map((key) => [...parent, key].join("."));
+      throw frameworkError(
+        "UNKNOWN_FIELD",
+        `--fields path "${path}" is not in the output of "${label}".`,
+        {
+          hint: valid.length
+            ? `Valid paths here: ${valid.join(", ")}.`
+            : `"${parent.join(".")}" has no fields below it.`,
+          details: { valid },
+        },
+      );
+    }
+    at = next;
+  }
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null;
+
+function pick(data: unknown, paths: readonly (readonly string[])[]): unknown {
+  if (Array.isArray(data)) return data.map((item) => pick(item, paths));
+  if (!isRecord(data)) return data;
+  const heads = new Set(paths.flatMap((path) => path.slice(0, 1)));
+  return Object.fromEntries(
+    [...heads]
+      .filter((head) => Object.hasOwn(data, head))
+      .map((head) => {
+        const deeper = paths.filter((path) => path[0] === head).map((path) => path.slice(1));
+        const value = data[head];
+        return [head, deeper.some((path) => path.length === 0) ? value : pick(value, deeper)];
+      }),
+  );
+}
+
+/** Keeps only the given dot-paths; arrays are projected item by item at any depth. */
+export const project = (data: unknown, paths: readonly string[]): unknown =>
+  pick(
+    data,
+    paths.map((path) => path.split(".")),
+  );

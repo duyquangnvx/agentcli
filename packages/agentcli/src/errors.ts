@@ -24,7 +24,9 @@ export type FrameworkCode =
   | "MISSING_VALUE"
   | "UNEXPECTED_ARGUMENT"
   | "INVALID_INPUT"
-  | "INVALID_JSON";
+  | "INVALID_JSON"
+  | "STDIN_IS_TTY"
+  | "UNKNOWN_FIELD";
 
 export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
@@ -42,6 +44,11 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   },
   INVALID_INPUT: { exit: "usage", description: "The input fails the command's input schema." },
   INVALID_JSON: { exit: "usage", description: "A value that must be JSON does not parse." },
+  STDIN_IS_TTY: {
+    exit: "usage",
+    description: "--input - was given, but stdin is a terminal rather than a pipe.",
+  },
+  UNKNOWN_FIELD: { exit: "usage", description: "A --fields path the output schema rules out." },
 };
 
 export interface CliErrorOptions {

@@ -1,3 +1,4 @@
+import { text } from "node:stream/consumers";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
   commandLine,
@@ -7,10 +8,11 @@ import {
   resolve,
   wantsJson,
 } from "./command-line.ts";
-import { type Compiled, compileTree, type GlobalName } from "./compile.ts";
+import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { classify, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
-import { invoke } from "./invoke.ts";
+import type { ReadStdin } from "./input.ts";
+import { invoke, type Runtime } from "./invoke.ts";
 import { type ErrorBody, type Outcome, print } from "./output.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
@@ -23,6 +25,8 @@ export interface CliConfig {
 export interface RunOptions {
   /** Text for a person instead of JSON, as when stdout is a terminal. Default false. */
   readonly isTTY?: boolean;
+  /** What `--input -` reads, as piped stdin. Unset, stdin is a terminal and `--input -` fails. */
+  readonly stdin?: string;
 }
 
 export interface RunResult {
@@ -47,6 +51,12 @@ interface Io {
   err(text: string): void;
 }
 
+/** What surrounds a call: the process under `main`, the options under `run`. */
+interface Host {
+  readonly isTTY: boolean;
+  readonly readStdin: ReadStdin;
+}
+
 type Ended = Omit<RunResult, "stdout" | "stderr">;
 
 interface Reply {
@@ -59,6 +69,9 @@ interface Called extends Reply {
   /** The command the words named, when they named one. */
   readonly command: Compiled | undefined;
 }
+
+const stdinOf = (stdin: string | undefined): ReadStdin =>
+  stdin === undefined ? undefined : async () => stdin;
 
 export function createCli(config: CliConfig): Cli {
   const tree = compileTree(config.commands);
@@ -75,7 +88,7 @@ export function createCli(config: CliConfig): Cli {
   const labelOf = (path: readonly string[]): string => [config.name, ...path].join(" ");
 
   /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
-  function groupReply(path: readonly string[], switches: ReadonlySet<GlobalName>): Reply {
+  function groupReply(path: readonly string[], switches: ReadonlySet<SwitchName>): Reply {
     if (switches.has("version")) {
       return { outcome: { kind: "done", data: config.version }, render: String };
     }
@@ -86,7 +99,7 @@ export function createCli(config: CliConfig): Cli {
   }
 
   /** `--schema` and `--help` on a command, answered from the Compiled command without a call. */
-  function commandReply(command: Compiled, switches: ReadonlySet<GlobalName>): Reply | undefined {
+  function commandReply(command: Compiled, switches: ReadonlySet<SwitchName>): Reply | undefined {
     if (switches.has("schema")) {
       return { outcome: { kind: "done", data: describeCommand(config, command) } };
     }
@@ -112,7 +125,10 @@ export function createCli(config: CliConfig): Cli {
       : failure;
   }
 
-  async function call(argv: readonly string[], log: (message: string) => void): Promise<Called> {
+  async function call(
+    argv: readonly string[],
+    context: Omit<Runtime, "commandLine">,
+  ): Promise<Called> {
     let command: Compiled | undefined;
     let path: readonly string[] = [];
     try {
@@ -121,28 +137,28 @@ export function createCli(config: CliConfig): Cli {
       path = resolved.path;
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
-      const { values, switches } = parse(command ?? GROUP_GRAMMAR, rest, label);
-      if (!command) return { ...groupReply(path, switches), command };
-      const reply = commandReply(command, switches);
+      const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
+      if (!command) return { ...groupReply(path, parsed.switches), command };
+      const reply = commandReply(command, parsed.switches);
       if (reply) return { ...reply, command };
       return {
-        outcome: await invoke(command, values, label, { log, commandLine: lineOf }),
+        outcome: await invoke(command, parsed, label, { ...context, commandLine: lineOf }),
         command,
-        render: command.render,
+        render: parsed.options.fields === undefined ? command.render : undefined,
       };
     } catch (error) {
       return { outcome: { kind: "failed", failure: failureOf(error, path, command) }, command };
     }
   }
 
-  async function execute(argv: readonly string[], io: Io, options: RunOptions): Promise<Ended> {
-    const json = !options.isTTY || wantsJson(config.commands, argv, compiledAt);
+  async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
+    const json = !host.isTTY || wantsJson(config.commands, argv, compiledAt);
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const { outcome, command, render } = await call(argv, log);
+    const { outcome, command, render } = await call(argv, { log, readStdin: host.readStdin });
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
@@ -162,7 +178,10 @@ export function createCli(config: CliConfig): Cli {
       const ended = await execute(
         argv,
         { out: (text) => out.push(text), err: (text) => err.push(text) },
-        options,
+        {
+          isTTY: options.isTTY ?? false,
+          readStdin: stdinOf(options.stdin),
+        },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
     },
@@ -174,7 +193,10 @@ export function createCli(config: CliConfig): Cli {
           out: (text) => process.stdout.write(`${text}\n`),
           err: (text) => process.stderr.write(`${text}\n`),
         },
-        { isTTY: Boolean(process.stdout.isTTY) },
+        {
+          isTTY: Boolean(process.stdout.isTTY),
+          readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
+        },
       );
       process.exitCode = exitCode;
     },

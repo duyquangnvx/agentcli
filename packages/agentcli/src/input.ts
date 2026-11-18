@@ -1,0 +1,103 @@
+import { readFile } from "node:fs/promises";
+import type { z } from "zod";
+import type { Compiled } from "./compile.ts";
+import { frameworkError } from "./errors.ts";
+
+/** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
+export type ReadStdin = (() => Promise<string>) | undefined;
+
+const errnoOf = (error: unknown): string | undefined =>
+  error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+
+async function fileText(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    const code = errnoOf(error);
+    const reason = code === "ENOENT" ? "not found" : `unreadable (${code ?? String(error)})`;
+    throw frameworkError("INVALID_INPUT", `--input file ${reason}: ${path}`, { cause: error });
+  }
+}
+
+async function textOf(spec: string, readStdin: ReadStdin): Promise<string> {
+  if (spec === "-") {
+    if (!readStdin) {
+      throw frameworkError(
+        "STDIN_IS_TTY",
+        "--input - needs piped stdin, but stdin is a terminal.",
+        {
+          hint: "Pipe JSON into the command, or pass --input @file.json.",
+        },
+      );
+    }
+    return readStdin();
+  }
+  return spec.startsWith("@") ? fileText(spec.slice(1)) : spec;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The fields `--input` names: inline JSON, `@file` or `-` for stdin. */
+async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<string, unknown>> {
+  const text = await textOf(spec, readStdin);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw frameworkError("INVALID_JSON", "--input is not valid JSON.", {
+      hint: "Pass --input @path/to/file.json, or --input - with JSON piped to stdin.",
+      cause: error,
+    });
+  }
+  if (!isRecord(parsed)) throw frameworkError("INVALID_INPUT", "--input must be a JSON object.");
+  return { ...parsed };
+}
+
+/** Checks the values against the input schema, naming every bad flag at once. */
+function checked(
+  command: Compiled,
+  values: Readonly<Record<string, unknown>>,
+): z.output<z.ZodObject> {
+  const known = command.fields.map((field) => field.key);
+  const unknown = Object.keys(values).filter((key) => !known.includes(key));
+  if (unknown.length) {
+    throw frameworkError(
+      "UNKNOWN_FLAG",
+      `Unknown input field(s) in --input: ${unknown.join(", ")}.`,
+      {
+        hint: `Valid fields: ${known.join(", ")}.`,
+        details: { valid: known },
+      },
+    );
+  }
+  const result = command.input.safeParse(values);
+  if (result.success) return result.data;
+  const flagOf = (key: string) => command.fields.find((field) => field.key === key)?.flag ?? key;
+  const issues = result.error.issues.map((issue) => {
+    const key = String(issue.path[0] ?? "");
+    const missing = issue.path.length === 1 && values[key] === undefined;
+    return {
+      flag: flagOf(key),
+      path: issue.path.join("."),
+      message: missing ? "required" : issue.message,
+    };
+  });
+  const listed = issues
+    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
+    .join("; ");
+  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+}
+
+/** The command's input: `--input` merged under the flags, which win, then checked against the schema. */
+export async function inputOf(
+  command: Compiled,
+  values: Readonly<Record<string, unknown>>,
+  spec: string | undefined,
+  readStdin: ReadStdin,
+): Promise<z.output<z.ZodObject>> {
+  const fromInput = spec === undefined ? {} : await readInput(spec, readStdin);
+  return checked(command, { ...fromInput, ...values });
+}

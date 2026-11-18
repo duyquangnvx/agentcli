@@ -21,6 +21,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `createCli` rejects an example whose Command Line parses back to a different input, such as an empty array that comes back missing, not only one that parses back to invalid input.
 - **Breaking:** `createCli` rejects a command or group name that is not a lowercase kebab-case word, such as `"a b"` or `Go`, and an input field that is not camelCase, such as `"foo-bar"` or `APIKey`, whose flag could collide with another field's. Authors rename them.
 - **Breaking:** `--version` prints the version alone, as one JSON string piped (`"1.2.3"`) and bare on a TTY, instead of `{ name, version }`. It is taken only with no command, `todo --version`, or after a group's path, `todo issue --version`: `todo list --version` and `todo --version list` fail as `UNKNOWN_FLAG`.
+- Help describes `--input` as "Whole input as JSON from @file or - (stdin)", and the hints of `--input` errors name `--input @file.json` and `--input -`, never inline JSON, which breaks under shell quoting. Inline JSON still parses.
 - An `UNKNOWN_COMMAND` message names the CLI: `Unknown command "todo lst".`, not `Unknown command "lst".`.
 - Data JSON cannot hold, such as a `bigint` or a cyclic object, fails as `OUTPUT_INVALID`, exit 1, with an Error Line, and an error whose `details` JSON cannot hold still prints its Error Line, without `details`. Both used to make the call crash.
 
