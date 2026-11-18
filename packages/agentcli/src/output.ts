@@ -12,6 +12,7 @@ import { kebab } from "./schema.ts";
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
   'A list with more items also writes {"next":{"command","cursor"}}, the call that fetches the next page, as the last line of stderr. ' +
+  'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   `Exit codes: ${Object.entries(ExitCode)
@@ -24,9 +25,15 @@ export interface Next {
   readonly cursor?: string;
 }
 
+/** What a dry run hands back: the call that makes the changes it printed. */
+export interface DryRun {
+  readonly command: string;
+}
+
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
   | { readonly kind: "done"; readonly data: unknown; readonly next?: Next | undefined }
+  | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure };
 
@@ -57,6 +64,7 @@ export interface Printed {
   readonly data?: unknown;
   readonly error?: ErrorBody;
   readonly next?: Next;
+  readonly dryRun?: DryRun;
 }
 
 function describeBlob(_key: string, value: unknown): unknown {
@@ -140,10 +148,21 @@ function printDone(data: unknown, next: Next | undefined, mode: Mode): Printed {
     : { ...printed, stderr: [`more: ${next.command}`] };
 }
 
+/** The changes, with the Framework Line `dryRun` naming the call that makes them. */
+function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
+  const printed = printData(changes, { ...mode, render: undefined });
+  if (printed.exitCode !== ExitCode.ok) return printed;
+  return mode.json
+    ? { ...printed, stderr: [JSON.stringify({ dryRun })], dryRun }
+    : { ...printed, stderr: ["dry run: nothing was changed", `run: ${dryRun.command}`] };
+}
+
 export function print(outcome: Outcome, mode: Mode): Printed {
   switch (outcome.kind) {
     case "done":
       return printDone(outcome.data, outcome.next, mode);
+    case "dryRun":
+      return printDryRun(outcome.changes, outcome.dryRun, mode);
     case "help":
       return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":

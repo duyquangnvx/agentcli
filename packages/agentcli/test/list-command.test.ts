@@ -359,10 +359,10 @@ test("ctx.page exists only on a List Command", () => {
 });
 
 test("a command without list may not set limit in an example", () => {
-  // @ts-expect-error limit is not an input of a command without list
   defineCommand({
     description: "x",
     input: z.object({}),
+    // @ts-expect-error limit is not an input of a command without list
     examples: [{ input: { limit: 10 } }],
     run: () => 1,
   });

@@ -150,7 +150,7 @@ Example CLI = `examples/todo` (`todo`). "Piped" = not a TTY.
 - `--dry-run` on a destructive command needs no `--confirm`, prints the plan on stdout, ends stderr with `{"dryRun":{"command"}}` whose command carries `--confirm <Target>`, sets `result.dryRun`, changes nothing ([target](../target/spec.md))
 - `--dry-run` on a write command prints the plan without saving (test/dry-run.test.ts)
 - A dry run still reports errors the real call would hit (`done 9 --dry-run` → exit 3 NOT_FOUND) (test/dry-run.test.ts)
-- A write command defined with only `run` (untyped JS) never runs under `--dry-run`; exits 1 (test/dry-run.test.ts)
+- A write command defined with only `run` (untyped JS) is a `createCli` issue, so it never runs (test/dry-run.test.ts; rewritten by the kernel spec, Author API slice 06)
 - `--dry-run` on a read command fails exit 2 DRY_RUN_UNSUPPORTED, before input validation (test/dry-run.test.ts)
 - Help offers `--dry-run` only on write/destructive commands (test/dry-run.test.ts)
 - A dry run prints an opened file as `{name, size, type}` (test/upload.test.ts)

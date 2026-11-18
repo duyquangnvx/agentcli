@@ -27,6 +27,7 @@ export type FrameworkCode =
   | "INVALID_JSON"
   | "STDIN_IS_TTY"
   | "UNKNOWN_FIELD"
+  | "DRY_RUN_UNSUPPORTED"
   | "MISSING_ENV"
   | "ENV_INVALID"
   | "ENV_FILE_UNREADABLE";
@@ -52,6 +53,10 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     description: "--input - was given, but stdin is a terminal rather than a pipe.",
   },
   UNKNOWN_FIELD: { exit: "usage", description: "A --fields path the output schema rules out." },
+  DRY_RUN_UNSUPPORTED: {
+    exit: "usage",
+    description: "--dry-run was given to a command that only reads.",
+  },
   MISSING_ENV: { exit: "usage", description: "A variable the command needs is not set." },
   ENV_INVALID: {
     exit: "usage",

@@ -4,6 +4,7 @@ import {
   GLOBAL_FLAGS,
   type GlobalName,
   type OptionName,
+  type Refusal,
   type SwitchName,
 } from "./compile.ts";
 import { type CliError, frameworkError } from "./errors.ts";
@@ -14,13 +15,14 @@ const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_
 const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name].takesValue;
 
 /** What the parser reads words against: a command's fields and the global flags it takes. */
-export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals">;
+export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
 
 /** A group of commands takes no input, only the global flags. */
 export const GROUP_GRAMMAR: Grammar = {
   fields: [],
   positionals: [],
   globals: ["help", "schema", "json", "version"],
+  refused: [],
 };
 
 export interface Parsed {
@@ -173,6 +175,7 @@ type Token =
   | { readonly type: "global"; readonly name: SwitchName; readonly on: boolean }
   | { readonly type: "option"; readonly name: OptionName; readonly raw: string }
   | { readonly type: "loose"; readonly raw: string }
+  | { readonly type: "refused"; readonly refusal: Refusal }
   | { readonly type: "missingValue"; readonly name: string }
   | { readonly type: "short"; readonly raw: string }
   | { readonly type: "switchValue"; readonly flag: string; readonly raw: string }
@@ -194,7 +197,7 @@ function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
     if (SHORT_FLAG.test(word)) tokens.push({ type: "short", raw: word });
     else if (!word.startsWith("--")) tokens.push({ type: "loose", raw: word });
     else {
-      const long = longFlag(word, rest[i + 1], byKey, grammar.globals);
+      const long = longFlag(word, rest[i + 1], byKey, grammar);
       if (long.tookNext) i++;
       tokens.push(...long.tokens);
     }
@@ -212,7 +215,7 @@ function longFlag(
   word: string,
   following: string | undefined,
   byKey: ReadonlyMap<string, FieldSpec>,
-  globals: readonly GlobalName[],
+  { globals, refused }: Grammar,
 ): LongFlag {
   const eq = word.indexOf("=");
   const name = word.slice(2, eq === -1 ? undefined : eq);
@@ -239,6 +242,8 @@ function longFlag(
   if (negated?.kind === "boolean") {
     return switched({ type: "flag", field: negated, value: false }, negated.flag);
   }
+  const refusal = refused.find((each) => each.flag === globalName);
+  if (refusal) return done({ type: "refused", refusal });
   if (!isGlobalName(globalName) || !globals.includes(globalName)) {
     return done({ type: "unknown", name });
   }
@@ -354,6 +359,10 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
           `Unexpected argument "${token.raw}" for "${label}".`,
           { hint: `${token.flag} takes no value: write ${token.flag}, or ${token.flag}=false.` },
         );
+      case "refused":
+        throw frameworkError(token.refusal.code, `"${label}" ${token.refusal.reason}.`, {
+          hint: token.refusal.hint,
+        });
       case "short":
       case "unknown":
         throw rejectFlag(token, grammar, label);

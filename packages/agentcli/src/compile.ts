@@ -9,7 +9,7 @@ import type {
   ListShape,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
-import type { ErrorCodes } from "./errors.ts";
+import type { ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
 
@@ -30,6 +30,10 @@ export const GLOBAL_FLAGS = {
     description:
       "Comma-separated dot-paths to keep in the result, checked against the output schema (not checked in a dry run)",
   },
+  dryRun: {
+    takesValue: false,
+    description: "Print what would change and the call that makes it, without changing anything",
+  },
   version: { takesValue: false, description: "Print the version" },
 } as const;
 
@@ -41,6 +45,22 @@ export type OptionName = {
 }[GlobalName];
 
 export type SwitchName = Exclude<GlobalName, OptionName>;
+
+/** A global flag a command does not take, failing with its own error instead of UNKNOWN_FLAG. */
+export interface Refusal {
+  readonly flag: SwitchName;
+  readonly code: FrameworkCode;
+  /** Follows the command's label: `"todo list" <reason>.` */
+  readonly reason: string;
+  readonly hint: string;
+}
+
+const NO_DRY_RUN: Refusal = {
+  flag: "dryRun",
+  code: "DRY_RUN_UNSUPPORTED",
+  reason: "only reads, so it has no dry run",
+  hint: "Run it without --dry-run; it changes nothing.",
+};
 
 interface ReadShape {
   readonly kind: "read";
@@ -57,6 +77,12 @@ interface ListRunShape {
   ) => unknown;
 }
 
+interface WriteShape {
+  readonly kind: "write";
+  readonly plan: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes, EnvValues>) => unknown;
+  readonly apply: (changes: unknown, ctx: Context<ErrorCodes, EnvValues>) => unknown;
+}
+
 export type EnvValues = Readonly<Record<string, unknown>>;
 
 /** The environment a command reads, joined from every declaration it takes part in. */
@@ -68,7 +94,7 @@ export interface CompiledEnv {
 }
 
 /** How a call runs the command: one runner per kind. */
-export type Shape = ReadShape | ListRunShape;
+export type Shape = ReadShape | ListRunShape | WriteShape;
 
 /** An input field, and whether the framework adds it, as `list` adds `limit` and `cursor`. */
 export interface InputField extends FieldSpec {
@@ -79,7 +105,7 @@ export interface InputField extends FieldSpec {
 export interface Compiled {
   readonly path: readonly string[];
   readonly description: string;
-  readonly effect: "read";
+  readonly effect: "read" | "write";
   readonly shape: Shape;
   /** The input schema the command is called with. */
   readonly input: z.ZodObject;
@@ -95,6 +121,7 @@ export interface Compiled {
   readonly render: ((data: unknown) => string) | undefined;
   /** The global flags the command takes besides its input. */
   readonly globals: readonly GlobalName[];
+  readonly refused: readonly Refusal[];
 }
 
 function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
@@ -135,6 +162,27 @@ function listIssues(definition: Command, limit: number): string[] {
   ];
 }
 
+const EFFECTS: readonly unknown[] = ["read", "write"];
+
+// The types already demand these; a definition from JavaScript can still lack them.
+function writeIssues(definition: Command): string[] {
+  if (definition.effect !== "write") return [];
+  const phases: unknown[] = [definition.plan, definition.apply];
+  return [
+    ...(definition.output ? [] : ["A write command must declare output."]),
+    ...(phases.every((phase) => typeof phase === "function") && definition.run === undefined
+      ? []
+      : ["A write command defines plan and apply, not run."]),
+  ];
+}
+
+function effectIssues(definition: Command): string[] {
+  const effect: unknown = definition.effect ?? "read";
+  if (!EFFECTS.includes(effect))
+    return [`Effect ${JSON.stringify(effect)} is not one of read, write.`];
+  return writeIssues(definition);
+}
+
 function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
   return fieldsFrom(called).map((field) => ({
     ...field,
@@ -145,12 +193,17 @@ function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
 export function compile(definition: Command, path: readonly string[]): Compilation {
   let shape: Shape;
   let input: z.ZodObject;
+  const issues = definition.list
+    ? listIssues(definition, definition.list.limit)
+    : effectIssues(definition);
+  if (issues.length) return { ok: false, issues };
   if (definition.list) {
     const { limit } = definition.list;
-    const issues = listIssues(definition, limit);
-    if (issues.length) return { ok: false, issues };
     shape = { kind: "list", limit, run: definition.run };
     input = definition.input.extend(listShape(limit));
+  } else if (definition.effect === "write") {
+    shape = { kind: "write", plan: definition.plan, apply: definition.apply };
+    input = definition.input;
   } else {
     shape = { kind: "read", run: definition.run };
     input = definition.input;
@@ -160,7 +213,7 @@ export function compile(definition: Command, path: readonly string[]): Compilati
     compiled: {
       path,
       description: definition.description,
-      effect: "read",
+      effect: shape.kind === "write" ? "write" : "read",
       shape,
       input,
       fields: inputFields(definition.input, input),
@@ -173,7 +226,15 @@ export function compile(definition: Command, path: readonly string[]): Compilati
         ? selectableOf(toJsonSchema(definition.output, "output"))
         : ANY_FIELD,
       render: definition.render,
-      globals: ["help", "schema", "json", "input", "fields"],
+      globals: [
+        "help",
+        "schema",
+        "json",
+        "input",
+        "fields",
+        ...(shape.kind === "write" ? (["dryRun"] as const) : []),
+      ],
+      refused: shape.kind === "write" ? [] : [NO_DRY_RUN],
     },
   };
 }

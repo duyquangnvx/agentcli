@@ -115,3 +115,37 @@ test("list --max hints --tag or --limit", async () => {
     "Did you mean --tag or --limit?",
   );
 });
+
+test("add creates a todo with the next id, and done marks one completed", async () => {
+  const added = await cli.run(["add", "Water plants", "--priority", "high", "--tags", "home"]);
+  expect(added.data).toEqual({
+    id: 3,
+    title: "Water plants",
+    priority: "high",
+    tags: ["home"],
+    done: false,
+  });
+  expect((await cli.run(["done", "1"])).data).toEqual({ ...todos[0], done: true });
+  expect((await cli.run(["list"])).data).toEqual([added.data]);
+});
+
+test("add --dry-run shows the todo it would create and the call that creates it, and saves nothing", async () => {
+  const r = await cli.run(["add", "Water plants", "--tags", "home,garden", "--dry-run"]);
+  expect(r.data).toEqual({
+    create: {
+      id: 3,
+      title: "Water plants",
+      priority: "medium",
+      tags: ["home", "garden"],
+      done: false,
+    },
+  });
+  expect(r.dryRun).toEqual({ command: "todo add 'Water plants' --tags home --tags garden" });
+  expect((await cli.run(["list", "--all"])).data).toEqual(todos);
+});
+
+test("done --dry-run on an unknown id fails as the real call would", async () => {
+  const r = await cli.run(["done", "9", "--dry-run"]);
+  expect(r.exitCode).toBe(3);
+  expect(r.error?.code).toBe("NOT_FOUND");
+});

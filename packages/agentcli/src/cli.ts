@@ -15,7 +15,7 @@ import { classify, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
-import { type ErrorBody, type Next, type Outcome, print } from "./output.ts";
+import { type DryRun, type ErrorBody, type Next, type Outcome, print } from "./output.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
 export interface CliConfig {
@@ -45,6 +45,8 @@ export interface RunResult {
   readonly error?: ErrorBody;
   /** The call that continues the result, when it has more, in JSON mode. */
   readonly next?: Next;
+  /** The call a dry run hands back, in JSON mode. */
+  readonly dryRun?: DryRun;
 }
 
 export interface Cli {

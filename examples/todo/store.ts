@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { CliError } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
@@ -38,3 +38,6 @@ export async function findTodo(env: StoreEnv, id: number): Promise<Todo> {
   }
   return todo;
 }
+
+export const save = ({ TODO_FILE: file }: StoreEnv, todos: readonly Todo[]): Promise<void> =>
+  writeFile(file, JSON.stringify(todos, null, 2));

@@ -76,6 +76,7 @@ const list = defineCommand({
 const clear = defineCommand({
   description: "Delete every bookmark.",
   input: z.object({}),
+  output: z.object({ removed: z.number() }),
   examples: [{ input: {} }],
   effect: "destructive",
   plan: () => ({ remove: 3 }),
@@ -96,7 +97,7 @@ test("a full page says how to fetch the rest", async () => {
 
 test("--dry-run returns the plan and changes nothing", async () => {
   const r = await cli.run(["clear", "--dry-run"]);
-  assert.equal(r.dryRun, true);
+  assert.deepEqual(r.dryRun, { command: "bookmarks clear" });
   assert.deepEqual(r.data, { remove: 3 });
 });
 
@@ -109,7 +110,7 @@ test("a destructive command needs --yes", async () => {
 ```
 
 - **`next`** is set when a List Command returned `ctx.page(items, cursor)`; its `command` is the Command Line a caller runs for the next page. Feed `next.cursor` back as `--cursor` to walk the pages.
-- **`dryRun`** is `true` when the call was a Dry Run, and `data` then holds what `plan` returned. Assert that the store is unchanged too, by reading it back with another call.
+- **`dryRun`** is set when the call was a Dry Run: `{ command }`, the Command Line that makes the change, and `data` then holds what `plan` returned. Assert that the store is unchanged too, by reading it back with another call.
 
 ## A fake server
 

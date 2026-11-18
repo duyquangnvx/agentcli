@@ -126,18 +126,45 @@ export interface ListDef<
   ): MaybePage<O> | Promise<MaybePage<O>>;
 }
 
+/** A command that changes state: `plan` reads and returns the changes, `apply` makes them; a dry run calls only `plan`. */
+export interface WriteDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  C,
+> extends BaseDef<I, O, R, E> {
+  readonly effect: "write";
+  readonly list?: never;
+  readonly output: O;
+  readonly run?: never;
+  /** Reads state and returns everything `apply` will do, without changing anything. */
+  plan(input: z.output<I>, ctx: Context<R, EnvOf<E>>): C | Promise<C>;
+  /** Makes the changes `plan` returned. */
+  apply(changes: NoInfer<C>, ctx: Context<R, EnvOf<E>>): Result<O>;
+}
+
 export type Command<
   I extends z.ZodObject = z.ZodObject,
   O extends z.ZodType = z.ZodType,
   R extends ErrorCodes = ErrorCodes,
   E extends z.ZodObject = z.ZodObject,
-> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E>) & { readonly kind: "command" };
+> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E> | WriteDef<I, O, R, E, unknown>) & {
+  readonly kind: "command";
+};
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {
   readonly [name: string]: Command | CommandTree;
 }
 
+export function defineCommand<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  C,
+  R extends ErrorCodes = NoErrors,
+  E extends z.ZodObject = NoEnv,
+>(def: WriteDef<I, O, R, E, C>): WriteDef<I, O, R, E, C> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,
@@ -153,7 +180,8 @@ export function defineCommand<
 export function defineCommand(
   def:
     | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
-    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>,
+    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
+    | WriteDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, unknown>,
 ): Command {
   return { ...def, kind: "command" };
 }
