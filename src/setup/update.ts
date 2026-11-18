@@ -7,7 +7,14 @@ import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { setupLineFor } from "./package.ts";
 import { assertNoConflict, readRecord, recordEnv, recordPath } from "./record.ts";
-import { exists, placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
+import {
+  CLAUDE_CONFIG_DIR,
+  exists,
+  linkFoldersOf,
+  placeSkill,
+  type SkillPlan,
+  skillPlans,
+} from "./skills.ts";
 import { compareVersions } from "./version.ts";
 
 interface UpdatePlan {
@@ -41,7 +48,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
     description: "Upgrade this global install to its latest version, and its Skills with it.",
     effect: "write",
     input: z.object({}),
-    env: recordEnv,
+    env: recordEnv.extend({ CLAUDE_CONFIG_DIR }),
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
     plan: async (_, ctx): Promise<UpdatePlan> => {
@@ -54,7 +61,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
       }
       const latest = await pkgNpm.latestVersion();
       const upToDate = compareVersions(pkg.version, latest) >= 0;
-      const declared = skillPlans(pkg.skills, globalDir, home, links);
+      const declared = skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env));
       const skills = upToDate ? [] : await deniedAsWriteDenied(() => installedSkills(declared));
       const record = await readRecord(recordPath(configDirOf(ctx.cli.name, ctx.env, home)));
       await assertNoConflict(skills, record, ctx.cli.name);

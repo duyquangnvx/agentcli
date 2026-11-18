@@ -4,7 +4,6 @@ import { isWriteDenied, writeDenied } from "./errors.ts";
 import { type NpmRunner, npmBesideNode } from "./npm.ts";
 import { type Package, readPackage } from "./package.ts";
 import { setupCommand } from "./setup.ts";
-import { DEFAULT_LINKS } from "./skills.ts";
 import { updateCommand } from "./update.ts";
 
 export interface GlobalSetupOptions {
@@ -14,7 +13,7 @@ export interface GlobalSetupOptions {
   npm?: NpmRunner;
   /** Default: the user's home directory. */
   home?: string;
-  /** Folders that get a link to each Skill; `~/` is the home. Default `["~/.claude/skills"]`. */
+  /** Folders that get a link to each Skill; `~/` is the home. Default `$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills`. */
   links?: readonly string[];
 }
 
@@ -26,7 +25,7 @@ export interface GlobalSetup {
 export interface Installer {
   readonly npm: NpmRunner;
   readonly home: string;
-  readonly links: readonly string[];
+  readonly links: readonly string[] | undefined;
   /** The running package, read from `ctx.cli.packageDir`. */
   packageOf(cli: CliInfo): Package;
 }
@@ -36,7 +35,7 @@ export function globalSetup(options: GlobalSetupOptions = {}): GlobalSetup {
   const installer: Installer = {
     npm: options.npm ?? npmBesideNode,
     home: options.home ?? homedir(),
-    links: options.links ?? DEFAULT_LINKS,
+    links: options.links,
     packageOf: (cli) => {
       if (cli.packageDir === null) {
         throw new Error(

@@ -13,7 +13,13 @@ import {
   recordPath,
   writeRecord,
 } from "./record.ts";
-import { placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
+import {
+  CLAUDE_CONFIG_DIR,
+  linkFoldersOf,
+  placeSkill,
+  type SkillPlan,
+  skillPlans,
+} from "./skills.ts";
 
 interface SetupPlan {
   package: string;
@@ -29,7 +35,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       "Install the latest version of this CLI globally, with every Skill it declares, and record the Skills.",
     effect: "write",
     input: z.object({}),
-    env: recordEnv,
+    env: recordEnv.extend({ CLAUDE_CONFIG_DIR }),
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
     plan: async (_, ctx): Promise<SetupPlan> => {
@@ -38,7 +44,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       const latest = await pkgNpm.latestVersion();
       const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
-      const skills = skillPlans(pkg.skills, globalDir, home, links);
+      const skills = skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env));
       const record = await readRecord(recordPath(configDirOf(ctx.cli.name, ctx.env, home)));
       await assertNoConflict(skills, record, ctx.cli.name);
       return { package: pkg.name, from: pkg.version, latest, prefix, skills };
@@ -48,7 +54,12 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
       await packageNpm(npm, pkg).install(plan.latest);
       const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
-      const skills = skillPlans(installed.skills, installed.dir, home, links);
+      const skills = skillPlans(
+        installed.skills,
+        installed.dir,
+        home,
+        linkFoldersOf(links, ctx.env),
+      );
       for (const skill of skills) await placeSkill(skill);
       await writeRecord(
         recordPath(configDirOf(ctx.cli.name, ctx.env, home)),

@@ -1,8 +1,23 @@
 import { cp, lstat, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { z } from "zod";
 import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
 
-export const DEFAULT_LINKS: readonly string[] = ["~/.claude/skills"];
+export const CLAUDE_CONFIG_DIR: z.ZodOptional<z.ZodString> = z
+  .string()
+  .optional()
+  .describe(
+    "Claude Code's config folder; each Skill is linked in its skills folder. Default ~/.claude.",
+  );
+
+export const linkFoldersOf = (
+  links: readonly string[] | undefined,
+  env: { readonly CLAUDE_CONFIG_DIR?: string | undefined },
+): readonly string[] => {
+  if (links) return links;
+  const { CLAUDE_CONFIG_DIR } = env;
+  return [CLAUDE_CONFIG_DIR ? join(CLAUDE_CONFIG_DIR, "skills") : "~/.claude/skills"];
+};
 
 export interface SkillPlan {
   name: string;
