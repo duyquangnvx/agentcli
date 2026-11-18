@@ -327,3 +327,29 @@ test("a synonym whose flag the command lacks hints the valid flags, not a lookal
     expect((await lookalikes.run(["draw", ...argv])).error?.hint).toMatch(/^Valid flags: --tag, /);
   }
 });
+
+test("a nullable string field is a string flag: its value is taken verbatim, and null comes only from --input", async () => {
+  const named = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      tag: echo(z.object({ name: z.string().nullable().describe("Name") }), [], { name: "a" }),
+    },
+  });
+  for (const word of ["123", "false", "null"]) {
+    expect((await named.run(["tag", "--name", word])).data).toEqual({ name: word });
+  }
+  expect((await named.run(["tag", "--input", "-"], { stdin: '{"name":null}' })).data).toEqual({
+    name: null,
+  });
+  expect((await named.run(["tag", "--help"])).stdout).toMatch(/^ {2}--name <string> +Name/m);
+});
+
+test("an example with a null string field is a createCli issue, since no flag spells null", () => {
+  const commands = {
+    tag: echo(z.object({ name: z.string().nullable().describe("Name") }), [], { name: null }),
+  };
+  expect(() => createCli({ name: "x", version: "1.0.0", commands })).toThrow(
+    /tag: Example 1 does not survive its command line: --name parses back as 'null'/,
+  );
+});

@@ -105,6 +105,14 @@ export async function inputOf(
   readStdin: ReadStdin,
 ): Promise<Input> {
   const fromInput = spec === undefined ? {} : await readInput(spec, readStdin);
+  const flagOnly = command.flagOnly.filter((key) => Object.hasOwn(fromInput, key));
+  if (flagOnly.length) {
+    const flags = flagOnly.map((key) => command.fields.find((f) => f.key === key)?.flag ?? key);
+    throw frameworkError(
+      "UNKNOWN_FLAG",
+      `--input cannot set ${flagOnly.join(", ")}; pass ${flags.join(", ")} on the command line.`,
+    );
+  }
   const given = { ...fromInput, ...values };
   return { given, parsed: checked(command, given) };
 }

@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.ts";
+import {
+  type ChangeEffect,
+  createCli,
+  defineCommand,
+  type ErrorCodes,
+  type WriteDef,
+} from "../src/index.ts";
 
 /** A CLI over an in-memory list of note ids, so a test sees whether a call removed one. */
 function notes() {
@@ -396,4 +402,87 @@ test("a read or write command may have an input field of its own named confirm",
     },
   });
   expect((await cli.run(["echo", "--confirm", "a"])).data).toBe("a");
+});
+
+test("createCli rejects a positional naming a field the framework adds", () => {
+  // A JavaScript author, whom the types would stop: the definitions go through as untyped.
+  const untyped = (definition: object) => defineCommand(definition as never);
+  const commands = {
+    remove: untyped({
+      description: "x",
+      input: z.object({ id: z.number().describe("id") }),
+      output: z.null(),
+      positionals: ["id", "confirm"],
+      effect: "destructive",
+      target: "id",
+      examples: [{ input: { id: 1 } }],
+      plan: () => ({}),
+      apply: () => null,
+    }),
+    list: untyped({
+      description: "x",
+      input: z.object({}),
+      output: z.array(z.number()),
+      positionals: ["limit"],
+      list: { limit: 5 },
+      examples: [{ input: {} }],
+      run: () => [],
+    }),
+  };
+  expect(() => createCli({ name: "x", version: "1.0.0", commands })).toThrow(
+    invalid(
+      'remove: Positional "confirm" is not an input field.',
+      'list: Positional "limit" is not an input field.',
+    ),
+  );
+});
+
+test("--confirm in --input is refused: it is a flag only", async () => {
+  const { cli, saved } = notes();
+  const r = await cli.run(["remove", "--input", "-", "--confirm", "3"], {
+    stdin: '{"id":3,"confirm":"junk"}',
+  });
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "UNKNOWN_FLAG",
+    message: "--input cannot set confirm; pass --confirm on the command line.",
+  });
+  expect(saved).toEqual([1, 2, 3]);
+});
+
+test("an effect widened to write or destructive cannot skip the target", () => {
+  const input = z.object({ id: z.number().describe("id") });
+  const output = z.null();
+  const effect: ChangeEffect = Math.random() < 0.5 ? "write" : "destructive";
+  // @ts-expect-error a value that may be destructive needs its target
+  const typed: WriteDef<typeof input, typeof output, ErrorCodes, z.ZodObject, object> = {
+    description: "x",
+    input,
+    output,
+    effect: "destructive",
+    examples: [{ input: { id: 1 } }],
+    plan: () => ({}),
+    apply: () => null,
+  };
+  // @ts-expect-error an effect that may be destructive needs its target
+  defineCommand({
+    description: "x",
+    input,
+    output,
+    effect,
+    examples: [{ input: { id: 1 } }],
+    plan: () => ({}),
+    apply: () => null,
+  });
+  defineCommand({
+    description: "x",
+    input,
+    output,
+    effect,
+    target: "id",
+    examples: [{ input: { id: 1 } }],
+    plan: () => ({}),
+    apply: () => null,
+  });
+  expect(typed.effect).toBe("destructive");
 });

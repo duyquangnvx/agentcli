@@ -121,7 +121,10 @@ function definitionIssues(command: Compiled): string[] {
     ...fieldIssues(command.fields),
     ...envIssues(command),
     ...errorCodeIssues(command),
-    ...positionalIssues(command.fields, command.positionals),
+    ...positionalIssues(
+      command.fields.filter((field) => field.owner === "author"),
+      command.positionals,
+    ),
     ...exampleIssues(command, label),
   ].map((issue) => `${label}: ${issue}`);
 }

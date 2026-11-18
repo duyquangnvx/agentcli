@@ -221,11 +221,8 @@ export async function invoke(
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
   const target = confirmedField(command);
   if (target) requireConfirm(target, values, switches, label);
-  const authorFields = (fields: Readonly<Record<string, unknown>>) =>
-    target ? without(fields, CONFIRM) : fields;
-  const read = await inputOf(command, authorFields(values), options.input, runtime.readStdin);
-  const given = authorFields(read.given);
-  const input = authorFields(read.parsed);
+  const flags = target ? without(values, CONFIRM) : values;
+  const { given, parsed: input } = await inputOf(command, flags, options.input, runtime.readStdin);
   if (target) checkConfirm(command, target, values[CONFIRM], given, input);
   const env = await readEnv(command.env, runtime.env, runtime.envFile);
   const ctx: Context<ErrorCodes, EnvValues> = {

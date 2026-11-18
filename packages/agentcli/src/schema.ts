@@ -37,10 +37,14 @@ const sameScalarKind = ([first, ...rest]: Kind[]): Kind =>
     ? first
     : "json";
 
-const nonNullVariants = (schema: JsonSchema): JsonSchema[] | undefined =>
-  Array.isArray(schema.anyOf)
-    ? schemasIn(schema.anyOf).filter((variant) => variant.type !== "null")
-    : undefined;
+/** The variants besides null, of an `anyOf` or of a `type` list such as `["string", "null"]`. */
+function nonNullVariants(schema: JsonSchema): JsonSchema[] | undefined {
+  if (Array.isArray(schema.anyOf)) {
+    return schemasIn(schema.anyOf).filter((variant) => variant.type !== "null");
+  }
+  if (!Array.isArray(schema.type)) return undefined;
+  return schema.type.filter((type) => type !== "null").map((type) => ({ ...schema, type }));
+}
 
 function kindOf(schema: JsonSchema | undefined): Kind {
   if (!schema) return "json";

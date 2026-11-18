@@ -117,6 +117,8 @@ export interface Compiled {
   /** The input schema the command is called with. */
   readonly input: z.ZodObject;
   readonly fields: readonly InputField[];
+  /** Fields only a flag sets, never `--input`, as `confirm` restates the Target on the command line. */
+  readonly flagOnly: readonly string[];
   readonly positionals: readonly string[];
   readonly errors: ErrorCodes;
   readonly env: CompiledEnv;
@@ -280,6 +282,7 @@ export function compile(definition: Command, path: readonly string[]): Compilati
       shape,
       input,
       fields: inputFields(definition.input, input),
+      flagOnly: definition.effect === "destructive" ? [CONFIRM] : [],
       positionals: definition.positionals ?? [],
       errors: definition.errors ?? {},
       env: envOf(definition.env ? [definition.env] : []),

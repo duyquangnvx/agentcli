@@ -165,10 +165,12 @@ export type WriteDef<
   E extends z.ZodObject,
   C,
   F extends ChangeEffect = ChangeEffect,
-> = ChangeDef<I, O, R, E, C> & {
-  readonly effect: F;
-  readonly target?: TargetOf<I>;
-} & (F extends "destructive" ? { readonly target: TargetOf<I> } : unknown);
+> = ChangeDef<I, O, R, E, C> & EffectOf<I, F>;
+
+/** Distributes over `F`, so an effect that may be destructive must name its target. */
+type EffectOf<I extends z.ZodObject, F extends ChangeEffect> = F extends "destructive"
+  ? { readonly effect: F; readonly target: TargetOf<I> }
+  : { readonly effect: F; readonly target?: TargetOf<I> };
 
 /** A write or destructive command as a tree holds it, whatever its changes: a method's parameter is bivariant, so every one fits. */
 interface ChangeCommand<
