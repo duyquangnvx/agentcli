@@ -10,6 +10,8 @@ Amends [ADR 0009](0009-setup-installs-with-the-npm-beside-node.md), which instal
 
 Docs ship once, in the package. Each installed Skill gets `docs` as a symlink to the installed package's docs folder, or a copy where a link cannot be made, so `SKILL.md` links `docs/deploy.md` relatively and the harness resolves it with no extra call. A Skill holding its own `docs` folder is a `createCli` issue. Root `--help` and `--schema` also name the docs folder, for a CLI run through `npx` or as a dependency, where `setup` never ran.
 
+The layout matches Vercel's `skills` CLI, which keeps a canonical copy in `~/.agents/skills/<name>`, links it into each harness's folder and never replaces a folder it did not create, so both can install on one machine. A Skill under `skills/<name>` in the package is also found by its `experimental_sync` when the CLI is a project dependency.
+
 ## Considered Options
 
 - Skills and docs as `createCli` options: rejected, an old `update` cannot read the new version's options without running it.
@@ -19,4 +21,6 @@ Docs ship once, in the package. Each installed Skill gets `docs` as a symlink to
 - `references/` inside each Skill instead of shipped docs: rejected, Skills sharing a guide would each hold a copy.
 - A `docs` command: rejected, the files are on disk and an agent reads files.
 - `setup --skills a,b` to install a subset: rejected, an interface nobody can choose well.
+- Installing through Vercel's `skills` CLI (`npx skills add <package> -g`): rejected, it installs the Skill but not the CLI, so the two drift apart; it adds a networked runtime dependency, and `update` would lose the record of what to remove.
+- The top-level `skills` field of `package.json`: rejected, that field already means a list of Skills hosted elsewhere, with local paths forbidden (antfu's skills-npm spec).
 - Requiring Skill names to start with the CLI's name: rejected as a rule; the how-to recommends it, and `SKILL_CONFLICT` catches what it would prevent.

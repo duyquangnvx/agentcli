@@ -81,7 +81,7 @@ The person who installs, upgrades and configures a CLI on a machine, as opposed 
 _Avoid_: admin, user
 
 **Skill**:
-The document a CLI ships and installs into the agent's skill folders. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
+One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
 _Avoid_: manual, prompt, agent docs
 
 **Setup Line**:

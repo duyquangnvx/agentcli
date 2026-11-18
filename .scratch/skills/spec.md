@@ -11,7 +11,7 @@ Status: ready-for-agent
 ### Declaring
 
 - The CLI's `package.json` declares them: `"agentcli": { "skills": ["skills/acme", "skills/acme-admin"], "docs": "docs" }`. Paths are relative to the package root. A Skill's name is its folder's base name. Both keys are optional. Being data in the package, the list is readable by an older `update` from the installed package and, for its dry run, from the registry (`npm view <name>@latest agentcli --json`); the registry keeps custom top-level fields.
-- `createCli({ ..., packageDir })` reads that field. With `packageDir`, `version` comes from `package.json`: the `version` option and `packageDir` are exclusive in the type.
+- `createCli({ ..., packageDir })` reads that field. With `packageDir`, `version` comes from `package.json`: the `version` option and `packageDir` are exclusive in the type. `name` stays required: it is the CLI's command name, which differs from the package name and is one of possibly several `bin` entries.
 - `createCli` reports, with its other issues: an `agentcli` field of the wrong shape, a Skill folder without `SKILL.md`, two Skills with one name, a Skill holding its own `docs` folder, and a declared path not covered by `package.json` `files`. A path is covered when a `files` entry equals it or one of its parent folders, or is a glob (not matched); with no `files` field everything is covered.
 - `ctx.cli` is a read-only `{ name, version, packageDir, skills, docs }` on every command's context.
 
@@ -40,9 +40,10 @@ Status: ready-for-agent
 
 - [docs-lint](../docs-lint/spec.md): `checkDocs` reads the declared Skills and docs, and checks relative links.
 - The example gets a private `example/package.json` (`name: "todo"`, `files: ["skills", "docs"]`, `agentcli: { skills: ["skills/todo"], docs: "docs" }`) and `packageDir: example/`. Its Skill, `example/skills/todo/SKILL.md`, is the one the [eval](../eval/spec.md)'s with-Skill mode installs.
-- `docs/how-to/ship-a-cli.md` describes declaring Skills and docs, recommends one Skill per CLI, named after it, split only for genuinely separate jobs, and says a Skill points to `--help` and `--schema` instead of copying flag lists.
+- `docs/how-to/ship-a-cli.md` describes declaring Skills and docs, recommends one Skill per CLI, named after it, split only for genuinely separate jobs, and says a Skill points to `--help` and `--schema` instead of copying flag lists. It recommends the path `skills/<name>`, the folder convention of Vercel's `skills` CLI, so a project that depends on the CLI gets its Skills from `npx skills experimental_sync`; `createCli` does not require it. It says a `SKILL.md` that links `docs/` also says `<cli> --help` names the docs folder, since a Skill installed by another tool has no `docs` link.
 
 ## Out of scope
 
 - Installing a subset of Skills.
-- Skills for a dependency install (`skill install` in a project).
+- Skills for a dependency install (`skill install` in a project): Vercel's `skills experimental_sync` covers it for Skills under `skills/<name>`.
+- Installing through Vercel's `skills` CLI: see ADR 0014.
