@@ -747,3 +747,40 @@ test.skipIf(process.platform === "win32")(
     expect(await readlink(join(links, "tracker-admin"))).toBe("../../.agents/skills/tracker-admin");
   },
 );
+
+test("setup --dry-run from an older version lists the latest's Skills, read from the registry", async () => {
+  const m = await machine({ latest: "1.1.0", skills: TWO_SKILLS });
+  const r = await setupCli(m, await npxCache("1.0.0")).run(["setup", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data.skills.add.map(({ name }: { name: string }) => name)).toEqual([
+    "tracker",
+    "tracker-admin",
+  ]);
+  expect(m.calls).toContainEqual([
+    "view",
+    "@acme/tool@1.1.0",
+    "agentcli.skills",
+    "--json",
+    REGISTRY_FLAG,
+  ]);
+});
+
+test("setup fails as SKILL_CONFLICT when the installed package declares a Skill over an unrecorded folder", async () => {
+  let release = (_version: string, _skills: readonly string[]): void => {};
+  const m = await machine({
+    install: () => {
+      release("1.1.0", TWO_SKILLS);
+      return undefined;
+    },
+  });
+  release = m.release;
+  const copy = join(m.home, ".agents/skills/tracker");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "SKILL.md"), "someone else's tracker");
+
+  const r = await setupCli(m, await npxCache()).run(["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: copy });
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("someone else's tracker");
+  expect(existsSync(join(m.home, ".claude"))).toBe(false);
+});
