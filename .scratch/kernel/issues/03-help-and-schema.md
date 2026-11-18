@@ -7,7 +7,7 @@ Blocked by: 02
 **What to build:** `help.ts` from `Compiled`: root, group and command help, `help <cmd>` alias, `--schema` (examples as `{ line, argv }`), `--version`, unknown command and flag with "did you mean", the usage hint. `--input` described as "from @file or - (stdin)". See `../spec.md` (Framework flags).
 
 - [x] Behaviours: Help and --schema; Command Line lines on unknown flags, commands and synonyms (except the lines below)
-- [ ] `--help`, `--schema`, `--version` succeed with an empty environment: true today, since nothing reads an environment yet; the test that means something needs a command declaring `env`, so it lands with 04
+- [x] `--help`, `--schema`, `--version` succeed with an empty environment (landed with 04): true today, since nothing reads an environment yet; the test that means something needs a command declaring `env`, so it lands with 04
 - [x] `ctx.fail(code, message, { run: { command, input } })`, typed by that command's input and rendered into the hint (calling-conventions); deferred from 02, with the lines 02 lists as left to 03. `--dry-run` for a `destructive` one lands with 07
 - [x] An `## Unreleased` line in CHANGELOG when a caller or author notices the change
 

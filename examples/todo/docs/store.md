@@ -1,6 +1,6 @@
 # The todo store
 
-`todo` reads and writes one JSON file: `TODO_FILE`, or `.todos.json` in the working directory when it is unset. A missing file is an empty list; `todo add` creates it.
+`todo` reads and writes one JSON file: `TODO_FILE`, or `.todos.json` in the working directory when it is unset. `TODO_FILE` comes from the environment, else from `.env` in `$XDG_CONFIG_HOME/todo/` or `~/.config/todo/`. A missing file is an empty list; `todo add` creates it.
 
 The file holds an array of todos:
 

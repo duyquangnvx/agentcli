@@ -36,7 +36,17 @@ export type SwitchName = Exclude<GlobalName, OptionName>;
 
 interface ReadShape {
   readonly kind: "read";
-  readonly run: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes>) => unknown;
+  readonly run: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes, EnvValues>) => unknown;
+}
+
+export type EnvValues = Readonly<Record<string, unknown>>;
+
+/** The environment a command reads, joined from every declaration it takes part in. */
+export interface CompiledEnv {
+  /** Parsed one by one, so a refinement across one declaration's variables keeps working. */
+  readonly schemas: readonly z.ZodObject[];
+  /** Every variable, once. */
+  readonly variables: readonly FieldSpec[];
 }
 
 /** How a call runs the command: one runner per kind. */
@@ -53,6 +63,7 @@ export interface Compiled {
   readonly fields: readonly FieldSpec[];
   readonly positionals: readonly string[];
   readonly errors: ErrorCodes;
+  readonly env: CompiledEnv;
   readonly examples: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
@@ -61,6 +72,13 @@ export interface Compiled {
   readonly render: ((data: unknown) => string) | undefined;
   /** The global flags the command takes besides its input. */
   readonly globals: readonly GlobalName[];
+}
+
+function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
+  const byName = new Map(
+    schemas.flatMap(fieldsFrom).map((variable) => [variable.key, variable] as const),
+  );
+  return { schemas, variables: [...byName.values()] };
 }
 
 export function compile(definition: Command, path: readonly string[]): Compiled {
@@ -73,6 +91,7 @@ export function compile(definition: Command, path: readonly string[]): Compiled 
     fields: fieldsFrom(definition.input),
     positionals: definition.positionals ?? [],
     errors: definition.errors ?? {},
+    env: envOf(definition.env ? [definition.env] : []),
     examples: definition.examples,
     output: definition.output,
     selectable: definition.output

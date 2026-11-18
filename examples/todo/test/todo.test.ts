@@ -1,20 +1,26 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, expect, test, vi } from "vitest";
-import { cli } from "../cli.ts";
+import { beforeEach, expect, test } from "vitest";
+import { cli as todo } from "../cli.ts";
 
 const todos = [
   { id: 1, title: "Buy milk", priority: "medium", tags: ["home"], done: false },
   { id: 2, title: "File taxes", priority: "high", tags: ["money"], done: true },
 ];
 
+let env: Readonly<Record<string, string>> = {};
+
 beforeEach(async () => {
   const file = join(await mkdtemp(join(tmpdir(), "todo-")), "todos.json");
   await writeFile(file, JSON.stringify(todos));
-  vi.stubEnv("TODO_FILE", file);
-  return () => vi.unstubAllEnvs();
+  env = { TODO_FILE: file };
 });
+
+const cli = {
+  run: (argv: readonly string[], options: { readonly isTTY?: boolean } = {}) =>
+    todo.run(argv, { ...options, env }),
+};
 
 test("list prints the open todos as JSON", async () => {
   const r = await cli.run(["list"]);
@@ -61,4 +67,13 @@ test("--schema publishes show's NOT_FOUND with exit code 3", async () => {
     errors: { NOT_FOUND: { exitCode: 3, description: "No todo has that id." } },
     examples: [{ line: "todo show 3", argv: ["show", "3"] }],
   });
+});
+
+test("TODO_FILE is a declared variable: help lists it, and the env file can set it", async () => {
+  expect((await cli.run(["list", "--help"])).stdout).toMatch(
+    /Environment:\n {2}TODO_FILE {2}Path to the JSON store \(default: "\.todos\.json"\)/,
+  );
+  const envFile = join(await mkdtemp(join(tmpdir(), "todo-")), ".env");
+  await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);
+  expect((await todo.run(["show", "1"], { env: {}, envFile })).data).toEqual(todos[0]);
 });

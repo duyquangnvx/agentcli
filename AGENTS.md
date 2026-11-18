@@ -18,8 +18,8 @@ A: The user approves the spec and every merge.
 
 ## Verify
 
-- `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `examples/todo` on the kernel's source. Piped, it prints the data as JSON on stdout. A scratch `TODO_FILE` keeps runs out of the repo.
-- `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`; `isTTY: true` gives the text a person reads. `examples/todo/test/todo.test.ts` shows it.
+- `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `examples/todo` on the kernel's source. Piped, it prints the data as JSON on stdout. `TODO_FILE` is the commands' declared `env`; a scratch one keeps runs out of the repo and wins over the env file in `$XDG_CONFIG_HOME/todo/` or `~/.config/todo/`. Add `--help` or `--schema` to see help or JSON Schema.
+- `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`. Its options are the call's surroundings: `env` (default empty), `envFile` (unset, none is read), `stdin` for `--input -`, and `isTTY: true` for the text a person reads. `examples/todo/test/todo.test.ts` shows it.
 - `pnpm test:pack` proves each published package installs, type-checks and runs as a dependency. `pnpm pack --dry-run` in a package's folder lists the files it ships; the release adds the root `CHANGELOG.md` to each tarball.
 
 ## Agent skills

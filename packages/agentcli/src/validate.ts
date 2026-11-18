@@ -1,9 +1,9 @@
 import { inspect, isDeepStrictEqual } from "node:util";
-import type { z } from "zod";
+import { z } from "zod";
 import { parse, render } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
-import type { FieldSpec } from "./schema.ts";
+import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
 const COMMAND_WORD = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -27,6 +27,26 @@ function looksLikeCredential(key: string): boolean {
   );
 }
 
+function isCoerced(schema: z.core.$ZodType): boolean {
+  const def = schema._zod.def;
+  if ("coerce" in def && def.coerce === true) return true;
+  return "innerType" in def && def.innerType instanceof z.core.$ZodType && isCoerced(def.innerType);
+}
+
+const ANNOTATIONS: readonly string[] = ["description", "default"];
+
+function admitsString(schema: JsonSchema): boolean {
+  const variants = schema.anyOf ?? schema.oneOf;
+  if (Array.isArray(variants)) return variants.filter(isSchema).some(admitsString);
+  if (schema.type === "string" || typeof schema.const === "string") return true;
+  if (Array.isArray(schema.enum)) return schema.enum.some((value) => typeof value === "string");
+  return Object.keys(schema).every((key) => ANNOTATIONS.includes(key));
+}
+
+// Read from the input JSON Schema rather than by parsing a sample, so author transforms and refinements never run in createCli.
+const acceptsStrings = (schema: z.ZodType): boolean =>
+  isCoerced(schema) || admitsString(toJsonSchema(schema, "input"));
+
 const firstIssue = (error: z.ZodError): string => {
   const first = error.issues[0];
   return `${first?.path.join(".")}: ${first?.message}`;
@@ -34,7 +54,46 @@ const firstIssue = (error: z.ZodError): string => {
 
 /** Why a command is not callable or not self-explanatory to an agent reading only its help, one line each. */
 export function commandIssues(commands: readonly Compiled[]): string[] {
-  return [...nameIssues(commands), ...commands.flatMap(definitionIssues)];
+  return [
+    ...nameIssues(commands),
+    ...commands.flatMap(definitionIssues),
+    ...envDescriptionIssues(commands),
+  ];
+}
+
+function envIssues(command: Compiled): string[] {
+  return command.env.schemas.flatMap((schema) =>
+    Object.entries(schema.shape).flatMap(([name, variable]) => [
+      ...(UPPER_SNAKE.test(name) ? [] : [`Env variable "${name}" is not UPPER_SNAKE_CASE.`]),
+      ...(variable.description?.trim() ? [] : [`Env variable "${name}" has no .describe().`]),
+      ...(acceptsStrings(variable)
+        ? []
+        : [`Env variable "${name}" rejects every string; use z.coerce or z.stringbool.`]),
+    ]),
+  );
+}
+
+/** A variable two commands describe differently, which one help line and one hint cannot both state. */
+function envDescriptionIssues(commands: readonly Compiled[]): string[] {
+  const first = new Map<
+    string,
+    { readonly description: string | undefined; readonly at: string }
+  >();
+  return commands.flatMap((command) => {
+    const at = command.path.join(" ");
+    return command.env.variables.flatMap((variable) => {
+      const earlier = first.get(variable.key);
+      if (!earlier) {
+        first.set(variable.key, { description: variable.description, at });
+        return [];
+      }
+      return earlier.description === variable.description
+        ? []
+        : [
+            `${at}: Env variable "${variable.key}" is described differently in "${earlier.at}"; export one schema and reuse it.`,
+          ];
+    });
+  });
 }
 
 /** Each command or group name that is not one word a caller can type, once per path. */
@@ -56,6 +115,7 @@ function definitionIssues(command: Compiled): string[] {
   return [
     ...(command.description?.trim() ? [] : ["Command has no description."]),
     ...fieldIssues(command.fields),
+    ...envIssues(command),
     ...errorCodeIssues(command),
     ...positionalIssues(command.fields, command.positionals),
     ...exampleIssues(command, label),

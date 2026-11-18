@@ -1,12 +1,17 @@
 import { argvOf, commandLine, spelledFlag, usage } from "./command-line.ts";
-import { type Compiled, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
+import { type Compiled, type CompiledEnv, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
-import { type FieldSpec, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
+import { type FieldSpec, isSchema, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
 
 export interface CliMeta {
   readonly name: string;
   readonly version: string;
+}
+
+/** What help says besides the commands: where the env file is read from, when it is. */
+export interface HelpMeta extends CliMeta {
+  readonly envFile: string | undefined;
 }
 
 function table(rows: readonly (readonly [string, string])[]): string {
@@ -28,7 +33,7 @@ const section = (title: string, rows: readonly (readonly [string, string])[]): s
 
 /** Help for the root or a group: the commands under `path`. */
 export function groupHelp(
-  cli: CliMeta & { readonly helpAlias: boolean },
+  cli: HelpMeta & { readonly helpAlias: boolean },
   path: readonly string[],
   commands: readonly Compiled[],
 ): string {
@@ -41,6 +46,10 @@ export function groupHelp(
     `Usage: ${[cli.name, ...path].join(" ")} <command> [flags]`,
     section("Commands", rows),
     section("Global flags", ALL_GLOBALS.map(globalRow)),
+    environment(
+      usersOfEach(commands).map((users) => ({ variable: users.variable, note: usedBy(users) })),
+      cli.envFile,
+    ),
     `Run "${cli.name} <command> --help"${cli.helpAlias ? ` or "${cli.name} help <command>"` : ""} for a command's flags and examples.`,
     OUTPUT_CONTRACT,
   ]
@@ -77,7 +86,52 @@ export function usageHint(cli: CliMeta, path: readonly string[], command?: Compi
     : `Run "${label} --help" for usage.`;
 }
 
-export function commandHelp(cli: CliMeta, command: Compiled): string {
+interface Users {
+  readonly variable: FieldSpec;
+  readonly required: readonly string[];
+  readonly read: readonly string[];
+}
+
+/** Each variable the commands read, once, with the commands that need it set and those that only read it. */
+function usersOfEach(commands: readonly Compiled[]): Users[] {
+  const byName = new Map<string, Users>();
+  for (const command of commands) {
+    const name = command.path.join(" ");
+    for (const variable of command.env.variables) {
+      const known = byName.get(variable.key) ?? { variable, required: [], read: [] };
+      byName.set(variable.key, {
+        ...known,
+        ...(variable.required
+          ? { required: [...known.required, name] }
+          : { read: [...known.read, name] }),
+      });
+    }
+  }
+  return [...byName.values()];
+}
+
+const usedBy = ({ required, read }: Users): string =>
+  [
+    ...(required.length ? [`required by ${required.join(", ")}`] : []),
+    ...(read.length ? [`read by ${read.join(", ")}`] : []),
+  ].join("; ");
+
+function environment(
+  rows: readonly { readonly variable: FieldSpec; readonly note: string }[],
+  envFile: string | undefined,
+): string {
+  if (!rows.length) return "";
+  const listed = section(
+    "Environment",
+    rows.map(({ variable, note }): [string, string] => [
+      variable.key,
+      `${variable.description ?? ""} (${note})`.trim(),
+    ]),
+  );
+  return envFile ? `${listed}\n  Also read from ${envFile}; the environment wins.` : listed;
+}
+
+export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const examples = command.examples.map(
     (example) =>
       `${example.description ? `  # ${example.description}\n` : ""}  ${commandLine(cli.name, command, example.input)}`,
@@ -88,6 +142,10 @@ export function commandHelp(cli: CliMeta, command: Compiled): string {
     section(
       "Flags",
       command.fields.map((field) => flagRow(field, command.positionals)),
+    ),
+    environment(
+      command.env.variables.map((variable) => ({ variable, note: presence(variable) })),
+      cli.envFile,
     ),
     section(
       "Errors",
@@ -119,6 +177,7 @@ export interface CommandDescription {
   readonly positionals?: readonly string[];
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
+  readonly env?: JsonSchema;
   readonly errors?: PublishedErrors;
   readonly examples: readonly PublishedExample[];
 }
@@ -137,6 +196,22 @@ const publishErrors = (errors: ErrorCodes): PublishedErrors =>
     ]),
   );
 
+/** The joined environment as one JSON Schema object. */
+function envSchema(env: CompiledEnv): JsonSchema {
+  const parts = env.schemas.map((schema) => toJsonSchema(schema, "input"));
+  const properties = parts.flatMap((part) =>
+    isSchema(part.properties) ? Object.entries(part.properties) : [],
+  );
+  const required = parts.flatMap((part) =>
+    Array.isArray(part.required) ? part.required.filter((name) => typeof name === "string") : [],
+  );
+  return {
+    type: "object",
+    properties: Object.fromEntries(properties),
+    required: [...new Set(required)],
+  };
+}
+
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
   return {
@@ -147,6 +222,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
     input: toJsonSchema(command.input, "input"),
     ...(command.output ? { output: toJsonSchema(command.output, "output") } : {}),
+    ...(command.env.variables.length ? { env: envSchema(command.env) } : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
     examples: command.examples.map((example) => ({
       line: commandLine(cli.name, command, example.input),

@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { CliError } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
-const DEFAULT_FILE = ".todos.json";
-
-// Read from the process until the kernel declares env per command.
-const todoFile = (): string => process.env.TODO_FILE || DEFAULT_FILE;
+export const storeEnv = z.object({
+  TODO_FILE: z.string().default(".todos.json").describe("Path to the JSON store"),
+});
+type StoreEnv = z.output<typeof storeEnv>;
 
 export const Todo = z.object({
   id: z.number().int(),
@@ -16,8 +16,7 @@ export const Todo = z.object({
 });
 export type Todo = z.infer<typeof Todo>;
 
-export async function load(): Promise<Todo[]> {
-  const file = todoFile();
+export async function load({ TODO_FILE: file }: StoreEnv): Promise<Todo[]> {
   try {
     return z.array(Todo).parse(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
@@ -30,8 +29,8 @@ export const findErrors = {
   NOT_FOUND: { exit: "notFound", description: "No todo has that id." },
 } as const;
 
-export async function findTodo(id: number): Promise<Todo> {
-  const todo = (await load()).find((t) => t.id === id);
+export async function findTodo(env: StoreEnv, id: number): Promise<Todo> {
+  const todo = (await load(env)).find((t) => t.id === id);
   if (!todo) {
     throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
       hint: "Run `todo list --all` to see valid ids.",

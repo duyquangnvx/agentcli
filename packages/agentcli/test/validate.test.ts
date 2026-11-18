@@ -241,3 +241,72 @@ test("a command tree accepts only commands whose input is a Zod object", () => {
   // @ts-expect-error input must be a z.object()
   expect(creatingCliWith({ notACommand })).toThrow();
 });
+
+const withEnv = (env: z.ZodObject) =>
+  defineCommand({
+    description: "Read env.",
+    input: z.object({}),
+    env,
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+
+test("an env variable that rejects every string fails createCli; coerced, stringbool and string pipes pass", () => {
+  expect(
+    creatingCliWith({
+      go: withEnv(
+        z.object({
+          PORT: z.number().describe("Port"),
+          FLAG: z.union([z.number(), z.boolean()]).describe("Flag"),
+        }),
+      ),
+    }),
+  ).toThrow(
+    invalid(
+      'go: Env variable "PORT" rejects every string; use z.coerce or z.stringbool.',
+      'go: Env variable "FLAG" rejects every string; use z.coerce or z.stringbool.',
+    ),
+  );
+  expect(
+    creatingCliWith({
+      go: withEnv(
+        z.object({
+          PORT: z.coerce.number().default(80).describe("Port"),
+          DEBUG: z.stringbool().optional().describe("Debug"),
+          SIZE: z
+            .string()
+            .transform((s) => s.length)
+            .describe("Size"),
+          COUNT: z.string().pipe(z.coerce.number()).describe("Count"),
+          MODE: z.enum(["a", "b"]).describe("Mode"),
+        }),
+      ),
+    }),
+  ).not.toThrow();
+});
+
+test("an env variable not UPPER_SNAKE_CASE or without .describe() fails createCli", () => {
+  expect(
+    creatingCliWith({
+      go: withEnv(z.object({ apiHost: z.string().describe("Host"), TOKEN: z.string() })),
+    }),
+  ).toThrow(
+    invalid(
+      'go: Env variable "apiHost" is not UPPER_SNAKE_CASE.',
+      'go: Env variable "TOKEN" has no .describe().',
+    ),
+  );
+});
+
+test("one env variable described differently by two commands fails createCli", () => {
+  expect(
+    creatingCliWith({
+      a: withEnv(z.object({ TOKEN: z.string().describe("API token") })),
+      b: withEnv(z.object({ TOKEN: z.string().describe("Token") })),
+    }),
+  ).toThrow(
+    invalid(
+      'b: Env variable "TOKEN" is described differently in "a"; export one schema and reuse it.',
+    ),
+  );
+});

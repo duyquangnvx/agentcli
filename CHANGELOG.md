@@ -11,9 +11,12 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - Root `--help` ends with `Docs: <path>` and a line per Markdown file directly in the declared docs folder, with its first heading. Root `--schema` adds `docs: { path, files: [{ path, title }] }`, absent without a docs folder, and `skills: [{ name, path }]`. `createCli` fails when the declared docs folder does not exist.
 - `ctx.fail(code, message, { hint, details, run })` returns a `CliError` to throw, with `code` typed as one of the command's declared `errors`: `throw ctx.fail("NOT_FOUND", "No todo with id 9.")`. `run: { command, input }` names a command of the CLI by its definition, with `input` typed by that command's input, and adds `Run: <command line>` to the hint: `run: { command: list, input: { all: true } }` gives `Run: todo list --all`.
 - A declared code of Exit Class `usage` thrown without a hint gets the command's usage line as its hint, as the framework's usage errors do: `Usage: todo show <id> [flags]. Run "todo show --help" for flags and examples.`
+- `configDir({ name }, env)` returns the CLI's config folder, `$XDG_CONFIG_HOME/<name>` when that is set and not empty, else `~/.config/<name>`, where `main` reads the env file and extension packages keep their files.
 
 ### Changed
 
+- **Breaking:** `Context` takes the parsed env type as its second parameter, `Context<Errors, Env>`, and `EnvOf<typeof envSchema>` gives it. A command without `env` gets a `ctx.env` without an index signature, so reading a variable it does not declare is a type error instead of `never`. Declare the variable in `env`.
+- **Breaking:** `cli.run`'s `stdin` option is a string, what `--input -` reads; it no longer takes a function. Pass the text.
 - **Breaking:** `--schema` publishes each example as `{ line, argv }`, with `argv` the words after the CLI name, instead of the bare line. Read `.line` where you read the string.
 - A `destructive` command's examples, in help and `--schema`, no longer end in `--yes`: `todo remove 3`, not `todo remove 3 --yes`. Running one still fails with `CONFIRMATION_REQUIRED` until you add `--yes`.
 - **Breaking:** `CliError` has no `exitCode` option. A `CliError` takes its Exit Class, and so `retryable`, from the running command's `errors` declaration of its code, wherever it is thrown. A code the command does not declare fails as `INTERNAL`, exit 1, with a message and hint naming the code. Authors declare every code they throw and drop `exitCode`.

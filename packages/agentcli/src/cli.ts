@@ -9,6 +9,8 @@ import {
   wantsJson,
 } from "./command-line.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
+import type { EnvSource } from "./config-dir.ts";
+import { envFilePath } from "./env.ts";
 import { classify, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
@@ -27,6 +29,10 @@ export interface RunOptions {
   readonly isTTY?: boolean;
   /** What `--input -` reads, as piped stdin. Unset, stdin is a terminal and `--input -` fails. */
   readonly stdin?: string;
+  /** The process environment the call sees. Default empty. */
+  readonly env?: EnvSource;
+  /** An env file a command that declares `env` also reads; the environment wins. Unset, no file is read. */
+  readonly envFile?: string;
 }
 
 export interface RunResult {
@@ -52,9 +58,8 @@ interface Io {
 }
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
-interface Host {
+interface Host extends Pick<Runtime, "readStdin" | "env" | "envFile"> {
   readonly isTTY: boolean;
-  readonly readStdin: ReadStdin;
 }
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
@@ -82,29 +87,42 @@ export function createCli(config: CliConfig): Cli {
   }
   const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
   const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
-  const meta = { ...config, helpAlias: hasHelpAlias(config.commands) };
+  const helpAlias = hasHelpAlias(config.commands);
   const under = (path: readonly string[]): Compiled[] =>
     commands.filter((command) => path.every((name, i) => command.path[i] === name));
   const labelOf = (path: readonly string[]): string => [config.name, ...path].join(" ");
 
   /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
-  function groupReply(path: readonly string[], switches: ReadonlySet<SwitchName>): Reply {
+  function groupReply(
+    path: readonly string[],
+    switches: ReadonlySet<SwitchName>,
+    envFile: string | undefined,
+  ): Reply {
     if (switches.has("version")) {
       return { outcome: { kind: "done", data: config.version }, render: String };
     }
     if (switches.has("schema")) {
       return { outcome: { kind: "done", data: describeGroup(config, under(path)) } };
     }
-    return { outcome: { kind: "help", text: groupHelp(meta, path, under(path)) } };
+    return {
+      outcome: {
+        kind: "help",
+        text: groupHelp({ ...config, helpAlias, envFile }, path, under(path)),
+      },
+    };
   }
 
   /** `--schema` and `--help` on a command, answered from the Compiled command without a call. */
-  function commandReply(command: Compiled, switches: ReadonlySet<SwitchName>): Reply | undefined {
+  function commandReply(
+    command: Compiled,
+    switches: ReadonlySet<SwitchName>,
+    envFile: string | undefined,
+  ): Reply | undefined {
     if (switches.has("schema")) {
       return { outcome: { kind: "done", data: describeCommand(config, command) } };
     }
     if (switches.has("help")) {
-      return { outcome: { kind: "help", text: commandHelp(config, command) } };
+      return { outcome: { kind: "help", text: commandHelp({ ...config, envFile }, command) } };
     }
     return undefined;
   }
@@ -138,8 +156,8 @@ export function createCli(config: CliConfig): Cli {
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
       const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
-      if (!command) return { ...groupReply(path, parsed.switches), command };
-      const reply = commandReply(command, parsed.switches);
+      if (!command) return { ...groupReply(path, parsed.switches, context.envFile), command };
+      const reply = commandReply(command, parsed.switches, context.envFile);
       if (reply) return { ...reply, command };
       return {
         outcome: await invoke(command, parsed, label, { ...context, commandLine: lineOf }),
@@ -158,7 +176,12 @@ export function createCli(config: CliConfig): Cli {
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const { outcome, command, render } = await call(argv, { log, readStdin: host.readStdin });
+    const { outcome, command, render } = await call(argv, {
+      log,
+      readStdin: host.readStdin,
+      env: host.env,
+      envFile: host.envFile,
+    });
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
@@ -181,6 +204,8 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: options.isTTY ?? false,
           readStdin: stdinOf(options.stdin),
+          env: options.env ?? {},
+          envFile: options.envFile,
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -196,6 +221,8 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: Boolean(process.stdout.isTTY),
           readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
+          env: process.env,
+          envFile: envFilePath(config, process.env),
         },
       );
       process.exitCode = exitCode;
