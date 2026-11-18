@@ -32,7 +32,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
       const declared = skillPlans(pkg.skills, globalDir, home, linkFoldersOf(links, ctx.env));
-      const record = await readRecord(recordPathOf(ctx.cli.name, ctx.env, home));
+      const record = await readRecord(recordPathOf(ctx.cli.name, ctx.env, home), ctx.cli.name);
       const skills = planSync(declared, record);
       await assertNoConflict(declaredIn(skills), record, ctx.cli.name);
       return { package: pkg.name, from: pkg.version, latest, prefix, skills };
@@ -49,7 +49,7 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
         linkFoldersOf(links, ctx.env),
       );
       const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
-      const record = await readRecord(recordPath);
+      const record = await readRecord(recordPath, ctx.cli.name);
       const skills = await runSync(planSync(declared, record), record, installed.docs);
       await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
       return { ...plan, skills };

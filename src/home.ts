@@ -31,7 +31,24 @@ const SkillsRecordSchema: z.ZodType<SkillsRecord> = z.object({
 
 export const skillsRecordPath = (configDir: string): string => join(configDir, "skills.json");
 
-/** The record at `path`, or null when there is none; a file that is not a record throws. */
+export class InvalidSkillsRecord extends Error {
+  constructor(
+    readonly path: string,
+    reason: string,
+  ) {
+    super(`${path} is not a skills record: ${reason}`);
+  }
+}
+
+const parseJson = (path: string, text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new InvalidSkillsRecord(path, (error as Error).message);
+  }
+};
+
+/** The record at `path`, or null when there is none; a file that is not a record throws InvalidSkillsRecord. */
 export async function readSkillsRecord(path: string): Promise<SkillsRecord | null> {
   let text: string;
   try {
@@ -40,8 +57,8 @@ export async function readSkillsRecord(path: string): Promise<SkillsRecord | nul
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-  const parsed = SkillsRecordSchema.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new Error(`${path} is not a skills record: ${parsed.error.message}`);
+  const parsed = SkillsRecordSchema.safeParse(parseJson(path, text));
+  if (!parsed.success) throw new InvalidSkillsRecord(path, z.prettifyError(parsed.error));
   return parsed.data;
 }
 

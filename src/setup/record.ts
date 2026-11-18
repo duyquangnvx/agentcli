@@ -1,8 +1,14 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { configDirOf, readSkillsRecord, type SkillsRecord, skillsRecordPath } from "../home.ts";
-import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
+import {
+  configDirOf,
+  InvalidSkillsRecord,
+  readSkillsRecord,
+  type SkillsRecord,
+  skillsRecordPath,
+} from "../home.ts";
+import { deniedAsWriteDenied, recordInvalid, skillConflict } from "./errors.ts";
 import { exists, type SkillPlan } from "./skills.ts";
 
 export type { SkillsRecord } from "../home.ts";
@@ -22,8 +28,14 @@ export const recordPathOf = (
   home: string,
 ): string => skillsRecordPath(configDirOf(cliName, env, home));
 
-export const readRecord = (path: string): Promise<SkillsRecord | null> =>
-  deniedAsWriteDenied(() => readSkillsRecord(path), path);
+export async function readRecord(path: string, cliName: string): Promise<SkillsRecord | null> {
+  try {
+    return await deniedAsWriteDenied(() => readSkillsRecord(path), path);
+  } catch (error) {
+    if (error instanceof InvalidSkillsRecord) throw recordInvalid(path, cliName, error);
+    throw error;
+  }
+}
 
 export async function writeRecord(path: string, record: SkillsRecord): Promise<void> {
   await deniedAsWriteDenied(async () => {

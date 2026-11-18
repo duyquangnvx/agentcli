@@ -45,7 +45,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
       const latest = await pkgNpm.latestVersion();
       const upToDate = compareVersions(pkg.version, latest) >= 0;
       const plan = { package: pkg.name, from: pkg.version, latest, prefix, upToDate };
-      const record = await readRecord(recordPathOf(ctx.cli.name, ctx.env, home));
+      const record = await readRecord(recordPathOf(ctx.cli.name, ctx.env, home), ctx.cli.name);
       if (record === null || (upToDate && record.version === pkg.version)) {
         return { ...plan, skills: NO_SYNC };
       }
@@ -62,7 +62,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
         await packageNpm(npm, pkg).install(plan.latest);
       }
       const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
-      const record = await readRecord(recordPath);
+      const record = await readRecord(recordPath, ctx.cli.name);
       const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
       if (record === null || record.version === installed.version) {
         return { ...plan, skills: { ...NO_SYNC, kept: [] } };

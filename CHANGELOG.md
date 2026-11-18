@@ -15,6 +15,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `--schema` marks each List Command with `list: { limit }`, its declared default limit.
 - Root `--help` ends with `Docs: <path>` and a line per Markdown file directly in the declared docs folder, with its first heading. Root `--schema` adds `docs: { path, files: [{ path, title }] }`, absent without a docs folder, and `skills: [{ name, path }]`. `createCli` fails when the declared docs folder does not exist.
 - `setup` and `update` fail as `SKILL_CONFLICT` (Exit Class `failure`, in `SETUP_ERRORS`) when a Skill's copy or link path they would write exists and `skills.json` does not record it, before installing anything. `details.path` names the path; the hint says to remove it if it is an older copy of the Skill, then re-run `<cli> setup`.
+- `setup` and `update` fail as `RECORD_INVALID` (Exit Class `failure`, in `SETUP_ERRORS`) when `skills.json` is not valid JSON of the record's shape, instead of `INTERNAL`. `details.path` names the file; the hint says to remove it and the Skill folders it lists, then re-run `<cli> setup`.
 - `setup` and `update` give each installed Skill `docs`, a relative symlink to the installed package's declared docs folder, or a copy where a link cannot be made, which each sync recopies; a `SKILL.md` can link `docs/deploy.md`. A Skill's recorded `hash` leaves out `docs`, so the link or copy never makes a sync keep a Skill as changed.
 
 ### Changed

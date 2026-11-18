@@ -14,6 +14,10 @@ export const SETUP_ERRORS: Record<string, ErrorCodeDef> = {
     exit: "failure",
     description: "The registry has no such package; details name the package and the registry.",
   },
+  RECORD_INVALID: {
+    exit: "failure",
+    description: "skills.json is not valid JSON of the record's shape; details.path names it.",
+  },
   SKILL_CONFLICT: {
     exit: "failure",
     description:
@@ -55,6 +59,13 @@ export const skillConflict = (path: string, cliName: string): CliError =>
   new CliError("SKILL_CONFLICT", `${path} exists, and ${cliName} did not install it.`, {
     hint: `remove \`${path}\` if it is an older copy of this Skill, then re-run \`${cliName} setup\``,
     details: { path },
+  });
+
+export const recordInvalid = (path: string, cliName: string, cause: Error): CliError =>
+  new CliError("RECORD_INVALID", cause.message, {
+    hint: `remove \`${path}\` and the Skill folders it lists, then re-run \`${cliName} setup\``,
+    details: { path },
+    cause,
   });
 
 export const writeDenied = (path: string, cause?: unknown): CliError =>
