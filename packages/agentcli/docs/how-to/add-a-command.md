@@ -26,7 +26,7 @@ export const show = defineCommand({
 });
 ```
 
-- **`input`** is a `z.object`. Each key becomes a flag in `--kebab-case` (`withTitle` is `--with-title`, a boolean also takes `--no-with-title`), and each field needs a `.describe()`, which help shows. Defaults come from the schema. `createCli` rejects a field named like a credential, such as `apiKey`; read it from `env`.
+- **`input`** is a `z.object`. Each key becomes a flag in `--kebab-case` (`withTitle` is `--with-title`, a boolean also takes `--no-with-title`), and each field needs a `.describe()`, which help shows. Defaults come from the schema. Every key is declared: `createCli` rejects `z.looseObject()`, `.passthrough()` and `.catchall()`, since an undeclared key has no flag. `createCli` rejects a field named like a credential, such as `apiKey`; read it from `env`.
 - **`positionals`** lists the input keys a caller may also pass by position, in order: `bookmarks show https://example.com`.
 - **`examples`** holds at least one typed input. Help renders each as a Command Line, so an example that no longer fits the schema fails the type check and `createCli`.
 - **`output`**, when set, checks the result: a result that fails it becomes `OUTPUT_INVALID` instead of reaching the caller. `--schema` publishes it, and `--fields` can only name its paths.

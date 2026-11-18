@@ -91,7 +91,7 @@ export const show = defineCommand({
 - **A command sees only what it lists.** Reading `ctx.db` here is a type error, since `show` lists only `bookmarks`.
 - **A `uses` key cannot name a field the Context already has**: `env`, `log`, `fetch`, `openFile`, `signal`, `fail`, `cli`, `page`, `resume` or `again`. It is a type error and a `createCli` issue.
 - **`fetch` in `create` follows the command's phase.** It sends any method while `create` runs and in `run` or `apply`, and only reads while `plan` runs, as `ctx.fetch` does: a client that POSTs from `plan` fails as `UNSAFE_METHOD_IN_PLAN`, so a dry run never writes through a resource. A token refresh inside `create` still goes out on a dry run.
-- **SIGINT or SIGTERM aborts `ctx.signal`** in `create`, `run`, `plan` and `apply`, and cancels every request in flight. No further `create` starts. A call that ends within 2 s keeps its own outcome; past that, the resources are disposed and the call exits 130 or 143 with no Error Line.
+- **SIGINT or SIGTERM aborts `ctx.signal`** in `create`, `run`, `plan` and `apply`, and cancels every request in flight. No further `create` starts, and no later phase: a `plan` that returns after the signal never reaches `apply`. A call whose running phase ends within 2 s keeps its own outcome; past that, the resources are disposed and the call exits 130 or 143 with no Error Line.
 
 ## Replace it in a test
 

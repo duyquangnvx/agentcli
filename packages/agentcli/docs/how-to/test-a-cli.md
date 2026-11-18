@@ -52,7 +52,7 @@ test("a mistyped flag is a usage error, exit 2", async () => {
 ```
 
 - **`exitCode`**, **`stdout`** and **`stderr`** are what the process would have produced; `stdout` and `stderr` are the lines joined with `\n`.
-- **`data`** is the result before it is written to stdout, set when the call succeeded. It equals stdout parsed for plain JSON data, but a value JSON cannot hold stays as it was: a `File` is a `File` in `data` and `{}` on stdout. **`error`** is the Error Line's body, `{ code, message, hint, details, retryable }`, set when it failed. Assert on the Error Code and the exit code, which are stable, rather than on `message`.
+- **`data`** is the result before it is written to stdout, set when the call succeeded. It equals stdout parsed for plain JSON data, but a value JSON cannot hold stays as it was: a `File` is a `File` in `data` and `{"name","size","type"}` on stdout, never its contents. **`error`** is the Error Line's body, `{ code, message, hint, details, retryable }`, set when it failed. Assert on the Error Code and the exit code, which are stable, rather than on `message`.
 - A call runs in JSON mode, as when piped, unless `isTTY: true` is passed; `data`, `error`, `next` and `dryRun` are only set in JSON mode. Pass `isTTY: true` to test the text a person reads, then assert on `stdout` and `stderr`.
 
 ## Dry runs and lists
@@ -225,7 +225,7 @@ test("a variable may come from the env file", async () => {
 });
 ```
 
-- **`stdin`** is what `--input -` reads, a string or a function returning one. Unset, `--input -` fails with `STDIN_IS_TTY`, as it does when a caller's stdin is a terminal.
+- **`stdin`** is what `--input -` reads, as a string. Unset, `--input -` fails with `STDIN_IS_TTY`, as it does when a caller's stdin is a terminal.
 - **`env`** is the whole environment the call sees; it is not merged with `process.env`, so a test sets every variable its Command reads. Unset, it is empty.
 - **`envFile`** is the path of the `.env` file a Command that declares `env` also reads, under `env`. Unset, no file is read, so a developer's own `~/.config/<cli>/.env` never leaks into a test.
 
