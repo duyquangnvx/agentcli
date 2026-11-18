@@ -404,9 +404,6 @@ export function wantsJson(
   return json;
 }
 
-const isDefault = (field: FieldSpec, value: unknown): boolean =>
-  field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
-
 // A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.
 const text = (kind: Kind, value: unknown): string =>
   typeof value === "string" && kind !== "json" ? value : JSON.stringify(value);
@@ -449,7 +446,7 @@ function renderFlags(
 ): string[] {
   return fields.flatMap((field) => {
     const value = input[field.key];
-    if (value === undefined || isDefault(field, value)) return [];
+    if (value === undefined) return [];
     if (isSwitch(field)) return [value ? field.flag : negated(field)];
     return spell(field, value).flatMap((item) => [field.flag, item]);
   });
@@ -466,7 +463,7 @@ function renderFields(
   return [...leading.words, ...renderFlags(input, rest)];
 }
 
-/** The shortest flags and positionals that parse back to `input`; values equal to their default are left out. Never `--confirm`, so no rendered call is ready to delete. */
+/** The flags and positionals that parse back to `input`, each field it holds and none it lacks. Never `--confirm`, so no rendered call is ready to delete. */
 export const render = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] =>
   renderFields(
     command,

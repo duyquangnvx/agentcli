@@ -140,7 +140,7 @@ test("next carries the fields --input gave as flags", async () => {
 test("on a TTY next is written to stderr as more: <command>", async () => {
   const r = await paged.run(["items", "--limit", "2"], { isTTY: true });
   expect(r.stdout).not.toMatch(/more:/);
-  expect(r.stderr).toBe("fetching\nmore: x items --cursor c2");
+  expect(r.stderr).toBe("fetching\nmore: x items --limit 2 --cursor c2");
 });
 
 test("a cursor that starts with a dash still continues the call", async () => {
@@ -562,4 +562,32 @@ test("an example whose object field holds a NUL renders it JSON-escaped and is v
     run: () => null,
   });
   expect(() => createCli({ name: "x", version: "1.0.0", commands: { escaped } })).not.toThrow();
+});
+
+test("next keeps every flag the caller gave, a value equal to a default included", async () => {
+  let thisYear = 2026;
+  const byYear = defineCommand({
+    description: "List items of a year.",
+    input: z.object({
+      year: z
+        .number()
+        .int()
+        .default(() => thisYear)
+        .describe("Year"),
+      order: z.enum(["asc", "desc"]).default("asc").describe("Order"),
+    }),
+    output: z.array(z.number()),
+    list: { limit: 1 },
+    examples: [{ input: { year: 2026, order: "asc" } }],
+    run: (_input, ctx) => ctx.page([1], "c2"),
+  });
+  const years = createCli({ name: "x", version: "1.0.0", commands: { "by-year": byYear } });
+  thisYear = 2027;
+
+  const r = await years.run(["by-year", "--year", "2026", "--order", "asc", "--limit", "1"]);
+  const help = (await years.run(["by-year", "--help"])).stdout;
+
+  expect(r.error).toBeUndefined();
+  expect(r.next?.command).toBe("x by-year --year 2026 --order asc --limit 1 --cursor c2");
+  expect(help).toContain("  x by-year --year 2026 --order asc\n");
 });
