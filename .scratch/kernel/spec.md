@@ -124,6 +124,12 @@ The kernel is the union of these decisions. They are not reopened. A decision is
 
 The names and shapes stay: `createCli`, `defineCommand`, `defineResource`, `CliError`, `plan`/`apply`, `--input`. They change only where an Input spec says so, or where building the kernel shows a reason, and each such change is recorded here with that reason. The project is greenfield, so no shim keeps an old shape.
 
+Changes and clarifications so far:
+
+- **`ExitCode` is no longer exported** (slice 02). With `CliError` losing `exitCode` and `UsageError` gone, no author code needs the numbers: `errors` names each Exit Class, and a test compares `exitCode` with the number the Contract fixes.
+- **`RunResult.data` is `unknown`, not `any`** (slice 02). `any` broke the no-`any` rule to spare tests a narrowing; `toEqual` needs none, and a test that reads a field narrows it as any other caller does.
+- **A `CliError` from a helper can still be built with `new CliError(code, message, { hint, details, cause })`** (slice 02); `ctx.fail` is its typed spelling inside a command. Which one raised a framework code is kept by the Errors module, so an author's `new CliError("UNKNOWN_FLAG")` is undeclared and fails as `INTERNAL`, not as the framework's usage error.
+
 ### Layout
 
 The repo is a pnpm workspace ([ADR 0015](../../docs/adr/0015-the-kernel-is-one-package.md)).

@@ -1,0 +1,85 @@
+import { z } from "zod";
+
+export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
+
+export interface FieldSpec {
+  readonly key: string;
+  readonly flag: string;
+  readonly kind: Kind;
+  readonly itemKind: Kind;
+  readonly required: boolean;
+  readonly description: string | undefined;
+  readonly default: unknown;
+}
+
+export type JsonSchema = Readonly<Record<string, unknown>>;
+
+const isSchema = (value: unknown): value is JsonSchema =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const schemasIn = (value: unknown): JsonSchema[] =>
+  Array.isArray(value) ? value.filter(isSchema) : [];
+
+export function toJsonSchema(schema: z.ZodType, io: "input" | "output"): JsonSchema {
+  const { $schema: _, ...rest } = z.toJSONSchema(schema, { io, unrepresentable: "any" });
+  return rest;
+}
+
+const SCALAR_KINDS: ReadonlySet<Kind> = new Set(["string", "number", "boolean"]);
+
+const sameScalarKind = ([first, ...rest]: Kind[]): Kind =>
+  first !== undefined && SCALAR_KINDS.has(first) && rest.every((kind) => kind === first)
+    ? first
+    : "json";
+
+const nonNullVariants = (schema: JsonSchema): JsonSchema[] | undefined =>
+  Array.isArray(schema.anyOf)
+    ? schemasIn(schema.anyOf).filter((variant) => variant.type !== "null")
+    : undefined;
+
+function kindOf(schema: JsonSchema | undefined): Kind {
+  if (!schema) return "json";
+  const variants = nonNullVariants(schema);
+  if (variants?.length === 1) return kindOf(variants[0]);
+  if (variants?.length) return sameScalarKind(variants.map(kindOf));
+  switch (schema.type) {
+    case "string":
+    case "boolean":
+    case "array":
+    case "object":
+      return schema.type;
+    case "number":
+    case "integer":
+      return "number";
+    default:
+      return Array.isArray(schema.enum) && schema.enum.every((v) => typeof v === "string")
+        ? "string"
+        : "json";
+  }
+}
+
+function unwrapNullable(schema: JsonSchema): JsonSchema {
+  const variants = nonNullVariants(schema);
+  return variants?.length === 1 ? { ...schema, ...variants[0] } : schema;
+}
+
+export const kebab = (s: string): string => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
+  const schema = toJsonSchema(input, "input");
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const properties = isSchema(schema.properties) ? schema.properties : {};
+  return Object.entries(properties).map(([key, value]) => {
+    const raw = isSchema(value) ? value : {};
+    const prop = unwrapNullable(raw);
+    return {
+      key,
+      flag: `--${kebab(key)}`,
+      kind: kindOf(prop),
+      itemKind: kindOf(isSchema(prop.items) ? prop.items : undefined),
+      required: required.has(key),
+      description: typeof raw.description === "string" ? raw.description : undefined,
+      default: raw.default,
+    };
+  });
+}

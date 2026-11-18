@@ -1,0 +1,124 @@
+export const ExitCode = {
+  ok: 0,
+  failure: 1,
+  usage: 2,
+  notFound: 3,
+  retryable: 4,
+  permission: 5,
+} as const;
+
+export type FailureClass = Exclude<keyof typeof ExitCode, "ok">;
+
+export interface ErrorCodeDef {
+  readonly exit: FailureClass;
+  readonly description: string;
+}
+
+export type ErrorCodes = Readonly<Record<string, ErrorCodeDef>>;
+
+export type FrameworkCode =
+  | "INTERNAL"
+  | "OUTPUT_INVALID"
+  | "UNKNOWN_COMMAND"
+  | "UNKNOWN_FLAG"
+  | "MISSING_VALUE"
+  | "UNEXPECTED_ARGUMENT"
+  | "INVALID_INPUT"
+  | "INVALID_JSON";
+
+export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
+  INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
+  OUTPUT_INVALID: {
+    exit: "failure",
+    description: "The command returned data its output schema rejects; a bug in the CLI.",
+  },
+  UNKNOWN_COMMAND: { exit: "usage", description: "No command has that name." },
+  UNKNOWN_FLAG: { exit: "usage", description: "A flag the command does not take." },
+  MISSING_VALUE: { exit: "usage", description: "A flag that takes a value was given none." },
+  UNEXPECTED_ARGUMENT: {
+    exit: "usage",
+    description: "A positional argument the command does not take.",
+  },
+  INVALID_INPUT: { exit: "usage", description: "The input fails the command's input schema." },
+  INVALID_JSON: { exit: "usage", description: "A value that must be JSON does not parse." },
+};
+
+export interface CliErrorOptions {
+  readonly hint?: string;
+  readonly details?: unknown;
+  readonly cause?: unknown;
+}
+
+/** An expected failure. Its Exit Class comes from the running command's `errors` declaration of `code`. */
+export class CliError extends Error {
+  readonly code: string;
+  readonly hint: string | undefined;
+  readonly details: unknown;
+
+  constructor(code: string, message: string, options: CliErrorOptions = {}) {
+    super(message, { cause: options.cause });
+    this.name = "CliError";
+    this.code = code;
+    this.hint = options.hint;
+    this.details = options.details;
+  }
+}
+
+const raisedByFramework = new WeakMap<CliError, ErrorCodeDef>();
+
+export function frameworkError(
+  code: FrameworkCode,
+  message: string,
+  options: CliErrorOptions = {},
+): CliError {
+  const error = new CliError(code, message, options);
+  raisedByFramework.set(error, FRAMEWORK_ERRORS[code]);
+  return error;
+}
+
+export interface Failure {
+  readonly code: string;
+  readonly message: string;
+  readonly hint?: string;
+  readonly details?: unknown;
+  readonly exit: FailureClass;
+  /** Set for a failure the author did not expect, which is a bug they need to find. */
+  readonly stack?: string;
+}
+
+export const BUG_HINT = "This is a bug in the CLI, not in how it was called.";
+
+const stackOf = (error: unknown): { stack?: string } =>
+  error instanceof Error && error.stack ? { stack: error.stack } : {};
+
+/** A thrown value as the failure a caller sees, judged against the codes the running command declares. */
+export function classify(error: unknown, declared: ErrorCodes, label: string): Failure {
+  if (!(error instanceof CliError)) {
+    return {
+      code: "INTERNAL",
+      message: error instanceof Error ? error.message : String(error),
+      exit: FRAMEWORK_ERRORS.INTERNAL.exit,
+      ...stackOf(error),
+    };
+  }
+  const known =
+    raisedByFramework.get(error) ??
+    (Object.hasOwn(declared, error.code) ? declared[error.code] : undefined);
+  if (!known) {
+    return {
+      code: "INTERNAL",
+      message: `"${label}" failed with ${error.code}, which it does not declare in errors: ${error.message}`,
+      hint: `${BUG_HINT} Declare ${error.code} in the command's errors.`,
+      details: { code: error.code },
+      exit: FRAMEWORK_ERRORS.INTERNAL.exit,
+      ...stackOf(error),
+    };
+  }
+  return {
+    code: error.code,
+    message: error.message,
+    ...(error.hint ? { hint: error.hint } : {}),
+    ...(error.details === undefined ? {} : { details: error.details }),
+    exit: known.exit,
+  };
+}

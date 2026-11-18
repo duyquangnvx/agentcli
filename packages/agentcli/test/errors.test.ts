@@ -1,0 +1,166 @@
+import { expect, test } from "vitest";
+import { z } from "zod";
+import { CliError, createCli, defineCommand, type ErrorCodes } from "../src/index.ts";
+
+const failingWith = (error: unknown, errors: ErrorCodes = {}) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Fail.",
+        input: z.object({}),
+        errors,
+        examples: [{ input: {} }],
+        run: () => {
+          throw error;
+        },
+      }),
+    },
+  });
+
+const declared = (exit: ErrorCodes[string]["exit"]): ErrorCodes => ({
+  FAILED: { exit, description: "It failed." },
+});
+
+test.each([
+  ["failure", 1],
+  ["usage", 2],
+  ["notFound", 3],
+  ["retryable", 4],
+  ["permission", 5],
+] as const)("a code declared as %s exits %i", async (exit, exitCode) => {
+  const r = await failingWith(new CliError("FAILED", "No."), declared(exit)).run(["go"]);
+  expect(r.exitCode).toBe(exitCode);
+  expect(r.error?.retryable).toBe(exit === "retryable");
+});
+
+test("a retryable code says so in the Error Line", async () => {
+  const r = await failingWith(new CliError("FAILED", "Slow down."), declared("retryable")).run([
+    "go",
+  ]);
+  expect(r.error).toEqual({ code: "FAILED", message: "Slow down.", retryable: true });
+});
+
+const lookUp = (id: number) => {
+  throw new CliError("NOT_FOUND", `No todo with id ${id}.`, {
+    hint: "Run `x list` to see the ids.",
+    details: { id },
+  });
+};
+
+test("a CliError from a shared helper takes its Exit Class from the running command", async () => {
+  const command = (errors: ErrorCodes) =>
+    defineCommand({
+      description: "Show one.",
+      input: z.object({}),
+      errors,
+      examples: [{ input: {} }],
+      run: () => lookUp(9),
+    });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      show: command({ NOT_FOUND: { exit: "notFound", description: "No such todo." } }),
+      peek: command({ NOT_FOUND: { exit: "usage", description: "Bad id." } }),
+    },
+  });
+  const shown = await cli.run(["show"]);
+  expect(shown.exitCode).toBe(3);
+  expect(shown.error).toEqual({
+    code: "NOT_FOUND",
+    message: "No todo with id 9.",
+    hint: "Run `x list` to see the ids.",
+    details: { id: 9 },
+    retryable: false,
+  });
+  expect((await cli.run(["peek"])).exitCode).toBe(2);
+});
+
+test("a code the command does not declare fails as INTERNAL naming it", async () => {
+  const r = await failingWith(new CliError("RATE_LIMITED", "Slow down.")).run(["go"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "INTERNAL",
+    message: expect.stringContaining("RATE_LIMITED"),
+    hint: expect.stringContaining("Declare RATE_LIMITED"),
+    retryable: false,
+  });
+});
+
+test("a thrown plain Error exits 1 as INTERNAL with its message", async () => {
+  const r = await failingWith(new Error("boom")).run(["go"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toEqual({ code: "INTERNAL", message: "boom", retryable: false });
+});
+
+test("an unexpected error's stack goes to stderr, before the Error Line when piped", async () => {
+  const thrower = failingWith(new Error("boom"));
+  expect((await thrower.run(["go"], { isTTY: true })).stderr).toMatch(/Error: boom\n\s+at /);
+  expect((await thrower.run(["go"])).stderr).toMatch(
+    /Error: boom\n\s+at [\s\S]*\n\{"error":\{"code":"INTERNAL"/,
+  );
+});
+
+test("an expected failure prints only its Error Line on stderr", async () => {
+  const r = await failingWith(new CliError("FAILED", "No."), declared("failure")).run(["go"]);
+  expect(r.stderr.split("\n")).toEqual([
+    '{"error":{"code":"FAILED","message":"No.","retryable":false}}',
+  ]);
+});
+
+const lastLine = (text: string): unknown => JSON.parse(text.split("\n").at(-1) ?? "");
+
+test("a failure leaves stdout empty and ends stderr with the Error Line it returns", async () => {
+  const cli = failingWith(new CliError("FAILED", "No."), declared("notFound"));
+  const usage = await cli.run(["go", "--nope"]);
+  const thrown = await cli.run(["go"]);
+  const crash = await failingWith(new Error("boom")).run(["go"]);
+  expect([usage.exitCode, thrown.exitCode, crash.exitCode]).toEqual([2, 3, 1]);
+  for (const r of [usage, thrown, crash]) {
+    expect(r.stdout).toBe("");
+    expect(lastLine(r.stderr)).toEqual({ error: r.error });
+  }
+  expect(usage.error?.code).toBe("UNKNOWN_FLAG");
+});
+
+// The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
+test("ctx.fail takes only the codes the command declares", () => {
+  defineCommand({
+    description: "Fail.",
+    input: z.object({}),
+    errors: { GONE: { exit: "notFound", description: "Gone." } },
+    examples: [{ input: {} }],
+    run: (_input, ctx) => {
+      // @ts-expect-error not declared in errors
+      if (Math.random() > 2) throw ctx.fail("MISSING", "No.");
+      throw ctx.fail("GONE", "No.", { hint: "Look elsewhere.", details: { id: 1 } });
+    },
+  });
+  defineCommand({
+    description: "Fail.",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    run: (_input, ctx) => {
+      // @ts-expect-error a command without errors declares no code
+      throw ctx.fail("GONE", "No.");
+    },
+  });
+});
+
+test("an error code's exit must be an Exit Class other than ok", () => {
+  const failing = (errors: ErrorCodes) =>
+    defineCommand({
+      description: "Fail.",
+      input: z.object({}),
+      errors,
+      examples: [{ input: {} }],
+      run: () => null,
+    });
+  // @ts-expect-error ok is not a failure
+  failing({ BAD: { exit: "ok", description: "Bad." } });
+  // @ts-expect-error not an Exit Class
+  failing({ BAD: { exit: "missing", description: "Bad." } });
+  expect(failing({ BAD: { exit: "permission", description: "Bad." } }).errors).toBeDefined();
+});

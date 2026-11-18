@@ -88,7 +88,7 @@ Flag syntax: `--key value`, `--key=value`, `--flag` / `--no-flag`, `--tags a,b` 
 - **Lists are declared.** `list: { limit: 50 }` on a `read` command with an array `output` adds `--limit` and `--cursor` to its input. `run` returns the items, or `ctx.page(items, cursor)` when more remain, and the framework writes `next`. `ctx.page` exists only on a List Command. See [ADR 0007](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0007-list-commands.md).
 - **HTTP without the traps.** Send requests through `ctx.fetch`; `RunOptions.fetch` fakes the server in tests. `ctx.openFile(path)` returns a `File` for a body or `FormData` part, read as it is sent; a bad path fails as a usage error before anything is sent, so a dry run that opens it in `plan` catches it too.
 
-Throw `new CliError("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list --all`.", exitCode: ExitCode.notFound })` for expected failures; `retryable` in the error follows from `ExitCode.retryable`. Any other thrown error is reported as `INTERNAL`.
+Declare each expected failure in `errors` with its Exit Class, then `throw ctx.fail("NOT_FOUND", "No todo with id 9.", { hint: "Run `todo list --all`." })`; `ctx.fail` takes only declared codes. A shared helper throws `new CliError(code, message, { hint })`, and the running command's declaration gives it its Exit Class and `retryable`. A code the command does not declare fails as `INTERNAL` naming it, and any other thrown error as `INTERNAL`.
 
 ## Design choices
 

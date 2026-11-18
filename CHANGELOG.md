@@ -9,11 +9,15 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `createCli({ name, packageDir, commands })` reads `version` and the `agentcli` field from the `package.json` in `packageDir`: `"agentcli": { "skills": ["skills/acme"], "docs": "docs" }`, a list of Skill folders and one docs folder, both optional. Pass `version` or `packageDir`, not both. `createCli` fails on an `agentcli` field of the wrong shape, a Skill folder without `SKILL.md`, two Skills with one base name, a Skill holding its own `docs` folder, and a declared path that `files` does not ship. Every command gets `ctx.cli`: `{ name, version, packageDir, skills: [{ name, path }], docs }`.
 - `--schema` marks each List Command with `list: { limit }`, its declared default limit.
 - Root `--help` ends with `Docs: <path>` and a line per Markdown file directly in the declared docs folder, with its first heading. Root `--schema` adds `docs: { path, files: [{ path, title }] }`, absent without a docs folder, and `skills: [{ name, path }]`. `createCli` fails when the declared docs folder does not exist.
+- `ctx.fail(code, message, { hint, details })` returns a `CliError` to throw, with `code` typed as one of the command's declared `errors`: `throw ctx.fail("NOT_FOUND", "No todo with id 9.")`.
 
 ### Changed
 
 - **Breaking:** `--schema` publishes each example as `{ line, argv }`, with `argv` the words after the CLI name, instead of the bare line. Read `.line` where you read the string.
 - A `destructive` command's examples, in help and `--schema`, no longer end in `--yes`: `todo remove 3`, not `todo remove 3 --yes`. Running one still fails with `CONFIRMATION_REQUIRED` until you add `--yes`.
+- **Breaking:** `CliError` has no `exitCode` option. A `CliError` takes its Exit Class, and so `retryable`, from the running command's `errors` declaration of its code, wherever it is thrown. A code the command does not declare fails as `INTERNAL`, exit 1, with a message and hint naming the code. Authors declare every code they throw and drop `exitCode`.
+- **Breaking:** `RunResult.data` is `unknown` instead of `any`. Tests compare it with `toEqual` or narrow it before reading a field.
+- `createCli` rejects an example whose Command Line parses back to a different input, such as an empty array that comes back missing, not only one that parses back to invalid input.
 
 ### Fixed
 
@@ -23,6 +27,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - **Breaking:** The `@duyquangnvx/agentcli/setup` entry, with `globalSetup`: the package has no subpath exports. `setup` and `update` move to a sibling package; a CLI that imports `@duyquangnvx/agentcli/setup` stays on v0.1.3 until that package ships.
 - **Breaking:** The package no longer ships the `agent-friendly-cli` skill under `.agents/skills/`. Read it from the [agentcli repo](https://github.com/duyquangnvx/agentcli/tree/main/.agents/skills/agent-friendly-cli) instead of `node_modules`.
+- **Breaking:** `UsageError`. Declare the code in `errors` with `exit: "usage"` and throw it with `ctx.fail` or `CliError`.
+- **Breaking:** The `ExitCode` export. A command states each code's Exit Class by name in `errors`; tests compare `exitCode` with the number.
 
 ## v0.1.3 (2026-11-16)
 

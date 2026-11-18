@@ -9,7 +9,7 @@ The snippets use Node's own `node:test` and `node:assert`, so they run with `nod
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CliError, createCli, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const show = defineCommand({
@@ -19,11 +19,10 @@ const show = defineCommand({
   positionals: ["id"],
   examples: [{ input: { id: 1 } }],
   errors: { NOT_FOUND: { exit: "notFound", description: "No bookmark has that id." } },
-  run: ({ id }) => {
+  run: ({ id }, ctx) => {
     if (id !== 1) {
-      throw new CliError("NOT_FOUND", `No bookmark with id ${id}.`, {
+      throw ctx.fail("NOT_FOUND", `No bookmark with id ${id}.`, {
         hint: "Run `bookmarks list` to see the ids.",
-        exitCode: ExitCode.notFound,
       });
     }
     return { id, url: "https://example.com" };
@@ -40,14 +39,14 @@ test("a found bookmark is the data", async () => {
 
 test("a missing bookmark fails as NOT_FOUND with exit 3", async () => {
   const r = await cli.run(["show", "9"]);
-  assert.equal(r.exitCode, ExitCode.notFound);
+  assert.equal(r.exitCode, 3);
   assert.equal(r.error?.code, "NOT_FOUND");
   assert.equal(r.stdout, "");
 });
 
 test("a mistyped flag is a usage error, exit 2", async () => {
   const r = await cli.run(["show", "--idd", "1"]);
-  assert.equal(r.exitCode, ExitCode.usage);
+  assert.equal(r.exitCode, 2);
   assert.equal(r.error?.code, "UNKNOWN_FLAG");
 });
 ```
@@ -117,7 +116,7 @@ test("a destructive command needs --yes", async () => {
 ```ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCli, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const me = defineCommand({
@@ -152,7 +151,7 @@ test("a refused connection fails as UNAVAILABLE, retryable", async () => {
     });
   };
   const r = await cli.run(["me"], { fetch });
-  assert.equal(r.exitCode, ExitCode.retryable);
+  assert.equal(r.exitCode, 4);
   assert.equal(r.error?.code, "UNAVAILABLE");
 });
 

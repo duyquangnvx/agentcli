@@ -5,7 +5,7 @@ A List Command returns a bounded page of items, and a Cursor to fetch the rest. 
 ## A list over data in memory
 
 ```ts
-import { defineCommand, UsageError } from "@duyquangnvx/agentcli";
+import { CliError, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const Bookmark = z.object({ url: z.string(), title: z.string(), tag: z.string() });
@@ -21,7 +21,7 @@ const offsetOf = (cursor: string | undefined): number => {
   if (cursor === undefined) return 0;
   const offset = Number(cursor);
   if (Number.isInteger(offset) && offset >= 0) return offset;
-  throw new UsageError("INVALID_CURSOR", `"${cursor}" is not a cursor this command returned.`, {
+  throw new CliError("INVALID_CURSOR", `"${cursor}" is not a cursor this command returned.`, {
     hint: "Pass the next.cursor of a previous `bookmarks list`, or drop --cursor to start over.",
   });
 };
@@ -51,7 +51,7 @@ export const list = defineCommand({
 - **The cursor** is an opaque string only this command reads. Encode whatever `run` needs to continue, here the offset of the next item. A list backed by an API stores the API's own page token or URL in it instead; see [ADR 0007](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0007-list-commands.md).
 - **`ctx.page(items, cursor)`** is what `run` returns when more items remain; return the plain array on the last page. `ctx.page` exists only on a List Command. The framework then writes `next`: the cursor, and the same call as the caller typed it, `--limit` and `--fields` included, with `--cursor` set, so `bookmarks list --tag docs --limit 1` ends stderr with `{"next":{"cursor":"1","command":"bookmarks list --tag docs --limit 1 --cursor 1"}}`.
 - **More items than `limit`** fail the call as `OUTPUT_INVALID`, a bug in the command, so slice before returning.
-- **A cursor `run` cannot read** is the caller's mistake: throw `UsageError` with a code declared in `errors`, here `INVALID_CURSOR`, and a `hint` that says how to get a valid one. It exits with code 2, like any usage error.
+- **A cursor `run` cannot read** is the caller's mistake: throw `CliError` with a code declared in `errors` as `usage`, here `INVALID_CURSOR`, and a `hint` that says how to get a valid one. It exits with code 2, like any usage error.
 
 ## What the framework rejects
 

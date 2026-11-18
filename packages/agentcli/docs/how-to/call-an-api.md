@@ -5,7 +5,7 @@ Send every request through `ctx.fetch`, the platform `fetch` with a deadline tha
 ## Read a resource
 
 ```ts
-import { CliError, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
+import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const API = "https://tracker.example.com/api";
@@ -34,19 +34,17 @@ export const show = defineCommand({
       timeoutMs: 10_000,
     });
     if (response.status === 404) {
-      throw new CliError("NOT_FOUND", `No issue #${id}.`, {
+      throw ctx.fail("NOT_FOUND", `No issue #${id}.`, {
         hint: "Run `tracker issue list` to see issue ids.",
-        exitCode: ExitCode.notFound,
       });
     }
     if (response.status === 401 || response.status === 403) {
-      throw new CliError("TOKEN_REJECTED", `The API answered ${response.status} to TRACKER_TOKEN.`, {
+      throw ctx.fail("TOKEN_REJECTED", `The API answered ${response.status} to TRACKER_TOKEN.`, {
         hint: "Set TRACKER_TOKEN to a valid token, in the environment or in ~/.config/tracker/.env.",
-        exitCode: ExitCode.permission,
       });
     }
     if (!response.ok) {
-      throw new CliError("API_REJECTED", `The API answered ${response.status}.`, {
+      throw ctx.fail("API_REJECTED", `The API answered ${response.status}.`, {
         details: { status: response.status },
       });
     }
@@ -75,7 +73,7 @@ export const show = defineCommand({
 ## Page through an API's results
 
 ```ts
-import { CliError, defineCommand, UsageError } from "@duyquangnvx/agentcli";
+import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const API = "https://tracker.example.com/api";
@@ -107,12 +105,12 @@ export const list = defineCommand({
       headers: { authorization: `Bearer ${ctx.env.TRACKER_TOKEN}` },
     });
     if (response.status === 400 && cursor !== undefined) {
-      throw new UsageError("INVALID_CURSOR", "The API rejected --cursor.", {
+      throw ctx.fail("INVALID_CURSOR", "The API rejected --cursor.", {
         hint: "Pass the next.cursor of a previous `tracker issue list`, or drop --cursor to start over.",
       });
     }
     if (!response.ok) {
-      throw new CliError("API_REJECTED", `The API answered ${response.status}.`, {
+      throw ctx.fail("API_REJECTED", `The API answered ${response.status}.`, {
         details: { status: response.status },
       });
     }

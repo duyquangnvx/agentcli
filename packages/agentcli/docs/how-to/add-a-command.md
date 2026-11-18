@@ -36,7 +36,7 @@ export const show = defineCommand({
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises";
-import { CliError, defineCommand, ExitCode } from "@duyquangnvx/agentcli";
+import { CliError, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const env = z.object({
@@ -75,9 +75,8 @@ export const remove = defineCommand({
   async plan({ url }, ctx) {
     const urls = await load(ctx.env.BOOKMARKS_FILE);
     if (!urls.includes(url)) {
-      throw new CliError("NOT_FOUND", `No bookmark for ${url}.`, {
+      throw ctx.fail("NOT_FOUND", `No bookmark for ${url}.`, {
         hint: "Run `bookmarks list` to see saved URLs.",
-        exitCode: ExitCode.notFound,
       });
     }
     return { file: ctx.env.BOOKMARKS_FILE, keep: urls.filter((u) => u !== url), removed: url };
@@ -91,7 +90,7 @@ export const remove = defineCommand({
 
 - **`effect: "write"` or `"destructive"`** replaces `run` with `plan` and `apply`; mixing them is a type error. `plan` reads state and returns everything `apply` will do, changing nothing. `--dry-run` prints what `plan` returned and stops there, and `apply` receives it otherwise. A `destructive` command also fails with `CONFIRMATION_REQUIRED` until re-run with `--yes`. See [ADR 0001](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0001-dry-run-via-plan-apply.md).
 - **`env`** declares the environment variables the command reads, keyed by name, each UPPER_SNAKE with a `.describe()`. They are checked before `run` or `plan`, a missing one failing as `MISSING_ENV` and a malformed one as `ENV_INVALID`, and `ctx.env` holds only these, parsed. A variable may also come from `~/.config/<cli>/.env`; the environment wins.
-- **`errors`** declares each Error Code the command throws, with its Exit Class name (`failure`, `usage`, `notFound`, `retryable` or `permission`) and a description, so `--schema` and help publish it. Throw `CliError` with the same code and the matching `ExitCode`, or `UsageError` for a failure that a corrected call fixes. Any other thrown error is reported as `INTERNAL`.
+- **`errors`** declares each Error Code the command throws, with its Exit Class name (`failure`, `usage`, `notFound`, `retryable` or `permission`) and a description, so `--schema` and help publish it. Throw `ctx.fail(code, message, { hint, details })`, typed by `errors`, or `new CliError(code, message)` from a shared helper; either way the Exit Class comes from the running command's declaration. A code the command does not declare fails as `INTERNAL` naming it, and any other thrown error as `INTERNAL`.
 - **Validate what the command reads** from a file or another program with a Zod schema where it is read, and turn a failure into a declared Error Code, as `load` does with `STORE_INVALID`; otherwise a corrupt file surfaces as `INTERNAL`, a bug in the CLI. Handle only the failure you expect, here a missing file, and let any other read error propagate.
 
 ## Register it
