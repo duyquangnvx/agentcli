@@ -14,6 +14,7 @@ export interface FieldSpec {
   readonly enum: readonly string[] | undefined;
   /** The one value the field takes, when it takes only one. */
   readonly constant: unknown;
+  readonly nullable: boolean;
 }
 
 export type JsonSchema = Readonly<Record<string, unknown>>;
@@ -89,6 +90,10 @@ export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
       default: raw.default,
       enum: stringsIn((isSchema(prop.items) ? prop.items : prop).enum),
       constant: prop.const,
+      nullable: [raw, ...schemasIn(raw.anyOf)].some(
+        (variant) =>
+          variant.type === "null" || (Array.isArray(variant.type) && variant.type.includes("null")),
+      ),
     };
   });
 }

@@ -9,7 +9,7 @@ description: "Keep a todo list in a JSON file with the `todo` CLI: add a todo wi
 
 - Run `todo --help` for the commands and `todo <command> --help` for a command's flags and examples. `todo --schema` prints all of it as JSON Schema. Don't guess a flag; read it there.
 - Piped, every command prints JSON on stdout. A failure prints nothing on stdout and ends stderr with a JSON Error Line whose `hint` says what to do next.
-- `todo add`, `todo done` and `todo remove` take `--dry-run` to show the change without making it. `todo remove` also needs `--yes`.
+- `todo add`, `todo done` and `todo remove` take `--dry-run` to show the change without making it. `todo remove` also needs `--confirm` repeating the id it removes; its dry run hands back that call.
 - `todo list` returns open todos, at most `--limit` of them. When more remain, run the command in its `next.command`.
 
 [docs/store.md](docs/store.md) describes the store file. `todo --help` names the docs folder, for a copy of this Skill installed without a `docs` link.

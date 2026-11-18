@@ -1,6 +1,6 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { parse, render } from "./command-line.ts";
+import { parse, renderConfirmed } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
@@ -205,7 +205,7 @@ function shellIssue(
 ): string | undefined {
   for (const field of command.fields) {
     if (input[field.key] === undefined) continue;
-    const words = render(command, { [field.key]: input[field.key] });
+    const words = renderConfirmed(command, { [field.key]: input[field.key] });
     const what = words.map(uncarried).find((found) => found !== undefined);
     if (what) return `${field.flag} holds ${what}, which a shell argument cannot carry`;
   }
@@ -232,7 +232,7 @@ function roundTrip(
   if (uncarriable) return uncarriable;
   let values: Readonly<Record<string, unknown>>;
   try {
-    values = parse(command, render(command, input), label).values;
+    values = parse(command, renderConfirmed(command, input), label).values;
   } catch (error) {
     if (error instanceof CliError) return error.message;
     throw error;

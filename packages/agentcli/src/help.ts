@@ -1,5 +1,20 @@
-import { argvOf, commandLine, spelledFlag, usage } from "./command-line.ts";
-import { type Compiled, type CompiledEnv, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
+import {
+  argvOf,
+  commandLine,
+  confirmedField,
+  confirmForm,
+  offeredLine,
+  spelledFlag,
+  usage,
+} from "./command-line.ts";
+import {
+  CONFIRM,
+  type Compiled,
+  type CompiledEnv,
+  type Effect,
+  GLOBAL_FLAGS,
+  type GlobalName,
+} from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import { type FieldSpec, isSchema, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
@@ -39,7 +54,7 @@ export function groupHelp(
 ): string {
   const rows = commands.map((command): [string, string] => [
     command.path.join(" "),
-    command.description,
+    command.effect === "destructive" ? `${command.description} (destructive)` : command.description,
   ]);
   return [
     path.length ? "" : `${cli.name} ${cli.version}`,
@@ -69,11 +84,17 @@ function presence(field: FieldSpec): string {
   return "optional";
 }
 
-function flagRow(field: FieldSpec, positionals: readonly string[]): [string, string] {
-  const at = positionals.indexOf(field.key);
-  const notes = [presence(field), ...(at === -1 ? [] : [`positional ${at + 1}`])];
+function flagRow(field: FieldSpec, command: Compiled): [string, string] {
+  const target = field.key === CONFIRM ? confirmedField(command) : undefined;
+  const at = command.positionals.indexOf(field.key);
+  const notes = [
+    target ? "required without --dry-run" : presence(field),
+    ...(at === -1 ? [] : [`positional ${at + 1}`]),
+  ];
   return [
-    `${spelledFlag(field)}${typeLabel(field)}`,
+    target
+      ? `${confirmForm(target)}${target.kind === "array" ? "..." : ""}`
+      : `${spelledFlag(field)}${typeLabel(field)}`,
     `${field.description ?? ""} (${notes.join(", ")})`.trim(),
   ];
 }
@@ -134,14 +155,17 @@ function environment(
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const examples = command.examples.map(
     (example) =>
-      `${example.description ? `  # ${example.description}\n` : ""}  ${commandLine(cli.name, command, example.input)}`,
+      `${example.description ? `  # ${example.description}\n` : ""}  ${offeredLine(cli.name, command, example.input)}`,
   );
+  const target = confirmedField(command);
   return [
     `Usage: ${usage(cli.name, command)}`,
-    command.description,
+    target
+      ? `${command.description}\nDestructive: requires ${confirmForm(target)}.`
+      : command.description,
     section(
       "Flags",
-      command.fields.map((field) => flagRow(field, command.positionals)),
+      command.fields.map((field) => flagRow(field, command)),
     ),
     environment(
       command.env.variables.map((variable) => ({ variable, note: presence(variable) })),
@@ -173,7 +197,9 @@ export interface CommandDescription {
   readonly command: string;
   readonly description: string;
   readonly usage: string;
-  readonly effect: Compiled["effect"];
+  readonly effect: Effect;
+  /** The input field naming what a write or destructive command changes. */
+  readonly target?: string;
   /** Set on a List Command: the default of `--limit`. */
   readonly list?: { readonly limit: number };
   readonly positionals?: readonly string[];
@@ -221,6 +247,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     description: command.description,
     usage: usage(cli.name, command),
     effect: command.effect,
+    ...(command.target === undefined ? {} : { target: command.target }),
     ...(command.shape.kind === "list" ? { list: { limit: command.shape.limit } } : {}),
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
     input: toJsonSchema(command.input, "input"),

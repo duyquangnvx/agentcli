@@ -102,10 +102,17 @@ export interface InputField extends FieldSpec {
 }
 
 /** A command with everything the framework adds to it, read by every other module. */
+export type Effect = "read" | "write" | "destructive";
+
+/** The field the framework adds to a destructive command's input, repeating its Target. */
+export const CONFIRM = "confirm";
+
 export interface Compiled {
   readonly path: readonly string[];
   readonly description: string;
-  readonly effect: "read" | "write";
+  readonly effect: Effect;
+  /** The input field naming what a write or destructive command changes; `--confirm` repeats it on a destructive one. */
+  readonly target: string | undefined;
   readonly shape: Shape;
   /** The input schema the command is called with. */
   readonly input: z.ZodObject;
@@ -162,25 +169,71 @@ function listIssues(definition: Command, limit: number): string[] {
   ];
 }
 
-const EFFECTS: readonly unknown[] = ["read", "write"];
+const EFFECTS: readonly unknown[] = ["read", "write", "destructive"];
 
-// The types already demand these; a definition from JavaScript can still lack them.
-function writeIssues(definition: Command): string[] {
-  if (definition.effect !== "write") return [];
-  const phases: unknown[] = [definition.plan, definition.apply];
+/** Why `target` cannot name what the command changes, as a caller restates it. */
+function targetIssues(definition: Command, effect: Effect): string[] {
+  const target: unknown = definition.target;
+  if (target === undefined) {
+    return effect === "destructive"
+      ? ["A destructive command must declare target, the input field naming what it changes."]
+      : [];
+  }
+  if (effect === "read") return ["A read command has no target; it changes nothing."];
+  const field = fieldsFrom(definition.input).find((each) => each.key === target);
+  const named = `Target ${JSON.stringify(target)}`;
+  if (!field) return [`${named} is not an input field.`];
   return [
-    ...(definition.output ? [] : ["A write command must declare output."]),
-    ...(phases.every((phase) => typeof phase === "function") && definition.run === undefined
-      ? []
-      : ["A write command defines plan and apply, not run."]),
+    ...targetFieldIssues(field, named),
+    ...(effect === "destructive" && Object.hasOwn(definition.input.shape, CONFIRM)
+      ? [`Input field "${CONFIRM}" is added by destructive; remove it from input.`]
+      : []),
   ];
 }
 
+/** Why a caller could not name `field` on every call, or repeat it in `--confirm`. */
+function targetFieldIssues(field: FieldSpec, named: string): string[] {
+  const unnamed =
+    field.required && field.default === undefined
+      ? []
+      : [`${named} is optional or has a default; the caller must name it on every call.`];
+  if (field.nullable) return [...unnamed, `${named} is nullable; a Target names something.`];
+  return field.kind === "object" || field.kind === "json"
+    ? [...unnamed, `${named} is an object or JSON field, which --confirm cannot repeat.`]
+    : unnamed;
+}
+
+// The types already demand these; a definition from JavaScript can still lack them.
+function changeIssues(definition: Command, effect: Effect): string[] {
+  if (definition.effect !== "write" && definition.effect !== "destructive") return [];
+  const phases: unknown[] = [definition.plan, definition.apply];
+  return [
+    ...(definition.output ? [] : [`A ${effect} command must declare output.`]),
+    ...(phases.every((phase) => typeof phase === "function") && definition.run === undefined
+      ? []
+      : [`A ${effect} command defines plan and apply, not run.`]),
+  ];
+}
+
+const isEffect = (effect: unknown): effect is Effect => EFFECTS.includes(effect);
+
 function effectIssues(definition: Command): string[] {
   const effect: unknown = definition.effect ?? "read";
-  if (!EFFECTS.includes(effect))
-    return [`Effect ${JSON.stringify(effect)} is not one of read, write.`];
-  return writeIssues(definition);
+  if (!isEffect(effect)) {
+    return [`Effect ${JSON.stringify(effect)} is not one of read, write, destructive.`];
+  }
+  return [...changeIssues(definition, effect), ...targetIssues(definition, effect)];
+}
+
+/** A destructive command's input as it is called: its own fields plus `confirm`, parsed by the Target's own schema. */
+function confirmed(input: z.ZodObject, target: string): z.ZodObject {
+  const schema = input.shape[target];
+  if (!schema) throw new Error(`Target "${target}" was compiled without its input field.`);
+  return input.extend({
+    [CONFIRM]: schema
+      .optional()
+      .describe("The Target repeated, to run the command; a dry run hands back the call with it"),
+  });
 }
 
 function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
@@ -190,30 +243,40 @@ function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
   }));
 }
 
-export function compile(definition: Command, path: readonly string[]): Compilation {
-  let shape: Shape;
-  let input: z.ZodObject;
-  const issues = definition.list
-    ? listIssues(definition, definition.list.limit)
-    : effectIssues(definition);
-  if (issues.length) return { ok: false, issues };
+/** How the command runs, and the input it is called with. */
+function shapeOf(definition: Command): { readonly shape: Shape; readonly input: z.ZodObject } {
   if (definition.list) {
     const { limit } = definition.list;
-    shape = { kind: "list", limit, run: definition.run };
-    input = definition.input.extend(listShape(limit));
-  } else if (definition.effect === "write") {
-    shape = { kind: "write", plan: definition.plan, apply: definition.apply };
-    input = definition.input;
-  } else {
-    shape = { kind: "read", run: definition.run };
-    input = definition.input;
+    return {
+      shape: { kind: "list", limit, run: definition.run },
+      input: definition.input.extend(listShape(limit)),
+    };
   }
+  if (definition.effect === "write" || definition.effect === "destructive") {
+    return {
+      shape: { kind: "write", plan: definition.plan, apply: definition.apply },
+      input:
+        definition.effect === "destructive" && definition.target !== undefined
+          ? confirmed(definition.input, definition.target)
+          : definition.input,
+    };
+  }
+  return { shape: { kind: "read", run: definition.run }, input: definition.input };
+}
+
+export function compile(definition: Command, path: readonly string[]): Compilation {
+  const issues = definition.list
+    ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
+    : effectIssues(definition);
+  if (issues.length) return { ok: false, issues };
+  const { shape, input } = shapeOf(definition);
   return {
     ok: true,
     compiled: {
       path,
       description: definition.description,
-      effect: shape.kind === "write" ? "write" : "read",
+      effect: definition.effect ?? "read",
+      target: definition.target,
       shape,
       input,
       fields: inputFields(definition.input, input),

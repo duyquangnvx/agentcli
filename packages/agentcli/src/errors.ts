@@ -28,6 +28,8 @@ export type FrameworkCode =
   | "STDIN_IS_TTY"
   | "UNKNOWN_FIELD"
   | "DRY_RUN_UNSUPPORTED"
+  | "CONFIRMATION_REQUIRED"
+  | "CONFIRMATION_MISMATCH"
   | "MISSING_ENV"
   | "ENV_INVALID"
   | "ENV_FILE_UNREADABLE";
@@ -56,6 +58,14 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   DRY_RUN_UNSUPPORTED: {
     exit: "usage",
     description: "--dry-run was given to a command that only reads.",
+  },
+  CONFIRMATION_REQUIRED: {
+    exit: "usage",
+    description: "A destructive command was called without --confirm naming its Target.",
+  },
+  CONFIRMATION_MISMATCH: {
+    exit: "usage",
+    description: "--confirm names something other than the destructive command's Target.",
   },
   MISSING_ENV: { exit: "usage", description: "A variable the command needs is not set." },
   ENV_INVALID: {

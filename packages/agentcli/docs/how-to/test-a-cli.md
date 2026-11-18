@@ -74,11 +74,12 @@ const list = defineCommand({
 });
 
 const clear = defineCommand({
-  description: "Delete every bookmark.",
-  input: z.object({}),
+  description: "Delete every bookmark in a folder.",
+  input: z.object({ folder: z.string().describe("The folder to empty") }),
   output: z.object({ removed: z.number() }),
-  examples: [{ input: {} }],
+  examples: [{ input: { folder: "inbox" } }],
   effect: "destructive",
+  target: "folder",
   plan: () => ({ remove: 3 }),
   apply: ({ remove }) => ({ removed: remove }),
 });
@@ -95,22 +96,24 @@ test("a full page says how to fetch the rest", async () => {
   assert.equal(rest.next, undefined);
 });
 
-test("--dry-run returns the plan and changes nothing", async () => {
-  const r = await cli.run(["clear", "--dry-run"]);
-  assert.deepEqual(r.dryRun, { command: "bookmarks clear" });
+test("--dry-run returns the plan, changes nothing, and hands back the confirmed call", async () => {
+  const r = await cli.run(["clear", "--folder", "inbox", "--dry-run"]);
+  assert.deepEqual(r.dryRun, { command: "bookmarks clear --folder inbox --confirm inbox" });
   assert.deepEqual(r.data, { remove: 3 });
 });
 
-test("a destructive command needs --yes", async () => {
-  const refused = await cli.run(["clear"]);
+test("a destructive command runs only when --confirm names its Target", async () => {
+  const refused = await cli.run(["clear", "--folder", "inbox"]);
   assert.equal(refused.error?.code, "CONFIRMATION_REQUIRED");
-  const done = await cli.run(["clear", "--yes"]);
+  const wrong = await cli.run(["clear", "--folder", "inbox", "--confirm", "archive"]);
+  assert.equal(wrong.error?.code, "CONFIRMATION_MISMATCH");
+  const done = await cli.run(["clear", "--folder", "inbox", "--confirm", "inbox"]);
   assert.deepEqual(done.data, { removed: 3 });
 });
 ```
 
 - **`next`** is set when a List Command returned `ctx.page(items, cursor)`; its `command` is the Command Line a caller runs for the next page. Feed `next.cursor` back as `--cursor` to walk the pages.
-- **`dryRun`** is set when the call was a Dry Run: `{ command }`, the Command Line that makes the change, and `data` then holds what `plan` returned. Assert that the store is unchanged too, by reading it back with another call.
+- **`dryRun`** is set when the call was a Dry Run: `{ command }`, the Command Line that makes the change, with `--confirm` for a destructive command, and `data` then holds what `plan` returned. Assert that the store is unchanged too, by reading it back with another call.
 
 ## A fake server
 

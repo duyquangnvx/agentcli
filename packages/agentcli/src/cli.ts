@@ -1,9 +1,9 @@
 import { text } from "node:stream/consumers";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
-  commandLine,
   GROUP_GRAMMAR,
   hasHelpAlias,
+  offeredLine,
   parse,
   resolve,
   wantsJson,
@@ -136,7 +136,7 @@ export function createCli(config: CliConfig): Cli {
     if (!named) throw new Error("ctx.fail's run names a command that is not in this CLI.");
     const issue = commandLineIssue(named, input, labelOf(named.path));
     if (issue) throw new Error(`ctx.fail's run input for "${labelOf(named.path)}" ${issue}`);
-    return commandLine(config.name, named, input);
+    return offeredLine(config.name, named, input);
   };
 
   /** A thrown value as the failure the caller sees; a usage failure without a hint is told how to call the command. */

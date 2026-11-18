@@ -1,14 +1,22 @@
-import { inspect } from "node:util";
+import { inspect, isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 import { type Command, type Context, type ListInput, Page } from "./command.ts";
-import { type Carried, commandLine, type Parsed } from "./command-line.ts";
-import type { Compiled, EnvValues, Shape } from "./compile.ts";
+import {
+  type Carried,
+  commandLine,
+  confirmedField,
+  confirmedLine,
+  confirmForm,
+  type Parsed,
+} from "./command-line.ts";
+import { CONFIRM, type Compiled, type EnvValues, type Shape } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError } from "./errors.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
+import type { FieldSpec } from "./schema.ts";
 import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
@@ -70,21 +78,23 @@ function nextOf(
   return { command: commandLine(cliName, command, input, carried), cursor };
 }
 
-/** The call a dry run hands back: the input as given, with no global flag, checked to parse back. */
+/** The call a dry run hands back: the input as given, with no global flag and with `--confirm` repeating a destructive command's Target, checked to parse back. */
 function dryRunOf(
   command: Compiled,
   given: Readonly<Record<string, unknown>>,
   label: string,
   cliName: string,
 ): DryRun {
-  const issue = commandLineIssue(command, given, label);
+  const target = confirmedField(command);
+  const call = target ? { ...given, [CONFIRM]: given[target.key] } : given;
+  const issue = commandLineIssue(command, call, label);
   if (issue) {
     throw frameworkError(
       "INVALID_INPUT",
       `A dry run hands back its call as a Command Line, but this one ${issue}.`,
     );
   }
-  return { command: commandLine(cliName, command, given) };
+  return { command: confirmedLine(cliName, command, call) };
 }
 
 /** The parsed input of a List Command, which its Compiled input gives `limit` and maybe `cursor`. */
@@ -94,6 +104,52 @@ function listInput(input: z.output<z.ZodObject>): z.output<z.ZodObject> & ListIn
     throw new Error("A List Command's input was parsed without its limit and cursor.");
   }
   return { ...input, limit, ...(cursor === undefined ? {} : { cursor }) };
+}
+
+/** A destructive call names its Target in `--confirm`, unless it only previews; checked before input. */
+function requireConfirm(
+  target: FieldSpec,
+  values: Parsed["values"],
+  switches: Parsed["switches"],
+  label: string,
+): void {
+  if (switches.has("dryRun") || values[CONFIRM] !== undefined) return;
+  const form = confirmForm(target);
+  throw frameworkError(
+    "CONFIRMATION_REQUIRED",
+    `"${label}" deletes or irreversibly changes state, so it needs ${form}.`,
+    {
+      hint: `Run it with --dry-run to see what would change and get the call that makes it, or repeat the ${target.flag.slice(2)} it changes as ${form}.`,
+    },
+  );
+}
+
+const without = (
+  values: Readonly<Record<string, unknown>>,
+  key: string,
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(Object.entries(values).filter(([each]) => each !== key));
+
+/** `--confirm`, parsed through the Target's own schema, must equal the parsed Target. */
+function checkConfirm(
+  command: Compiled,
+  target: FieldSpec,
+  confirm: unknown,
+  given: Readonly<Record<string, unknown>>,
+  input: z.output<z.ZodObject>,
+): void {
+  if (confirm === undefined) return;
+  const { key, flag } = target;
+  const parsed = command.input.shape[key]?.safeParse(confirm);
+  if (parsed?.success && isDeepStrictEqual(parsed.data, input[key])) return;
+  throw frameworkError(
+    "CONFIRMATION_MISMATCH",
+    `--confirm ${JSON.stringify(confirm)} does not match the Target, ${flag} ${JSON.stringify(given[key])}.`,
+    {
+      hint: `Check which ${flag.slice(2)} you mean, then repeat it as --confirm.`,
+      details: { target: key, value: given[key], confirm },
+    },
+  );
 }
 
 /** A call with its input and environment read, which each runner finishes. */
@@ -163,7 +219,14 @@ export async function invoke(
   const paths = options.fields === undefined ? undefined : pathsOf(options.fields);
   // A dry run prints the changes, which no schema describes.
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
-  const { given, parsed: input } = await inputOf(command, values, options.input, runtime.readStdin);
+  const target = confirmedField(command);
+  if (target) requireConfirm(target, values, switches, label);
+  const authorFields = (fields: Readonly<Record<string, unknown>>) =>
+    target ? without(fields, CONFIRM) : fields;
+  const read = await inputOf(command, authorFields(values), options.input, runtime.readStdin);
+  const given = authorFields(read.given);
+  const input = authorFields(read.parsed);
+  if (target) checkConfirm(command, target, values[CONFIRM], given, input);
   const env = await readEnv(command.env, runtime.env, runtime.envFile);
   const ctx: Context<ErrorCodes, EnvValues> = {
     env,

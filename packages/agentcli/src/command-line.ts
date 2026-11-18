@@ -1,8 +1,10 @@
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
+  CONFIRM,
   type Compiled,
   GLOBAL_FLAGS,
   type GlobalName,
+  type InputField,
   type OptionName,
   type Refusal,
   type SwitchName,
@@ -447,13 +449,33 @@ function renderFlags(
   });
 }
 
-/** The shortest flags and positionals that parse back to `input`; values equal to their default are left out. */
-export function render(command: Compiled, input: Readonly<Record<string, unknown>>): string[] {
-  const byKey = new Map(command.fields.map((field) => [field.key, field]));
+const isConfirm = (field: InputField): boolean =>
+  field.owner === "framework" && field.key === CONFIRM;
+
+function renderFields(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  fields: readonly InputField[],
+): string[] {
+  const byKey = new Map(fields.map((field) => [field.key, field]));
   const leading = renderPositionals(input, command.positionals, byKey);
-  const rest = command.fields.filter((field) => !leading.placed.has(field.key));
+  const rest = fields.filter((field) => !leading.placed.has(field.key));
   return [...leading.words, ...renderFlags(input, rest)];
 }
+
+/** The shortest flags and positionals that parse back to `input`; values equal to their default are left out. Never `--confirm`, so no rendered call is ready to delete. */
+export const render = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] =>
+  renderFields(
+    command,
+    input,
+    command.fields.filter((field) => !isConfirm(field)),
+  );
+
+/** Every field `input` holds, `--confirm` included: what a dry run hands back, and what the round trip checks. */
+export const renderConfirmed = (
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string[] => renderFields(command, input, command.fields);
 
 const negated = (field: FieldSpec): string => `--no-${field.flag.slice(2)}`;
 
@@ -493,6 +515,34 @@ const carriedWords = (carried: Carried): string[] => [
   ...(carried.json ? ["--json"] : []),
 ];
 
+const shellLine = (words: readonly string[]): string => words.map(shellQuote).join(" ");
+
+/** The call a dry run hands back, `--confirm` included for a destructive command. */
+export const confirmedLine = (
+  cliName: string,
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string => shellLine([cliName, ...command.path, ...renderConfirmed(command, input)]);
+
+/** The call as help or a hint offers it: a destructive one as its dry run, so none is ready to delete. */
+export const offeredLine = (
+  cliName: string,
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string =>
+  command.effect === "destructive"
+    ? shellLine([cliName, ...argvOf(command, input), "--dry-run"])
+    : commandLine(cliName, command, input);
+
+/** The input field `--confirm` repeats, on a destructive command. */
+export const confirmedField = (command: Compiled): FieldSpec | undefined =>
+  command.effect === "destructive"
+    ? command.fields.find((field) => field.key === command.target)
+    : undefined;
+
+/** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
+export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
+
 /** The call as a caller pastes it into a shell. */
 export function commandLine(
   cliName: string,
@@ -500,7 +550,7 @@ export function commandLine(
   input: Readonly<Record<string, unknown>>,
   carried: Carried = { fields: undefined, json: false },
 ): string {
-  return [cliName, ...argvOf(command, input), ...carriedWords(carried)].map(shellQuote).join(" ");
+  return shellLine([cliName, ...argvOf(command, input), ...carriedWords(carried)]);
 }
 
 function itemAt<T>(items: readonly T[], index: number): T {

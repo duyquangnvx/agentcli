@@ -1,6 +1,7 @@
 export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.ts";
 export { createCli } from "./cli.ts";
 export type {
+  ChangeEffect,
   Command,
   CommandTree,
   Context,
@@ -12,6 +13,7 @@ export type {
   ListInput,
   Page,
   ReadDef,
+  TargetOf,
   WriteDef,
 } from "./command.ts";
 export { defineCommand } from "./command.ts";

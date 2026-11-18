@@ -239,14 +239,14 @@ test("createCli reports a write command without output, or with run instead of p
         ran = true;
       },
     }),
-    // @ts-expect-error the effect is read or write
+    // @ts-expect-error the effect is read, write or destructive
     wipes: defineCommand({ ...base, effect: "wipe", run: () => null }),
   };
   expect(() => createCli({ name: "x", version: "1.0.0", commands })).toThrow(
     invalid(
       "bare: A write command must declare output.",
       "runs: A write command defines plan and apply, not run.",
-      'wipes: Effect "wipe" is not one of read, write.',
+      'wipes: Effect "wipe" is not one of read, write, destructive.',
     ),
   );
   expect(ran).toBe(false);

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A destructive command is confirmed by naming its Target, not by `--yes`

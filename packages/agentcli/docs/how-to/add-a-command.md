@@ -72,6 +72,7 @@ export const remove = defineCommand({
     STORE_INVALID: { exit: "failure", description: "BOOKMARKS_FILE is not a JSON array of URLs." },
   },
   effect: "destructive",
+  target: "url",
   async plan({ url }, ctx) {
     const urls = await load(ctx.env.BOOKMARKS_FILE);
     if (!urls.includes(url)) {
@@ -88,7 +89,8 @@ export const remove = defineCommand({
 });
 ```
 
-- **`effect: "write"` or `"destructive"`** replaces `run` with `plan` and `apply`, and needs `output`; mixing them is a type error. `plan` reads state and returns everything `apply` will do, changing nothing. `--dry-run` prints what `plan` returned and stops there, ending stderr with `{"dryRun":{"command"}}`, the call to run to make the change; otherwise `apply` receives it. A `destructive` command also fails with `CONFIRMATION_REQUIRED` until re-run with `--yes`. See [ADR 0001](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0001-dry-run-via-plan-apply.md).
+- **`effect: "write"` or `"destructive"`** replaces `run` with `plan` and `apply`, and needs `output`; mixing them is a type error. `plan` reads state and returns everything `apply` will do, changing nothing. `--dry-run` prints what `plan` returned and stops there, ending stderr with `{"dryRun":{"command"}}`, the call to run to make the change; otherwise `apply` receives it. See [ADR 0001](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0001-dry-run-via-plan-apply.md).
+- **`target`** names the input field holding what the command changes. A `destructive` command must declare it, and runs only when `--confirm` repeats it: `bookmarks remove https://example.com --confirm https://example.com`. Without `--confirm` the call fails as `CONFIRMATION_REQUIRED`, with a different value as `CONFIRMATION_MISMATCH`; a dry run needs none and hands back the call with it. The Target must be a required field that is not nullable, an object or JSON. Read what the command changes from that field: the framework confirms only what the call names, so a Target read from `ctx.env` or a config file skips confirmation. See [ADR 0010](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0010-confirm-names-the-target.md).
 - **`env`** declares the environment variables the command reads, keyed by name, each UPPER_SNAKE with a `.describe()`. They are checked before `run` or `plan`, a missing one failing as `MISSING_ENV` and a malformed one as `ENV_INVALID`, and `ctx.env` holds only these, parsed. A variable may also come from `~/.config/<cli>/.env`; the environment wins.
 - **`errors`** declares each Error Code the command throws, with its Exit Class name (`failure`, `usage`, `notFound`, `retryable` or `permission`) and a description, so `--schema` and help publish it. Throw `ctx.fail(code, message, { hint, details })`, typed by `errors`, or `new CliError(code, message)` from a shared helper; either way the Exit Class comes from the running command's declaration. A code the command does not declare fails as `INTERNAL` naming it, and any other thrown error as `INTERNAL`.
 - **Validate what the command reads** from a file or another program with a Zod schema where it is read, and turn a failure into a declared Error Code, as `load` does with `STORE_INVALID`; otherwise a corrupt file surfaces as `INTERNAL`, a bug in the CLI. Handle only the failure you expect, here a missing file, and let any other read error propagate.

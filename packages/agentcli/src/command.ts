@@ -98,6 +98,16 @@ interface BaseDef<
   render?(data: z.output<O>): string;
 }
 
+/** The input fields a Target can name: required and not nullable. `createCli` also rules out object and JSON fields. */
+export type TargetOf<I extends z.ZodObject> = {
+  [K in keyof z.input<I>]-?: undefined extends z.input<I>[K]
+    ? never
+    : null extends z.input<I>[K]
+      ? never
+      : K;
+}[keyof z.input<I>] &
+  string;
+
 export interface ReadDef<
   I extends z.ZodObject,
   O extends z.ZodType,
@@ -106,6 +116,7 @@ export interface ReadDef<
 > extends BaseDef<I, O, R, E> {
   readonly effect?: "read";
   readonly list?: never;
+  readonly target?: never;
   run(input: z.output<I>, ctx: Context<R, EnvOf<E>>): Result<O>;
 }
 
@@ -119,6 +130,7 @@ export interface ListDef<
   readonly effect?: "read";
   /** `limit` is the default of `--limit`, the most items one call returns. */
   readonly list: { readonly limit: number };
+  readonly target?: never;
   readonly output: O;
   run(
     input: z.output<I> & ListInput,
@@ -127,14 +139,13 @@ export interface ListDef<
 }
 
 /** A command that changes state: `plan` reads and returns the changes, `apply` makes them; a dry run calls only `plan`. */
-export interface WriteDef<
+interface ChangeDef<
   I extends z.ZodObject,
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
   C,
 > extends BaseDef<I, O, R, E> {
-  readonly effect: "write";
   readonly list?: never;
   readonly output: O;
   readonly run?: never;
@@ -144,13 +155,31 @@ export interface WriteDef<
   readonly apply: (changes: NoInfer<C>, ctx: Context<R, EnvOf<E>>) => Result<O>;
 }
 
-/** A write command as a tree holds it, whatever its changes: a method's parameter is bivariant, so every `WriteDef` fits. */
-interface WriteCommand<
+export type ChangeEffect = "write" | "destructive";
+
+/** A `write` or `destructive` command. `target` names the input field it changes: required when destructive, where `--confirm` must repeat it, and only published on a write command. */
+export type WriteDef<
   I extends z.ZodObject,
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
-> extends Omit<WriteDef<I, O, R, E, unknown>, "apply"> {
+  C,
+  F extends ChangeEffect = ChangeEffect,
+> = ChangeDef<I, O, R, E, C> & {
+  readonly effect: F;
+  readonly target?: TargetOf<I>;
+} & (F extends "destructive" ? { readonly target: TargetOf<I> } : unknown);
+
+/** A write or destructive command as a tree holds it, whatever its changes: a method's parameter is bivariant, so every one fits. */
+interface ChangeCommand<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  F extends ChangeEffect,
+> extends Omit<ChangeDef<I, O, R, E, unknown>, "apply"> {
+  readonly effect: F;
+  readonly target?: string;
   apply(changes: unknown, ctx: Context<R, EnvOf<E>>): Result<O>;
 }
 
@@ -159,7 +188,12 @@ export type Command<
   O extends z.ZodType = z.ZodType,
   R extends ErrorCodes = ErrorCodes,
   E extends z.ZodObject = z.ZodObject,
-> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E> | WriteCommand<I, O, R, E>) & {
+> = (
+  | ReadDef<I, O, R, E>
+  | ListDef<I, O, R, E>
+  | ChangeCommand<I, O, R, E, "write">
+  | ChangeCommand<I, O, R, E, "destructive">
+) & {
   readonly kind: "command";
 };
 
@@ -172,9 +206,10 @@ export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodType,
   C,
+  F extends ChangeEffect,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
->(def: WriteDef<I, O, R, E, C>): WriteDef<I, O, R, E, C> & { readonly kind: "command" };
+>(def: WriteDef<I, O, R, E, C, F>): WriteDef<I, O, R, E, C, F> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,
@@ -191,7 +226,7 @@ export function defineCommand(
   def:
     | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
     | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
-    | WriteCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>,
+    | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect>,
 ): Command {
   return { ...def, kind: "command" };
 }

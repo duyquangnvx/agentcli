@@ -56,7 +56,7 @@ test("show with an unknown id fails exit 3 as NOT_FOUND with a hint", async () =
 test("root help lists list and show, and show's help names NOT_FOUND", async () => {
   const root = await cli.run([]);
   expect(root.exitCode).toBe(0);
-  expect(root.stdout).toMatch(/\n {2}list {2}List todos.*\n {2}show {2}Show one todo by its id\./);
+  expect(root.stdout).toMatch(/\n {2}list +List todos.*\n {2}show +Show one todo by its id\./);
   expect((await cli.run(["show", "--help"])).stdout).toMatch(
     /Errors:\n {2}NOT_FOUND {2}3 {2}No todo has that id\./,
   );
@@ -148,4 +148,25 @@ test("done --dry-run on an unknown id fails as the real call would", async () =>
   const r = await cli.run(["done", "9", "--dry-run"]);
   expect(r.exitCode).toBe(3);
   expect(r.error?.code).toBe("NOT_FOUND");
+});
+
+test("remove runs only with --confirm naming its id, and its dry run hands back that call", async () => {
+  expect((await cli.run(["remove", "1"])).error?.code).toBe("CONFIRMATION_REQUIRED");
+  expect((await cli.run(["remove", "1", "--confirm", "2"])).error?.code).toBe(
+    "CONFIRMATION_MISMATCH",
+  );
+  const preview = await cli.run(["remove", "1", "--dry-run"]);
+  expect(preview.data).toEqual({ remove: todos[0] });
+  expect(preview.dryRun).toEqual({ command: "todo remove 1 --confirm 1" });
+  expect((await cli.run(["remove", "1", "--confirm", "1"])).data).toEqual(todos[0]);
+  expect((await cli.run(["list", "--all"])).data).toEqual([todos[1]]);
+});
+
+test("remove's help shows its example as a dry run and asks for --confirm <id>", async () => {
+  const help = (await cli.run(["remove", "--help"])).stdout;
+  expect(help).toMatch(/Destructive: requires --confirm <id>\./);
+  expect(help).toMatch(/Examples:\n {2}todo remove 3 --dry-run/);
+  expect((await cli.run([])).stdout).toMatch(
+    /\n {2}remove +Remove a todo by its id\. \(destructive\)/,
+  );
 });
