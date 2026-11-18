@@ -37,7 +37,7 @@ await cli.main();
 
 const CONSUMER = `import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
-import { globalSetup } from "@duyquangnvx/agentcli/setup";
+import { globalSetup, setupLineOf } from "@duyquangnvx/agentcli/setup";
 import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 import { cli } from "./hello.ts";
 
@@ -47,12 +47,11 @@ if (result.stdout.trim() !== expected) {
   throw new Error(\`The packed package printed \${result.stdout}, expected \${expected}\`);
 }
 
-const { setup, update, setupLine } = globalSetup({
-  packageDir: fileURLToPath(new URL("tool", import.meta.url)),
-});
-const tool = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+const packageDir = fileURLToPath(new URL("tool", import.meta.url));
+const { setup, update } = globalSetup();
+const tool = createCli({ name: "tool", packageDir, commands: { setup, update } });
 const refused = await tool.run(["update", "--dry-run"]);
-if (refused.error?.code !== "NOT_GLOBAL_INSTALL" || refused.error.hint !== setupLine) {
+if (refused.error?.code !== "NOT_GLOBAL_INSTALL" || refused.error.hint !== setupLineOf(packageDir)) {
   throw new Error(\`update from a non-global package printed \${refused.stderr}\`);
 }
 

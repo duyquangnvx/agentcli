@@ -4,6 +4,7 @@ import { parseEnv } from "node:util";
 import type { z } from "zod";
 import type { AnyCommand } from "./command.ts";
 import { frameworkError, isErrnoException } from "./errors.ts";
+import { configDirOf } from "./home.ts";
 import { type FieldSpec, fieldsFrom } from "./schema.ts";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
@@ -26,11 +27,8 @@ async function contentOf(path: string): Promise<string> {
   }
 }
 
-export function envFilePath(name: string, source: EnvSource, home: string): string {
-  const { XDG_CONFIG_HOME } = source;
-  const base = isSet(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : join(home, ".config");
-  return join(base, name, ".env");
-}
+export const envFilePath = (name: string, source: EnvSource, home: string): string =>
+  join(configDirOf(name, source, home), ".env");
 
 /** The file's variables under the process environment, which wins; an empty process value falls through to the file. */
 export async function envFromFile(path: string, source: EnvSource): Promise<EnvSource> {

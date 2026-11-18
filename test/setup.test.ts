@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { createCli } from "../src/index.ts";
-import { globalSetup, type NpmResult, type NpmRunner } from "../src/setup/index.ts";
+import { globalSetup, type NpmResult, type NpmRunner, setupLineOf } from "../src/setup/index.ts";
 import { npmBesideNode } from "../src/setup/npm.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -27,14 +27,19 @@ interface Manifest {
   name: string;
   version: string;
   registry?: string;
+  skills?: readonly string[];
 }
 
 const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
 
-const writePackage = async (dir: string, { name, version, registry }: Manifest): Promise<void> => {
+const writePackage = async (
+  dir: string,
+  { name, version, registry, skills = [] }: Manifest,
+): Promise<void> => {
   await mkdir(dir, { recursive: true });
   const publishConfig = registry ? { publishConfig: { registry } } : {};
-  await writeFile(join(dir, "package.json"), JSON.stringify({ name, version, ...publishConfig }));
+  const manifest = { name, version, files: ["skills"], agentcli: { skills }, ...publishConfig };
+  await writeFile(join(dir, "package.json"), JSON.stringify(manifest));
 };
 
 test("the Setup Line carries the scope's registry flag for a scoped name with a registry", async () => {
@@ -44,7 +49,7 @@ test("the Setup Line carries the scope's registry flag for a scoped name with a 
     version: "1.0.0",
     registry: "https://npm.acme.dev/",
   });
-  expect(globalSetup({ packageDir }).setupLine).toBe(
+  expect(setupLineOf(packageDir)).toBe(
     "npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest setup",
   );
 });
@@ -56,7 +61,7 @@ test("a registry option installs from that registry instead of the one the packa
     version: "1.0.0",
     registry: "https://git.acme.dev/api/v4/projects/7/packages/npm/",
   });
-  expect(globalSetup({ packageDir, registry: "https://npm.acme.dev/" }).setupLine).toBe(
+  expect(setupLineOf(packageDir, { registry: "https://npm.acme.dev/" })).toBe(
     "npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest setup",
   );
 });
@@ -68,13 +73,13 @@ test("the Setup Line has a plain registry flag for an unscoped name, and none wi
     version: "1.0.0",
     registry: "https://npm.acme.dev/",
   });
-  expect(globalSetup({ packageDir: withRegistry }).setupLine).toBe(
+  expect(setupLineOf(withRegistry)).toBe(
     "npx -y --registry=https://npm.acme.dev/ tool@latest setup",
   );
 
   const without = await scratch();
   await writePackage(without, { name: "@acme/tool", version: "1.0.0" });
-  expect(globalSetup({ packageDir: without }).setupLine).toBe("npx -y @acme/tool@latest setup");
+  expect(setupLineOf(without)).toBe("npx -y @acme/tool@latest setup");
 });
 
 const SCOPED = { name: "@acme/tool", registry: "https://npm.acme.dev/" };
@@ -90,12 +95,18 @@ interface Machine {
   npm: NpmRunner;
 }
 
-const installTo = async (dir: string, version: string, withSkill = true): Promise<void> => {
+const installTo = async (
+  dir: string,
+  version: string,
+  { skills = [SKILL], ships = true }: { skills?: readonly string[]; ships?: boolean } = {},
+): Promise<void> => {
   await rm(dir, { recursive: true, force: true });
-  await writePackage(dir, { ...SCOPED, version });
-  if (!withSkill) return;
-  await mkdir(join(dir, SKILL), { recursive: true });
-  await writeFile(join(dir, SKILL, "SKILL.md"), `skill of ${version}`);
+  await writePackage(dir, { ...SCOPED, version, skills });
+  if (!ships) return;
+  for (const skill of skills) {
+    await mkdir(join(dir, skill), { recursive: true });
+    await writeFile(join(dir, skill, "SKILL.md"), `skill of ${version}`);
+  }
 };
 
 const globalNodeModules = (prefix: string): string =>
@@ -107,6 +118,7 @@ const machine = async ({
   install = (): NpmResult | undefined => undefined,
   view = (): NpmResult | undefined => undefined,
   shipsSkill = true,
+  skills = [SKILL] as readonly string[],
   prefixName = "prefix",
 } = {}): Promise<Machine> => {
   const root = await scratch();
@@ -123,16 +135,20 @@ const machine = async ({
     if (args[0] === "view") return view() ?? ok(`${latest}\n`);
     const failure = install();
     if (failure) return failure;
-    await installTo(globalDir, latest, shipsSkill);
+    await installTo(globalDir, latest, { skills, ships: shipsSkill });
     return ok("");
   };
   return { prefix, home, globalDir, calls, npm };
 };
 
-const updateCli = (m: Machine, packageDir = m.globalDir) => {
-  const { setup, update } = globalSetup({ packageDir, skill: SKILL, npm: m.npm, home: m.home });
-  return createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
-};
+const cliAt = (m: Machine, packageDir: string) =>
+  createCli({
+    name: "tool",
+    packageDir,
+    commands: { ...globalSetup({ npm: m.npm, home: m.home }) },
+  });
+
+const updateCli = (m: Machine, packageDir = m.globalDir) => cliAt(m, packageDir);
 
 test("update --dry-run shows what it would install and changes nothing", async () => {
   const m = await machine();
@@ -144,7 +160,7 @@ test("update --dry-run shows what it would install and changes nothing", async (
     latest: "1.1.0",
     prefix: m.prefix,
     upToDate: false,
-    skill: null,
+    skills: [],
   });
   expect(m.calls.some((args) => args[0] === "install")).toBe(false);
 });
@@ -187,8 +203,8 @@ test(
   async () => {
     const packageDir = await scratch();
     await writePackage(packageDir, { name: "agentcli-no-such-tool", version: "1.0.0" });
-    const { setup, update } = globalSetup({ packageDir, home: await scratch() });
-    const cli = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
+    const commands = { ...globalSetup({ home: await scratch() }) };
+    const cli = createCli({ name: "tool", packageDir, commands });
     const r = await cli.run(["update", "--dry-run"]);
     expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
   },
@@ -203,7 +219,7 @@ test.each([
   const m = await machine({ installed, latest });
   const r = await updateCli(m).run(["update"]);
   expect(r.exitCode).toBe(0);
-  expect(r.data).toMatchObject({ from: installed, latest, upToDate: true, skill: null });
+  expect(r.data).toMatchObject({ from: installed, latest, upToDate: true, skills: [] });
   expect(m.calls.some((args) => args[0] === "install")).toBe(false);
 });
 
@@ -416,7 +432,9 @@ test("update recopies a skill already at its target from the newly installed pac
   await symlink("../../.agents/skills/tool", link);
 
   const dry = await updateCli(m).run(["update", "--dry-run"]);
-  expect(dry.data.skill).toEqual({ from: join(m.globalDir, SKILL), copy, links: [link] });
+  expect(dry.data.skills).toEqual([
+    { name: "tool", from: join(m.globalDir, SKILL), copy, links: [link] },
+  ]);
   expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 0.9.0");
 
   const r = await updateCli(m).run(["update"]);
@@ -429,7 +447,7 @@ test("update recopies a skill already at its target from the newly installed pac
 test("update leaves a missing skill missing", async () => {
   const m = await machine();
   const r = await updateCli(m).run(["update"]);
-  expect(r.data.skill).toBeNull();
+  expect(r.data.skills).toEqual([]);
   expect(await readdir(m.home)).toEqual([]);
 });
 
@@ -451,24 +469,17 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-const setupCli = (
-  m: Machine,
-  packageDir: string,
-  { skill }: { skill?: string } = { skill: SKILL },
-) => {
-  const { setup, update } = globalSetup({
-    packageDir,
-    npm: m.npm,
-    home: m.home,
-    ...(skill && { skill }),
-  });
-  return createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
-};
+const setupCli = cliAt;
 
-const npxCache = async (version = "1.1.0"): Promise<string> => {
+const npxCache = async (
+  version = "1.1.0",
+  skills: readonly string[] = [SKILL],
+): Promise<string> => {
   const dir = join(await scratch(), "_npx", "node_modules", SCOPED.name);
-  await installTo(dir, version);
-  await writeFile(join(dir, SKILL, "SKILL.md"), "skill of the npx cache");
+  await installTo(dir, version, { skills });
+  for (const skill of skills) {
+    await writeFile(join(dir, skill, "SKILL.md"), "skill of the npx cache");
+  }
   return dir;
 };
 
@@ -481,11 +492,14 @@ test("setup --dry-run lists the install, the copy and every link, and touches no
     from: "1.1.0",
     latest: "1.1.0",
     prefix: m.prefix,
-    skill: {
-      from: join(m.globalDir, SKILL),
-      copy: join(m.home, ".agents/skills/tool"),
-      links: [join(m.home, ".claude/skills/tool")],
-    },
+    skills: [
+      {
+        name: "tool",
+        from: join(m.globalDir, SKILL),
+        copy: join(m.home, ".agents/skills/tool"),
+        links: [join(m.home, ".claude/skills/tool")],
+      },
+    ],
   });
   expect(m.calls.some((args) => args[0] === "install")).toBe(false);
   expect(await readdir(m.home)).toEqual([]);
@@ -498,6 +512,20 @@ test("setup installs the latest version and copies the skill from the installed 
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   const copy = join(m.home, ".agents/skills/tool");
   expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+});
+
+const TWO_SKILLS = ["skills/tracker", "skills/tracker-admin"];
+
+test("setup copies every declared Skill to ~/.agents/skills and links each in ~/.claude/skills", async () => {
+  const m = await machine({ skills: TWO_SKILLS });
+  const r = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+  expect(r.error).toBeUndefined();
+  for (const name of ["tracker", "tracker-admin"]) {
+    const copy = join(m.home, ".agents/skills", name);
+    const link = join(m.home, ".claude/skills", name);
+    expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
+    expect(await readlink(link)).toBe(`../../.agents/skills/${name}`);
+  }
 });
 
 test("setup reinstalls a version already installed, to repair it", async () => {
@@ -535,21 +563,59 @@ test("setup copies the skill into a link folder where a symlink cannot be made",
   expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("skill of 1.1.0");
 });
 
-test("setup without a skill only installs", async () => {
+const readRecord = async (path: string): Promise<unknown> =>
+  JSON.parse(await readFile(path, "utf8"));
+
+test("setup records the installed version and every copy and link it wrote in skills.json", async () => {
+  const m = await machine({ skills: TWO_SKILLS });
+  const r = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(await readRecord(join(m.home, ".config/tool/skills.json"))).toEqual({
+    version: "1.1.0",
+    skills: {
+      tracker: {
+        copy: join(m.home, ".agents/skills/tracker"),
+        links: [join(m.home, ".claude/skills/tracker")],
+      },
+      "tracker-admin": {
+        copy: join(m.home, ".agents/skills/tracker-admin"),
+        links: [join(m.home, ".claude/skills/tracker-admin")],
+      },
+    },
+  });
+});
+
+test("setup writes skills.json under XDG_CONFIG_HOME when it is set", async () => {
   const m = await machine();
-  const cli = setupCli(m, await npxCache(), {});
-  expect((await cli.run(["setup", "--dry-run"])).data).toMatchObject({ skill: null });
+  const config = await scratch();
+  const r = await setupCli(m, await npxCache()).run(["setup"], {
+    env: { XDG_CONFIG_HOME: config },
+  });
+  expect(r.error).toBeUndefined();
+  expect(await readRecord(join(config, "tool/skills.json"))).toMatchObject({ version: "1.1.0" });
+  expect(existsSync(join(m.home, ".config"))).toBe(false);
+});
+
+test("setup of a CLI without Skills installs it and records no Skills", async () => {
+  const m = await machine({ skills: [] });
+  const cli = setupCli(m, await npxCache("1.1.0", []));
+  expect((await cli.run(["setup", "--dry-run"])).data).toMatchObject({ skills: [] });
   const r = await cli.run(["setup"]);
   expect(r.exitCode).toBe(0);
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
-  expect(await readdir(m.home)).toEqual([]);
+  expect(await readdir(m.home)).toEqual([".config"]);
+  expect(await readRecord(join(m.home, ".config/tool/skills.json"))).toEqual({
+    version: "1.1.0",
+    skills: {},
+  });
 });
 
-test("setup --help shows the Setup Line as its first example", async () => {
+test("setup --help describes setup without a Setup Line", async () => {
   const m = await machine();
   const r = await setupCli(m, m.globalDir).run(["setup", "--help"]);
-  const examples = r.stdout.split("Examples:\n")[1] ?? "";
-  expect(examples.split("\n")[0]).toContain(`npx -y ${REGISTRY_FLAG} @acme/tool@latest setup`);
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout).toContain("Skill");
+  expect(r.stdout).not.toContain("npx");
 });
 
 test("setup from a package that does not ship its skill keeps the skill in place and fails as SKILL_MISSING", async () => {
@@ -598,5 +664,16 @@ test.skipIf(process.platform === "win32")(
     expect(r.exitCode).toBe(5);
     expect(r.error?.code).toBe("WRITE_DENIED");
     expect(r.error?.hint).toContain(m.globalDir);
+  },
+);
+
+test.each(["setup", "update"])(
+  "%s in a CLI created without packageDir fails as INTERNAL, naming the option",
+  async (command) => {
+    const cli = createCli({ name: "tool", version: "1.0.0", commands: { ...globalSetup() } });
+    const r = await cli.run([command, "--dry-run"]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("INTERNAL");
+    expect(r.error?.message).toContain("packageDir");
   },
 );

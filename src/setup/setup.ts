@@ -1,29 +1,40 @@
-import { join } from "node:path";
 import { z } from "zod";
+import { configDirOf } from "../home.ts";
 import { type Command, defineCommand } from "../index.ts";
 import { SETUP_ERRORS } from "./errors.ts";
+import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
-import { placeSkill, type SkillPlan } from "./skill.ts";
-import type { Installer } from "./update.ts";
+import { readPackage } from "./package.ts";
+import { recordOf, recordPath, writeRecord } from "./record.ts";
+import { placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
 
 interface SetupPlan {
   package: string;
   from: string;
   latest: string;
   prefix: string;
-  skill: SkillPlan | null;
+  skills: SkillPlan[];
 }
 
-export function setupCommand({ pkg, setupLine, npm, skill }: Installer): Command {
-  const pkgNpm = packageNpm(npm, pkg);
-
+export function setupCommand({ npm, home, links, packageOf }: Installer): Command {
   return defineCommand({
-    description: `Install the latest ${pkg.name} globally, with its skill. On a machine without it, run: ${setupLine}`,
+    description:
+      "Install the latest version of this CLI globally, with every Skill it declares, and record the Skills.",
     effect: "write",
     input: z.object({}),
+    env: z.object({
+      XDG_CONFIG_HOME: z
+        .string()
+        .optional()
+        .describe(
+          "Holds the CLI's config folder, where skills.json records the Skills. Default ~/.config.",
+        ),
+    }),
     errors: SETUP_ERRORS,
-    examples: [{ description: `On a machine without ${pkg.name}: ${setupLine}`, input: {} }],
-    plan: async (): Promise<SetupPlan> => {
+    examples: [{ input: {} }],
+    plan: async (_, ctx): Promise<SetupPlan> => {
+      const pkg = packageOf(ctx.cli);
+      const pkgNpm = packageNpm(npm, pkg);
       const latest = await pkgNpm.latestVersion();
       const prefix = await pkgNpm.globalPrefix();
       const globalDir = globalDirOf(prefix, pkg.name);
@@ -32,18 +43,21 @@ export function setupCommand({ pkg, setupLine, npm, skill }: Installer): Command
         from: pkg.version,
         latest,
         prefix,
-        skill: skill && {
-          from: join(globalDir, skill.path),
-          copy: skill.copy,
-          links: [...skill.links],
-        },
+        skills: skillPlans(pkg.skills, globalDir, home, links),
       };
     },
     apply: async (plan, ctx) => {
+      const pkg = packageOf(ctx.cli);
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
-      await pkgNpm.install(plan.latest);
-      if (plan.skill) await placeSkill(plan.skill);
-      return plan;
+      await packageNpm(npm, pkg).install(plan.latest);
+      const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
+      const skills = skillPlans(installed.skills, installed.dir, home, links);
+      for (const skill of skills) await placeSkill(skill);
+      await writeRecord(
+        recordPath(configDirOf(ctx.cli.name, ctx.env, home)),
+        recordOf(installed.version, skills),
+      );
+      return { ...plan, skills };
     },
   });
 }

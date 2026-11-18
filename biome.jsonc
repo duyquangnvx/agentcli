@@ -64,8 +64,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**", "!./*", "!../index.ts", "!node:*", "!node:*/**", "!zod"],
-                    "message": "agentcli/setup is built on the public API: import ../index.ts, its own files, zod and node: builtins only, and export from src/index.ts what it needs."
+                    "group": [
+                      "**",
+                      "!./*",
+                      "!../index.ts",
+                      "!../home.ts",
+                      "!node:*",
+                      "!node:*/**",
+                      "!zod"
+                    ],
+                    "message": "agentcli/setup is built on the public API: import ../index.ts, ../home.ts (the config folder), its own files, zod and node: builtins only, and export from src/index.ts what it needs."
                   }
                 ]
               }
