@@ -218,3 +218,17 @@ test("update fails as SKILL_CONFLICT when the installed package declares a Skill
   expect(await readFile(join(theirs, "SKILL.md"), "utf8")).toBe("someone else's admin");
   expect(existsSync(copyOf(m, "tracker-old"))).toBe(true);
 });
+
+test("root --help with a malformed skills.json says the record is invalid and to run setup", async () => {
+  const env = { XDG_CONFIG_HOME: await scratch() };
+  const m = await setUpAt("1.0.0", V1, env);
+  const record = join(env.XDG_CONFIG_HOME, "tool/skills.json");
+  await writeFile(record, "{ not json");
+
+  const help = await cliAt(m, m.globalDir).run(["--help"], { env });
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout).toContain(`Skills record at ${record} is invalid; run tool setup`);
+  expect(help.stderr).toBe("");
+  const setup = await setupCli(m, m.globalDir).run(["setup"], { env });
+  expect(setup.error?.code).toBe("RECORD_INVALID");
+});

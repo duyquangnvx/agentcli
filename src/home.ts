@@ -68,14 +68,20 @@ const realOrNull = async (path: string): Promise<string | null> => {
   }
 };
 
-/** The root help line naming Skills a sync left at another version than the global install at `packageDir`, or "". */
+/** The root help line naming Skills a sync left at another version than the global install at `packageDir`, the unreadable record when it cannot read it, or "". */
 export async function staleSkillsLine(
   cli: { readonly name: string; readonly version: string; readonly packageDir: string | null },
   env: { readonly XDG_CONFIG_HOME?: string | undefined },
   home: string,
 ): Promise<string> {
   if (cli.packageDir === null) return "";
-  const record = await readSkillsRecord(skillsRecordPath(configDirOf(cli.name, env, home)));
+  const path = skillsRecordPath(configDirOf(cli.name, env, home));
+  let record: SkillsRecord | null;
+  try {
+    record = await readSkillsRecord(path);
+  } catch {
+    return `Skills record at ${path} is invalid; run ${cli.name} setup`;
+  }
   if (record === null || record.version === cli.version) return "";
   const recorded = await realOrNull(record.packageDir);
   if (recorded === null || recorded !== (await realOrNull(cli.packageDir))) return "";
