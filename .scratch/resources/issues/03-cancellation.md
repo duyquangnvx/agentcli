@@ -11,6 +11,6 @@ Status: ready-for-agent
 - [x] A first SIGINT on the spawned binary, with a command ignoring the signal, exits 130 after the grace
 - [x] A second SIGINT exits 130 at once
 - [x] A signal during the first of two `create` calls starts no second `create` and disposes the first
-- [ ] `create` receives an already aborted signal when the call was cancelled before it
+- [ ] `create` receives an already aborted signal when the call was cancelled before it — superseded: the spec's "a signal before or between `create` calls starts no further `create`" wins (kernel 09), so a call cancelled before a `create` starts none; a `create` running when the signal fires sees `ctx.signal.aborted`.
 - [ ] The testkit's checks still pass on the example CLI
 - [x] An `### Added` line in CHANGELOG

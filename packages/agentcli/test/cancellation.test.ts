@@ -199,3 +199,48 @@ test("a command that ends on its own within the grace keeps its outcome", async 
     data: { stopped: true },
   });
 });
+
+test("a create that settles after the grace is disposed, and its logs never follow the call's end", async () => {
+  vi.useFakeTimers();
+  const events: string[] = [];
+  let finish: (value: string) => void = () => undefined;
+  let creating: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    creating = resolve;
+  });
+  const slow = defineResource({
+    create: () => {
+      creating();
+      return new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    },
+    dispose: (value, { log }) => {
+      events.push(`dispose ${value}`);
+      log("disposed late");
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Go.",
+        input: z.object({}),
+        uses: { slow },
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  const cancel = new AbortController();
+  const call = cli.run(["go"], { signal: cancel.signal });
+  await started;
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  finish("conn");
+  await vi.runAllTimersAsync();
+  expect(events).toEqual(["dispose conn"]);
+});

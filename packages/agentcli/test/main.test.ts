@@ -18,12 +18,16 @@ const recording = (stream: NodeJS.WriteStream, into: string[], label = "") =>
     return true;
   });
 
+// process.exit never returns; the stub returns so the test can read what main did.
+const exiting = () =>
+  vi.spyOn(process, "exit").mockImplementation((() => undefined) as typeof process.exit);
+
 const captured = () => {
   const stdout: string[] = [];
   const stderr: string[] = [];
   recording(process.stdout, stdout);
   recording(process.stderr, stderr);
-  return { stdout, stderr };
+  return { stdout, stderr, exit: exiting() };
 };
 
 test("main writes the data to process stdout and exits 0", async () => {
@@ -39,9 +43,9 @@ test("main writes the data to process stdout and exits 0", async () => {
       }),
     },
   });
-  const { stdout, stderr } = captured();
+  const { stdout, stderr, exit } = captured();
   await cli.main(["get"]);
-  expect(process.exitCode).toBe(0);
+  expect(exit).toHaveBeenCalledWith(0);
   expect(stdout).toEqual(['{"id":1}\n']);
   expect(stderr).toEqual([]);
 });
@@ -62,9 +66,9 @@ test("main writes a failure to process stderr and sets its exit code", async () 
       }),
     },
   });
-  const { stdout, stderr } = captured();
+  const { stdout, stderr, exit } = captured();
   await cli.main(["get"]);
-  expect(process.exitCode).toBe(3);
+  expect(exit).toHaveBeenCalledWith(3);
   expect(stdout).toEqual([]);
   expect(stderr.join("")).toMatch(/"code":"GONE"/);
 });
@@ -120,6 +124,7 @@ test("main writes the next line, after the logs, before the data", async () => {
   const written: string[] = [];
   recording(process.stdout, written, "stdout ");
   recording(process.stderr, written, "stderr ");
+  exiting();
   await cli.main(["items"]);
   expect(written).toEqual([
     "stderr fetching\n",

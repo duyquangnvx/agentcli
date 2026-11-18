@@ -8,7 +8,7 @@ A call prints its data, and nothing else, as one JSON value on stdout (`null` wh
 
 In JSON mode the framework writes at most one line of its own to stderr, the Framework Line, a JSON object with one key (`error`, `next` or `dryRun`), after every log line, `dispose`'s included, so a script reads the last line. On a TTY these stay text. A call cancelled past its grace exits 130 or 143 with no Framework Line ([ADR 0011](0011-resources-declared-per-command.md)).
 
-The Framework Line is written before the data: the framework writes stdout only once stderr has drained, so under `2>&1` the line lands before the data even when a large log fills the pipe. It is kept there: `| head -c N` and Claude Code's 2,000-character preview of a saved large result both keep the head, and a failure has no data, so its Error Line is last either way. The cost is that `| tail` drops a `next`.
+The Framework Line is written before the data: the framework writes stdout only once stderr has drained, so under `2>&1` the line lands before the data even when a large log fills the pipe. The wait is bounded at 500 ms: a parent that reads only stdout and never stderr gets the data anyway, in whatever order, rather than a call that never ends. It is kept there: `| head -c N` and Claude Code's 2,000-character preview of a saved large result both keep the head, and a failure has no data, so its Error Line is last either way. The cost is that `| tail` drops a `next`.
 
 ## Considered Options
 

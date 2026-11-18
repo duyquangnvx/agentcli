@@ -25,6 +25,7 @@ import {
   type SignalName,
 } from "./output.ts";
 import type { Replacement } from "./resource.ts";
+import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
 export interface CliConfig {
@@ -67,7 +68,7 @@ export interface RunResult {
 export interface Cli {
   /** Runs one call in-process without touching `process`. Use this in tests. */
   run(argv: readonly string[], options?: RunOptions): Promise<RunResult>;
-  /** The bin's entry point: reads `process.argv`, writes to stdout and stderr, sets the exit code. */
+  /** The bin's entry point: reads `process.argv`, writes to stdout and stderr, and exits the process with the call's exit code. */
   main(argv?: readonly string[]): Promise<void>;
 }
 
@@ -84,10 +85,7 @@ interface Host
   readonly isTTY: boolean;
 }
 
-interface Ended extends Omit<RunResult, "stdout" | "stderr"> {
-  /** A signal ended the call past its grace; the command may still be running. */
-  readonly cancelled: boolean;
-}
+type Ended = Omit<RunResult, "stdout" | "stderr">;
 
 interface Reply {
   readonly outcome: Outcome;
@@ -194,6 +192,9 @@ export function createCli(config: CliConfig): Cli {
         render: parsed.options.fields === undefined ? command.render : undefined,
       };
     } catch (error) {
+      if (error instanceof Cancelled) {
+        return { outcome: { kind: "cancelled", signal: error.signal }, command };
+      }
       return { outcome: { kind: "failed", failure: failureOf(error, path, command) }, command };
     }
   }
@@ -205,15 +206,23 @@ export function createCli(config: CliConfig): Cli {
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const { outcome, command, render } = await call(argv, {
-      log,
-      readStdin: host.readStdin,
-      env: host.env,
-      envFile: host.envFile,
-      fetch: host.fetch,
-      signal: host.signal,
-      replaced: host.replaced,
-    });
+    const cancellation = watchCancellation(host.signal);
+    const { outcome, command, render } = await Promise.race([
+      call(argv, {
+        log,
+        readStdin: host.readStdin,
+        env: host.env,
+        envFile: host.envFile,
+        fetch: host.fetch,
+        signal: host.signal,
+        replaced: host.replaced,
+        cancellation,
+      }),
+      cancellation.expired.then(
+        (cancelled): Called => ({ outcome: cancelled, command: undefined }),
+      ),
+    ]);
+    cancellation.stop();
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
@@ -224,14 +233,14 @@ export function createCli(config: CliConfig): Cli {
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
-    return { ...rest, cancelled: outcome.kind === "cancelled" };
+    return rest;
   }
 
   return {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
-      const { cancelled: _, ...ended } = await execute(
+      const ended = await execute(
         argv,
         {
           out: (text) => out.push(text),
@@ -266,13 +275,19 @@ export function createCli(config: CliConfig): Cli {
       const onSigterm = () => onSignal("SIGTERM");
       process.on("SIGINT", onSigint);
       process.on("SIGTERM", onSigterm);
+      // A signal while output waits on a reader ends the call, as a cancelled one ends.
+      const settled = async (stream: NodeJS.WriteStream): Promise<void> => {
+        if ((await flushedWithin(stream, cancel.signal)) === "signal") {
+          process.exit(SIGNAL_EXIT[signalOf(cancel.signal)]);
+        }
+      };
       try {
-        const { exitCode, cancelled } = await execute(
+        const { exitCode } = await execute(
           argv,
           {
             out: (text) => process.stdout.write(`${text}\n`),
             err: (text) => process.stderr.write(`${text}\n`),
-            flushed: () => flushed(process.stderr),
+            flushed: () => settled(process.stderr),
           },
           {
             isTTY: Boolean(process.stdout.isTTY),
@@ -285,11 +300,9 @@ export function createCli(config: CliConfig): Cli {
           },
         );
         process.exitCode = exitCode;
-        // The command ignored the signal and may keep the process alive; the call is over.
-        if (cancelled) {
-          await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
-          process.exit(exitCode);
-        }
+        await Promise.all([settled(process.stdout), settled(process.stderr)]);
+        // What the call left running, a cancelled command or a dispose past its grace, must not keep the process alive.
+        process.exit(exitCode);
       } finally {
         process.off("SIGINT", onSigint);
         process.off("SIGTERM", onSigterm);
@@ -309,8 +322,23 @@ function dropEpipe(stream: NodeJS.WriteStream): void {
   });
 }
 
-/** Settles once everything written to `stream` so far has left, or could not. */
-const flushed = (stream: NodeJS.WriteStream): Promise<void> =>
-  new Promise((resolve) => {
-    stream.write("", () => resolve());
+/** How long output waits for a reader to take what was written before it, so one that never reads cannot hold the call. */
+const FLUSH_GRACE_MS = 500;
+
+/** Settles once everything written to `stream` so far has left or could not, once `FLUSH_GRACE_MS` passes, or once the signal fires meanwhile. */
+function flushedWithin(
+  stream: NodeJS.WriteStream,
+  signal: AbortSignal,
+): Promise<"flushed" | "late" | "signal"> {
+  let timer: NodeJS.Timeout | undefined;
+  let onAbort: () => void = () => undefined;
+  return new Promise<"flushed" | "late" | "signal">((resolve) => {
+    stream.write("", () => resolve("flushed"));
+    timer = setTimeout(() => resolve("late"), FLUSH_GRACE_MS);
+    onAbort = () => resolve("signal");
+    signal.addEventListener("abort", onAbort, { once: true });
+  }).finally(() => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
   });
+}

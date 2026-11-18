@@ -20,7 +20,14 @@ import { inputOf, type ReadStdin } from "./input.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { Resource } from "./resource.ts";
 import type { FieldSpec } from "./schema.ts";
-import { activeEnv, activeResources, inScope, type Scope } from "./scope.ts";
+import {
+  activeEnv,
+  activeResources,
+  beforeSignal,
+  type Cancellation,
+  inScope,
+  type Scope,
+} from "./scope.ts";
 import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
@@ -38,6 +45,7 @@ export interface Runtime {
   readonly signal: AbortSignal;
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
+  readonly cancellation: Pick<Cancellation, "adopt">;
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -234,10 +242,16 @@ export async function invoke(
   const target = confirmedField(command);
   if (target) requireConfirm(target, values, switches, label);
   const flags = target ? without(values, CONFIRM) : values;
-  const { given, parsed: input } = await inputOf(command, flags, options.input, runtime.readStdin);
+  const { given, parsed: input } = await beforeSignal(
+    inputOf(command, flags, options.input, runtime.readStdin),
+    runtime.signal,
+  );
   if (target) checkConfirm(command, target, values[CONFIRM], given, input);
   const resources = activeResources(command, runtime.replaced);
-  const env = await readEnv(activeEnv(command, resources), runtime.env, runtime.envFile);
+  const env = await beforeSignal(
+    readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
+    runtime.signal,
+  );
   const fetch = createFetch(runtime.fetch, runtime.signal);
   return inScope(
     {
@@ -247,6 +261,7 @@ export async function invoke(
       fetch,
       signal: runtime.signal,
       log: runtime.log,
+      cancellation: runtime.cancellation,
     },
     (scope) => {
       const ctx: Context<ErrorCodes, EnvValues> = {

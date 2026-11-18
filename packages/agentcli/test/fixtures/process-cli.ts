@@ -4,10 +4,21 @@ import { createCli, defineCommand, defineResource } from "../../src/index.ts";
 // Large enough to fill a pipe's buffer, so a write that has to wait shows up in the order.
 const BIG = 200_000;
 const FOREVER_MS = 60_000;
+const FLOOD = 2_000_000;
+const TICK_MS = 1000;
 
 const conn = defineResource({
   create: () => "conn",
   dispose: (_conn, { log }) => log("disposed"),
+});
+
+// Holds the process open as a leaked socket or timer would, and never finishes.
+const leaky = defineResource({
+  create: () => "leaky",
+  dispose: () =>
+    new Promise<void>(() => {
+      setInterval(() => undefined, TICK_MS);
+    }),
 });
 
 const cli = createCli({
@@ -34,6 +45,28 @@ const cli = createCli({
         throw ctx.fail("NOT_FOUND", "No such item.");
       },
     }),
+    flood: defineCommand({
+      description: "Log more than a pipe holds, then return data.",
+      input: z.object({}),
+      examples: [{ input: {} }],
+      run: (_input, ctx) => {
+        ctx.log("-".repeat(FLOOD));
+        return "done";
+      },
+    }),
+    linger: defineCommand({
+      description: "Return data, with a resource whose dispose never ends.",
+      input: z.object({}),
+      uses: { leaky },
+      examples: [{ input: {} }],
+      run: () => "done",
+    }),
+    echo: defineCommand({
+      description: "Echo the input.",
+      input: z.object({ text: z.string().describe("Text to echo") }),
+      examples: [{ input: { text: "hi" } }],
+      run: (input) => input.text,
+    }),
     wait: defineCommand({
       description: "Wait, ignoring the signal.",
       input: z.object({}),
@@ -48,4 +81,6 @@ const cli = createCli({
   },
 });
 
+// Once main has installed its signal handlers, which it does before its first await.
+if (process.env.FIXTURE_SAY_STARTED) setImmediate(() => process.stderr.write("started\n"));
 await cli.main();

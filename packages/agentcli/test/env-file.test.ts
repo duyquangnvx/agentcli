@@ -117,7 +117,11 @@ test("main reads the env file at $XDG_CONFIG_HOME/<name>/.env", async () => {
     out.push(String(chunk));
     return true;
   });
+  // process.exit never returns; the stub returns so the test can read what main wrote.
+  const exit = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as typeof process.exit);
   await cli.main(["whoami", "--json"]);
-  expect(process.exitCode).toBe(0);
+  expect(exit).toHaveBeenCalledWith(0);
   expect(JSON.parse(out.join(""))).toMatchObject({ TOKEN: "from-config-folder" });
 });

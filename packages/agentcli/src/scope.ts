@@ -53,6 +53,7 @@ export interface ScopeOptions {
   readonly fetch: CtxFetch;
   readonly signal: AbortSignal;
   readonly log: (message: string) => void;
+  readonly cancellation: Pick<Cancellation, "adopt">;
 }
 
 /** What the command's runner gets from the scope. */
@@ -98,37 +99,66 @@ async function disposeOne({ resource, value }: Created, log: (m: string) => void
   }
 }
 
-interface Grace {
-  /** Settles with the cancelled outcome once the signal has waited out `ABORT_GRACE_MS`. */
+/** Thrown to stop a call that a signal cancelled before its command started. */
+export class Cancelled extends Error {
+  readonly signal: SignalName;
+
+  constructor(signal: SignalName) {
+    super(`The call was cancelled by ${signal}.`);
+    this.name = "Cancelled";
+    this.signal = signal;
+  }
+}
+
+/** `work`, unless the signal comes first, as when reading a stdin that never ends. */
+export function beforeSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Cancelled(signalOf(signal)));
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Cancelled(signalOf(signal)));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
+/** The call's clock after a signal, whatever it is doing then. */
+export interface Cancellation {
+  /** Settles `ABORT_GRACE_MS` after the signal, once every adopted scope is closed. */
   readonly expired: Promise<Outcome>;
+  /** Has `close` run when the grace expires, so a scope still open is disposed. */
+  adopt(close: () => Promise<void>): void;
   stop(): void;
 }
 
-function abortGrace(signal: AbortSignal): Grace {
+export function watchCancellation(signal: AbortSignal): Cancellation {
   let timer: NodeJS.Timeout | undefined;
-  let onAbort: (() => void) | undefined;
+  let closers: readonly (() => Promise<void>)[] = [];
+  let onAbort: () => void = () => undefined;
   const expired = new Promise<Outcome>((resolve) => {
     onAbort = () => {
-      timer = setTimeout(
-        () => resolve({ kind: "cancelled", signal: signalOf(signal) }),
-        ABORT_GRACE_MS,
-      );
+      timer = setTimeout(async () => {
+        for (const close of closers) await close();
+        resolve({ kind: "cancelled", signal: signalOf(signal) });
+      }, ABORT_GRACE_MS);
     };
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
   });
   return {
     expired,
+    adopt: (close) => {
+      closers = [...closers, close];
+    },
     stop: () => {
       clearTimeout(timer);
-      if (onAbort) signal.removeEventListener("abort", onAbort);
+      signal.removeEventListener("abort", onAbort);
     },
   };
 }
 
 /**
  * Creates the resources in order, runs `work`, and disposes them in reverse, however it ends.
- * A signal stops creation; a call still running `ABORT_GRACE_MS` after it ends cancelled.
+ * A signal stops creation; the call's `Cancellation` closes the scope when its grace expires.
  */
 export async function inScope(
   options: ScopeOptions,
@@ -160,6 +190,7 @@ export async function inScope(
     })();
     return closing;
   };
+  options.cancellation.adopt(close);
 
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
@@ -172,7 +203,11 @@ export async function inScope(
         signal,
         fail: (code, message, failOptions) => new CliError(code, message, failOptions),
       });
-      if (closing) return { kind: "cancelled", signal: signalOf(signal) };
+      if (closing) {
+        // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
+        await disposeOne({ resource, value }, log);
+        return { kind: "cancelled", signal: signalOf(signal) };
+      }
       values.set(resource.resource, value);
       created = [...created, { resource, value }];
     }
@@ -180,17 +215,9 @@ export async function inScope(
     return work(scope);
   };
 
-  const grace = abortGrace(signal);
-  const running = run();
   try {
-    const outcome = await Promise.race([running, grace.expired]);
-    if (outcome.kind === "cancelled") {
-      // The command may still settle after the call ended; the CLI's log drops what it says then.
-      running.catch((error: unknown) => log(`The cancelled command failed: ${messageOf(error)}`));
-    }
-    return outcome;
+    return await run();
   } finally {
-    grace.stop();
     await close();
   }
 }
