@@ -387,7 +387,8 @@ export function wantsJson(
   return json;
 }
 
-const isDefault = (field: FieldSpec, value: unknown): boolean =>
+/** Whether `value` is the field's default, which rendering leaves out. */
+export const isDefault = (field: FieldSpec, value: unknown): boolean =>
   field.default !== undefined && JSON.stringify(field.default) === JSON.stringify(value);
 
 // A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.

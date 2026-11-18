@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import type { z } from "zod";
 import { type Command, type Context, type ListInput, Page } from "./command.ts";
 import { type Carried, commandLine, type Parsed } from "./command-line.ts";
@@ -43,25 +44,30 @@ function checkLimit(data: unknown, limit: number, label: string): void {
   );
 }
 
-/** The call that continues a result, checked to parse back to `input`. */
+/** The call that continues a result with `cursor`, checked to parse back to `given` and the cursor. */
 function nextOf(
   command: Compiled,
-  input: Readonly<Record<string, unknown>>,
+  given: Readonly<Record<string, unknown>>,
+  cursor: unknown,
   label: string,
   cliName: string,
   carried: Carried,
 ): Next {
+  if (typeof cursor !== "string" || cursor === "") {
+    throw frameworkError(
+      "OUTPUT_INVALID",
+      `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
+      { hint: BUG_HINT },
+    );
+  }
+  const input = { ...given, cursor };
   const issue = commandLineIssue(command, input, label);
   if (issue) {
     throw frameworkError("OUTPUT_INVALID", `"${label}" returned a next page whose call ${issue}`, {
       hint: BUG_HINT,
     });
   }
-  const { cursor } = input;
-  return {
-    command: commandLine(cliName, command, input, carried),
-    ...(typeof cursor === "string" ? { cursor } : {}),
-  };
+  return { command: commandLine(cliName, command, input, carried), cursor };
 }
 
 /** The parsed input of a List Command, which its Compiled input gives `limit` and maybe `cursor`. */
@@ -122,7 +128,7 @@ export async function invoke(
         data: paths ? project(conformed, paths) : conformed,
         next:
           page &&
-          nextOf(command, { ...givenInput, cursor: page.cursor }, label, runtime.cliName, {
+          nextOf(command, givenInput, page.cursor, label, runtime.cliName, {
             fields: paths?.join(","),
             json: switches.has("json"),
           }),

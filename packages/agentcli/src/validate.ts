@@ -1,6 +1,6 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { parse, render } from "./command-line.ts";
+import { isDefault, parse, render } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
@@ -188,12 +188,20 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
   });
 }
 
-/** Why `input` does not come back from its own Command Line, or undefined when it does. */
+const holdsNul = (value: unknown): boolean => {
+  if (typeof value === "string") return value.includes("\u0000");
+  if (typeof value === "object" && value !== null) return Object.values(value).some(holdsNul);
+  return false;
+};
+
+/** Why `input` does not come back from its own Command Line, or undefined when it does. Compared before the schema, so a default computed per call never differs. */
 function roundTrip(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
   label: string,
 ): string | undefined {
+  const nul = command.fields.find((field) => holdsNul(input[field.key]));
+  if (nul) return `${nul.flag} holds a NUL character, which a shell argument cannot carry`;
   let values: Readonly<Record<string, unknown>>;
   try {
     values = parse(command, render(command, input), label).values;
@@ -203,13 +211,12 @@ function roundTrip(
   }
   const result = command.input.safeParse(values);
   if (!result.success) return firstIssue(result.error);
-  const expected = command.input.parse(input);
-  const changed = command.fields.find(
-    (field) => !isDeepStrictEqual(result.data[field.key], expected[field.key]),
-  );
-  return changed
-    ? `${changed.flag} parses back as ${inspect(result.data[changed.key])}`
-    : undefined;
+  const changed = command.fields.find((field) => {
+    const given = input[field.key];
+    const back = values[field.key];
+    return !isDeepStrictEqual(back, given) && !(back === undefined && isDefault(field, given));
+  });
+  return changed ? `${changed.flag} parses back as ${inspect(values[changed.key])}` : undefined;
 }
 
 /** Why `input` cannot be handed to a caller as a Command Line of `command`, or undefined when it can. */

@@ -164,33 +164,6 @@ test("a cursor that starts with a dash still continues the call", async () => {
   expect((await dashed.run(words)).data).toEqual([{ q: "--bar", limit: 2, cursor: "--foo" }]);
 });
 
-test("a cursor that is not a string fails as OUTPUT_INVALID instead of printing a next that does not parse", async () => {
-  const numbered = createCli({
-    name: "x",
-    version: "1.0.0",
-    commands: {
-      items: defineCommand({
-        description: "List items.",
-        input: z.object({}),
-        output: z.array(z.number()),
-        list: { limit: 2 },
-        examples: [{ input: {} }],
-        // As untyped JavaScript would pass it.
-        run: (_input, ctx) => ctx.page([1], 2 as unknown as string),
-      }),
-    },
-  });
-  const r = await numbered.run(["items"]);
-  expect(r.exitCode).toBe(1);
-  expect(r.stdout).toBe("");
-  expect(r.next).toBeUndefined();
-  expect(r.error).toMatchObject({
-    code: "OUTPUT_INVALID",
-    message:
-      '"x items" returned a next page whose call fails the input schema: cursor: Invalid input: expected string, received number',
-  });
-});
-
 const invalid = (...lines: string[]) =>
   new Error(["Invalid command definitions:", ...lines.map((line) => `  ${line}`)].join("\n"));
 
@@ -438,4 +411,90 @@ test("ctx.fail's run may name a List Command", async () => {
     },
   });
   expect((await failing.run(["get"])).error?.hint).toBe("Run: x items --tag a");
+});
+
+const pagedWith = (cursor: unknown, input: z.ZodObject = z.object({})) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input,
+        output: z.array(z.number()),
+        list: { limit: 2 },
+        examples: [{ input: {} }],
+        // As untyped JavaScript could pass it.
+        run: (_input, ctx) => ctx.page([1], cursor as string),
+      }),
+    },
+  });
+
+test("a default computed per call stays out of next and never fails the call", async () => {
+  let calls = 0;
+  const asOf = z
+    .string()
+    .default(() => String(++calls))
+    .describe("Snapshot time");
+  const r = await pagedWith("c2", z.object({ asOf })).run(["items"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.next).toEqual({ command: "x items --cursor c2", cursor: "c2" });
+});
+
+test.each([
+  ["undefined", undefined],
+  ["a number", 2],
+  ["empty", ""],
+])(
+  "a cursor that is %s fails as OUTPUT_INVALID instead of a next that repeats the page",
+  async (_, cursor) => {
+    const r = await pagedWith(cursor).run(["items"]);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.error?.code).toBe("OUTPUT_INVALID");
+    expect(r.error?.message).toMatch(
+      /^"x items" returned a cursor that is not a non-empty string: /,
+    );
+  },
+);
+
+test("a cursor holding a NUL character fails as OUTPUT_INVALID, since no shell argument carries it", async () => {
+  const r = await pagedWith("a\u0000b").run(["items"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
+  expect(r.error?.message).toMatch(/NUL/);
+});
+
+test("an example holding a NUL character is a createCli issue", () => {
+  const nul = defineCommand({
+    description: "x",
+    input: z.object({ q: z.string().describe("Query") }),
+    examples: [{ input: { q: "a\u0000b" } }],
+    run: () => null,
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { nul } })).toThrow(
+    "nul: Example 1 does not survive its command line: --q holds a NUL character, which a shell argument cannot carry",
+  );
+});
+
+test("a run hint holding a NUL character fails the call as INTERNAL instead of printing it", async () => {
+  const failing = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items,
+      get: defineCommand({
+        description: "Get one.",
+        input: z.object({}),
+        errors: { GONE: { exit: "notFound", description: "It is gone." } },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          throw ctx.fail("GONE", "Gone.", { run: { command: items, input: { tag: "a\u0000" } } });
+        },
+      }),
+    },
+  });
+  const r = await failing.run(["get"]);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toMatch(/--tag holds a NUL character/);
 });
