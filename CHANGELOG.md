@@ -34,6 +34,11 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- **Breaking:** `ctx.fetch` no longer follows a redirect answering a POST or PATCH. The 3xx comes back to the command with its `Location` header, since following it could resend a write, or turn a failure on the next hop into a retryable `UNAVAILABLE` after the write was applied. Other methods still follow redirects. A command that relied on following one reads `Location` itself: after a 303, fetch it with a GET.
+- `ctx.fetch` judges a 429, 503 or other 5xx from its status and headers, without reading its body, so a body that stalls or drops no longer turns a 429 or 503 into `UNANSWERED` and loses `details.retryAt`.
+- A server certificate or TLS handshake that fails, which happens before the request is written, fails as `CONNECTION_NOT_SECURE`, exit 1, with a hint saying nothing was sent. A POST or PATCH used to fail as `UNANSWERED`, "may have taken effect".
+- A `Retry-After` that names no valid time, such as a number of seconds past the year 275760, is ignored: the call fails as `UNAVAILABLE` without `details.retryAt`, instead of as `INTERNAL`.
+- The `Response` `ctx.fetch` returns keeps the final `url`, `redirected` and `type`, also through `clone()`, so `new URL(path, response.url)` resolves against the URL that answered. They used to be `""`, `false` and `"default"`.
 - A request `ctx.fetch` cannot send, such as one to a URL holding a user and password, fails as `INTERNAL` with `<METHOD> <origin><path> could not be sent.` Its message used to be the `fetch` error's, which quoted the whole URL, credentials and query included.
 - A nullable string field, `z.string().nullable()`, is a string flag: `--name 123`, `--name false` and `--name null` pass the text as given, and help shows `<string>`. It used to be a JSON flag, so the first two failed as `INVALID_INPUT` and `--name null` set null. Pass null through `--input`.
 - A write to a closed stdout or stderr is dropped silently, and the call exits with its own code: `todo list | head -c 10` used to print a `write EPIPE` stack and exit 1. A failure keeps its Exit Class, so `set -o pipefail` still sees it.

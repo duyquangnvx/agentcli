@@ -171,8 +171,8 @@ test("a server that never answers fails at the deadline", async () => {
 
 `fetch` replaces what `ctx.fetch` sends through, so a test plays the server. The framework still applies its deadline and classifies the outcome, so a test sees the same `UNAVAILABLE` or `UNANSWERED` a caller would:
 
-- Answer with a `Response`. A 429 or 503 fails as `UNAVAILABLE`, another 5xx as `UNANSWERED` for a POST or PATCH, and anything below 500 returns to the Command.
-- Throw what Node's `fetch` throws for a network failure: a `TypeError` whose `cause` carries the socket error's `code`. `ECONNREFUSED` and other failures to connect are `UNAVAILABLE`; a dropped connection, such as `UND_ERR_SOCKET`, is `UNANSWERED` for a POST or PATCH. Any other thrown error is a bug in the fake and fails as `INTERNAL`.
+- Answer with a `Response`. A 429 or 503 fails as `UNAVAILABLE`, another 5xx as `UNANSWERED` for a POST or PATCH, and anything below 500 returns to the Command. A POST or PATCH reaches the fake with `redirect: "manual"`, so a fake that plays a redirect for one answers the 3xx itself.
+- Throw what Node's `fetch` throws for a network failure: a `TypeError` whose `cause` carries the socket error's `code`. `ECONNREFUSED` and other failures to connect are `UNAVAILABLE`; a dropped connection, such as `UND_ERR_SOCKET`, is `UNANSWERED` for a POST or PATCH, and a certificate that fails verification, such as `DEPTH_ZERO_SELF_SIGNED_CERT`, is `CONNECTION_NOT_SECURE`. Any other thrown error is a bug in the fake and fails as `INTERNAL`.
 - Play a server that never answers by rejecting with `init.signal.reason` when `init.signal` aborts, as the real `fetch` does. The deadline works through that signal: a fake that ignores it answers late and passes, or never settles and hangs the test. The deadline then fails as `UNAVAILABLE` for a GET and `UNANSWERED` for a POST or PATCH.
 
 Without `fetch`, `ctx.fetch` uses the global `fetch` and reaches the network.

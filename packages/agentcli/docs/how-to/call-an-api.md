@@ -65,10 +65,26 @@ export const show = defineCommand({
 | --- | --- | --- |
 | No connection opened, or the server answered 429 or 503 | `UNAVAILABLE` | `UNAVAILABLE` |
 | The deadline passed, the connection dropped, or another 5xx | `UNAVAILABLE` | `UNANSWERED` |
+| The server's certificate or TLS handshake failed | `CONNECTION_NOT_SECURE` | `CONNECTION_NOT_SECURE` |
 
+- **A 429, 503 or other 5xx is judged from its status and headers** as soon as they arrive; its body is dropped unread, so a body that stalls cannot turn a refusal into an `UNANSWERED`.
+- **`CONNECTION_NOT_SECURE`** exits 1 with `retryable: false`: the connection failed before the request was written, so nothing was applied, but re-running fails the same way until the certificate verifies or the machine trusts its CA.
 - **`UNAVAILABLE`** exits 4 with `retryable: true`: the request cannot have been applied, or its method is idempotent, so the caller re-runs the same command later. When the server sent `Retry-After`, `details.retryAt` and the hint name the time to wait for.
 - **`UNANSWERED`** exits 1 with `retryable: false`. It is an **Unanswered Request**: the write may have been applied, and re-running it may apply it twice. Its hint tells the caller to check before re-running, so give a write command a read command the caller can check with.
 - A 5xx body is discarded, and both errors name the method, origin and path, never the query, which may carry a token. See [ADR 0004](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0004-the-rerun-is-the-retry.md).
+
+## Follow a redirect after a write
+
+A GET, HEAD, OPTIONS, TRACE, PUT or DELETE follows redirects as `fetch` does, and the `Response` keeps the final `url` and `redirected: true`. A POST or PATCH never follows one: following could resend the write, or report a failure on the next hop as safe to re-run when the write was already applied. The 3xx comes back to the command with its `Location` header, and the command decides. After a `303 See Other`, read the result with a GET:
+
+```ts
+const location = created.status === 303 ? created.headers.get("location") : null;
+const response = location ? await ctx.fetch(new URL(location, created.url)) : created;
+```
+
+`created` is the POST's `Response`. Add the `authorization` header to the GET only when the new URL has the API's origin, so a redirect elsewhere never receives the token.
+
+A 307 or 308 asks for the same write again at another URL. Treat it as an error of the command's own unless the API documents that the first send was not applied.
 
 ## Page through an API's results
 

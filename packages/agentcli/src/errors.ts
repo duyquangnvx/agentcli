@@ -35,6 +35,7 @@ export type FrameworkCode =
   | "ENV_FILE_UNREADABLE"
   | "UNAVAILABLE"
   | "UNANSWERED"
+  | "CONNECTION_NOT_SECURE"
   | "UNSAFE_METHOD_IN_PLAN"
   | "FILE_NOT_FOUND"
   | "NOT_A_FILE"
@@ -91,6 +92,11 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     exit: "failure",
     description:
       "A request that changes data got no answer, so it may have taken effect; check before re-running.",
+  },
+  CONNECTION_NOT_SECURE: {
+    exit: "failure",
+    description:
+      "The server's certificate or TLS handshake failed, so nothing was sent; re-running fails the same way until it is fixed.",
   },
   UNSAFE_METHOD_IN_PLAN: {
     exit: "failure",

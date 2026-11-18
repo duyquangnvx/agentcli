@@ -15,7 +15,44 @@ const NOT_CONNECTED = new Set([
   "EHOSTUNREACH",
   "ENETUNREACH",
   "UND_ERR_CONNECT_TIMEOUT",
+  "ERR_TLS_HANDSHAKE_TIMEOUT",
 ]);
+
+// Node's codes for a server certificate that fails verification (https://nodejs.org/api/tls.html#x509-certificate-error-codes); the TLS handshake fails before the request is written.
+const UNTRUSTED = new Set([
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_CRL",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECRYPT_CRL_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "CERT_SIGNATURE_FAILURE",
+  "CRL_SIGNATURE_FAILURE",
+  "CERT_NOT_YET_VALID",
+  "CERT_HAS_EXPIRED",
+  "CRL_NOT_YET_VALID",
+  "CRL_HAS_EXPIRED",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "ERROR_IN_CRL_LAST_UPDATE_FIELD",
+  "ERROR_IN_CRL_NEXT_UPDATE_FIELD",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_CHAIN_TOO_LONG",
+  "CERT_REVOKED",
+  "INVALID_CA",
+  "PATH_LENGTH_EXCEEDED",
+  "INVALID_PURPOSE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+// OpenSSL's handshake failures, such as no shared protocol version, reach Node as `ERR_SSL_<reason>`.
+const isHandshakeFailure = (code: string): boolean =>
+  UNTRUSTED.has(code) || code.startsWith("ERR_SSL_");
 
 // RFC 9110 §9.2.1: these request no change on the server.
 const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
@@ -54,8 +91,10 @@ const MS_PER_SECOND = 1000;
 function retryAtOf(response: Response): string | undefined {
   const value = response.headers.get("retry-after")?.trim();
   if (!value) return undefined;
-  const at = /^\d+$/.test(value) ? Date.now() + Number(value) * MS_PER_SECOND : Date.parse(value);
-  return Number.isNaN(at) ? undefined : new Date(at).toISOString();
+  const at = new Date(
+    /^\d+$/.test(value) ? Date.now() + Number(value) * MS_PER_SECOND : Date.parse(value),
+  );
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
 function unavailable(target: string, why: string, { cause, retryAt }: Failure): CliError {
@@ -64,6 +103,17 @@ function unavailable(target: string, why: string, { cause, retryAt }: Failure): 
     ...(retryAt ? { details: { retryAt } } : {}),
     cause,
   });
+}
+
+function notSecure(target: string, cause: unknown): CliError {
+  return frameworkError(
+    "CONNECTION_NOT_SECURE",
+    `${target} could not be sent: the connection could not be secured.`,
+    {
+      hint: "Nothing was sent. Re-running fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
+      cause,
+    },
+  );
 }
 
 /** What the server may or may not have applied: a re-run is only safe for an idempotent method. See docs/adr/0004-the-rerun-is-the-retry.md. */
@@ -78,14 +128,32 @@ function unanswered({ method, target }: Sent, why: string, failure: Failure): Cl
 /** Well under an agent harness's own timeout, so the command reports its failure before it is killed. */
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** The body read under the deadline, so a stall while reading is classified like a stall before the headers. */
-async function buffered(response: Response): Promise<Response> {
-  const body = response.body ? await response.arrayBuffer() : null;
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
+// Statuses whose Response must be built without a body (Fetch standard, "null body status").
+const NULL_BODY = new Set([204, 205, 304]);
+
+/** A Response over `body`, keeping what a constructed Response cannot set: its final `url`, `redirected` and `type`. */
+function replaying(original: Response, body: ArrayBuffer): Response {
+  const copy = new Response(NULL_BODY.has(original.status) ? null : body, {
+    status: original.status,
+    statusText: original.statusText,
+    headers: original.headers,
   });
+  Object.defineProperties(copy, {
+    url: { value: original.url },
+    redirected: { value: original.redirected },
+    type: { value: original.type },
+    clone: { value: () => replaying(original, body) },
+  });
+  return copy;
+}
+
+/** The body read under the deadline, so a stall while reading is classified like a stall before the headers. */
+const buffered = async (response: Response): Promise<Response> =>
+  replaying(response, await response.arrayBuffer());
+
+/** The answer is judged from its status and headers alone, so a body that fails while it is dropped changes nothing. */
+async function discard(response: Response): Promise<void> {
+  await response.body?.cancel().catch((): undefined => undefined);
 }
 
 /** A slow uplink still sends a body in time; a size-based budget keeps `fetch` sending `Content-Length`, which a stream body would drop. */
@@ -105,36 +173,56 @@ function sizeOf(body: RequestInit["body"] | File): number {
 const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
 
+/** A thrown send or body read as the failure a caller can act on, judged by what may have reached the server. */
+function failureOf(request: Sent, error: unknown, signal: AbortSignal, timeoutMs: number): Error {
+  if (signal.aborted && error === signal.reason) {
+    return unanswered(request, `did not answer within ${timeoutMs} ms`, { cause: error });
+  }
+  // undici's own message can quote the whole URL, credentials and query included.
+  if (!isNetworkError(error)) {
+    return new Error(`${request.target} could not be sent.`, { cause: error });
+  }
+  const code = errnoOf(error.cause);
+  if (code !== undefined && NOT_CONNECTED.has(code)) {
+    return unavailable(request.target, "could not connect", { cause: error });
+  }
+  if (code !== undefined && isHandshakeFailure(code)) return notSecure(request.target, error);
+  return unanswered(request, "lost its connection", { cause: error });
+}
+
+/** The failure a status stands for, or nothing when the answer goes back to the command. */
+function refusalOf(request: Sent, response: Response): CliError | undefined {
+  const why = `answered ${response.status}`;
+  const retryAt = retryAtOf(response);
+  if (REFUSED.has(response.status)) return unavailable(request.target, why, { retryAt });
+  if (response.status >= SERVER_ERROR) return unanswered(request, why, { retryAt });
+  return undefined;
+}
+
 export function createFetch(send: typeof fetch): CtxFetch {
   return async (input, init = {}) => {
     const { timeoutMs: base = DEFAULT_TIMEOUT_MS, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
     const request = sentOf(input, rest);
     const signal = AbortSignal.timeout(timeoutMs);
+    // Following a redirect resends or replaces a write that may already be applied, so the command decides.
+    const redirect = IDEMPOTENT.has(request.method) ? rest.redirect : "manual";
     let response: Response;
     try {
-      response = await send(input, { ...rest, signal });
-      if (response.status >= SERVER_ERROR) await response.body?.cancel();
-      else response = await buffered(response);
+      response = await send(input, { ...rest, ...(redirect ? { redirect } : {}), signal });
     } catch (error) {
-      if (signal.aborted && error === signal.reason) {
-        throw unanswered(request, `did not answer within ${timeoutMs} ms`, { cause: error });
-      }
-      // undici's own message can quote the whole URL, credentials and query included.
-      if (!isNetworkError(error)) {
-        throw new Error(`${request.target} could not be sent.`, { cause: error });
-      }
-      const code = errnoOf(error.cause);
-      if (code !== undefined && NOT_CONNECTED.has(code)) {
-        throw unavailable(request.target, "could not connect", { cause: error });
-      }
-      throw unanswered(request, "lost its connection", { cause: error });
+      throw failureOf(request, error, signal, timeoutMs);
     }
-    const why = `answered ${response.status}`;
-    const retryAt = retryAtOf(response);
-    if (REFUSED.has(response.status)) throw unavailable(request.target, why, { retryAt });
-    if (response.status >= SERVER_ERROR) throw unanswered(request, why, { retryAt });
-    return response;
+    const refusal = refusalOf(request, response);
+    if (refusal) {
+      await discard(response);
+      throw refusal;
+    }
+    try {
+      return await buffered(response);
+    } catch (error) {
+      throw failureOf(request, error, signal, timeoutMs);
+    }
   };
 }
 

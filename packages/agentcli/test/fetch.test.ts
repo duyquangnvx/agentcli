@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
@@ -158,22 +160,27 @@ test("a body that stalls mid-stream fails at the deadline", async () => {
   expect(r.error?.code).toBe("UNANSWERED");
 });
 
-/** A real server on a free local port, closed once `use` ends. */
-async function withServer<T>(
-  handle: Parameters<typeof createServer>[1],
+type Handler = Parameters<typeof createServer>[1];
+
+/** `server` listening on a free local port, closed once `use` ends. */
+async function listening<T>(
+  server: Server | HttpsServer,
+  scheme: "http" | "https",
   use: (origin: string) => Promise<T>,
 ): Promise<T> {
-  const server: Server = createServer(handle);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   try {
-    return await use(`http://127.0.0.1:${address.port}`);
+    return await use(`${scheme}://127.0.0.1:${address.port}`);
   } finally {
     server.closeAllConnections();
     server.close();
   }
 }
+
+const withServer = <T>(handle: Handler, use: (origin: string) => Promise<T>): Promise<T> =>
+  listening(createServer(handle), "http", use);
 
 const sendTo = createCli({
   name: "api",
@@ -192,7 +199,15 @@ const sendTo = createCli({
           method: input.method,
           timeoutMs: DEADLINE_MS,
         });
-        return response.text();
+        return {
+          status: response.status,
+          location: response.headers.get("location"),
+          url: response.url,
+          redirected: response.redirected,
+          clonedUrl: response.clone().url,
+          sibling: new URL("sibling", response.url).href,
+          body: await response.text(),
+        };
       },
     }),
   },
@@ -318,4 +333,108 @@ test("a GET from plan and a POST from apply are sent", async () => {
   const r = await publishing("GET").run(["publish"], { fetch: recording(sent) });
   expect(r.exitCode).toBe(0);
   expect(sent).toEqual(["GET /plan", "POST /apply"]);
+});
+
+const DISCARD_PORT = 9;
+
+test.each([
+  ["POST", 303, "/done"],
+  ["PATCH", 307, `http://127.0.0.1:${DISCARD_PORT}/elsewhere`],
+])(
+  "a %s answered %i returns the redirect to the command unfollowed, since following could apply it twice",
+  async (method, status, location) => {
+    let followed = 0;
+    const r = await withServer(
+      (request, response) => {
+        if (request.url === "/done") followed += 1;
+        response.writeHead(status, { location });
+        response.end();
+      },
+      (origin) => sendTo.run(["send", method, `${origin}/posts`]),
+    );
+    expect(r.exitCode).toBe(0);
+    expect(r.data).toMatchObject({ status, location, redirected: false });
+    expect(followed).toBe(0);
+  },
+);
+
+test("a GET follows a redirect, and its Response keeps the final url and redirected", async () => {
+  let origin = "";
+  const r = await withServer(
+    (request, response) => {
+      if (request.url === "/old") {
+        response.writeHead(301, { location: "/new/page" });
+        response.end();
+        return;
+      }
+      response.end("moved here");
+    },
+    (at) => {
+      origin = at;
+      return sendTo.run(["send", "GET", `${at}/old`]);
+    },
+  );
+  expect(r.data).toEqual({
+    status: 200,
+    location: null,
+    url: `${origin}/new/page`,
+    redirected: true,
+    clonedUrl: `${origin}/new/page`,
+    sibling: `${origin}/new/sibling`,
+    body: "moved here",
+  });
+});
+
+test.each([
+  [429, "UNAVAILABLE"],
+  [503, "UNAVAILABLE"],
+  [502, "UNANSWERED"],
+])(
+  "a %i whose body stalls is judged from its status and headers, without waiting for the body",
+  async (status, code) => {
+    const r = await withServer(
+      (_request, response) => {
+        response.writeHead(status, { "retry-after": "120" });
+        response.write("partial");
+      },
+      (origin) => sendTo.run(["send", "POST", `${origin}/me/feed`]),
+    );
+    expect(r.error?.code).toBe(code);
+    expect(r.error?.message).toContain(`answered ${status}`);
+    if (code === "UNAVAILABLE") expect(r.error?.details).toHaveProperty("retryAt");
+  },
+);
+
+test.each(["99999999999999999", "soon", "Thu, 99 Foo 2026 99:99:99 GMT"])(
+  "a Retry-After of %s that names no time is ignored, and the 503 stays UNAVAILABLE",
+  async (value) => {
+    const r = await cli.run(["send", "GET", "/me"], {
+      fetch: answering(503, { "retry-after": value }),
+    });
+    expect(r.exitCode).toBe(4);
+    expect(r.error?.code).toBe("UNAVAILABLE");
+    expect(r.error?.details).toBeUndefined();
+  },
+);
+
+test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE, saying nothing was sent", async () => {
+  const fixtures = new URL("fixtures/", import.meta.url);
+  let reached = 0;
+  const server = createHttpsServer(
+    {
+      key: await readFile(new URL("self-signed.key", fixtures)),
+      cert: await readFile(new URL("self-signed.crt", fixtures)),
+    },
+    (_request, response) => {
+      reached += 1;
+      response.end("{}");
+    },
+  );
+  const r = await listening(server, "https", (origin) =>
+    sendTo.run(["send", "POST", `${origin}/me/feed`]),
+  );
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", retryable: false });
+  expect(r.error?.hint).toMatch(/nothing was sent/i);
+  expect(reached).toBe(0);
 });
