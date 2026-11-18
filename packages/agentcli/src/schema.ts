@@ -10,6 +10,8 @@ export interface FieldSpec {
   readonly required: boolean;
   readonly description: string | undefined;
   readonly default: unknown;
+  /** The values a string field takes, when it takes only those. */
+  readonly enum: readonly string[] | undefined;
 }
 
 export type JsonSchema = Readonly<Record<string, unknown>>;
@@ -58,6 +60,9 @@ function kindOf(schema: JsonSchema | undefined): Kind {
   }
 }
 
+const stringsIn = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
+
 function unwrapNullable(schema: JsonSchema): JsonSchema {
   const variants = nonNullVariants(schema);
   return variants?.length === 1 ? { ...schema, ...variants[0] } : schema;
@@ -80,6 +85,7 @@ export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
       required: required.has(key),
       description: typeof raw.description === "string" ? raw.description : undefined,
       default: raw.default,
+      enum: stringsIn((isSchema(prop.items) ? prop.items : prop).enum),
     };
   });
 }

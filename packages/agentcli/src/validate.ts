@@ -1,7 +1,7 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
-import { GLOBAL_FLAGS, parse, render } from "./command-line.ts";
-import type { Compiled } from "./compile.ts";
+import { parse, render } from "./command-line.ts";
+import { type Compiled, GLOBAL_FLAGS } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import type { FieldSpec } from "./schema.ts";
 

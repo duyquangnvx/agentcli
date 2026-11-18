@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+import { classify, frameworkError } from "../src/errors.ts";
 import { CliError, createCli, defineCommand, type ErrorCodes } from "../src/index.ts";
 
 const failingWith = (error: unknown, errors: ErrorCodes = {}) =>
@@ -172,4 +173,94 @@ test("an author's CliError with a framework code fails as INTERNAL, hinting at a
   expect(r.error?.hint).toMatch(
     /UNKNOWN_FLAG is a code the framework uses; declare a code of your own/,
   );
+});
+
+// The @ts-expect-error line is the assertion: the framework raises only codes from its own table.
+test("the framework raises only codes from its table, with the table's Exit Class", () => {
+  // @ts-expect-error not a framework code
+  frameworkError("NOT_FOUND", "No.");
+  expect(classify(frameworkError("UNKNOWN_FLAG", "No."), {}, "x").exit).toBe("usage");
+});
+
+const USAGE_HINT = 'Usage: x go [flags]. Run "x go --help" for flags and examples.';
+
+test("a declared usage code thrown with no hint gets the command's usage line as its hint", async () => {
+  const bad = (hint?: string) =>
+    failingWith(new CliError("FAILED", "Bad call.", hint ? { hint } : {}), declared("usage"));
+  expect((await bad().run(["go"])).error?.hint).toBe(USAGE_HINT);
+  expect((await bad("Pass --x.").run(["go"])).error?.hint).toBe("Pass --x.");
+  const other = failingWith(new CliError("FAILED", "No."), declared("notFound"));
+  expect((await other.run(["go"])).error).not.toHaveProperty("hint");
+});
+
+const listing = defineCommand({
+  description: "List todos.",
+  input: z.object({
+    all: z.boolean().default(false).describe("Include done ones"),
+    tag: z.string().optional().describe("Only this tag"),
+  }),
+  examples: [{ input: {} }],
+  run: () => [],
+});
+
+const pointing = (options: Parameters<typeof showRun>[0]) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { todo: { list: listing }, show: showRun(options) },
+  });
+
+function showRun(run: { hint?: string; tag: string }) {
+  return defineCommand({
+    description: "Show one.",
+    input: z.object({}),
+    errors: { GONE: { exit: "notFound", description: "Gone." } },
+    examples: [{ input: {} }],
+    run: (_input, ctx) => {
+      throw ctx.fail("GONE", "No such todo.", {
+        ...(run.hint ? { hint: run.hint } : {}),
+        run: { command: listing, input: { all: true, tag: run.tag } },
+      });
+    },
+  });
+}
+
+test("ctx.fail's run renders the named command's Command Line into the hint", async () => {
+  expect((await pointing({ tag: "home" }).run(["show"])).error?.hint).toBe(
+    "Run: x todo list --all --tag home",
+  );
+  expect((await pointing({ hint: "Look it up.", tag: "a b" }).run(["show"])).error?.hint).toBe(
+    "Look it up. Run: x todo list --all --tag 'a b'",
+  );
+});
+
+test("ctx.fail's run naming a command outside the CLI fails as INTERNAL", async () => {
+  const lone = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { show: showRun({ tag: "a" }) },
+  });
+  const r = await lone.run(["show"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "INTERNAL",
+    message: expect.stringMatching(/not in this CLI/),
+  });
+});
+
+// The @ts-expect-error lines are the assertions: run's input is typed by the command it names.
+test("ctx.fail's run input is typed by the named command's input", () => {
+  defineCommand({
+    description: "Fail.",
+    input: z.object({}),
+    errors: { GONE: { exit: "notFound", description: "Gone." } },
+    examples: [{ input: {} }],
+    run: (_input, ctx) => {
+      const typo = { command: listing, input: { al: true } };
+      // @ts-expect-error not a field of listing
+      if (Math.random() > 2) throw ctx.fail("GONE", "No.", { run: typo });
+      // @ts-expect-error a field of the wrong type
+      throw ctx.fail("GONE", "No.", { run: { command: listing, input: { all: "yes" } } });
+    },
+  });
 });

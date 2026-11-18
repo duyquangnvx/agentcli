@@ -243,3 +243,69 @@ test.each([
 ])("an example with %s survives its Command Line", (_, example) => {
   expect(roundTripping(fields, ["title"], example)).not.toThrow();
 });
+
+test("a flag typo hints the close spelling", async () => {
+  expect((await cli.run(["add", "A", "--titel", "B"])).error?.hint).toBe("Did you mean --title?");
+});
+
+test("a command typo hints the close name, also after help", async () => {
+  for (const argv of [["lst"], ["help", "lst"]]) {
+    const r = await cli.run(argv);
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({ code: "UNKNOWN_COMMAND", hint: 'Did you mean "list"?' });
+  }
+  expect((await cli.run(["issue", "creat"])).error?.hint).toBe('Did you mean "issue create"?');
+});
+
+test("a command with no close name lists the available ones", async () => {
+  expect((await cli.run(["zzzzzz"])).error?.hint).toMatch(/^Available: add, list, /);
+});
+
+test("--output, --format and -o hint --json and say piped output is already JSON", async () => {
+  for (const flag of ["--output", "--format", "-o"]) {
+    const r = await cli.run(["list", flag, "json"]);
+    expect(r.error?.code).toBe("UNKNOWN_FLAG");
+    expect(r.error?.hint).toMatch(/^Did you mean --json\? Piped output is already JSON\./);
+  }
+});
+
+test("a close spelling is named before the synonym, without the JSON sentence", async () => {
+  const shaped = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      draw: echo(z.object({ form: z.string().optional().describe("Shape") })),
+    },
+  });
+  expect((await shaped.run(["draw", "--format", "json"])).error?.hint).toBe(
+    "Did you mean --form or --json?",
+  );
+});
+
+test("a synonym of a flag the command does not take hints the valid flags", async () => {
+  for (const flag of ["--yes", "--force", "-f", "--max", "--per-page", "-n"]) {
+    expect((await cli.run(["list", flag])).error?.hint).toMatch(/^Valid flags: --all, /);
+  }
+});
+
+test("-h followed by true or false fails as --help does", async () => {
+  for (const argv of [
+    ["add", "-h", "false"],
+    ["-h", "false", "add"],
+    ["-h", "true"],
+  ]) {
+    expect((await cli.run(argv)).error).toMatchObject({
+      code: "UNEXPECTED_ARGUMENT",
+      hint: "--help takes no value: write --help, or --help=false.",
+    });
+  }
+});
+
+test("a usage error without a hint of its own gets the command's usage line", async () => {
+  const usage = 'Usage: todo add <title> [flags]. Run "todo add --help" for flags and examples.';
+  expect((await cli.run(["add"])).error?.hint).toBe(usage);
+  expect((await cli.run(["add", "x", "--count"])).error).toMatchObject({
+    code: "MISSING_VALUE",
+    hint: usage,
+  });
+});

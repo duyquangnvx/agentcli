@@ -1,23 +1,25 @@
 import { type Command, type CommandTree, isCommand } from "./command.ts";
-import type { Compiled } from "./compile.ts";
+import { type Compiled, GLOBAL_FLAGS, type GlobalName } from "./compile.ts";
 import { type CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 
-/** Flags the framework owns on every command. Input schemas may not use these keys. */
-export const GLOBAL_FLAGS = {
-  json: {
-    takesValue: false,
-    description: "Print JSON: data on stdout, errors on stderr (default when stdout is not a TTY)",
-  },
-} as const;
-
-type GlobalName = keyof typeof GLOBAL_FLAGS;
-
 const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
+
+/** What the parser reads words against: a command's fields and the global flags it takes. */
+export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals">;
+
+/** A group of commands takes no input, only the global flags. */
+export const GROUP_GRAMMAR: Grammar = {
+  fields: [],
+  positionals: [],
+  globals: ["help", "schema", "json", "version"],
+};
 
 export interface Parsed {
   /** The input fields' values. `--json` is read before parsing, by `wantsJson`. */
   readonly values: Readonly<Record<string, unknown>>;
+  /** The global switches the words turned on. */
+  readonly switches: ReadonlySet<GlobalName>;
 }
 
 export interface Resolved {
@@ -25,6 +27,8 @@ export interface Resolved {
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
+  /** The path began with the `help` alias, so the call asks for help and the words after the path are ignored. */
+  readonly helpAlias: boolean;
 }
 
 interface Walked extends Resolved {
@@ -33,6 +37,13 @@ interface Walked extends Resolved {
 }
 
 const SWITCH_VALUES: readonly string[] = ["true", "false"];
+
+const spelledLong = (word: string): string => (word === "-h" ? "--help" : word);
+
+const HELP_COMMAND = "help";
+
+/** `help` as the first name reads as `--help`, unless the tree has its own `help`. */
+export const hasHelpAlias = (tree: CommandTree): boolean => !Object.hasOwn(tree, HELP_COMMAND);
 
 const camel = (s: string): string => s.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
@@ -48,13 +59,21 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const path: string[] = [];
   const rest: string[] = [];
   let node: Command | CommandTree = tree;
+  let aliasOpen = hasHelpAlias(tree);
+  let helpAlias = false;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const word = itemAt(argv, i);
     if (word.startsWith("-")) {
-      const words = leadingFlag(word, argv[i + 1]);
+      const words = leadingFlag(spelledLong(word), argv[i + 1]);
       rest.push(...words);
       i += words.length - 1;
+      continue;
+    }
+    const readsAsHelp = aliasOpen && word === HELP_COMMAND;
+    aliasOpen = false;
+    if (readsAsHelp) {
+      helpAlias = true;
       continue;
     }
     const next: Command | CommandTree | undefined = Object.hasOwn(node, word)
@@ -65,22 +84,24 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
         path,
         node,
         rest: [...rest, ...argv.slice(i)],
+        helpAlias,
         unknown: { name: word, available: Object.keys(node) },
       };
     }
     path.push(word);
     node = next;
   }
-  return { path, node, rest: [...rest, ...argv.slice(i)] };
+  return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
 }
 
 /** The command the words name, or the group they stop at. */
 export function resolve(tree: CommandTree, argv: readonly string[], cliName: string): Resolved {
   const { unknown, ...resolved } = walk(tree, argv);
   if (unknown) {
-    const at = [cliName, ...resolved.path, unknown.name].join(" ");
-    throw frameworkError("UNKNOWN_COMMAND", `Unknown command "${at}".`, {
-      hint: `Available: ${unknown.available.join(", ")}.`,
+    const at = (name: string) => [...resolved.path, name].join(" ");
+    const guess = suggest(unknown.name, unknown.available);
+    throw frameworkError("UNKNOWN_COMMAND", `Unknown command "${cliName} ${at(unknown.name)}".`, {
+      hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
       details: { available: unknown.available },
     });
   }
@@ -154,10 +175,11 @@ type Token =
 const SHORT_FLAG = /^-[A-Za-z]/;
 
 /** Classifies words without failing, so the parser and `wantsJson` read flags the same way. */
-function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>): Token[] {
+function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
+  const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const tokens: Token[] = [];
   for (let i = 0; i < rest.length; i++) {
-    const word = itemAt(rest, i);
+    const word = spelledLong(itemAt(rest, i));
     if (word === "--") {
       tokens.push(...rest.slice(i + 1).map((raw): Token => ({ type: "loose", raw })));
       break;
@@ -165,7 +187,7 @@ function tokenize(rest: readonly string[], byKey: ReadonlyMap<string, FieldSpec>
     if (SHORT_FLAG.test(word)) tokens.push({ type: "short", raw: word });
     else if (!word.startsWith("--")) tokens.push({ type: "loose", raw: word });
     else {
-      const long = longFlag(word, rest[i + 1], byKey);
+      const long = longFlag(word, rest[i + 1], byKey, grammar.globals);
       if (long.tookNext) i++;
       tokens.push(...long.tokens);
     }
@@ -183,6 +205,7 @@ function longFlag(
   word: string,
   following: string | undefined,
   byKey: ReadonlyMap<string, FieldSpec>,
+  globals: readonly GlobalName[],
 ): LongFlag {
   const eq = word.indexOf("=");
   const name = word.slice(2, eq === -1 ? undefined : eq);
@@ -209,36 +232,70 @@ function longFlag(
   if (negated?.kind === "boolean") {
     return switched({ type: "flag", field: negated, value: false }, negated.flag);
   }
-  if (!isGlobalName(globalName)) return done({ type: "unknown", name });
+  if (!isGlobalName(globalName) || !globals.includes(globalName)) {
+    return done({ type: "unknown", name });
+  }
   return switched({ type: "global", name: globalName, on: inline !== "false" }, `--${name}`);
 }
 
-const validFlags = (fields: readonly FieldSpec[]): string[] => [
+const validFlags = ({ fields, globals }: Grammar): string[] => [
   ...fields.map((field) => field.flag),
-  ...Object.keys(GLOBAL_FLAGS).map((name) => `--${kebab(name)}`),
+  ...globals.map((name) => `--${kebab(name)}`),
 ];
+
+interface Synonym {
+  readonly typed: readonly string[];
+  /** Hinted only when the command takes this flag. */
+  readonly flag: string;
+  readonly more?: string;
+}
+
+const SYNONYMS: readonly Synonym[] = [
+  { typed: ["--output", "--format", "-o"], flag: "--json", more: " Piped output is already JSON." },
+  { typed: ["--yes", "--force", "-f"], flag: "--confirm" },
+  { typed: ["--per-page", "--page-size", "--max", "--count", "-n"], flag: "--limit" },
+];
+
+const synonymOf = (typed: string, valid: readonly string[]): Synonym | undefined =>
+  SYNONYMS.find((synonym) => synonym.typed.includes(typed) && valid.includes(synonym.flag));
+
+function unknownFlag(
+  message: string,
+  guesses: readonly string[],
+  valid: readonly string[],
+  more = "",
+): CliError {
+  const hint = guesses.length
+    ? `Did you mean ${guesses.join(" or ")}?`
+    : `Valid flags: ${valid.join(", ")}.`;
+  return frameworkError("UNKNOWN_FLAG", message, { hint: hint + more, details: { valid } });
+}
 
 function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
-  fields: readonly FieldSpec[],
+  grammar: Grammar,
   label: string,
 ): CliError {
-  const valid = validFlags(fields);
-  const flags = `Valid flags: ${valid.join(", ")}.`;
+  const valid = validFlags(grammar);
   if (token.type === "short") {
-    return frameworkError(
-      "UNKNOWN_FLAG",
+    const synonym = synonymOf(token.raw, valid);
+    const initial = `--${token.raw.slice(1, 2).toLowerCase()}`;
+    return unknownFlag(
       `Unknown flag ${token.raw} for "${label}"; only long flags are accepted.`,
-      {
-        hint: `${flags} To pass a value that starts with a dash, put it after --.`,
-        details: { valid },
-      },
+      synonym ? [synonym.flag] : valid.filter((flag) => flag.startsWith(initial)),
+      valid,
+      `${synonym?.more ?? ""} To pass a value that starts with a dash, put it after --.`,
     );
   }
-  return frameworkError("UNKNOWN_FLAG", `Unknown flag --${token.name} for "${label}".`, {
-    hint: flags,
-    details: { valid },
-  });
+  const typed = `--${token.name}`;
+  const guess = suggest(typed, valid);
+  const synonym = synonymOf(typed, valid);
+  return unknownFlag(
+    `Unknown flag ${typed} for "${label}".`,
+    [guess, synonym?.flag].filter((flag) => flag !== undefined),
+    valid,
+    guess ? undefined : synonym?.more,
+  );
 }
 
 function unexpected(raw: string, positionals: readonly string[], label: string): CliError {
@@ -250,13 +307,14 @@ function unexpected(raw: string, positionals: readonly string[], label: string):
 }
 
 /** The flags and positionals after the command path; `label` names the command in errors. */
-export function parse(command: Compiled, rest: readonly string[], label: string): Parsed {
-  const { fields, positionals } = command;
-  const byKey = new Map(fields.map((field) => [field.key, field]));
+export function parse(grammar: Grammar, rest: readonly string[], label: string): Parsed {
+  const { positionals } = grammar;
+  const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const values: Record<string, unknown> = {};
+  const switches = new Set<GlobalName>();
   const loose: string[] = [];
 
-  for (const token of tokenize(rest, byKey)) {
+  for (const token of tokenize(rest, grammar)) {
     switch (token.type) {
       case "loose":
         loose.push(token.raw);
@@ -268,6 +326,8 @@ export function parse(command: Compiled, rest: readonly string[], label: string)
         values[token.field.key] = assigned(token.field, token.raw, values[token.field.key], "flag");
         break;
       case "global":
+        if (token.on) switches.add(token.name);
+        else switches.delete(token.name);
         break;
       case "missingValue":
         throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
@@ -279,7 +339,7 @@ export function parse(command: Compiled, rest: readonly string[], label: string)
         );
       case "short":
       case "unknown":
-        throw rejectFlag(token, fields, label);
+        throw rejectFlag(token, grammar, label);
     }
   }
 
@@ -292,19 +352,19 @@ export function parse(command: Compiled, rest: readonly string[], label: string)
     values[field.key] = assigned(field, raw, values[field.key], "positional");
   }
 
-  return { values };
+  return { values, switches };
 }
 
 /** Whether `--json` asks for JSON output, read without failing so a usage error can still print as JSON. */
 export function wantsJson(
   tree: CommandTree,
   argv: readonly string[],
-  fieldsOf: (path: readonly string[]) => readonly FieldSpec[],
+  grammarOf: (path: readonly string[]) => Grammar | undefined,
 ): boolean {
   const { path, node, rest } = walk(tree, argv);
-  const fields = isCommand(node) ? fieldsOf(path) : [];
+  const grammar = (isCommand(node) ? grammarOf(path) : undefined) ?? GROUP_GRAMMAR;
   let json = false;
-  for (const token of tokenize(rest, new Map(fields.map((field) => [field.key, field])))) {
+  for (const token of tokenize(rest, grammar)) {
     if (token.type === "global" && token.name === "json") json = token.on;
   }
   return json;
@@ -369,8 +429,68 @@ export function render(command: Compiled, input: Readonly<Record<string, unknown
   return [...leading.words, ...renderFlags(input, rest)];
 }
 
+/** How a command is called, as help's first line shows it: `todo add <title> [flags]`. */
+export function usage(cliName: string, command: Compiled): string {
+  const byKey = new Map(command.fields.map((field) => [field.key, field]));
+  const args = command.positionals.map((key) => {
+    const field = byKey.get(key);
+    const name = field?.kind === "array" ? `${key}...` : key;
+    return field?.required ? `<${name}>` : `[${name}]`;
+  });
+  return [cliName, ...command.path, ...args, "[flags]"].join(" ");
+}
+
+/** The words after the CLI name that call `command` with `input`. */
+export function argvOf(command: Compiled, input: Readonly<Record<string, unknown>>): string[] {
+  return [...command.path, ...render(command, input)];
+}
+
+const shellQuote = (word: string): string =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+
+/** The call as a caller pastes it into a shell. */
+export function commandLine(
+  cliName: string,
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string {
+  return [cliName, ...argvOf(command, input)].map(shellQuote).join(" ");
+}
+
 function itemAt<T>(items: readonly T[], index: number): T {
   const item = items[index];
   if (item === undefined) throw new RangeError(`No item at index ${index} of ${items.length}.`);
   return item;
+}
+
+function distance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row.push(
+        Math.min(
+          itemAt(previous, j) + 1,
+          itemAt(row, j - 1) + 1,
+          itemAt(previous, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1),
+        ),
+      );
+    }
+    previous = row;
+  }
+  return itemAt(previous, b.length);
+}
+
+const MIN_TYPO_DISTANCE = 2;
+const TYPO_LENGTH_RATIO = 3;
+
+/** The closest candidate within a small edit distance, for "did you mean" hints. */
+function suggest(typed: string, candidates: readonly string[]): string | undefined {
+  let best: string | undefined;
+  let bestDistance = Math.max(MIN_TYPO_DISTANCE, Math.floor(typed.length / TYPO_LENGTH_RATIO)) + 1;
+  for (const candidate of candidates) {
+    const d = distance(typed, candidate);
+    if (d < bestDistance) [best, bestDistance] = [candidate, d];
+  }
+  return best;
 }

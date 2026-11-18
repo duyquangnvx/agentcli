@@ -9,7 +9,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `createCli({ name, packageDir, commands })` reads `version` and the `agentcli` field from the `package.json` in `packageDir`: `"agentcli": { "skills": ["skills/acme"], "docs": "docs" }`, a list of Skill folders and one docs folder, both optional. Pass `version` or `packageDir`, not both. `createCli` fails on an `agentcli` field of the wrong shape, a Skill folder without `SKILL.md`, two Skills with one base name, a Skill holding its own `docs` folder, and a declared path that `files` does not ship. Every command gets `ctx.cli`: `{ name, version, packageDir, skills: [{ name, path }], docs }`.
 - `--schema` marks each List Command with `list: { limit }`, its declared default limit.
 - Root `--help` ends with `Docs: <path>` and a line per Markdown file directly in the declared docs folder, with its first heading. Root `--schema` adds `docs: { path, files: [{ path, title }] }`, absent without a docs folder, and `skills: [{ name, path }]`. `createCli` fails when the declared docs folder does not exist.
-- `ctx.fail(code, message, { hint, details })` returns a `CliError` to throw, with `code` typed as one of the command's declared `errors`: `throw ctx.fail("NOT_FOUND", "No todo with id 9.")`.
+- `ctx.fail(code, message, { hint, details, run })` returns a `CliError` to throw, with `code` typed as one of the command's declared `errors`: `throw ctx.fail("NOT_FOUND", "No todo with id 9.")`. `run: { command, input }` names a command of the CLI by its definition, with `input` typed by that command's input, and adds `Run: <command line>` to the hint: `run: { command: list, input: { all: true } }` gives `Run: todo list --all`.
+- A declared code of Exit Class `usage` thrown without a hint gets the command's usage line as its hint, as the framework's usage errors do: `Usage: todo show <id> [flags]. Run "todo show --help" for flags and examples.`
 
 ### Changed
 
@@ -19,6 +20,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `RunResult.data` is `unknown` instead of `any`. Tests compare it with `toEqual` or narrow it before reading a field.
 - `createCli` rejects an example whose Command Line parses back to a different input, such as an empty array that comes back missing, not only one that parses back to invalid input.
 - **Breaking:** `createCli` rejects a command or group name that is not a lowercase kebab-case word, such as `"a b"` or `Go`, and an input field that is not camelCase, such as `"foo-bar"` or `APIKey`, whose flag could collide with another field's. Authors rename them.
+- **Breaking:** `--version` prints the version alone, as one JSON string piped (`"1.2.3"`) and bare on a TTY, instead of `{ name, version }`. It is taken only before a command or on a group: `todo list --version` fails as `UNKNOWN_FLAG`.
+- An `UNKNOWN_COMMAND` message names the CLI: `Unknown command "todo lst".`, not `Unknown command "lst".`.
 - Data JSON cannot hold, such as a `bigint` or a cyclic object, fails as `OUTPUT_INVALID`, exit 1, with an Error Line, and an error whose `details` JSON cannot hold still prints its Error Line, without `details`. Both used to make the call crash.
 
 ### Fixed

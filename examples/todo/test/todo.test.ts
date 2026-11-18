@@ -46,3 +46,19 @@ test("show with an unknown id fails exit 3 as NOT_FOUND with a hint", async () =
     retryable: false,
   });
 });
+
+test("root help lists list and show, and show's help names NOT_FOUND", async () => {
+  const root = await cli.run([]);
+  expect(root.exitCode).toBe(0);
+  expect(root.stdout).toMatch(/\n {2}list {2}List todos.*\n {2}show {2}Show one todo by its id\./);
+  expect((await cli.run(["show", "--help"])).stdout).toMatch(
+    /Errors:\n {2}NOT_FOUND {2}3 {2}No todo has that id\./,
+  );
+});
+
+test("--schema publishes show's NOT_FOUND with exit code 3", async () => {
+  expect((await cli.run(["show", "--schema"])).data).toMatchObject({
+    errors: { NOT_FOUND: { exitCode: 3, description: "No todo has that id." } },
+    examples: [{ line: "todo show 3", argv: ["show", "3"] }],
+  });
+});

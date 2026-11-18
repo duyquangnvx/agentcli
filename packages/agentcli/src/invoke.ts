@@ -1,11 +1,13 @@
 import type { z } from "zod";
-import type { Context } from "./command.ts";
+import type { Command, Context } from "./command.ts";
 import type { Compiled } from "./compile.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError } from "./errors.ts";
 import type { Outcome } from "./output.ts";
 
 export interface Runtime {
   readonly log: (message: string) => void;
+  /** The Command Line that calls `command` with `input`, for a hint. */
+  readonly commandLine: (command: Command, input: Readonly<Record<string, unknown>>) => string;
 }
 
 /** Checks the values against the input schema, naming every bad flag at once. */
@@ -32,6 +34,7 @@ function inputOf(
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
+  if (!command.output) return data;
   const checked = command.output.safeParse(data);
   if (checked.success) return checked.data;
   const first = checked.error.issues[0];
@@ -52,7 +55,14 @@ export async function invoke(
   const input = inputOf(command, values);
   const ctx: Context<ErrorCodes> = {
     log: runtime.log,
-    fail: (code, message, options) => new CliError(code, message, options),
+    fail: (code, message, { run, ...options } = {}) => {
+      if (!run) return new CliError(code, message, options);
+      const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
+      return new CliError(code, message, {
+        ...options,
+        hint: options.hint ? `${options.hint} ${line}` : line,
+      });
+    },
   };
   switch (command.shape.kind) {
     case "read": {

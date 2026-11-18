@@ -129,6 +129,8 @@ Changes and clarifications so far:
 - **`ExitCode` is no longer exported** (slice 02). With `CliError` losing `exitCode` and `UsageError` gone, no author code needs the numbers: `errors` names each Exit Class, and a test compares `exitCode` with the number the Contract fixes.
 - **`RunResult.data` is `unknown`, not `any`** (slice 02). `any` broke the no-`any` rule to spare tests a narrowing; `toEqual` needs none, and a test that reads a field narrows it as any other caller does.
 - **A `CliError` from a helper can still be built with `new CliError(code, message, { hint, details, cause })`** (slice 02); `ctx.fail` is its typed spelling inside a command. Which one raised a framework code is kept by the Errors module, so an author's `new CliError("UNKNOWN_FLAG")` is undeclared and fails as `INTERNAL`, not as the framework's usage error.
+- **`ctx.fail`'s `run` names the command by its definition, not its path** (slice 03): `ctx.fail("GONE", msg, { run: { command: list, input: { all: true } } })`, with `input` typed by that command's input (`FailOptions<I>`, exported). A path string would need the tree's type to be checked; the definition is checked by import, so the hint follows a rename of the path for free. A definition the CLI's tree does not hold fails the call as `INTERNAL`, so the author sees it on the first run. Only `ctx.fail` takes `run`: a `CliError` built in a helper has no tree to render against.
+- **`--version` answers only at the root or a group** (slice 03), and prints the version as one JSON string piped (`"1.2.3"`), the bare version on a TTY. v0.1.3 took it on every command and printed `{ name, version }`; the spec's "one string" settles the shape, and on a command it would answer a question the command does not own.
 
 ### Layout
 
@@ -202,7 +204,7 @@ type Shape =
 12. **Print:** logs, then the Framework Line, then the data on stdout, then the exit code.
 13. **Cancellation:** the call ends with its own outcome within `ABORT_GRACE_MS` of a signal, or else exits 130/143 with no Framework Line.
 
-The Outcome is a tagged union that only the Output module prints: done (data, optional `next`), dry run (changes, command), failed (error) or cancelled (signal).
+The Outcome is a tagged union that only the Output module prints: done (data, optional `next`), dry run (changes, command), failed (error), cancelled (signal), or help (text printed as is in both modes, exit 0).
 
 ### Package metadata
 

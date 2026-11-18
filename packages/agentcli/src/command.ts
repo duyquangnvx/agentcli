@@ -3,11 +3,20 @@ import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 
 type NoErrors = Readonly<Record<never, never>>;
 
+export interface FailOptions<I extends z.ZodObject> extends CliErrorOptions {
+  /** A call that helps, rendered into the hint as `Run: <command line>`. */
+  readonly run?: { readonly command: Command<I>; readonly input: NoInfer<z.input<I>> };
+}
+
 export interface Context<R extends ErrorCodes = NoErrors> {
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
-  fail(code: keyof R & string, message: string, options?: CliErrorOptions): CliError;
+  fail<I extends z.ZodObject>(
+    code: keyof R & string,
+    message: string,
+    options?: FailOptions<I>,
+  ): CliError;
 }
 
 export interface Example<I extends z.ZodObject> {

@@ -6,10 +6,21 @@ import {
   type Failure,
   frameworkError,
 } from "./errors.ts";
+import { kebab } from "./schema.ts";
+
+/** What every call prints, stated once in root help. */
+export const OUTPUT_CONTRACT: string =
+  "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
+  "A failure prints nothing on stdout; the last line of stderr is " +
+  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
+  `Exit codes: ${Object.entries(ExitCode)
+    .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
+    .join(", ")}.`;
 
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
   | { readonly kind: "done"; readonly data: unknown }
+  | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure };
 
 export interface ErrorBody {
@@ -116,6 +127,8 @@ export function print(outcome: Outcome, mode: Mode): Printed {
   switch (outcome.kind) {
     case "done":
       return printData(outcome.data, mode);
+    case "help":
+      return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":
       return printFailure(outcome.failure, mode.json);
   }

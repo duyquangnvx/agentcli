@@ -1,7 +1,15 @@
-import { type CommandTree, isCommand } from "./command.ts";
-import { parse, resolve, wantsJson } from "./command-line.ts";
-import { type Compiled, compileTree } from "./compile.ts";
-import { classify, frameworkError } from "./errors.ts";
+import { type Command, type CommandTree, isCommand } from "./command.ts";
+import {
+  commandLine,
+  GROUP_GRAMMAR,
+  hasHelpAlias,
+  parse,
+  resolve,
+  wantsJson,
+} from "./command-line.ts";
+import { type Compiled, compileTree, type GlobalName } from "./compile.ts";
+import { classify, type Failure } from "./errors.ts";
+import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import { invoke } from "./invoke.ts";
 import { type ErrorBody, type Outcome, print } from "./output.ts";
 import { commandIssues } from "./validate.ts";
@@ -41,54 +49,104 @@ interface Io {
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
 
+interface Reply {
+  readonly outcome: Outcome;
+  /** The text a person sees on a TTY in place of the JSON. */
+  readonly render?: ((data: unknown) => string) | undefined;
+}
+
+interface Called extends Reply {
+  /** The command the words named, when they named one. */
+  readonly command: Compiled | undefined;
+}
+
 export function createCli(config: CliConfig): Cli {
-  const commands = compileTree(config.commands);
+  const tree = compileTree(config.commands);
+  const { commands } = tree;
   const issues = commandIssues(commands);
   if (issues.length > 0) {
     throw new Error(["Invalid command definitions:", ...issues.map((i) => `  ${i}`)].join("\n"));
   }
   const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
   const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
+  const meta = { ...config, helpAlias: hasHelpAlias(config.commands) };
+  const under = (path: readonly string[]): Compiled[] =>
+    commands.filter((command) => path.every((name, i) => command.path[i] === name));
   const labelOf = (path: readonly string[]): string => [config.name, ...path].join(" ");
 
-  async function call(
-    argv: readonly string[],
-    log: (message: string) => void,
-  ): Promise<{ outcome: Outcome; command?: Compiled }> {
+  /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
+  function groupReply(path: readonly string[], switches: ReadonlySet<GlobalName>): Reply {
+    if (switches.has("version")) {
+      return { outcome: { kind: "done", data: config.version }, render: String };
+    }
+    if (switches.has("schema")) {
+      return { outcome: { kind: "done", data: describeGroup(config, under(path)) } };
+    }
+    return { outcome: { kind: "help", text: groupHelp(meta, path, under(path)) } };
+  }
+
+  /** `--schema` and `--help` on a command, answered from the Compiled command without a call. */
+  function commandReply(command: Compiled, switches: ReadonlySet<GlobalName>): Reply | undefined {
+    if (switches.has("schema")) {
+      return { outcome: { kind: "done", data: describeCommand(config, command) } };
+    }
+    if (switches.has("help")) {
+      return { outcome: { kind: "help", text: commandHelp(config, command) } };
+    }
+    return undefined;
+  }
+
+  const lineOf = (definition: Command, input: Readonly<Record<string, unknown>>): string => {
+    const named = tree.of(definition);
+    if (!named) throw new Error("ctx.fail's run names a command that is not in this CLI.");
+    return commandLine(config.name, named, input);
+  };
+
+  /** A thrown value as the failure the caller sees; a usage failure without a hint is told how to call the command. */
+  function failureOf(error: unknown, path: readonly string[], command?: Compiled): Failure {
+    const failure = classify(error, command?.errors ?? {}, labelOf(path));
+    return failure.exit === "usage" && failure.hint === undefined
+      ? { ...failure, hint: usageHint(config, path, command) }
+      : failure;
+  }
+
+  async function call(argv: readonly string[], log: (message: string) => void): Promise<Called> {
     let command: Compiled | undefined;
-    let label = config.name;
+    let path: readonly string[] = [];
     try {
-      const { path, node, rest } = resolve(config.commands, argv, config.name);
-      label = labelOf(path);
-      command = compiledAt(path);
-      if (!isCommand(node) || !command) {
-        const available = Object.keys(node);
-        throw frameworkError("UNKNOWN_COMMAND", `"${label}" needs a command.`, {
-          hint: `Available: ${available.join(", ")}.`,
-          details: { available },
-        });
-      }
-      const { values } = parse(command, rest, label);
-      return { outcome: await invoke(command, values, label, { log }), command };
+      const resolved = resolve(config.commands, argv, config.name);
+      const { node, rest, helpAlias } = resolved;
+      path = resolved.path;
+      const label = labelOf(path);
+      command = isCommand(node) ? compiledAt(path) : undefined;
+      const { values, switches } = helpAlias
+        ? { values: {}, switches: new Set<GlobalName>(["help"]) }
+        : parse(command ?? GROUP_GRAMMAR, rest, label);
+      if (!command) return { ...groupReply(path, switches), command };
+      const reply = commandReply(command, switches);
+      if (reply) return { ...reply, command };
+      return {
+        outcome: await invoke(command, values, label, { log, commandLine: lineOf }),
+        command,
+        render: command.render,
+      };
     } catch (error) {
-      const failure = classify(error, command?.errors ?? {}, label);
-      return { outcome: { kind: "failed", failure }, ...(command ? { command } : {}) };
+      return { outcome: { kind: "failed", failure: failureOf(error, path, command) }, command };
     }
   }
 
   async function execute(argv: readonly string[], io: Io, options: RunOptions): Promise<Ended> {
-    const json =
-      !options.isTTY || wantsJson(config.commands, argv, (path) => compiledAt(path)?.fields ?? []);
+    const json = !options.isTTY || wantsJson(config.commands, argv, compiledAt);
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const { outcome, command } = await call(argv, log);
+    const { outcome, command, render } = await call(argv, log);
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
-      render: command?.render,
+      render,
       errors: command?.errors ?? {},
       label: command ? labelOf(command.path) : config.name,
     });
