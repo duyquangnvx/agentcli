@@ -23,6 +23,7 @@ export { configDir } from "./config-dir.ts";
 export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
+export type { CliDescription, CommandDescription } from "./help.ts";
 export type { Clock } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
 export type { CliInfo } from "./package.ts";

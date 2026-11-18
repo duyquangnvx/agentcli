@@ -331,3 +331,36 @@ test("--version is taken at the root or a group, not with a command", async () =
     expect((await cli.run(argv)).error?.code).toBe("UNKNOWN_FLAG");
   }
 });
+
+test("a CLI's description follows its name and version in root help, and is in --schema", async () => {
+  const described = createCli({
+    name: "todo",
+    version: "1.2.3",
+    description: "Track todos",
+    commands: { add, list },
+  });
+  expect((await described.run([])).stdout).toMatch(/^todo 1\.2\.3 — Track todos\n/);
+  expect((await described.run(["--schema"])).data).toMatchObject({
+    name: "todo",
+    version: "1.2.3",
+    description: "Track todos",
+  });
+  expect((await cli.run(["--schema"])).data).not.toHaveProperty("description");
+});
+
+test("cli.schema() returns what root --schema prints", async () => {
+  const described = createCli({
+    name: "todo",
+    version: "1.2.3",
+    description: "Track todos",
+    commands: { add, list },
+  });
+  const schema = described.schema();
+  expect(schema).toMatchObject({
+    name: "todo",
+    version: "1.2.3",
+    description: "Track todos",
+    commands: [{ command: "add" }, { command: "list" }],
+  });
+  expect(schema).toEqual((await described.run(["--schema"])).data);
+});

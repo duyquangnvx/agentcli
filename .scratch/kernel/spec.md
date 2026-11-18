@@ -245,6 +245,7 @@ The Outcome is a tagged union that only the Output module prints: done (data, op
 - **`--confirm` always takes a value, whatever the Target's type** (final review): a boolean Target is confirmed with `--confirm true` or `--confirm false`, never `--confirm` alone or `--no-confirm`, and a dry run hands it back that way. A switch would let `--enabled --confirm` confirm without repeating the Target, which is the point of `--confirm`.
 - **A rendered Command Line never drops a field the caller or the example's author gave** (final review), even one equal to its default; only fields absent from the given input are left out. A default captured when `createCli` ran is not the default when the call is repeated, as with `.default(() => …)`.
 - **An input schema that accepts unknown keys is a `createCli` issue** (final review): `z.looseObject()`, `.passthrough()` and `.catchall()`. Every input key is a declared field with a flag, so a Command Line can carry the whole input and `--input` accepts what the flags do.
+- **`CliConfig.description` and `cli.schema()` stay** (final review), as v0.1.3 had them: the description follows the name and version on root help's first line and is in every group's `--schema`, and `cli.schema()` returns what root `--schema` prints, typed as the exported `CliDescription` rather than `unknown`. The rewrite had dropped both with no reason recorded.
 
 ### Package metadata
 

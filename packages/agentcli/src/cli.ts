@@ -12,7 +12,15 @@ import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
 import { classify, errnoOf, type Failure, JobStarted, type WayBack } from "./errors.ts";
-import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
+import {
+  type CliDescription,
+  commandHelp,
+  describeCommand,
+  describeGroup,
+  type GroupMeta,
+  groupHelp,
+  usageHint,
+} from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
 import { type Clock, systemClock } from "./job.ts";
@@ -25,7 +33,7 @@ import {
   SIGNAL_EXIT,
   type SignalName,
 } from "./output.ts";
-import { type CliPackage, type Docs, readPackage } from "./package.ts";
+import { type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
@@ -33,6 +41,8 @@ import { commandIssues, commandLineIssue } from "./validate.ts";
 /** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
 export type CliConfig = {
   readonly name: string;
+  /** One line on what the CLI is for, after its name and version in root help and in `--schema`. */
+  readonly description?: string;
   readonly commands: CommandTree;
 } & (
   | { readonly version: string; readonly packageDir?: never }
@@ -77,6 +87,8 @@ export interface Cli {
   run(argv: readonly string[], options?: RunOptions): Promise<RunResult>;
   /** The bin's entry point: reads `process.argv`, writes to stdout and stderr, and exits the process with the call's exit code. */
   main(argv?: readonly string[]): Promise<void>;
+  /** What root `--schema` prints. */
+  schema(): CliDescription;
 }
 
 interface Io {
@@ -148,7 +160,13 @@ export function createCli(config: CliConfig): Cli {
     );
   }
   const cli = known.info;
-  const docsAt = (path: readonly string[]): Docs | null => (path.length ? null : known.docs);
+  const { description } = config;
+  /** What a group's help and `--schema` say besides its commands: the docs folder only at the root. */
+  const groupMeta = (path: readonly string[]): GroupMeta => ({
+    ...cli,
+    description,
+    docs: path.length ? null : known.docs,
+  });
   const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
   const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
   const helpAlias = hasHelpAlias(config.commands);
@@ -167,13 +185,13 @@ export function createCli(config: CliConfig): Cli {
     }
     if (switches.has("schema")) {
       return {
-        outcome: { kind: "done", data: describeGroup({ ...cli, docs: docsAt(path) }, under(path)) },
+        outcome: { kind: "done", data: describeGroup(groupMeta(path), under(path)) },
       };
     }
     return {
       outcome: {
         kind: "help",
-        text: groupHelp({ ...cli, helpAlias, envFile, docs: docsAt(path) }, path, under(path)),
+        text: groupHelp({ ...groupMeta(path), helpAlias, envFile }, path, under(path)),
       },
     };
   }
@@ -310,6 +328,8 @@ export function createCli(config: CliConfig): Cli {
   }
 
   return {
+    schema: () => describeGroup(groupMeta([]), commands),
+
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];

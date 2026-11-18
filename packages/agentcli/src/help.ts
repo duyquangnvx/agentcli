@@ -25,6 +25,12 @@ export interface CliMeta {
   readonly version: string;
 }
 
+/** What a group's help and `--schema` say besides its commands. */
+export interface GroupMeta extends CliMeta {
+  readonly description: string | undefined;
+  readonly docs: Docs | null;
+}
+
 /** What help says besides the commands: where the env file is read from, when it is. */
 export interface HelpMeta extends CliMeta {
   readonly envFile: string | undefined;
@@ -55,7 +61,7 @@ function docsSection(docs: Docs | null): string {
 
 /** Help for the root or a group: the commands under `path`, and the docs folder at the root. */
 export function groupHelp(
-  cli: HelpMeta & { readonly helpAlias: boolean; readonly docs: Docs | null },
+  cli: GroupMeta & { readonly envFile: string | undefined; readonly helpAlias: boolean },
   path: readonly string[],
   commands: readonly Compiled[],
 ): string {
@@ -64,7 +70,9 @@ export function groupHelp(
     command.effect === "destructive" ? `${command.description} (destructive)` : command.description,
   ]);
   return [
-    path.length ? "" : `${cli.name} ${cli.version}`,
+    path.length
+      ? ""
+      : `${cli.name} ${cli.version}${cli.description ? ` — ${cli.description}` : ""}`,
     `Usage: ${[cli.name, ...path].join(" ")} <command> [flags]`,
     section("Commands", rows),
     section("Global flags", ALL_GLOBALS.map(globalRow)),
@@ -221,6 +229,7 @@ export interface CommandDescription {
 }
 
 export interface CliDescription extends CliMeta {
+  readonly description?: string;
   readonly globalFlags: Readonly<Record<string, string>>;
   readonly errors: PublishedErrors;
   readonly commands: readonly CommandDescription[];
@@ -286,13 +295,11 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
 }
 
 /** What `--schema` prints for the root or a group: the commands under it, the framework's own codes, and the docs folder at the root. */
-export function describeGroup(
-  cli: CliMeta & { readonly docs: Docs | null },
-  commands: readonly Compiled[],
-): CliDescription {
+export function describeGroup(cli: GroupMeta, commands: readonly Compiled[]): CliDescription {
   return {
     name: cli.name,
     version: cli.version,
+    ...(cli.description ? { description: cli.description } : {}),
     globalFlags: Object.fromEntries(
       Object.entries(GLOBAL_FLAGS).map(([name, flag]) => [`--${kebab(name)}`, flag.description]),
     ),
