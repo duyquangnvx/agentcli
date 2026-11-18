@@ -4,14 +4,8 @@ import { deniedAsWriteDenied, skillMissing } from "./errors.ts";
 
 export const DEFAULT_LINKS: readonly string[] = ["~/.claude/skills"];
 
-export interface SkillTargets {
-  /** The skill folder relative to a package root. */
-  readonly path: string;
-  readonly copy: string;
-  readonly links: readonly string[];
-}
-
 export interface SkillPlan {
+  name: string;
   from: string;
   copy: string;
   links: string[];
@@ -24,14 +18,22 @@ const expandHome = (folder: string, home: string): string => {
   throw new Error(`A skill link folder must be absolute or start with ~/, not "${folder}".`);
 };
 
-export function skillTargets(path: string, home: string, links: readonly string[]): SkillTargets {
-  const name = basename(path);
-  return {
-    path,
-    copy: join(home, ".agents", "skills", name),
-    links: links.map((folder) => join(expandHome(folder, home), name)),
-  };
-}
+/** Where each Skill, a folder relative to `packageDir`, is copied and linked. */
+export const skillPlans = (
+  skills: readonly string[],
+  packageDir: string,
+  home: string,
+  links: readonly string[],
+): SkillPlan[] =>
+  skills.map((path) => {
+    const name = basename(path);
+    return {
+      name,
+      from: join(packageDir, path),
+      copy: join(home, ".agents", "skills", name),
+      links: links.map((folder) => join(expandHome(folder, home), name)),
+    };
+  });
 
 export const exists = async (path: string): Promise<boolean> => {
   try {

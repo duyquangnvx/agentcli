@@ -59,7 +59,7 @@ These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the on
 - [Add a List Command](docs/how-to/add-a-list-command.md): `list: { limit }`, encoding a Cursor, `ctx.page`, and an invalid cursor.
 - [Call an API](docs/how-to/call-an-api.md): `ctx.fetch`, `UNAVAILABLE` vs `UNANSWERED`, a cursor holding an API's page token, `ctx.openFile`, and a token from the env file.
 - [Test a CLI](docs/how-to/test-a-cli.md): `cli.run` and what it returns, a fake server, stdin, the environment and the env file.
-- [Ship a CLI](docs/how-to/ship-a-cli.md): `files` and `publishConfig.registry`, `globalSetup`'s `setup` and `update`, and the Setup Line in the README and the skill.
+- [Ship a CLI](docs/how-to/ship-a-cli.md): declaring Skills in `package.json`, `globalSetup`'s `setup` and `update`, and the Setup Line in the README and the Skill.
 - [The `agent-friendly-cli` skill](.agents/skills/agent-friendly-cli/SKILL.md): the conventions every agentcli feature serves, for designing or reviewing a CLI.
 
 ## What the calling agent gets

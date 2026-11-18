@@ -15,6 +15,7 @@ const FILES: Record<string, string> = {
   "src/cli-imports-own-module.ts": 'import { invoke } from "./invoke.ts";',
   "src/setup/public-entry.ts": 'import { createCli } from "../index.ts";',
   "src/setup/own-file.ts": 'import { npmBesideNode } from "./npm.ts";',
+  "src/setup/home.ts": 'import { configDirOf } from "../home.ts";',
   "src/setup/zod.ts": 'import { z } from "zod";',
   "src/setup/builtin.ts": 'import { join } from "node:path";',
   "src/setup/builtin-subpath.ts": 'import { cp } from "node:fs/promises";',
@@ -61,7 +62,7 @@ test("the rest of src may not import src/setup", () => {
   expect(flagged).not.toContain("src/cli-imports-own-module.ts");
 });
 
-test("src/setup imports only the public entry, its own files, zod and node: builtins", () => {
+test("src/setup imports only the public entry, the config folder, its own files, zod and node: builtins", () => {
   expect(flagged.filter((path) => path.startsWith("src/setup/")).sort()).toEqual([
     "src/setup/bare-builtin.ts",
     "src/setup/core-by-long-path.ts",
