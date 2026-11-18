@@ -9,11 +9,12 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "types": ["node"],
+    "customConditions": ["source"],
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src", "example", "test", "scripts", "vitest.config.ts"]
+  "include": ["packages/*/src", "examples", "scripts", "vitest.config.ts"]
 }

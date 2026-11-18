@@ -12,5 +12,8 @@
       "skills/todo"
     ],
     "docs": "docs"
+  },
+  "dependencies": {
+    "@duyquangnvx/agentcli": "workspace:*"
   }
 }
