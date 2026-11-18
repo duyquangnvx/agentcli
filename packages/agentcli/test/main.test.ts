@@ -95,3 +95,38 @@ test("a log written after the call ended never follows the Error Line", async ()
   await new Promise((resolve) => setTimeout(resolve, LATE_LOG_MS * 3));
   expect(stderr.at(-1)).toMatch(/^\{"error":\{"code":"FAILED"/);
 });
+
+test("main writes the next line, after the logs, before the data", async () => {
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input: z.object({}),
+        output: z.array(z.number()),
+        list: { limit: 1 },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          ctx.log("fetching");
+          return ctx.page([1], "c2");
+        },
+      }),
+    },
+  });
+  const written: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    written.push(`stdout ${String(chunk)}`);
+    return true;
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    written.push(`stderr ${String(chunk)}`);
+    return true;
+  });
+  await cli.main(["items"]);
+  expect(written).toEqual([
+    "stderr fetching\n",
+    'stderr {"next":{"command":"x items --cursor c2","cursor":"c2"}}\n',
+    "stdout [1]\n",
+  ]);
+});

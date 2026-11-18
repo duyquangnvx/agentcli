@@ -471,13 +471,27 @@ export function argvOf(command: Compiled, input: Readonly<Record<string, unknown
 const shellQuote = (word: string): string =>
   /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 
+/** The global flags a continuing call keeps, so it reads like the call it continues. */
+export interface Carried {
+  /** The `--fields` paths, joined by commas. */
+  readonly fields: string | undefined;
+  /** Whether the call asked for `--json` itself. */
+  readonly json: boolean;
+}
+
+const carriedWords = (carried: Carried): string[] => [
+  ...(carried.fields === undefined ? [] : ["--fields", carried.fields]),
+  ...(carried.json ? ["--json"] : []),
+];
+
 /** The call as a caller pastes it into a shell. */
 export function commandLine(
   cliName: string,
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
+  carried: Carried = { fields: undefined, json: false },
 ): string {
-  return [cliName, ...argvOf(command, input)].map(shellQuote).join(" ");
+  return [cliName, ...argvOf(command, input), ...carriedWords(carried)].map(shellQuote).join(" ");
 }
 
 function itemAt<T>(items: readonly T[], index: number): T {

@@ -91,13 +91,20 @@ function checked(
   throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
 }
 
+export interface Input {
+  /** The values as the caller gave them, before the schema transformed them. */
+  readonly given: Readonly<Record<string, unknown>>;
+  readonly parsed: z.output<z.ZodObject>;
+}
+
 /** The command's input: `--input` merged under the flags, which win, then checked against the schema. */
 export async function inputOf(
   command: Compiled,
   values: Readonly<Record<string, unknown>>,
   spec: string | undefined,
   readStdin: ReadStdin,
-): Promise<z.output<z.ZodObject>> {
+): Promise<Input> {
   const fromInput = spec === undefined ? {} : await readInput(spec, readStdin);
-  return checked(command, { ...fromInput, ...values });
+  const given = { ...fromInput, ...values };
+  return { given, parsed: checked(command, given) };
 }

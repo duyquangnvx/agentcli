@@ -7,6 +7,10 @@ export type {
   EnvOf,
   Example,
   FailOptions,
+  ListContext,
+  ListDef,
+  ListInput,
+  Page,
   ReadDef,
 } from "./command.ts";
 export { defineCommand } from "./command.ts";
@@ -14,4 +18,4 @@ export type { EnvSource } from "./config-dir.ts";
 export { configDir } from "./config-dir.ts";
 export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError } from "./errors.ts";
-export type { ErrorBody } from "./output.ts";
+export type { ErrorBody, Next } from "./output.ts";

@@ -77,3 +77,41 @@ test("TODO_FILE is a declared variable: help lists it, and the env file can set 
   await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);
   expect((await todo.run(["show", "1"], { env: {}, envFile })).data).toEqual(todos[0]);
 });
+
+const many = [
+  { id: 1, title: "A", priority: "medium", tags: [], done: false },
+  { id: 2, title: "B", priority: "medium", tags: ["work"], done: false },
+  { id: 3, title: "C", priority: "medium", tags: ["work"], done: true },
+  { id: 4, title: "D", priority: "medium", tags: ["work"], done: false },
+];
+const argvOf = (command: string | undefined) => command?.split(" ").slice(1) ?? [];
+
+test("running list's next.command returns the following page; the last page has no next", async () => {
+  await writeFile(env.TODO_FILE ?? "", JSON.stringify(many));
+  const first = await cli.run(["list", "--limit", "2"]);
+  expect(first.data).toEqual([many[0], many[1]]);
+  expect(first.next).toEqual({ command: "todo list --limit 2 --cursor 2", cursor: "2" });
+  const rest = await cli.run(argvOf(first.next?.command));
+  expect(rest.data).toEqual([many[3]]);
+  expect(rest.next).toBeUndefined();
+  expect(rest.stderr).toBe("");
+});
+
+test("list's next keeps the call's other flags", async () => {
+  await writeFile(env.TODO_FILE ?? "", JSON.stringify(many));
+  const first = await cli.run(["list", "--all", "--tag", "work", "--limit", "1"]);
+  expect(first.next?.command).toBe("todo list --all --tag work --limit 1 --cursor 1");
+  expect((await cli.run(argvOf(first.next?.command))).data).toEqual([many[2]]);
+});
+
+test("list with a cursor it never returned fails as a usage error", async () => {
+  const r = await cli.run(["list", "--cursor", "x"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("INVALID_CURSOR");
+});
+
+test("list --max hints --tag or --limit", async () => {
+  expect((await cli.run(["list", "--max", "5"])).error?.hint).toBe(
+    "Did you mean --tag or --limit?",
+  );
+});

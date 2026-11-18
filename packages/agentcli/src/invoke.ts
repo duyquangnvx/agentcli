@@ -1,14 +1,18 @@
-import type { Command, Context } from "./command.ts";
-import type { Parsed } from "./command-line.ts";
+import type { z } from "zod";
+import { type Command, type Context, type ListInput, Page } from "./command.ts";
+import { type Carried, commandLine, type Parsed } from "./command-line.ts";
 import type { Compiled, EnvValues } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError } from "./errors.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
-import type { Outcome } from "./output.ts";
+import type { Next, Outcome } from "./output.ts";
+import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
+  /** The CLI's name, which every rendered Command Line starts with. */
+  readonly cliName: string;
   readonly log: (message: string) => void;
   /** The Command Line that calls `command` with `input`, for a hint. */
   readonly commandLine: (command: Command, input: Readonly<Record<string, unknown>>) => string;
@@ -30,16 +34,60 @@ function conform(command: Compiled, data: unknown, label: string): unknown {
   });
 }
 
+function checkLimit(data: unknown, limit: number, label: string): void {
+  if (!Array.isArray(data) || data.length <= limit) return;
+  throw frameworkError(
+    "OUTPUT_INVALID",
+    `"${label}" returned ${data.length} items, more than its limit of ${limit}.`,
+    { hint: BUG_HINT, details: { limit, returned: data.length } },
+  );
+}
+
+/** The call that continues a result, checked to parse back to `input`. */
+function nextOf(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  label: string,
+  cliName: string,
+  carried: Carried,
+): Next {
+  const issue = commandLineIssue(command, input, label);
+  if (issue) {
+    throw frameworkError("OUTPUT_INVALID", `"${label}" returned a next page whose call ${issue}`, {
+      hint: BUG_HINT,
+    });
+  }
+  const { cursor } = input;
+  return {
+    command: commandLine(cliName, command, input, carried),
+    ...(typeof cursor === "string" ? { cursor } : {}),
+  };
+}
+
+/** The parsed input of a List Command, which its Compiled input gives `limit` and maybe `cursor`. */
+function listInput(input: z.output<z.ZodObject>): z.output<z.ZodObject> & ListInput {
+  const { limit, cursor } = input;
+  if (typeof limit !== "number" || (cursor !== undefined && typeof cursor !== "string")) {
+    throw new Error("A List Command's input was parsed without its limit and cursor.");
+  }
+  return { ...input, limit, ...(cursor === undefined ? {} : { cursor }) };
+}
+
 /** One call of a resolved command, from its parsed values to how it ended. Throws what it cannot finish. */
 export async function invoke(
   command: Compiled,
-  { values, options: given }: Parsed,
+  { values, options: given, switches }: Parsed,
   label: string,
   runtime: Runtime,
 ): Promise<Outcome> {
   const paths = given.fields === undefined ? undefined : pathsOf(given.fields);
   if (paths) checkPaths(command.selectable, paths, label);
-  const input = await inputOf(command, values, given.input, runtime.readStdin);
+  const { given: givenInput, parsed: input } = await inputOf(
+    command,
+    values,
+    given.input,
+    runtime.readStdin,
+  );
   const env = await readEnv(command.env, runtime.env, runtime.envFile);
   const ctx: Context<ErrorCodes, EnvValues> = {
     env,
@@ -58,6 +106,27 @@ export async function invoke(
       const data: unknown = await command.shape.run(input, ctx);
       const conformed = conform(command, data, label);
       return { kind: "done", data: paths ? project(conformed, paths) : conformed };
+    }
+    case "list": {
+      const called = listInput(input);
+      const { limit } = called;
+      const data: unknown = await command.shape.run(called, {
+        ...ctx,
+        page: (items, cursor) => new Page(items, cursor),
+      });
+      const page = data instanceof Page ? data : undefined;
+      const conformed = conform(command, page ? page.items : data, label);
+      checkLimit(conformed, limit, label);
+      return {
+        kind: "done",
+        data: paths ? project(conformed, paths) : conformed,
+        next:
+          page &&
+          nextOf(command, { ...givenInput, cursor: page.cursor }, label, runtime.cliName, {
+            fields: paths?.join(","),
+            json: switches.has("json"),
+          }),
+      };
     }
   }
 }

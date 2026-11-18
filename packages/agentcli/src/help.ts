@@ -174,6 +174,8 @@ export interface CommandDescription {
   readonly description: string;
   readonly usage: string;
   readonly effect: Compiled["effect"];
+  /** Set on a List Command: the default of `--limit`. */
+  readonly list?: { readonly limit: number };
   readonly positionals?: readonly string[];
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
@@ -219,6 +221,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     description: command.description,
     usage: usage(cli.name, command),
     effect: command.effect,
+    ...(command.shape.kind === "list" ? { list: { limit: command.shape.limit } } : {}),
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
     input: toJsonSchema(command.input, "input"),
     ...(command.output ? { output: toJsonSchema(command.output, "output") } : {}),

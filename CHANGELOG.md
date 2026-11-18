@@ -15,6 +15,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
+- **Breaking:** `next` is `{ command, cursor? }`, written `{"next":{"command":"todo list --cursor 50","cursor":"50"}}` with `command` first, and `RunResult.next` is typed `Next` with an optional `cursor`, so a later kind of `next` can continue a call without one. A List Command's `next` always has `cursor`; narrow `next.cursor` before passing it on as a string.
 - **Breaking:** `Context` takes the parsed env type as its second parameter, `Context<Errors, Env>`, and `EnvOf<typeof envSchema>` gives it. A command without `env` gets a `ctx.env` without an index signature, so reading a variable it does not declare is a type error instead of `never`. Declare the variable in `env`.
 - **Breaking:** `cli.run`'s `stdin` option is a string, what `--input -` reads; it no longer takes a function. Pass the text.
 - **Breaking:** `--schema` publishes each example as `{ line, argv }`, with `argv` the words after the CLI name, instead of the bare line. Read `.line` where you read the string.

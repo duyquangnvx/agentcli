@@ -87,7 +87,7 @@ const cli = createCli({ name: "bookmarks", version: "0.1.0", commands: { list, c
 test("a full page says how to fetch the rest", async () => {
   const first = await cli.run(["list"]);
   assert.deepEqual(first.data, ["https://a.example", "https://b.example"]);
-  assert.deepEqual(first.next, { cursor: "2", command: "bookmarks list --cursor 2" });
+  assert.deepEqual(first.next, { command: "bookmarks list --cursor 2", cursor: "2" });
 
   const rest = await cli.run(["list", "--cursor", first.next?.cursor ?? ""]);
   assert.deepEqual(rest.data, ["https://c.example"]);

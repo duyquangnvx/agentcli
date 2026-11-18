@@ -15,7 +15,7 @@ import { classify, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
-import { type ErrorBody, type Outcome, print } from "./output.ts";
+import { type ErrorBody, type Next, type Outcome, print } from "./output.ts";
 import { commandIssues, commandLineIssue } from "./validate.ts";
 
 export interface CliConfig {
@@ -43,6 +43,8 @@ export interface RunResult {
   readonly data?: unknown;
   /** The Error Line's body when the call failed in JSON mode. */
   readonly error?: ErrorBody;
+  /** The call that continues the result, when it has more, in JSON mode. */
+  readonly next?: Next;
 }
 
 export interface Cli {
@@ -81,7 +83,7 @@ const stdinOf = (stdin: string | undefined): ReadStdin =>
 export function createCli(config: CliConfig): Cli {
   const tree = compileTree(config.commands);
   const { commands } = tree;
-  const issues = commandIssues(commands);
+  const issues = [...tree.issues, ...commandIssues(commands)];
   if (issues.length > 0) {
     throw new Error(["Invalid command definitions:", ...issues.map((i) => `  ${i}`)].join("\n"));
   }
@@ -145,7 +147,7 @@ export function createCli(config: CliConfig): Cli {
 
   async function call(
     argv: readonly string[],
-    context: Omit<Runtime, "commandLine">,
+    context: Omit<Runtime, "commandLine" | "cliName">,
   ): Promise<Called> {
     let command: Compiled | undefined;
     let path: readonly string[] = [];
@@ -160,7 +162,11 @@ export function createCli(config: CliConfig): Cli {
       const reply = commandReply(command, parsed.switches, context.envFile);
       if (reply) return { ...reply, command };
       return {
-        outcome: await invoke(command, parsed, label, { ...context, commandLine: lineOf }),
+        outcome: await invoke(command, parsed, label, {
+          ...context,
+          cliName: config.name,
+          commandLine: lineOf,
+        }),
         command,
         render: parsed.options.fields === undefined ? command.render : undefined,
       };

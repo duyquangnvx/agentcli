@@ -1,7 +1,7 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { parse, render } from "./command-line.ts";
-import { type Compiled, GLOBAL_FLAGS } from "./compile.ts";
+import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
 
@@ -126,8 +126,10 @@ function definitionIssues(command: Compiled): string[] {
   ].map((issue) => `${label}: ${issue}`);
 }
 
-function fieldIssues(fields: readonly FieldSpec[]): string[] {
+/** Issues with the author's input fields; the framework's own, such as `limit`, are not the author's to fix. */
+function fieldIssues(fields: readonly InputField[]): string[] {
   return fields.flatMap((field) => {
+    if (field.owner === "framework") return [];
     const negated = fields.find(
       (other) => other.kind === "boolean" && `--no-${other.flag.slice(2)}` === field.flag,
     );

@@ -11,15 +11,22 @@ import { kebab } from "./schema.ts";
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
+  'A list with more items also writes {"next":{"command","cursor"}}, the call that fetches the next page, as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
 
+/** The rest of a result: the call that continues it, and for a List Command the cursor it takes. */
+export interface Next {
+  readonly command: string;
+  readonly cursor?: string;
+}
+
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
-  | { readonly kind: "done"; readonly data: unknown }
+  | { readonly kind: "done"; readonly data: unknown; readonly next?: Next | undefined }
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure };
 
@@ -49,6 +56,7 @@ export interface Printed {
   readonly exitCode: number;
   readonly data?: unknown;
   readonly error?: ErrorBody;
+  readonly next?: Next;
 }
 
 function describeBlob(_key: string, value: unknown): unknown {
@@ -123,10 +131,19 @@ function printData(data: unknown, mode: Mode): Printed {
   }
 }
 
+/** The data, with the Framework Line `next` on stderr when the result continues. */
+function printDone(data: unknown, next: Next | undefined, mode: Mode): Printed {
+  const printed = printData(data, mode);
+  if (!next || printed.exitCode !== ExitCode.ok) return printed;
+  return mode.json
+    ? { ...printed, stderr: [JSON.stringify({ next })], next }
+    : { ...printed, stderr: [`more: ${next.command}`] };
+}
+
 export function print(outcome: Outcome, mode: Mode): Printed {
   switch (outcome.kind) {
     case "done":
-      return printData(outcome.data, mode);
+      return printDone(outcome.data, outcome.next, mode);
     case "help":
       return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":

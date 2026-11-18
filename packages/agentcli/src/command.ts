@@ -36,11 +36,50 @@ export interface Example<I extends z.ZodObject> {
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
 
-export interface ReadDef<
+/** What a List Command returns when more items remain: the items and where to continue. */
+export class Page<T> {
+  readonly items: T;
+  readonly cursor: string;
+
+  constructor(items: T, cursor: string) {
+    this.items = items;
+    this.cursor = cursor;
+  }
+}
+
+export interface ListContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>>
+  extends Context<R, V> {
+  /** Return this instead of the items when more remain; `cursor` is what `--cursor` takes to continue. */
+  page<T>(items: T, cursor: string): Page<T>;
+}
+
+/** The fields `list` adds to a List Command's input. */
+export interface ListShape {
+  readonly limit: z.ZodDefault<z.ZodNumber>;
+  readonly cursor: z.ZodOptional<z.ZodString>;
+}
+
+/** `limit` and `cursor` as a List Command's `run` gets them. */
+// biome-ignore lint/style/useConsistentTypeDefinitions: an interface has no implicit index signature, so `run`'s input would stop fitting a plain input record.
+export type ListInput = {
+  limit: number;
+  cursor?: string | undefined;
+};
+
+/** A List Command's input as it is called: its own fields plus `limit` and `cursor`. */
+export type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
+  I["shape"] & ListShape,
+  I["_zod"]["config"]
+>;
+
+type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
+
+interface BaseDef<
   I extends z.ZodObject,
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
+  X extends z.ZodObject = I,
 > {
   /** One line: what the command does and when to use it. */
   readonly description: string;
@@ -54,11 +93,37 @@ export interface ReadDef<
   readonly errors?: R;
   /** The environment variables the command reads, each UPPER_SNAKE and `.describe()`d; checked before it runs. */
   readonly env?: E;
-  readonly examples: readonly [Example<I>, ...Example<I>[]];
+  readonly examples: readonly [Example<X>, ...Example<X>[]];
   /** Text shown to a person on a TTY. Piped output is always JSON. */
   render?(data: z.output<O>): string;
+}
+
+export interface ReadDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+> extends BaseDef<I, O, R, E> {
   readonly effect?: "read";
+  readonly list?: never;
   run(input: z.output<I>, ctx: Context<R, EnvOf<E>>): Result<O>;
+}
+
+/** A read command bounded by `--limit`, which the framework adds to its input with `--cursor`. */
+export interface ListDef<
+  I extends z.ZodObject,
+  O extends z.ZodType,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+> extends BaseDef<I, O, R, E, ListInputSchema<I>> {
+  readonly effect?: "read";
+  /** `limit` is the default of `--limit`, the most items one call returns. */
+  readonly list: { readonly limit: number };
+  readonly output: O;
+  run(
+    input: z.output<I> & ListInput,
+    ctx: ListContext<R, EnvOf<E>>,
+  ): MaybePage<O> | Promise<MaybePage<O>>;
 }
 
 export type Command<
@@ -66,7 +131,7 @@ export type Command<
   O extends z.ZodType = z.ZodType,
   R extends ErrorCodes = ErrorCodes,
   E extends z.ZodObject = z.ZodObject,
-> = ReadDef<I, O, R, E> & { readonly kind: "command" };
+> = (ReadDef<I, O, R, E> | ListDef<I, O, R, E>) & { readonly kind: "command" };
 
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {
@@ -75,10 +140,21 @@ export interface CommandTree {
 
 export function defineCommand<
   I extends z.ZodObject,
+  O extends z.ZodArray,
+  R extends ErrorCodes = NoErrors,
+  E extends z.ZodObject = NoEnv,
+>(def: ListDef<I, O, R, E>): ListDef<I, O, R, E> & { readonly kind: "command" };
+export function defineCommand<
+  I extends z.ZodObject,
   O extends z.ZodType = z.ZodUnknown,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
->(def: ReadDef<I, O, R, E>): Command<I, O, R, E> {
+>(def: ReadDef<I, O, R, E>): ReadDef<I, O, R, E> & { readonly kind: "command" };
+export function defineCommand(
+  def:
+    | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>
+    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject>,
+): Command {
   return { ...def, kind: "command" };
 }
 

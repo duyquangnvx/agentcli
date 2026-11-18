@@ -135,6 +135,9 @@ Changes and clarifications so far:
 - **`cli.run`'s `stdin` is a string** (slice 04), the whole of what `--input -` reads; v0.1.3 also took a function. Reading lazily matters only to `main`, which reads `process.stdin` itself, so a test never needs one.
 - **`cli.run` reads an env file only when `envFile` is passed, and its `env` defaults to empty** (slice 04), as ADR 0005 has it: a default under the home folder would let a developer's own `~/.config/<name>/.env` change a test's result. `main` passes `configDir(cli, process.env)/.env`, and a test of that path stubs `XDG_CONFIG_HOME` and calls `main`.
 - **`configDir(cli, env)` takes `{ name }` and the variables, and finds the home folder itself** (slice 04), so an extension package passes `ctx.cli` and the variables it was given, without reading the home folder itself.
+- **`defineCommand` returns the definition's own kind, `ReadDef & { kind }` or `ListDef & { kind }`, and `Command` is their union** (slice 05). Returning the union would make `{ ...listCommand, examples }` and `{ ...readCommand, examples }` fail to type-check, since TypeScript could no longer tell which overload the spread object fits. `ListDef`, `ListContext`, `ListInput` and `Page` are exported types, so an author can annotate a helper that builds a page.
+- **`next` is `{ command, cursor? }`, `command` first, and `RunResult.next` is the exported `Next`** (slice 05), as ADR 0012 has it, so ticket 10's job continuation adds a `next` without a cursor and without a new type.
+- **`ctx.fail`'s `run` names a List Command with the command's own input, without `limit` or `cursor`** (slice 05). A hint points at the start of a list; a page is reached through `next`.
 
 ### Layout
 
