@@ -402,7 +402,7 @@ test("a signal during a check abandons it and ends with the latest status seen a
   expect(r.stderr).toBe('{"next":{"command":"x deploy status d1"}}');
 });
 
-test("a signal before any status was seen ends as the check's failure; after apply its hint names the status command", async () => {
+test("a signal before any status was seen ends as the check's failure; one during apply starts no check and names the status command", async () => {
   const { clock } = fakeClock();
   const { fetch } = server(["running"]);
   const cancel = new AbortController();
@@ -433,9 +433,9 @@ test("a signal before any status was seen ends as the check's failure; after app
     env,
     signal: late.signal,
   });
-  expect(write.exitCode).toBe(1);
+  expect(write.exitCode).toBe(130);
   expect(write.error).toMatchObject({
-    code: "UNAVAILABLE",
+    code: "CANCELLED",
     hint: "The job was started; check on it with: x deploy status d7",
   });
 });

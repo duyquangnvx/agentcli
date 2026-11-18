@@ -62,6 +62,8 @@ export interface Scope {
   values(uses: readonly Used[]): Readonly<Record<string, unknown>>;
   /** Runs `plan`, with every resource's `fetch` read-only meanwhile. */
   planning<T>(plan: () => Promise<T>): Promise<T>;
+  /** Throws `Cancelled` once the call is cancelled or the scope is closing, so no further phase starts. */
+  proceed(): void;
 }
 
 const messageOf = (error: unknown): string =>
@@ -177,6 +179,9 @@ export async function inScope(
     Object.fromEntries(uses.map(([key, resource]) => [key, values.get(resource)]));
   const scope: Scope = {
     values: valuesOf,
+    proceed() {
+      if (signal.aborted || closing) throw new Cancelled(signalOf(signal));
+    },
     async planning(plan) {
       planning = true;
       try {

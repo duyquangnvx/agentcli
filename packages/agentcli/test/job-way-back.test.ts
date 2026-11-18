@@ -175,3 +175,72 @@ test("a status call apply resumes with that its command rejects fails as OUTPUT_
     retryable: false,
   });
 });
+
+test("an apply that starts the job after a signal runs no check and ends with the way back", async () => {
+  const cancel = new AbortController();
+  const checks: string[] = [];
+  const status = defineCommand({
+    description: "Show.",
+    input: z.object({ id: z.string().describe("Id") }),
+    output: z.string(),
+    job: { done: () => true },
+    examples: [{ input: { id: "d7" } }],
+    run: () => {
+      checks.push("check");
+      return "done";
+    },
+  });
+  const start = defineCommand({
+    description: "Start.",
+    input: z.object({}),
+    effect: "write",
+    job: { resume: status },
+    examples: [{ input: {} }],
+    plan: () => ({}),
+    apply: (_changes, ctx) => {
+      cancel.abort("SIGINT");
+      return ctx.resume({ id: "d7" });
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { start, status } });
+  const r = await cli.run(["start"], { signal: cancel.signal });
+  expect(checks).toEqual([]);
+  expect(r.exitCode).toBe(130);
+  expect(r.error).toMatchObject({ code: "CANCELLED", hint: BACK });
+});
+
+test("a status input that throws on the resumed input still leads back to the job", async () => {
+  const status = defineCommand({
+    description: "Show.",
+    input: z.object({
+      id: z
+        .string()
+        .transform((id) => {
+          if (id === "boom") throw new Error("cannot read this id");
+          return id;
+        })
+        .describe("Id"),
+    }),
+    output: z.string(),
+    job: { done: () => true },
+    examples: [{ input: { id: "d7" } }],
+    run: () => "done",
+  });
+  const start = defineCommand({
+    description: "Start.",
+    input: z.object({}),
+    effect: "write",
+    job: { resume: status },
+    examples: [{ input: {} }],
+    plan: () => ({}),
+    apply: (_changes, ctx) => ctx.resume({ id: "boom" }),
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { start, status } });
+  const r = await cli.run(["start"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    hint: expect.stringContaining('check on it with "x status" and the input in details.job'),
+    details: { job: { command: "x status", input: { id: "boom" } } },
+    retryable: false,
+  });
+});

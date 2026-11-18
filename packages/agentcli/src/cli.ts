@@ -246,7 +246,8 @@ export function createCli(config: CliConfig): Cli {
       };
     } catch (error) {
       if (error instanceof Cancelled) {
-        return { outcome: { kind: "cancelled", signal: error.signal }, command };
+        const started = job.started()?.way;
+        return { outcome: { kind: "cancelled", signal: error.signal, started }, command };
       }
       const failure = failureOf(error, path, command, job.started()?.way);
       return { outcome: { kind: "failed", failure }, command };

@@ -294,6 +294,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
   const { waitS, rest } = splitWait(call.input);
   const plan = await planned(call, shape.plan, rest);
   if (plan.kind === "preview") return plan.outcome;
+  call.scope.proceed();
   const resumed: unknown = await shape.apply(plan.changes, {
     ...call.ctx,
     resume: (input) => new Resume(input),
@@ -306,21 +307,24 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     );
   }
   const status = shape.resume;
+  const cliName = call.runtime.cli.name;
+  // The job exists from here, so the way back is recorded before anything that can throw.
+  call.runtime.onStarted({
+    kind: "raw",
+    command: [cliName, ...status.path].join(" "),
+    input: resumed.input,
+  });
   const given = without(resumed.input, WAIT);
   const issue = commandLineIssue(status, given, label);
-  const cliName = call.runtime.cli.name;
-  const line = issue ? undefined : commandLine(cliName, status, given, carriedOf(call));
-  call.runtime.onStarted(
-    line === undefined
-      ? { kind: "raw", command: [cliName, ...status.path].join(" "), input: resumed.input }
-      : { kind: "line", line },
-  );
-  if (line === undefined) {
+  if (issue) {
     throw frameworkError(
       "OUTPUT_INVALID",
       `"${label}" started a job, but the status call it resumes with ${issue}`,
     );
   }
+  const line = commandLine(cliName, status, given, carriedOf(call));
+  call.runtime.onStarted({ kind: "line", line });
+  call.scope.proceed();
   return follow(call, {
     status,
     input: splitWait(status.input.parse(given)).rest,
@@ -337,6 +341,7 @@ async function runRead(call: Call, shape: ShapeOf<"read">): Promise<Outcome> {
 async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   const plan = await planned(call, shape.plan, call.input);
   if (plan.kind === "preview") return plan.outcome;
+  call.scope.proceed();
   const data: unknown = await shape.apply(plan.changes, call.ctx);
   return { kind: "done", data: projected(conform(call.command, data, call.label), call.paths) };
 }

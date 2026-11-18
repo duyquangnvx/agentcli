@@ -244,3 +244,97 @@ test("a create that settles after the grace is disposed, and its logs never foll
   await vi.runAllTimersAsync();
   expect(events).toEqual(["dispose conn"]);
 });
+
+/** A write command whose plan settles only when the test says, recording what runs after it. */
+function heldPlan(events: string[]) {
+  let resolvePlan: () => void = () => undefined;
+  let planning: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    planning = resolve;
+  });
+  const conn = defineResource({
+    create: () => "conn",
+    dispose: () => {
+      events.push("dispose");
+    },
+  });
+  const status = defineCommand({
+    description: "Show.",
+    input: z.object({ id: z.string().describe("Id") }),
+    output: z.string(),
+    job: { done: () => true },
+    examples: [{ input: { id: "d7" } }],
+    run: () => {
+      events.push("check");
+      return "done";
+    },
+  });
+  const plan = () => {
+    planning();
+    return new Promise<{ readonly id: string }>((resolve) => {
+      resolvePlan = () => resolve({ id: "d7" });
+    });
+  };
+  const save = defineCommand({
+    description: "Save.",
+    input: z.object({}),
+    effect: "write",
+    output: z.null(),
+    uses: { conn },
+    examples: [{ input: {} }],
+    plan,
+    apply: () => {
+      events.push("apply");
+      return null;
+    },
+  });
+  const start = defineCommand({
+    description: "Start.",
+    input: z.object({}),
+    effect: "write",
+    job: { resume: status },
+    uses: { conn },
+    examples: [{ input: {} }],
+    plan,
+    apply: (changes, ctx) => {
+      events.push("apply");
+      return ctx.resume({ id: changes.id });
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { save, start, status } });
+  return { cli, started, resolve: () => resolvePlan() };
+}
+
+test.each(["save", "start"])(
+  "a plan that settles after the grace never reaches %s's apply",
+  async (name) => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const held = heldPlan(events);
+    const cancel = new AbortController();
+    const call = held.cli.run([name], { signal: cancel.signal });
+    await held.started;
+    cancel.abort("SIGINT");
+    await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS);
+    expect((await call).exitCode).toBe(130);
+    held.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toEqual(["dispose"]);
+  },
+);
+
+test.each(["save", "start"])(
+  "a plan that settles within the grace after a signal does not start %s's apply",
+  async (name) => {
+    const events: string[] = [];
+    const held = heldPlan(events);
+    const cancel = new AbortController();
+    const call = held.cli.run([name], { signal: cancel.signal });
+    await held.started;
+    cancel.abort("SIGTERM");
+    held.resolve();
+    const r = await call;
+    expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+    expect(events).toEqual(["dispose"]);
+  },
+);
