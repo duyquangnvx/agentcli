@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # `next` continues a result: a list page, a job still running, or a call to repeat

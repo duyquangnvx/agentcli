@@ -1,16 +1,21 @@
 import { z } from "zod";
 import type {
+  ChangeEffect,
   Command,
   CommandTree,
   Context,
   Example,
+  JobShape,
   ListContext,
   ListInput,
   ListShape,
+  Resume,
+  ResumeContext,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
 import {
   type DisposeContext,
   RESERVED_KEYS,
@@ -90,6 +95,23 @@ interface WriteShape {
   readonly apply: (changes: unknown, ctx: Context<ErrorCodes, EnvValues>) => unknown;
 }
 
+interface ReadJobShape {
+  readonly kind: "readJob";
+  readonly done: (status: unknown) => boolean;
+  readonly run: ReadShape["run"];
+}
+
+interface WriteJobShape {
+  readonly kind: "writeJob";
+  readonly plan: WriteShape["plan"];
+  readonly apply: (
+    changes: unknown,
+    ctx: Context<ErrorCodes, EnvValues> & ResumeContext<z.ZodObject>,
+  ) => Resume | Promise<Resume>;
+  /** The read job that reports on the job `apply` starts. */
+  readonly resume: Compiled;
+}
+
 export type EnvValues = Readonly<Record<string, unknown>>;
 
 /** The environment a command reads, joined from every declaration it takes part in. */
@@ -101,7 +123,10 @@ export interface CompiledEnv {
 }
 
 /** How a call runs the command: one runner per kind. */
-export type Shape = ReadShape | ListRunShape | WriteShape;
+export type Shape = ReadShape | ListRunShape | ReadJobShape | WriteShape | WriteJobShape;
+
+/** The field the framework adds to a Job Command's input: how long the call waits for the job. */
+export const WAIT = "wait";
 
 /** An input field, and whether the framework adds it, as `list` adds `limit` and `cursor`. */
 export interface InputField extends FieldSpec {
@@ -146,10 +171,12 @@ export interface Compiled {
   readonly errors: ErrorCodes;
   /** Its own, and every used resource's, transitively. */
   readonly env: CompiledEnv;
-  /** What the command's own `env` declares, without its resources'. */
-  readonly ownEnv: z.ZodObject | undefined;
+  /** What the command's own `env` declares, and a write job's status command's, without their resources'. */
+  readonly ownEnv: readonly z.ZodObject[];
   /** The resources on its Context. */
   readonly uses: readonly Used[];
+  /** The resources a call reaches from: its own `uses`, and a write job's status command's. */
+  readonly reaches: readonly Used[];
   /** Every resource it uses, transitively, once each, in the order they are created. */
   readonly resources: readonly CompiledResource[];
   readonly examples: readonly Example<z.ZodObject>[];
@@ -176,6 +203,16 @@ const listShape = (limit: number): ListShape => ({
     .string()
     .optional()
     .describe("Where to continue, taken from a previous call's next.cursor"),
+});
+
+const jobShape = (): JobShape => ({
+  [WAIT]: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_WAIT_S)
+    .default(DEFAULT_WAIT_S)
+    .describe("Seconds to wait for the job to finish before handing back next; 0 checks once"),
 });
 
 /** A command compiled, or why its definition cannot be. */
@@ -235,26 +272,102 @@ function targetFieldIssues(field: FieldSpec, named: string): string[] {
     : unnamed;
 }
 
+/** What `job` declares, read without trusting its type, since a definition from JavaScript reaches `createCli` untyped. */
+type JobDecl =
+  | { readonly kind: "none" }
+  | { readonly kind: "done"; readonly done: (status: unknown) => boolean }
+  | { readonly kind: "resume"; readonly resume: unknown }
+  | { readonly kind: "malformed" };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null;
+
+function jobOf(definition: Command): JobDecl {
+  const job: unknown = definition.job;
+  if (job === undefined) return { kind: "none" };
+  if (!isRecord(job)) return { kind: "malformed" };
+  const { done } = job;
+  if (typeof done === "function" && !("resume" in job)) {
+    return { kind: "done", done: (status) => done(status) === true };
+  }
+  if ("resume" in job && done === undefined) return { kind: "resume", resume: job.resume };
+  return { kind: "malformed" };
+}
+
+const isChange = (
+  definition: Command,
+): definition is Extract<Command, { readonly effect: ChangeEffect }> =>
+  definition.effect === "write" || definition.effect === "destructive";
+
 // The types already demand these; a definition from JavaScript can still lack them.
-function changeIssues(definition: Command, effect: Effect): string[] {
-  if (definition.effect !== "write" && definition.effect !== "destructive") return [];
+function changeIssues(definition: Command, effect: Effect, job: JobDecl): string[] {
+  if (!isChange(definition)) return [];
   const phases: unknown[] = [definition.plan, definition.apply];
   return [
-    ...(definition.output ? [] : [`A ${effect} command must declare output.`]),
+    ...(job.kind === "resume" || definition.output
+      ? []
+      : [`A ${effect} command must declare output.`]),
     ...(phases.every((phase) => typeof phase === "function") && definition.run === undefined
       ? []
       : [`A ${effect} command defines plan and apply, not run.`]),
   ];
 }
 
+/** Why `job` does not fit the command, or names no read job of the tree in `resume`. */
+function jobIssues(
+  definition: Command,
+  job: JobDecl,
+  statusOf: (definition: unknown) => Compiled | undefined,
+): string[] {
+  if (job.kind === "none") return [];
+  const added = Object.hasOwn(definition.input.shape, WAIT)
+    ? [`Input field "${WAIT}" is added by job; remove it from input.`]
+    : [];
+  if (definition.list) return ["A List Command cannot be a job; drop job or list.", ...added];
+  if (job.kind === "malformed") {
+    return [
+      "job must be { done } on a read command, or { resume } on a write or destructive command.",
+      ...added,
+    ];
+  }
+  if (job.kind === "done") {
+    return [
+      ...(isChange(definition)
+        ? [
+            "A write job declares job: { resume: statusCommand }, the read job that reports on it, not done.",
+          ]
+        : []),
+      ...(!isChange(definition) && !definition.output
+        ? ["A read job must declare output, the status run returns."]
+        : []),
+      ...added,
+    ];
+  }
+  if (!isChange(definition)) {
+    return [
+      "job: { resume } is for a write or destructive command that starts the job; a read job declares job: { done }.",
+      ...added,
+    ];
+  }
+  return [
+    ...(definition.output
+      ? ["A write job declares no output; its output is its status command's."]
+      : []),
+    ...(statusOf(job.resume)?.shape.kind === "readJob"
+      ? []
+      : ["job.resume must be a read job in this CLI, a command with job: { done }."]),
+    ...added,
+  ];
+}
+
 const isEffect = (effect: unknown): effect is Effect => EFFECTS.includes(effect);
 
-function effectIssues(definition: Command): string[] {
+function effectIssues(definition: Command, job: JobDecl): string[] {
   const effect: unknown = definition.effect ?? "read";
   if (!isEffect(effect)) {
     return [`Effect ${JSON.stringify(effect)} is not one of read, write, destructive.`];
   }
-  return [...changeIssues(definition, effect), ...targetIssues(definition, effect)];
+  return [...changeIssues(definition, effect, job), ...targetIssues(definition, effect)];
 }
 
 /** A destructive command's input as it is called: its own fields plus `confirm`, parsed by the Target's own schema. */
@@ -275,8 +388,19 @@ function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
   }));
 }
 
+/** A destructive command's input gains `confirm`. */
+function withConfirm(definition: Command, input: z.ZodObject): z.ZodObject {
+  return definition.effect === "destructive" && definition.target !== undefined
+    ? confirmed(input, definition.target)
+    : input;
+}
+
 /** How the command runs, and the input it is called with. */
-function shapeOf(definition: Command): { readonly shape: Shape; readonly input: z.ZodObject } {
+function shapeOf(
+  definition: Command,
+  job: JobDecl,
+  status: Compiled | undefined,
+): { readonly shape: Shape; readonly input: z.ZodObject } {
   if (definition.list) {
     const { limit } = definition.list;
     return {
@@ -285,12 +409,22 @@ function shapeOf(definition: Command): { readonly shape: Shape; readonly input: 
     };
   }
   if (definition.effect === "write" || definition.effect === "destructive") {
+    if (definition.job) {
+      if (!status) throw new Error("A write job was compiled without its status command.");
+      return {
+        shape: { kind: "writeJob", plan: definition.plan, apply: definition.apply, resume: status },
+        input: withConfirm(definition, definition.input.extend(jobShape())),
+      };
+    }
     return {
       shape: { kind: "write", plan: definition.plan, apply: definition.apply },
-      input:
-        definition.effect === "destructive" && definition.target !== undefined
-          ? confirmed(definition.input, definition.target)
-          : definition.input,
+      input: withConfirm(definition, definition.input),
+    };
+  }
+  if (job.kind === "done") {
+    return {
+      shape: { kind: "readJob", done: job.done, run: definition.run },
+      input: definition.input.extend(jobShape()),
     };
   }
   return { shape: { kind: "read", run: definition.run }, input: definition.input };
@@ -349,19 +483,13 @@ function joinResources(used: readonly Used[]): Joined {
   return { resources, issues };
 }
 
-/** The command's codes and each resource's, or the codes declared with two Exit Classes. */
-function joinErrors(
-  own: ErrorCodes,
-  resources: readonly CompiledResource[],
-): { errors: ErrorCodes; issues: string[] } {
-  const declared: (readonly [string, ErrorCodeDef, string])[] = [
-    ...Object.entries(own).map(([code, def]) => [code, def, "the command"] as const),
-    ...resources.flatMap(({ resource, name }) =>
-      Object.entries(resource.errors ?? {}).map(
-        ([code, def]) => [code, def, `resource "${name}"`] as const,
-      ),
-    ),
-  ];
+type Declared = readonly [code: string, def: ErrorCodeDef, by: string];
+
+const declaredBy = (errors: ErrorCodes | undefined, by: string): Declared[] =>
+  Object.entries(errors ?? {}).map(([code, def]) => [code, def, by] as const);
+
+/** Each code once, or the codes declared with two Exit Classes. */
+function joinErrors(declared: readonly Declared[]): { errors: ErrorCodes; issues: string[] } {
   const first = new Map<string, readonly [ErrorCodeDef, string]>();
   const issues: string[] = [];
   for (const [code, def, by] of declared) {
@@ -379,21 +507,52 @@ function joinErrors(
   };
 }
 
-export function compile(definition: Command, path: readonly string[]): Compilation {
-  const direct = usedOf(definition.uses, "");
-  const joined = joinResources(direct.used);
-  const { errors, issues: errorIssues } = joinErrors(definition.errors ?? {}, joined.resources);
-  const issues = [
+function definitionIssues(
+  definition: Command,
+  job: JobDecl,
+  statusOf: (definition: unknown) => Compiled | undefined,
+): string[] {
+  return [
     ...(definition.list
       ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
-      : effectIssues(definition)),
+      : effectIssues(definition, job)),
+    ...jobIssues(definition, job, statusOf),
+  ];
+}
+
+/**
+ * Compiles one definition. `statusOf` finds a write job's status command among those already compiled.
+ * A write job joins its status command's env, Error Codes and resources, so one scope serves both.
+ */
+export function compile(
+  definition: Command,
+  path: readonly string[],
+  statusOf: (definition: unknown) => Compiled | undefined = () => undefined,
+): Compilation {
+  const job = jobOf(definition);
+  const status = job.kind === "resume" ? statusOf(job.resume) : undefined;
+  const direct = usedOf(definition.uses, "");
+  const reaches = [...direct.used, ...(status?.uses ?? [])];
+  const joined = joinResources(reaches);
+  const { errors, issues: errorIssues } = joinErrors([
+    ...declaredBy(definition.errors, "the command"),
+    ...(status ? declaredBy(status.errors, `status command "${status.path.join(" ")}"`) : []),
+    ...joined.resources.flatMap(({ resource, name }) =>
+      declaredBy(resource.errors, `resource "${name}"`),
+    ),
+  ]);
+  const issues = [
+    ...definitionIssues(definition, job, statusOf),
     ...direct.issues,
     ...joined.issues,
     ...errorIssues,
   ];
   if (issues.length) return { ok: false, issues };
-  const { shape, input } = shapeOf(definition);
+  const { shape, input } = shapeOf(definition, job, status);
+  const ownEnv = [...(definition.env ? [definition.env] : []), ...(status?.ownEnv ?? [])];
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
+  const output = status ? status.output : definition.output;
+  const changes = shape.kind === "write" || shape.kind === "writeJob";
   return {
     ok: true,
     compiled: {
@@ -407,25 +566,24 @@ export function compile(definition: Command, path: readonly string[]): Compilati
       flagOnly: definition.effect === "destructive" ? [CONFIRM] : [],
       positionals: definition.positionals ?? [],
       errors,
-      env: envOf([...(definition.env ? [definition.env] : []), ...resourceEnv]),
-      ownEnv: definition.env,
+      env: envOf([...ownEnv, ...resourceEnv]),
+      ownEnv,
       uses: direct.used,
+      reaches,
       resources: joined.resources,
       examples: definition.examples,
-      output: definition.output,
-      selectable: definition.output
-        ? selectableOf(toJsonSchema(definition.output, "output"))
-        : ANY_FIELD,
-      render: definition.render,
+      output,
+      selectable: output ? selectableOf(toJsonSchema(output, "output")) : ANY_FIELD,
+      render: status ? status.render : definition.render,
       globals: [
         "help",
         "schema",
         "json",
         "input",
         "fields",
-        ...(shape.kind === "write" ? (["dryRun"] as const) : []),
+        ...(changes ? (["dryRun"] as const) : []),
       ],
-      refused: shape.kind === "write" ? [] : [NO_DRY_RUN],
+      refused: changes ? [] : [NO_DRY_RUN],
     },
   };
 }
@@ -439,34 +597,43 @@ export interface CompiledTree {
   of(definition: Command): Compiled | undefined;
 }
 
-function compileEntries(
+function entriesOf(
   tree: CommandTree,
   prefix: readonly string[],
-): (readonly [Command, readonly string[], Compilation])[] {
+): (readonly [Command, readonly string[]])[] {
   return Object.entries(tree).flatMap(([name, node]) => {
     const path = [...prefix, name];
-    return isCommand(node)
-      ? [[node, path, compile(node, path)] as const]
-      : compileEntries(node, path);
+    return isCommand(node) ? [[node, path] as const] : entriesOf(node, path);
   });
 }
 
+const startsJob = (definition: Command): boolean => jobOf(definition).kind === "resume";
+
 /** Every command that compiles, and the issues of those that do not, each as `<path>: <issue>`. */
 export function compileTree(tree: CommandTree): CompiledTree {
-  const entries = compileEntries(tree, []);
-  const issues = entries.flatMap(([, path, compilation]) =>
-    compilation.ok ? [] : compilation.issues.map((issue) => `${path.join(" ")}: ${issue}`),
-  );
-  const compiled = entries.flatMap(([definition, , compilation]) =>
-    compilation.ok ? [[definition, compilation.compiled] as const] : [],
-  );
-  const byDefinition = new Map<Command, Compiled>();
-  for (const [definition, command] of compiled) {
-    if (!byDefinition.has(definition)) byDefinition.set(definition, command);
-  }
+  const entries = entriesOf(tree, []);
+  const byDefinition = new Map<unknown, Compiled>();
+  const compileEach = (starts: boolean) =>
+    entries.map(([definition, path]) => {
+      if (startsJob(definition) !== starts) return undefined;
+      const compilation = compile(definition, path, (named) => byDefinition.get(named));
+      if (compilation.ok && !byDefinition.has(definition)) {
+        byDefinition.set(definition, compilation.compiled);
+      }
+      return compilation;
+    });
+  // A write job joins its status command, so every other command is compiled first.
+  const others = compileEach(false);
+  const starters = compileEach(true);
+  const compiled = entries.flatMap(([, path], i) => {
+    const compilation = others[i] ?? starters[i];
+    return compilation ? [[path, compilation] as const] : [];
+  });
   return {
-    commands: compiled.map(([, command]) => command),
-    issues,
+    commands: compiled.flatMap(([, compilation]) => (compilation.ok ? [compilation.compiled] : [])),
+    issues: compiled.flatMap(([path, compilation]) =>
+      compilation.ok ? [] : compilation.issues.map((issue) => `${path.join(" ")}: ${issue}`),
+    ),
     of: (definition) => byDefinition.get(definition),
   };
 }

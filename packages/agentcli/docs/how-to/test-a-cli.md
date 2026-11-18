@@ -177,6 +177,8 @@ test("a server that never answers fails at the deadline", async () => {
 
 Without `fetch`, `ctx.fetch` uses the global `fetch` and reaches the network.
 
+A Job Command sleeps between its checks for up to 600 s; pass `clock` as well, so the sleeps pass at once. See [Add a long-running command](add-a-long-running-command.md#testing).
+
 ## Stdin, environment and the env file
 
 ```ts

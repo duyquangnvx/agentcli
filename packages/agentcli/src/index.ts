@@ -12,6 +12,8 @@ export type {
   ListInput,
   Page,
   ReadDef,
+  Resume,
+  ResumeContext,
   TargetOf,
   WriteDef,
 } from "./command.ts";
@@ -21,6 +23,7 @@ export { configDir } from "./config-dir.ts";
 export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
+export type { Clock } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
 export type {
   DisposeContext,

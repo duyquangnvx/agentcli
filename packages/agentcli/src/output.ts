@@ -11,7 +11,8 @@ import { kebab } from "./schema.ts";
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
-  'A list with more items also writes {"next":{"command","cursor"}}, the call that fetches the next page, as the last line of stderr. ' +
+  'A list with more items, or a job still running when its wait ends, also writes {"next":{"command","cursor"?}}, ' +
+  "the call that continues the result, as the last line of stderr: the next page, with its cursor, or a check on the job, which waits again. " +
   'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
@@ -157,7 +158,10 @@ function printDone(data: unknown, next: Next | undefined, mode: Mode): Printed {
   if (!next || printed.exitCode !== ExitCode.ok) return printed;
   return mode.json
     ? { ...printed, stderr: [JSON.stringify({ next })], next }
-    : { ...printed, stderr: [`more: ${next.command}`] };
+    : {
+        ...printed,
+        stderr: [`${next.cursor === undefined ? "still running" : "more"}: ${next.command}`],
+      };
 }
 
 /** The changes, with the Framework Line `dryRun` naming the call that makes them. */

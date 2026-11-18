@@ -8,6 +8,8 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
+const ABORT_GRACE_MS = 2000;
+
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));
 
 interface Ended {
@@ -131,6 +133,18 @@ test("a second SIGINT exits 130 at once, skipping dispose", async () => {
   const { exitCode, stderr } = await call.ended;
   expect(exitCode).toBe(130);
   expect(stderr).toBe("ready\naborted\n");
+});
+
+test("SIGTERM while a job waits ends at once with its latest status, next and exit 0, its resources disposed", async () => {
+  const call = run(["pending"]);
+  await call.logged("checked");
+  const sent = Date.now();
+  call.child.kill("SIGTERM");
+  const { exitCode, stdout, stderr } = await call.ended;
+  expect(Date.now() - sent).toBeLessThan(ABORT_GRACE_MS);
+  expect(exitCode).toBe(0);
+  expect(stdout).toBe('{"state":"running"}\n');
+  expect(stderr).toBe('checked\ndisposed\n{"next":{"command":"fixture pending"}}\n');
 });
 
 test("SIGTERM exits 143 after the grace", async () => {

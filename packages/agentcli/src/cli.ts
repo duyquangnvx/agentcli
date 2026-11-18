@@ -15,6 +15,7 @@ import { classify, errnoOf, type Failure } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
+import { type Clock, systemClock } from "./job.ts";
 import {
   type DryRun,
   type ErrorBody,
@@ -49,6 +50,8 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   /** Resources to swap for fakes: `[replace(db, fakeDb)]`. */
   readonly resources?: readonly Replacement[];
+  /** What a Job Command's wait is measured and slept with, to run a long wait instantly. Default the system clock. */
+  readonly clock?: Clock;
 }
 
 export interface RunResult {
@@ -81,7 +84,10 @@ interface Io {
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
 interface Host
-  extends Pick<Runtime, "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced"> {
+  extends Pick<
+    Runtime,
+    "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock"
+  > {
   readonly isTTY: boolean;
 }
 
@@ -217,6 +223,7 @@ export function createCli(config: CliConfig): Cli {
         signal: host.signal,
         replaced: host.replaced,
         cancellation,
+        clock: host.clock,
       }),
       cancellation.expired.then(
         (cancelled): Called => ({ outcome: cancelled, command: undefined }),
@@ -257,6 +264,7 @@ export function createCli(config: CliConfig): Cli {
           replaced: new Map(
             (options.resources ?? []).map(({ resource, value }) => [resource, value]),
           ),
+          clock: options.clock ?? systemClock,
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -297,6 +305,7 @@ export function createCli(config: CliConfig): Cli {
             fetch,
             signal: cancel.signal,
             replaced: new Map(),
+            clock: systemClock,
           },
         );
         process.exitCode = exitCode;

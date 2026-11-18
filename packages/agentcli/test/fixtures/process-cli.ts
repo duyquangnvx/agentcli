@@ -67,6 +67,18 @@ const cli = createCli({
       examples: [{ input: { text: "hi" } }],
       run: (input) => input.text,
     }),
+    pending: defineCommand({
+      description: "A job that never finishes.",
+      input: z.object({}),
+      output: z.object({ state: z.string() }),
+      job: { done: (status) => status.state === "done" },
+      uses: { conn },
+      examples: [{ input: {} }],
+      run: (_input, ctx) => {
+        ctx.log("checked");
+        return { state: "running" };
+      },
+    }),
     wait: defineCommand({
       description: "Wait, ignoring the signal.",
       input: z.object({}),

@@ -202,6 +202,8 @@ export interface CommandDescription {
   readonly target?: string;
   /** Set on a List Command: the default of `--limit`. */
   readonly list?: { readonly limit: number };
+  /** Set on a Job Command: the read job a `next` names when the wait ends, its own path for a read job. */
+  readonly job?: { readonly resume: string };
   readonly positionals?: readonly string[];
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
@@ -240,6 +242,17 @@ function envSchema(env: CompiledEnv): JsonSchema {
   };
 }
 
+function jobMark(command: Compiled): { readonly job?: { readonly resume: string } } {
+  switch (command.shape.kind) {
+    case "readJob":
+      return { job: { resume: command.path.join(" ") } };
+    case "writeJob":
+      return { job: { resume: command.shape.resume.path.join(" ") } };
+    default:
+      return {};
+  }
+}
+
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
   return {
@@ -249,6 +262,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     effect: command.effect,
     ...(command.target === undefined ? {} : { target: command.target }),
     ...(command.shape.kind === "list" ? { list: { limit: command.shape.limit } } : {}),
+    ...jobMark(command),
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
     input: toJsonSchema(command.input, "input"),
     ...(command.output ? { output: toJsonSchema(command.output, "output") } : {}),

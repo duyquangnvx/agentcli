@@ -147,6 +147,18 @@ export const errnoOf = (error: unknown): string | undefined =>
     ? error.code
     : undefined;
 
+/** A failure after a write job's `apply` started the job: the caller is pointed at the call that checks on it, not at the write. */
+export class JobStarted extends Error {
+  /** The call that checks on the job. */
+  readonly line: string;
+
+  constructor(cause: unknown, line: string) {
+    super("A check failed after the job was started.", { cause });
+    this.name = "JobStarted";
+    this.line = line;
+  }
+}
+
 export interface Failure {
   readonly code: string;
   readonly message: string;
@@ -164,6 +176,13 @@ const stackOf = (error: unknown): { stack?: string } =>
 
 /** A thrown value as the failure a caller sees, judged against the codes the running command declares. */
 export function classify(error: unknown, declared: ErrorCodes, label: string): Failure {
+  if (error instanceof JobStarted) {
+    const failure = classify(error.cause, declared, label);
+    const back = `The job was started; check on it with: ${error.line}`;
+    // Re-running the call would start the job again, so only the check is offered.
+    if (failure.exit === "retryable") return { ...failure, exit: "failure", hint: back };
+    return { ...failure, hint: failure.hint ? `${failure.hint} ${back}` : back };
+  }
   if (!(error instanceof CliError)) {
     return {
       code: "INTERNAL",

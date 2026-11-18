@@ -36,13 +36,13 @@ export function activeResources(
       reach(byResource.get(resource)?.uses ?? []);
     }
   };
-  reach(command.uses);
+  reach(command.reaches);
   return command.resources.filter(({ resource }) => reached.has(resource));
 }
 
 /** The environment a call reads: its command's own and each created resource's. */
 export const activeEnv = (command: Compiled, resources: readonly CompiledResource[]): CompiledEnv =>
-  envOf([command.ownEnv, ...resources.map(({ env }) => env)].filter((env) => env !== undefined));
+  envOf([...command.ownEnv, ...resources.flatMap(({ env }) => (env ? [env] : []))]);
 
 export interface ScopeOptions {
   /** In creation order. */

@@ -94,6 +94,37 @@ type ListContextOf<R extends ErrorCodes, E extends z.ZodObject, U extends Uses> 
 > &
   UsedValues<U>;
 
+/** The field a Job Command adds to its input. */
+export interface JobShape {
+  readonly wait: z.ZodDefault<z.ZodNumber>;
+}
+
+/** What a write job's `apply` returns: the status command's input, whose checks the call continues with. */
+export class Resume {
+  readonly input: Readonly<Record<string, unknown>>;
+
+  constructor(input: Readonly<Record<string, unknown>>) {
+    this.input = input;
+  }
+}
+
+/**
+ * A read command, as a write job names its status command in `job.resume`. That it is a read job is checked by
+ * `createCli`: `done` is a callback TypeScript types from context, so whether a definition has `job` cannot be inferred.
+ */
+export interface StatusCommand<SI extends z.ZodObject> {
+  readonly kind: "command";
+  readonly input: SI;
+  readonly effect?: "read";
+  readonly list?: never;
+}
+
+/** What only a write job's `apply` gets: `resume`, which hands the job to its status command. */
+export interface ResumeContext<SI extends z.ZodObject> {
+  /** Return this from `apply`: the status command's input for the job `apply` started. */
+  resume(input: NoInfer<z.input<SI>>): Resume;
+}
+
 type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
 
 interface BaseDef<
@@ -133,6 +164,11 @@ export type TargetOf<I extends z.ZodObject> = {
 }[keyof z.input<I>] &
   string;
 
+/** What makes a read command a read job: `done` says whether a status `run` returned is final. */
+export interface JobDone<O extends z.ZodType> {
+  done(status: z.output<O>): boolean;
+}
+
 export interface ReadDef<
   I extends z.ZodObject,
   O extends z.ZodType,
@@ -143,6 +179,11 @@ export interface ReadDef<
   readonly effect?: "read";
   readonly list?: never;
   readonly target?: never;
+  /**
+   * Makes the command a read job: `run` is one check that returns the job's status, and the framework calls it
+   * again with backoff, under `--wait`, until `done` says the status is final. A read job declares `output`.
+   */
+  readonly job?: JobDone<O>;
   run(input: z.output<I>, ctx: ContextOf<R, E, U>): Result<O>;
 }
 
@@ -158,6 +199,7 @@ export interface ListDef<
   /** `limit` is the default of `--limit`, the most items one call returns. */
   readonly list: { readonly limit: number };
   readonly target?: never;
+  readonly job?: never;
   readonly output: O;
   run(
     input: z.output<I> & ListInput,
@@ -166,26 +208,64 @@ export interface ListDef<
 }
 
 /** A command that changes state: `plan` reads and returns the changes, `apply` makes them; a dry run calls only `plan`. */
-interface ChangeDef<
+interface ChangeBase<
   I extends z.ZodObject,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  C,
+  U extends Uses,
+> extends Omit<BaseDef<I, z.ZodType, R, E, U>, "output" | "render"> {
+  readonly list?: never;
+  readonly run?: never;
+  /** Reads state and returns everything `apply` will do, without changing anything. */
+  plan(input: z.output<I>, ctx: ContextOf<R, E, U>): C | Promise<C>;
+}
+
+/** Whether a change is a write job, by its status command's input `S`: `never` for a command that is not a job. */
+type IsJob<S extends z.ZodObject> = [S] extends [never] ? false : true;
+
+/**
+ * What a change returns: data checked against `output`, or, given `job.resume`, a job started, whose status
+ * command's checks the call continues with, so its output is the status command's.
+ */
+type ChangeResult<O extends z.ZodType, S extends z.ZodObject> =
+  IsJob<S> extends true
+    ? {
+        /** `resume` is the read job that reports on the job `apply` starts. */
+        readonly job: { readonly resume: StatusCommand<S> };
+        readonly output?: never;
+        readonly render?: never;
+      }
+    : {
+        readonly job?: never;
+        readonly output: O;
+        /** Text shown to a person on a TTY. Piped output is always JSON. */
+        render?(data: z.output<O>): string;
+      };
+
+/** `apply` of a change: makes the changes `plan` returned; a write job's starts the job and returns `ctx.resume` for it. */
+interface Apply<
   O extends z.ZodType,
   R extends ErrorCodes,
   E extends z.ZodObject,
   C,
   U extends Uses,
-> extends BaseDef<I, O, R, E, U> {
-  readonly list?: never;
-  readonly output: O;
-  readonly run?: never;
-  /** Reads state and returns everything `apply` will do, without changing anything. */
-  plan(input: z.output<I>, ctx: ContextOf<R, E, U>): C | Promise<C>;
-  /** Makes the changes `plan` returned. A property, not a method, so its parameter is checked strictly against them. */
-  readonly apply: (changes: NoInfer<C>, ctx: ContextOf<R, E, U>) => Result<O>;
+  S extends z.ZodObject,
+> {
+  /** A property, not a method, so its parameter is checked strictly against `plan`'s changes. */
+  readonly apply: (
+    changes: NoInfer<C>,
+    ctx: ContextOf<R, E, U> & (IsJob<S> extends true ? ResumeContext<S> : unknown),
+  ) => IsJob<S> extends true ? Resume | Promise<Resume> : Result<O>;
 }
 
 export type ChangeEffect = "write" | "destructive";
 
-/** A `write` or `destructive` command. `target` names the input field it changes: required when destructive, where `--confirm` must repeat it, and only published on a write command. */
+/**
+ * A `write` or `destructive` command. `target` names the input field it changes: required when destructive, where
+ * `--confirm` must repeat it, and only published on a write command. `S` is the status command's input of a write
+ * job, which declares `job: { resume }` in place of `output`; `never` for a command that is not a job.
+ */
 export type WriteDef<
   I extends z.ZodObject,
   O extends z.ZodType,
@@ -194,7 +274,8 @@ export type WriteDef<
   C,
   F extends ChangeEffect = ChangeEffect,
   U extends Uses = NoUses,
-> = ChangeDef<I, O, R, E, C, U> & EffectOf<I, F>;
+  S extends z.ZodObject = never,
+> = ChangeBase<I, R, E, C, U> & Apply<O, R, E, C, U, S> & ChangeResult<O, S> & EffectOf<I, F>;
 
 /** Distributes over `F`, so an effect that may be destructive must name its target. */
 type EffectOf<I extends z.ZodObject, F extends ChangeEffect> = F extends "destructive"
@@ -209,10 +290,32 @@ interface ChangeCommand<
   E extends z.ZodObject,
   F extends ChangeEffect,
   U extends Uses,
-> extends Omit<ChangeDef<I, O, R, E, unknown, U>, "apply"> {
+> extends ChangeBase<I, R, E, unknown, U> {
   readonly effect: F;
   readonly target?: string;
+  readonly job?: never;
+  readonly output: O;
+  render?(data: z.output<O>): string;
   apply(changes: unknown, ctx: ContextOf<R, E, U>): Result<O>;
+}
+
+/** A write job as a tree holds it, whatever its changes and status command. */
+interface StartCommand<
+  I extends z.ZodObject,
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  F extends ChangeEffect,
+  U extends Uses,
+> extends ChangeBase<I, R, E, unknown, U> {
+  readonly effect: F;
+  readonly target?: string;
+  readonly job: { readonly resume: StatusCommand<z.ZodObject> };
+  readonly output?: never;
+  readonly render?: never;
+  apply(
+    changes: unknown,
+    ctx: ContextOf<R, E, U> & ResumeContext<z.ZodObject>,
+  ): Resume | Promise<Resume>;
 }
 
 export type Command<
@@ -226,6 +329,8 @@ export type Command<
   | ListDef<I, O, R, E, U>
   | ChangeCommand<I, O, R, E, "write", U>
   | ChangeCommand<I, O, R, E, "destructive", U>
+  | StartCommand<I, R, E, "write", U>
+  | StartCommand<I, R, E, "destructive", U>
 ) & {
   readonly kind: "command";
 };
@@ -243,7 +348,11 @@ export function defineCommand<
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
->(def: WriteDef<I, O, R, E, C, F, U>): WriteDef<I, O, R, E, C, F, U> & { readonly kind: "command" };
+  S extends z.ZodObject = never,
+>(
+  def: WriteDef<I, O, R, E, C, F, U, S>,
+  // NoInfer: `S` would otherwise be inferred from a tree's write jobs where the result is placed, making every write a job.
+): WriteDef<I, O, R, E, C, F, U, NoInfer<S>> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,
@@ -262,7 +371,8 @@ export function defineCommand(
   def:
     | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
     | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
-    | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect, Uses>,
+    | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect, Uses>
+    | StartCommand<z.ZodObject, ErrorCodes, z.ZodObject, ChangeEffect, Uses>,
 ): Command {
   return { ...def, kind: "command" };
 }
