@@ -218,7 +218,11 @@ test("ctx.cli carries absolute Skill and docs paths for a relative packageDir", 
     },
     files: ["skills/acme/SKILL.md", "docs/guide.md"],
   });
-  const cli = createCli({ name: "acme", packageDir: relative(process.cwd(), dir), commands: { about } });
+  const cli = createCli({
+    name: "acme",
+    packageDir: relative(process.cwd(), dir),
+    commands: { about },
+  });
 
   const { data } = await cli.run(["about"]);
 

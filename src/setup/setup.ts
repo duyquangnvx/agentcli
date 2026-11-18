@@ -6,7 +6,7 @@ import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
 import { assertNoConflict, readRecord, recordEnv, recordPathOf } from "./record.ts";
 import { CLAUDE_CONFIG_DIR, linkFoldersOf, skillPlans } from "./skills.ts";
-import { declaredIn, planSync, syncSkills, type SkillSync } from "./sync.ts";
+import { declaredIn, planSync, type SkillSync, syncSkills } from "./sync.ts";
 import { compareVersions } from "./version.ts";
 
 interface SetupPlan {

@@ -711,21 +711,24 @@ test("setup over an unrecorded ~/.claude/skills entry, with no copy in the way, 
 test.each([
   ["setup", "not json"],
   ["update", JSON.stringify({ version: "1.0.0", skills: [] })],
-])("%s over a malformed skills.json fails as RECORD_INVALID naming the file", async (command, text) => {
-  const m = await machine();
-  const path = join(m.home, ".config/tool/skills.json");
-  await mkdir(join(m.home, ".config/tool"), { recursive: true });
-  await writeFile(path, text);
+])(
+  "%s over a malformed skills.json fails as RECORD_INVALID naming the file",
+  async (command, text) => {
+    const m = await machine();
+    const path = join(m.home, ".config/tool/skills.json");
+    await mkdir(join(m.home, ".config/tool"), { recursive: true });
+    await writeFile(path, text);
 
-  const r = await updateCli(m).run([command]);
-  expect(r.exitCode).toBe(1);
-  expect(r.error?.code).toBe("RECORD_INVALID");
-  expect(r.error?.details).toEqual({ path });
-  expect(r.error?.hint).toBe(
-    `remove \`${path}\` and the Skill folders it lists, then re-run \`tool setup\``,
-  );
-  expect(r.stderr).not.toContain("    at ");
-});
+    const r = await updateCli(m).run([command]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("RECORD_INVALID");
+    expect(r.error?.details).toEqual({ path });
+    expect(r.error?.hint).toBe(
+      `remove \`${path}\` and the Skill folders it lists, then re-run \`tool setup\``,
+    );
+    expect(r.stderr).not.toContain("    at ");
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "setup re-run after a link folder denied its write succeeds over the copies the failed run wrote",
