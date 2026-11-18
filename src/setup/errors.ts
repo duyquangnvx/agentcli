@@ -14,6 +14,11 @@ export const SETUP_ERRORS: Record<string, ErrorCodeDef> = {
     exit: "failure",
     description: "The registry has no such package; details name the package and the registry.",
   },
+  SKILL_CONFLICT: {
+    exit: "failure",
+    description:
+      "A Skill's copy or link path exists and skills.json does not record it; details.path names it.",
+  },
   SKILL_MISSING: {
     exit: "failure",
     description: "The installed package does not hold its skill's SKILL.md.",
@@ -44,6 +49,12 @@ export const packageNotFound = (name: string, registry: string | null): CliError
 export const skillMissing = (skillFile: string): CliError =>
   new CliError("SKILL_MISSING", `The installed package has no ${skillFile}.`, {
     hint: "The package author must list the skill folder in package.json files and publish again.",
+  });
+
+export const skillConflict = (path: string, cliName: string): CliError =>
+  new CliError("SKILL_CONFLICT", `${path} exists, and ${cliName} did not install it.`, {
+    hint: `remove \`${path}\` if it is an older copy of this Skill, then re-run \`${cliName} setup\``,
+    details: { path },
   });
 
 export const writeDenied = (path: string, cause?: unknown): CliError =>

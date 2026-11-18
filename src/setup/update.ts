@@ -1,10 +1,12 @@
 import { lstat, realpath } from "node:fs/promises";
 import { z } from "zod";
+import { configDirOf } from "../home.ts";
 import { type Command, defineCommand } from "../index.ts";
 import { deniedAsWriteDenied, notGlobalInstall, SETUP_ERRORS } from "./errors.ts";
 import type { Installer } from "./global.ts";
 import { globalDirOf, packageNpm } from "./npm.ts";
 import { setupLineFor } from "./package.ts";
+import { assertNoConflict, readRecord, recordEnv, recordPath } from "./record.ts";
 import { exists, placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
 import { compareVersions } from "./version.ts";
 
@@ -39,6 +41,7 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
     description: "Upgrade this global install to its latest version, and its Skills with it.",
     effect: "write",
     input: z.object({}),
+    env: recordEnv,
     errors: SETUP_ERRORS,
     examples: [{ input: {} }],
     plan: async (_, ctx): Promise<UpdatePlan> => {
@@ -52,14 +55,10 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
       const latest = await pkgNpm.latestVersion();
       const upToDate = compareVersions(pkg.version, latest) >= 0;
       const declared = skillPlans(pkg.skills, globalDir, home, links);
-      return {
-        package: pkg.name,
-        from: pkg.version,
-        latest,
-        prefix,
-        upToDate,
-        skills: upToDate ? [] : await deniedAsWriteDenied(() => installedSkills(declared)),
-      };
+      const skills = upToDate ? [] : await deniedAsWriteDenied(() => installedSkills(declared));
+      const record = await readRecord(recordPath(configDirOf(ctx.cli.name, ctx.env, home)));
+      await assertNoConflict(skills, record, ctx.cli.name);
+      return { package: pkg.name, from: pkg.version, latest, prefix, upToDate, skills };
     },
     apply: async (plan, ctx) => {
       if (plan.upToDate) return plan;

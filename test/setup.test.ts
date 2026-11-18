@@ -150,6 +150,21 @@ const cliAt = (m: Machine, packageDir: string) =>
 
 const updateCli = (m: Machine, packageDir = m.globalDir) => cliAt(m, packageDir);
 
+const recordEarlier = async (m: Machine, name = "tool"): Promise<void> => {
+  const dir = join(m.home, ".config/tool");
+  await mkdir(dir, { recursive: true });
+  const record = {
+    version: "0.9.0",
+    skills: {
+      [name]: {
+        copy: join(m.home, ".agents/skills", name),
+        links: [join(m.home, ".claude/skills", name)],
+      },
+    },
+  };
+  await writeFile(join(dir, "skills.json"), JSON.stringify(record));
+};
+
 test("update --dry-run shows what it would install and changes nothing", async () => {
   const m = await machine();
   const r = await updateCli(m).run(["update", "--dry-run"]);
@@ -430,6 +445,7 @@ test("update recopies a skill already at its target from the newly installed pac
   await writeFile(join(copy, "stale.md"), "from 0.9.0");
   await mkdir(join(m.home, ".claude/skills"), { recursive: true });
   await symlink("../../.agents/skills/tool", link);
+  await recordEarlier(m);
 
   const dry = await updateCli(m).run(["update", "--dry-run"]);
   expect(dry.data.skills).toEqual([
@@ -457,6 +473,7 @@ test.skipIf(process.platform === "win32")(
     const m = await machine();
     const skills = join(m.home, ".agents/skills");
     await mkdir(join(skills, "tool"), { recursive: true });
+    await recordEarlier(m);
     await chmod(skills, 0o555);
     try {
       const r = await updateCli(m).run(["update"]);
@@ -543,6 +560,7 @@ test("setup replaces an earlier copy and an earlier link, linking .claude relati
   await writeFile(join(copy, "stale.md"), "from 0.9.0");
   await mkdir(link, { recursive: true });
   await writeFile(join(link, "SKILL.md"), "an old copy");
+  await recordEarlier(m);
 
   const r = await setupCli(m, await npxCache()).run(["setup"]);
   expect(r.exitCode).toBe(0);
@@ -623,6 +641,7 @@ test("setup from a package that does not ship its skill keeps the skill in place
   const copy = join(m.home, ".agents/skills/tool");
   await mkdir(copy, { recursive: true });
   await writeFile(join(copy, "SKILL.md"), "skill of 0.9.0");
+  await recordEarlier(m);
 
   const r = await setupCli(m, await npxCache()).run(["setup"]);
   expect(r.exitCode).toBe(1);
@@ -677,3 +696,55 @@ test.each(["setup", "update"])(
     expect(r.error?.message).toContain("packageDir");
   },
 );
+
+test("setup over an unrecorded ~/.agents/skills copy fails as SKILL_CONFLICT and installs nothing", async () => {
+  const m = await machine({ skills: TWO_SKILLS });
+  const copy = join(m.home, ".agents/skills/tracker");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "SKILL.md"), "someone else's tracker");
+
+  const r = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: copy });
+  expect(r.error?.hint).toBe(
+    `remove \`${copy}\` if it is an older copy of this Skill, then re-run \`tool setup\``,
+  );
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("someone else's tracker");
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tracker"]);
+  expect(existsSync(join(m.home, ".claude"))).toBe(false);
+});
+
+test("setup over an unrecorded ~/.claude/skills entry, with no copy in the way, fails as SKILL_CONFLICT", async () => {
+  const m = await machine({ skills: TWO_SKILLS });
+  const link = join(m.home, ".claude/skills/tracker");
+  await mkdir(link, { recursive: true });
+  await writeFile(join(link, "SKILL.md"), "someone else's tracker");
+
+  const r = await setupCli(m, await npxCache("1.1.0", TWO_SKILLS)).run(["setup"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: link });
+  expect(r.error?.hint).toContain(`remove \`${link}\``);
+  expect(await readFile(join(link, "SKILL.md"), "utf8")).toBe("someone else's tracker");
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+  expect(existsSync(join(m.home, ".agents"))).toBe(false);
+});
+
+test("update over an unrecorded Skill folder fails as SKILL_CONFLICT and installs nothing", async () => {
+  const m = await machine();
+  const copy = join(m.home, ".agents/skills/tool");
+  await mkdir(copy, { recursive: true });
+  await writeFile(join(copy, "SKILL.md"), "someone else's tool");
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: copy });
+  expect(r.error?.hint).toBe(
+    `remove \`${copy}\` if it is an older copy of this Skill, then re-run \`tool setup\``,
+  );
+  expect(await readFile(join(copy, "SKILL.md"), "utf8")).toBe("someone else's tool");
+  expect(m.calls.some((args) => args[0] === "install")).toBe(false);
+});
