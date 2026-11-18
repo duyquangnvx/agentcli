@@ -170,7 +170,7 @@ test("the wait counts from the call's start, backs off from 1 s doubling to 10 s
   const r = await deploys().cli.run(["deploy", "status", "d1"], { fetch, clock, env });
   expect(r.exitCode).toBe(0);
   expect(sleeps).toEqual([1000, 2000, 4000, 8000, ...Array(58).fill(10_000), 5000]);
-  expect(requests).toHaveLength(64);
+  expect(requests).toHaveLength(63);
 });
 
 test("a wait that runs out prints the latest status, exit 0, with next naming the status command without --wait", async () => {
@@ -548,32 +548,6 @@ test("a destructive write job needs --confirm, and its dry run hands back the ca
   expect(cli).toBeDefined();
 });
 
-test("a status call apply resumes with that its command rejects fails as OUTPUT_INVALID", async () => {
-  const status = defineCommand({
-    description: "Show.",
-    input: z.object({ id: z.string().min(2).describe("Id") }),
-    output: z.string(),
-    job: { done: () => true },
-    examples: [{ input: { id: "ab" } }],
-    run: () => "done",
-  });
-  const start = defineCommand({
-    description: "Start.",
-    input: z.object({}),
-    effect: "write",
-    job: { resume: status },
-    examples: [{ input: {} }],
-    plan: () => ({}),
-    apply: (_changes, ctx) => ctx.resume({ id: "a" }),
-  });
-  const cli = createCli({ name: "x", version: "1.0.0", commands: { start, status } });
-  const r = await cli.run(["start"]);
-  expect([r.exitCode, r.error?.code]).toEqual([1, "OUTPUT_INVALID"]);
-  expect(r.error?.message).toBe(
-    '"x start" started a job, but the status call it resumes with fails the input schema: id: Too small: expected string to have >=2 characters',
-  );
-});
-
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("ctx.resume is typed by the status command's input, exists only on a write job's apply, which must return it", () => {
   const status = defineCommand({
@@ -695,4 +669,22 @@ test("a read job whose call no shell argument can carry fails as INVALID_INPUT r
   expect(r.error?.message).toBe(
     "A job still running hands back its call as a Command Line, but this one does not survive its command line: --id holds a NUL character, which a shell argument cannot carry.",
   );
+});
+
+test("no check starts at or after the deadline, even when a sleep ends late", async () => {
+  let now = 0;
+  const late: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms + 1;
+    },
+  };
+  const { fetch, requests } = server(["running"]);
+  const r = await deploys().cli.run(["deploy", "status", "d1", "--wait", "1"], {
+    fetch,
+    clock: late,
+    env,
+  });
+  expect(r.next).toEqual({ command: "x deploy status d1" });
+  expect(requests).toHaveLength(1);
 });

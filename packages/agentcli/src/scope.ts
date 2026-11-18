@@ -121,10 +121,12 @@ export function beforeSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<
   return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
+type CancelledOutcome = Extract<Outcome, { readonly kind: "cancelled" }>;
+
 /** The call's clock after a signal, whatever it is doing then. */
 export interface Cancellation {
   /** Settles `ABORT_GRACE_MS` after the signal, once every adopted scope is closed. */
-  readonly expired: Promise<Outcome>;
+  readonly expired: Promise<CancelledOutcome>;
   /** Has `close` run when the grace expires, so a scope still open is disposed. */
   adopt(close: () => Promise<void>): void;
   stop(): void;
@@ -134,7 +136,7 @@ export function watchCancellation(signal: AbortSignal): Cancellation {
   let timer: NodeJS.Timeout | undefined;
   let closers: readonly (() => Promise<void>)[] = [];
   let onAbort: () => void = () => undefined;
-  const expired = new Promise<Outcome>((resolve) => {
+  const expired = new Promise<CancelledOutcome>((resolve) => {
     onAbort = () => {
       timer = setTimeout(async () => {
         for (const close of closers) await close();

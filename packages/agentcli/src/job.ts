@@ -74,7 +74,8 @@ function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | ty
 
 /**
  * Runs `check` until `done`, sleeping with backoff in between, until the wait ends or the signal fires.
- * Until a status is seen, a check runs to its end, so a signal ends the call as that check fails.
+ * The first check always runs, to its end, so a signal before a status was seen ends the call as that check fails;
+ * every later check starts before the deadline.
  */
 export async function poll(
   check: () => Promise<unknown>,
@@ -92,7 +93,7 @@ export async function poll(
     const left = deadline - clock.now();
     if (left <= 0 || signal.aborted) return { status, finished: false };
     await clock.sleep(Math.min(interval, left), signal);
-    if (signal.aborted) return { status, finished: false };
+    if (signal.aborted || clock.now() >= deadline) return { status, finished: false };
     interval = Math.min(interval * 2, POLL_MAX_MS);
   }
 }

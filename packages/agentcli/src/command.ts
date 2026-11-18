@@ -99,8 +99,10 @@ export interface JobShape {
   readonly wait: z.ZodDefault<z.ZodNumber>;
 }
 
-/** What a write job's `apply` returns: the status command's input, whose checks the call continues with. */
-export class Resume {
+/** What a write job's `apply` returns: the status command's input, whose checks the call continues with. Only `ctx.resume` makes one. */
+export class Resume<S extends z.ZodObject = z.ZodObject> {
+  // A private member makes the class nominal: a look-alike object is not a Resume.
+  declare private readonly status: S;
   readonly input: Readonly<Record<string, unknown>>;
 
   constructor(input: Readonly<Record<string, unknown>>) {
@@ -122,7 +124,7 @@ export interface StatusCommand<SI extends z.ZodObject> {
 /** What only a write job's `apply` gets: `resume`, which hands the job to its status command. */
 export interface ResumeContext<SI extends z.ZodObject> {
   /** Return this from `apply`: the status command's input for the job `apply` started. */
-  resume(input: NoInfer<z.input<SI>>): Resume;
+  resume(input: NoInfer<z.input<SI>>): Resume<SI>;
 }
 
 type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
@@ -256,7 +258,7 @@ interface Apply<
   readonly apply: (
     changes: NoInfer<C>,
     ctx: ContextOf<R, E, U> & (IsJob<S> extends true ? ResumeContext<S> : unknown),
-  ) => IsJob<S> extends true ? Resume | Promise<Resume> : Result<O>;
+  ) => IsJob<S> extends true ? Resume<S> | Promise<Resume<S>> : Result<O>;
 }
 
 export type ChangeEffect = "write" | "destructive";

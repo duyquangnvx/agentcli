@@ -1,10 +1,14 @@
 import {
   BUG_HINT,
+  CANCELLED,
   classify,
   type ErrorCodes,
   ExitCode,
   type Failure,
   frameworkError,
+  JobStarted,
+  startedFailure,
+  type WayBack,
 } from "./errors.ts";
 import { kebab } from "./schema.ts";
 
@@ -17,7 +21,8 @@ export const OUTPUT_CONTRACT: string =
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   "That last line is written before the data, so under 2>&1 it comes first. " +
-  "SIGINT or SIGTERM cancels the call: it ends with its own outcome within 2 s, or else exits 130 or 143 with no last line. " +
+  "SIGINT or SIGTERM cancels the call: it ends with its own outcome within 2 s, or else exits 130 or 143 with no last line, " +
+  "unless it had started a job: then the last line is a CANCELLED Error Line whose hint names the call that checks on it. " +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
@@ -45,7 +50,12 @@ export type Outcome =
   | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure }
-  | { readonly kind: "cancelled"; readonly signal: SignalName };
+  | {
+      readonly kind: "cancelled";
+      readonly signal: SignalName;
+      /** Set once a write job's `apply` started a job, which the call must not lose. */
+      readonly started?: WayBack | undefined;
+    };
 
 export interface ErrorBody {
   /** Stable machine-readable code, e.g. `NOT_FOUND`. */
@@ -65,6 +75,8 @@ export interface Mode {
   /** Name the command and classify a failure in printing, such as one thrown from `render`. */
   readonly label: string;
   readonly errors: ErrorCodes;
+  /** Set once a write job's `apply` started a job: a failure in printing still points at it. */
+  readonly started?: WayBack | undefined;
 }
 
 export interface Printed {
@@ -148,7 +160,8 @@ function printData(data: unknown, mode: Mode): Printed {
     const text = mode.render ? mode.render(data) : serialized(data, mode.label, 2);
     return { stdout: [text], stderr: [], exitCode: ExitCode.ok };
   } catch (error) {
-    return printFailure(classify(error, mode.errors, mode.label), mode.json);
+    const failed = mode.started ? new JobStarted(error, mode.started) : error;
+    return printFailure(classify(failed, mode.errors, mode.label), mode.json);
   }
 }
 
@@ -173,6 +186,21 @@ function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
     : { ...printed, stderr: ["dry run: nothing was changed", `run: ${dryRun.command}`] };
 }
 
+/** No Framework Line, unless the call started a job: then an Error Line names the way back to it. */
+function printCancelled(signal: SignalName, started: WayBack | undefined, mode: Mode): Printed {
+  const exitCode = SIGNAL_EXIT[signal];
+  if (!started) return { stdout: [], stderr: [], exitCode };
+  const failure = startedFailure(
+    {
+      code: CANCELLED,
+      message: `"${mode.label}" was cancelled by ${signal} after it started a job.`,
+      exit: "failure",
+    },
+    started,
+  );
+  return { ...printFailure(failure, mode.json), exitCode };
+}
+
 export function print(outcome: Outcome, mode: Mode): Printed {
   switch (outcome.kind) {
     case "done":
@@ -184,6 +212,6 @@ export function print(outcome: Outcome, mode: Mode): Printed {
     case "failed":
       return printFailure(outcome.failure, mode.json);
     case "cancelled":
-      return { stdout: [], stderr: [], exitCode: SIGNAL_EXIT[outcome.signal] };
+      return printCancelled(outcome.signal, outcome.started, mode);
   }
 }

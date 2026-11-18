@@ -147,15 +147,27 @@ export const errnoOf = (error: unknown): string | undefined =>
     ? error.code
     : undefined;
 
-/** A failure after a write job's `apply` started the job: the caller is pointed at the call that checks on it, not at the write. */
-export class JobStarted extends Error {
-  /** The call that checks on the job. */
-  readonly line: string;
+/** How a caller gets back to a job a write job's `apply` started: the call that checks on it, or, when that call cannot be rendered, the status command and its input. */
+export type WayBack =
+  | { readonly kind: "line"; readonly line: string }
+  | { readonly kind: "raw"; readonly command: string; readonly input: unknown };
 
-  constructor(cause: unknown, line: string) {
-    super("A check failed after the job was started.", { cause });
+/** The Error Line code of a call cancelled past its grace after it started a job; its exit code is the signal's. */
+export const CANCELLED = "CANCELLED";
+
+export const wayBackHint = (way: WayBack): string =>
+  way.kind === "line"
+    ? `The job was started; check on it with: ${way.line}`
+    : `The job was started; check on it with "${way.command}" and the input in details.job.`;
+
+/** A failure after a write job's `apply` started the job: the caller is pointed at the job, never at the write. */
+export class JobStarted extends Error {
+  readonly way: WayBack;
+
+  constructor(cause: unknown, way: WayBack) {
+    super("The call failed after it started a job.", { cause });
     this.name = "JobStarted";
-    this.line = line;
+    this.way = way;
   }
 }
 
@@ -174,15 +186,26 @@ export const BUG_HINT = "This is a bug in the CLI, not in how it was called.";
 const stackOf = (error: unknown): { stack?: string } =>
   error instanceof Error && error.stack ? { stack: error.stack } : {};
 
+/** A failure with the way back to the job; re-running the call would start the job again, so a retryable one is not. */
+export function startedFailure(failure: Failure, way: WayBack): Failure {
+  const back = wayBackHint(way);
+  const details =
+    way.kind === "raw"
+      ? {
+          details: {
+            job: { command: way.command, input: way.input },
+            ...(failure.details === undefined ? {} : { error: failure.details }),
+          },
+        }
+      : {};
+  if (failure.exit === "retryable") return { ...failure, ...details, exit: "failure", hint: back };
+  return { ...failure, ...details, hint: failure.hint ? `${failure.hint} ${back}` : back };
+}
+
 /** A thrown value as the failure a caller sees, judged against the codes the running command declares. */
 export function classify(error: unknown, declared: ErrorCodes, label: string): Failure {
-  if (error instanceof JobStarted) {
-    const failure = classify(error.cause, declared, label);
-    const back = `The job was started; check on it with: ${error.line}`;
-    // Re-running the call would start the job again, so only the check is offered.
-    if (failure.exit === "retryable") return { ...failure, exit: "failure", hint: back };
-    return { ...failure, hint: failure.hint ? `${failure.hint} ${back}` : back };
-  }
+  if (error instanceof JobStarted)
+    return startedFailure(classify(error.cause, declared, label), error.way);
   if (!(error instanceof CliError)) {
     return {
       code: "INTERNAL",

@@ -2,7 +2,7 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { parse, renderConfirmed } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
-import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
+import { CANCELLED, CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
@@ -165,7 +165,7 @@ function errorCodeIssues(command: Compiled): string[] {
   return Object.entries(command.errors).flatMap(([code, { description }]) => [
     ...(UPPER_SNAKE.test(code) ? [] : [`Error code "${code}" is not UPPER_SNAKE_CASE.`]),
     ...(description?.trim() ? [] : [`Error code "${code}" has no description.`]),
-    ...(Object.hasOwn(FRAMEWORK_ERRORS, code)
+    ...(Object.hasOwn(FRAMEWORK_ERRORS, code) || code === CANCELLED
       ? [`Error code "${code}" is one the framework already uses.`]
       : []),
   ]);

@@ -11,7 +11,7 @@ import {
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
-import { classify, errnoOf, type Failure } from "./errors.ts";
+import { classify, errnoOf, type Failure, JobStarted, type WayBack } from "./errors.ts";
 import { commandHelp, describeCommand, describeGroup, groupHelp, usageHint } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
@@ -104,6 +104,17 @@ interface Called extends Reply {
   readonly command: Compiled | undefined;
 }
 
+/** A job a write job's `apply` started, and the command that started it. */
+interface Started {
+  readonly command: Compiled;
+  readonly way: WayBack;
+}
+
+interface JobWatch {
+  start(command: Compiled, way: WayBack): void;
+  started(): Started | undefined;
+}
+
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
@@ -165,8 +176,15 @@ export function createCli(config: CliConfig): Cli {
   };
 
   /** A thrown value as the failure the caller sees; a usage failure without a hint is told how to call the command. */
-  function failureOf(error: unknown, path: readonly string[], command?: Compiled): Failure {
-    const failure = classify(error, command?.errors ?? {}, labelOf(path));
+  function failureOf(
+    error: unknown,
+    path: readonly string[],
+    command?: Compiled,
+    way?: WayBack,
+  ): Failure {
+    // Once a write job's apply started a job, a failure points back at it, never at the write.
+    const failed = way ? new JobStarted(error, way) : error;
+    const failure = classify(failed, command?.errors ?? {}, labelOf(path));
     return failure.exit === "usage" && failure.hint === undefined
       ? { ...failure, hint: usageHint(config, path, command) }
       : failure;
@@ -174,7 +192,8 @@ export function createCli(config: CliConfig): Cli {
 
   async function call(
     argv: readonly string[],
-    context: Omit<Runtime, "commandLine" | "cliName">,
+    context: Omit<Runtime, "commandLine" | "cliName" | "onStarted">,
+    job: JobWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
     let path: readonly string[] = [];
@@ -186,6 +205,7 @@ export function createCli(config: CliConfig): Cli {
       command = isCommand(node) ? compiledAt(path) : undefined;
       const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
       if (!command) return { ...groupReply(path, parsed.switches, context.envFile), command };
+      const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
       if (reply) return { ...reply, command };
       return {
@@ -193,6 +213,7 @@ export function createCli(config: CliConfig): Cli {
           ...context,
           cliName: config.name,
           commandLine: lineOf,
+          onStarted: (way) => job.start(called, way),
         }),
         command,
         render: parsed.options.fields === undefined ? command.render : undefined,
@@ -201,7 +222,8 @@ export function createCli(config: CliConfig): Cli {
       if (error instanceof Cancelled) {
         return { outcome: { kind: "cancelled", signal: error.signal }, command };
       }
-      return { outcome: { kind: "failed", failure: failureOf(error, path, command) }, command };
+      const failure = failureOf(error, path, command, job.started()?.way);
+      return { outcome: { kind: "failed", failure }, command };
     }
   }
 
@@ -213,29 +235,46 @@ export function createCli(config: CliConfig): Cli {
       if (!ended) io.err(message);
     };
     const cancellation = watchCancellation(host.signal);
-    const { outcome, command, render } = await Promise.race([
-      call(argv, {
-        log,
-        readStdin: host.readStdin,
-        env: host.env,
-        envFile: host.envFile,
-        fetch: host.fetch,
-        signal: host.signal,
-        replaced: host.replaced,
-        cancellation,
-        clock: host.clock,
-      }),
+    // Once a write job's apply started a job, every way the call ends points back at it.
+    let started: Started | undefined;
+    const job: JobWatch = {
+      start: (command, way) => {
+        started = { command, way };
+      },
+      started: () => started,
+    };
+    const called = await Promise.race([
+      call(
+        argv,
+        {
+          log,
+          readStdin: host.readStdin,
+          env: host.env,
+          envFile: host.envFile,
+          fetch: host.fetch,
+          signal: host.signal,
+          replaced: host.replaced,
+          cancellation,
+          clock: host.clock,
+        },
+        job,
+      ),
       cancellation.expired.then(
-        (cancelled): Called => ({ outcome: cancelled, command: undefined }),
+        (cancelled): Called =>
+          started
+            ? { outcome: { ...cancelled, started: started.way }, command: started.command }
+            : { outcome: cancelled, command: undefined },
       ),
     ]);
     cancellation.stop();
     ended = true;
+    const { outcome, command, render } = called;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
       label: command ? labelOf(command.path) : config.name,
+      started: started?.way,
     });
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();

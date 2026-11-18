@@ -78,7 +78,7 @@ Both commands gain `--wait <seconds>`, an integer from 0 to 600, default 600. Do
 - **Done:** the final status is the data, exit 0.
 - **Wait ended:** the latest status is the data, exit 0, and stderr ends with `{"next":{"command":"deploy status d-42"}}`: the status command with its input and without `--wait`. Running it waits again. On a TTY it reads `still running: deploy status d-42`.
 - **SIGINT or SIGTERM while waiting** ends the same way at once, so an agent's harness that kills a long command still gets the job back. A signal before any status was seen ends as that check fails.
-- **A check that fails after `apply` started the job** ends with the check's Error Line, whose `hint` names the status command. A failure that would be retryable exits 1 instead, since re-running the write would start a second job.
+- **Once `apply` started the job, every failure leads back to it.** A failing check, a status the output cannot print, or a `ctx.resume` input the status command rejects ends with an Error Line whose `hint` names the status command with its input; when that call cannot be rendered, the hint names the status command and `details.job` holds the input. A failure that would be retryable exits 1 instead, since re-running the write would start a second job. A check that ignores the signal past the 2 s grace still exits 130 or 143, but, unlike any other cancelled call, ends stderr with a `CANCELLED` Error Line naming the status command.
 
 An agent on a harness that does not move a long command to the background, such as Codex or Gemini CLI, should pass `--wait 60` and follow `next`. A CLI with Job Commands says so in its Skill.
 

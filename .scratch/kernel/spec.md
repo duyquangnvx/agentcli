@@ -158,6 +158,9 @@ Changes and clarifications so far:
 - **`apply` of a write job gets the write job's own `ctx.env`, `ctx.fail` codes and `uses`, not the status command's** (slice 10). At run time the codes and env are joined, so the status command's errors classify on the write job. A write job that throws the status command's code declares it as well.
 - **`RunOptions.clock` is the exported `Clock`, `{ now(), sleep(ms, signal) }`** (slice 10), the clock seam the Testing Decisions name. `sleep` settles early when the signal aborts, so the system clock leaves no timer behind a cancelled wait.
 - **After a write job's `apply` started the job, a failure that would be `retryable` exits as `failure`, with the way back as its only hint** (slice 10). `retryable` and `UNAVAILABLE`'s "Re-run the same command later." would lead the caller to re-run the write and start a second job, which the resources spec's Cancellation rules out. Any other failure keeps its hint and gains `The job was started; check on it with: <status command>`.
+- **Once a write job's `apply` returned `ctx.resume`, one guard in the CLI module points every ending back at the job** (slice 10 review): a failed check, a failure in printing (data JSON cannot hold, a throwing `render`), a `ctx.resume` input the status command rejects, and the abort grace running out. The way back is the status command's rendered call, or, when that cannot be rendered, its path in the hint and the input in `details.job`. The grace case writes a `CANCELLED` Error Line before exiting 130/143, the one exception to "no Framework Line"; `CANCELLED` is not in `FRAMEWORK_ERRORS`, since its exit code is the signal's, but an author may not declare it.
+- **`Resume<S>` is nominal** (slice 10 review), through a private member, and carries the status command's input type, so only `ctx.resume(input)` makes what a write job's `apply` returns.
+- **No check after the first starts at or after the deadline** (slice 10 review), even when a sleep ends late; the first always runs, so `--wait 0` is one check. The last sleep is still clipped to the time left, so the call ends at the deadline.
 - **A read job whose `next` cannot be rendered fails as `INVALID_INPUT`**, as a dry run does (slice 10): the call came from the caller's input, such as a NUL in `--input`. A write job whose `ctx.resume` input fails the status command's schema or round trip fails as `OUTPUT_INVALID`, a bug in the CLI.
 
 ### Layout
@@ -230,7 +233,7 @@ type Shape =
 10. **Close scope:** dispose in reverse order, each within `DISPOSE_GRACE_MS`.
 11. **Classify:** a `CliError`'s code gets its Exit Class from the Compiled command's codes; an undeclared code becomes `INTERNAL`.
 12. **Print:** logs, then the Framework Line, then the data on stdout, then the exit code.
-13. **Cancellation:** the call ends with its own outcome within `ABORT_GRACE_MS` of a signal, or else exits 130/143 with no Framework Line.
+13. **Cancellation:** the call ends with its own outcome within `ABORT_GRACE_MS` of a signal, or else exits 130/143 with no Framework Line. The one exception: once a write job's `apply` started a job, the call still ends stderr with an Error Line, `CANCELLED`, whose hint names the status command, so a caller never loses the job.
 
 The Outcome is a tagged union that only the Output module prints: done (data, optional `next`), dry run (changes, command), failed (error), cancelled (signal), or help (text printed as is in both modes, exit 0).
 

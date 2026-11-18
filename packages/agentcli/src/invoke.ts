@@ -12,7 +12,7 @@ import {
 import { CONFIRM, type Compiled, type EnvValues, type Shape, type Used, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
-import { BUG_HINT, CliError, type ErrorCodes, frameworkError, JobStarted } from "./errors.ts";
+import { BUG_HINT, CliError, type ErrorCodes, frameworkError, type WayBack } from "./errors.ts";
 import { createFetch, readOnly } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { openFile } from "./files.ts";
@@ -49,6 +49,8 @@ export interface Runtime {
   readonly cancellation: Pick<Cancellation, "adopt">;
   /** What a Job Command's wait is measured and slept with. */
   readonly clock: Clock;
+  /** Told once a write job's `apply` started a job, so every way the call ends points back at it. */
+  readonly onStarted: (way: WayBack) => void;
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -210,51 +212,31 @@ function splitWait(input: z.output<z.ZodObject>): {
   return { waitS, rest };
 }
 
-/** The call that checks on the job again: the status command with `given`, and the global flags the call kept. */
-function statusLine(
-  call: Call,
-  status: Compiled,
-  given: Readonly<Record<string, unknown>>,
-  fail: (issue: string) => CliError,
-): string {
-  const input = without(given, WAIT);
-  const issue = commandLineIssue(status, input, call.label);
-  if (issue) throw fail(issue);
-  return commandLine(call.runtime.cliName, status, input, carriedOf(call));
-}
-
 interface Following {
   readonly status: Compiled;
-  /** The status command's input as given, before its schema transformed it. */
-  readonly given: Readonly<Record<string, unknown>>;
+  /** The status command's input as its `run` takes it, without `wait`. */
   readonly input: z.output<z.ZodObject>;
   readonly waitS: number;
-  /** The call that checks on the job, once `apply` started it; a read job's is rendered only if needed. */
+  /** The call that checks on the job, rendered only when the wait ends before the job does. */
   readonly line: () => string;
-  readonly started: boolean;
 }
 
 /** Checks the job with the status command until done, the wait ends or the signal fires. */
-async function follow(call: Call, following: Following): Promise<Outcome> {
-  const { status, input, waitS, line, started } = following;
+async function follow(call: Call, { status, input, waitS, line }: Following): Promise<Outcome> {
   const { shape } = status;
-  if (shape.kind !== "readJob")
+  if (shape.kind !== "readJob") {
     throw new Error("A job was followed with a command that is not a read job.");
+  }
   const ctx = call.ctxFor(status.uses);
   const check = async (): Promise<unknown> =>
     conform(status, await shape.run(input, ctx), call.label);
   const { runtime } = call;
-  let polled: Awaited<ReturnType<typeof poll>>;
-  try {
-    polled = await poll(check, shape.done, {
-      startedAt: call.startedAt,
-      waitS,
-      clock: runtime.clock,
-      signal: runtime.signal,
-    });
-  } catch (error) {
-    throw started ? new JobStarted(error, line()) : error;
-  }
+  const polled = await poll(check, shape.done, {
+    startedAt: call.startedAt,
+    waitS,
+    clock: runtime.clock,
+    signal: runtime.signal,
+  });
   const data = projected(polled.status, call.paths);
   return polled.finished
     ? { kind: "done", data }
@@ -265,17 +247,19 @@ async function runReadJob(call: Call): Promise<Outcome> {
   const { waitS, rest } = splitWait(call.input);
   return follow(call, {
     status: call.command,
-    given: call.given,
     input: rest,
     waitS,
-    started: false,
-    line: () =>
-      statusLine(call, call.command, call.given, (issue) =>
-        frameworkError(
+    line: () => {
+      const given = without(call.given, WAIT);
+      const issue = commandLineIssue(call.command, given, call.label);
+      if (issue) {
+        throw frameworkError(
           "INVALID_INPUT",
           `A job still running hands back its call as a Command Line, but this one ${issue}.`,
-        ),
-      ),
+        );
+      }
+      return commandLine(call.runtime.cliName, call.command, given, carriedOf(call));
+    },
   });
 }
 
@@ -321,19 +305,25 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     );
   }
   const status = shape.resume;
-  const line = statusLine(call, status, resumed.input, (issue) =>
-    frameworkError(
+  const given = without(resumed.input, WAIT);
+  const issue = commandLineIssue(status, given, label);
+  const { cliName } = call.runtime;
+  const line = issue ? undefined : commandLine(cliName, status, given, carriedOf(call));
+  call.runtime.onStarted(
+    line === undefined
+      ? { kind: "raw", command: [cliName, ...status.path].join(" "), input: resumed.input }
+      : { kind: "line", line },
+  );
+  if (line === undefined) {
+    throw frameworkError(
       "OUTPUT_INVALID",
       `"${label}" started a job, but the status call it resumes with ${issue}`,
-      { hint: BUG_HINT },
-    ),
-  );
+    );
+  }
   return follow(call, {
     status,
-    given: resumed.input,
-    input: status.input.parse(resumed.input),
+    input: splitWait(status.input.parse(given)).rest,
     waitS,
-    started: true,
     line: () => line,
   });
 }
