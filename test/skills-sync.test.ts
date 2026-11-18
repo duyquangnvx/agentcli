@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -192,4 +192,29 @@ test("update leaves a dropped Skill's link repointed away from its copy, and lis
   expect(r.error).toBeUndefined();
   expect(r.data.skills.kept).toEqual([linkOf(m, "tracker-old")]);
   expect(await readlink(linkOf(m, "tracker-old"))).toBe(mine);
+});
+
+test("update fails as SKILL_CONFLICT when the installed package declares a Skill over an unrecorded folder", async () => {
+  let onInstall = (): void => {};
+  const m = await machine({
+    installed: "1.0.0",
+    latest: "1.0.0",
+    skills: V1,
+    install: () => {
+      onInstall();
+      return undefined;
+    },
+  });
+  expect((await setupCli(m, m.globalDir).run(["setup"])).error).toBeUndefined();
+  m.release("2.0.0", V1);
+  onInstall = () => m.release("2.0.0", V2);
+  const theirs = copyOf(m, "tracker-admin");
+  await mkdir(theirs, { recursive: true });
+  await writeFile(join(theirs, "SKILL.md"), "someone else's admin");
+
+  const r = await updateCli(m).run(["update"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: theirs });
+  expect(await readFile(join(theirs, "SKILL.md"), "utf8")).toBe("someone else's admin");
+  expect(existsSync(copyOf(m, "tracker-old"))).toBe(true);
 });

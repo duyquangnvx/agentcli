@@ -6,7 +6,7 @@ import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage } from "./package.ts";
 import { assertNoConflict, readRecord, recordEnv, recordPathOf } from "./record.ts";
 import { CLAUDE_CONFIG_DIR, linkFoldersOf, skillPlans } from "./skills.ts";
-import { declaredIn, planSync, type SkillSync, syncSkills } from "./sync.ts";
+import { declaredIn, planSync, type SkillSync, syncInstalled } from "./sync.ts";
 import { compareVersions } from "./version.ts";
 
 interface SetupPlan {
@@ -45,17 +45,13 @@ export function setupCommand({ npm, home, links, packageOf }: Installer): Comman
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
       await packageNpm(npm, pkg).install(plan.latest);
       const installed = readPackage(globalDirOf(plan.prefix, pkg.name));
-      const declared = skillPlans(
-        installed.skills,
-        installed.dir,
-        home,
-        linkFoldersOf(links, ctx.env),
-      );
       const recordPath = recordPathOf(ctx.cli.name, ctx.env, home);
       const record = await readRecord(recordPath, ctx.cli.name);
-      const sync = planSync(declared, record);
-      await assertNoConflict(declaredIn(sync), record, ctx.cli.name);
-      const skills = await syncSkills(sync, record, recordPath, installed);
+      const skills = await syncInstalled(installed, record, recordPath, {
+        cliName: ctx.cli.name,
+        home,
+        links: linkFoldersOf(links, ctx.env),
+      });
       return { ...plan, skills };
     },
   });

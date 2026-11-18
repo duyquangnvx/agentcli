@@ -1,7 +1,8 @@
 import { rm } from "node:fs/promises";
 import { deniedAsWriteDenied } from "./errors.ts";
-import { type SkillsRecord, writeRecord } from "./record.ts";
-import { exists, hashOf, isUnchanged, placeSkill, type SkillPlan } from "./skills.ts";
+import type { Package } from "./package.ts";
+import { assertNoConflict, type SkillsRecord, writeRecord } from "./record.ts";
+import { exists, hashOf, isUnchanged, placeSkill, type SkillPlan, skillPlans } from "./skills.ts";
 
 export interface SkillRemoval {
   name: string;
@@ -124,4 +125,16 @@ export async function syncSkills(
   }
   await writeRecord(recordPath, await recordOf(installed.version, installed.dir, declared));
   return { ...sync, kept };
+}
+
+/** Syncs the Skills `installed` declares against `record`, after checking none would overwrite a path the record does not own. */
+export async function syncInstalled(
+  installed: Package,
+  record: SkillsRecord | null,
+  recordPath: string,
+  { cliName, home, links }: { cliName: string; home: string; links: readonly string[] },
+): Promise<SyncResult> {
+  const sync = planSync(skillPlans(installed.skills, installed.dir, home, links), record);
+  await assertNoConflict(declaredIn(sync), record, cliName);
+  return syncSkills(sync, record, recordPath, installed);
 }

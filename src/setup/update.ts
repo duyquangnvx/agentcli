@@ -7,7 +7,7 @@ import { globalDirOf, packageNpm } from "./npm.ts";
 import { readPackage, setupLineFor } from "./package.ts";
 import { assertNoConflict, readRecord, recordEnv, recordPathOf } from "./record.ts";
 import { CLAUDE_CONFIG_DIR, exists, linkFoldersOf, skillPlans } from "./skills.ts";
-import { declaredIn, NO_SYNC, planSync, type SkillSync, syncSkills } from "./sync.ts";
+import { declaredIn, NO_SYNC, planSync, type SkillSync, syncInstalled } from "./sync.ts";
 import { compareVersions } from "./version.ts";
 
 interface UpdatePlan {
@@ -67,13 +67,11 @@ export function updateCommand({ npm, home, links, packageOf }: Installer): Comma
       if (record === null || record.version === installed.version) {
         return { ...plan, skills: { ...NO_SYNC, kept: [] } };
       }
-      const declared = skillPlans(
-        installed.skills,
-        installed.dir,
+      const skills = await syncInstalled(installed, record, recordPath, {
+        cliName: ctx.cli.name,
         home,
-        linkFoldersOf(links, ctx.env),
-      );
-      const skills = await syncSkills(planSync(declared, record), record, recordPath, installed);
+        links: linkFoldersOf(links, ctx.env),
+      });
       return { ...plan, skills };
     },
   });
