@@ -1,6 +1,6 @@
 # Architecture of the finished agentcli
 
-Status: needs-triage
+Status: superseded by [the kernel spec](../kernel/spec.md)
 
 Where each sprint of [the completion map](map.md) lands in the code, and the one restructuring that keeps them from scattering. Vocabulary is the `codebase-design` skill's (module, interface, seam, adapter, depth); domain terms are in [GLOSSARY.md](../../GLOSSARY.md). Supersedes the roadmap's architecture spec, whose items have shipped.
 

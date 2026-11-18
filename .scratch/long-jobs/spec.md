@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the kernel spec](../kernel/spec.md), which takes all of it except the testkit's `job-wait` check as input; its tickets here are replaced by the kernel's slices.
+
 ## Why
 
 A command that starts work on a server, such as a deployment, either blocks with no limit or leaves each author to write a polling loop and a way back to the job. The framework drives the polling, so the loop, the backoff and the way back are written once. See [ADR 0012](../../docs/adr/0012-next-continues-a-result.md), which moves to `accepted` when this lands. Sprint 7 of [the completion map](../completion/map.md); it depends on Sprint 6's `ctx.signal` and cancellation grace ([resources](../resources/spec.md)).

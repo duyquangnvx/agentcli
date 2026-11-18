@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the kernel spec](../kernel/spec.md), which takes all of it as input; its tickets here are replaced by the kernel's slices.
+
 ## Why
 
 Commands that share a database connection, a client or a lock each build and close it themselves, and a forgotten `finally` leaks it. Nothing stops a command when the harness sends SIGTERM, so a request in flight runs to its deadline. See [ADR 0011](../../docs/adr/0011-resources-declared-per-command.md), which moves to `accepted` when this lands. Sprint 6 of [the completion map](../completion/map.md).

@@ -6,6 +6,8 @@ Status: ready-for-agent
 
 `globalSetup` takes one Skill folder, a renamed Skill stays behind on the machine, and a CLI has no way to ship reference docs an agent can find from its Skill. See [ADR 0014](../../docs/adr/0014-a-cli-ships-a-folder-of-skills.md), which moves to `accepted` when the last ticket here lands. Sprint 2b of [the completion map](../completion/map.md).
 
+The kernel parts are superseded by [the kernel spec](../kernel/spec.md) (Package metadata): the kernel reads only `agentcli.docs`, never names Skills, and the Skill checks and stale-Skills notice move to the setup package.
+
 ## Decisions
 
 ### Declaring

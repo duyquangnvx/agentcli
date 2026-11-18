@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the kernel spec](../kernel/spec.md), which takes all of it as input; its tickets here are replaced by the kernel's slices.
+
 ## Why
 
 Two gaps against the [2026-11-16 draft](../completion/draft-2026-11-16.md). An author states a failure's exit code twice, in the command's `errors` and again at `new CliError(code, msg, { exitCode })`, and the two can disagree. And help, README and error hints advertise `--input '<json>'`, though inline JSON is where shell quoting breaks (ADR 0008's escaping cases). Microsoft measured 4 to 11 times more cost per task for a JSON-only CLI than a flags-only one on Windows PowerShell, but only 1.5x on macOS Bash, the shell Claude Code runs. Sprint 1b of [the completion map](../completion/map.md).

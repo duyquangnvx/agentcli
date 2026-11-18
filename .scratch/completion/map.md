@@ -1,6 +1,6 @@
 # Completion: the finished agentcli
 
-The end state agentcli is built toward, from the [2026-11-16 architecture & roadmap draft](draft-2026-11-16.md), read as a delta on the shipped v0.1.3. Sprints are build order by dependency, not releases. Each sprint becomes `.scratch/<feature>/spec.md` with tickets once grilled. Where the sprints land in the code: [architecture](architecture.md).
+The end state agentcli is built toward, from the [2026-11-16 architecture & roadmap draft](draft-2026-11-16.md), read as a delta on the shipped v0.1.3. Sprints are build order by dependency, not releases. Each sprint becomes `.scratch/<feature>/spec.md` with tickets once grilled. Where the sprints land in the code: [the kernel spec](../kernel/spec.md).
 
 ## Notes
 
@@ -11,7 +11,8 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 
 ## Decisions so far
 
-- The draft's incur-vs-own-kernel gate is dropped: agentcli is option B. One package with subpaths, existing names kept (`createCli`, `--input`, `plan`/`apply`).
+- The draft's incur-vs-own-kernel gate is dropped: agentcli is option B, existing names kept (`createCli`, `--input`, `plan`/`apply`).
+- 2026-11-18: the kernel is rewritten from scratch on `kernel-rewrite`, straight to the end state of Sprints 1b, 4 (decided half), 5, 6 and 7 ([kernel](../kernel/spec.md)). It is one package in a pnpm workspace; setup, testkit and auth become sibling packages under one version ([ADR 0015](../../docs/adr/0015-the-kernel-is-one-package.md)). The kernel never names Skills; a Skill is how an agent finds the CLI (ADR 0014, amended).
 - Eval gates apply only to scaffolding (parts meant to stay thin and removable): such a part stays only if the eval shows it helps.
 - The Skill is not scaffolding: a globally installed CLI is invisible to an agent without one, as Claude in Chrome ships a skill although it is built in. The eval measures whether the Skill triggers and what its body adds, never whether to keep it.
 - ADR 0006 stands: stdout holds only data, errors are the last stderr line. The draft's `data`/`meta` envelope is dropped.
@@ -21,7 +22,7 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 - Long jobs: Claude Code backgrounds a run past its timeout and reports when it ends, so a job command waits until done by default, up to 600 s (Claude Code ends an unattended background command after 10 minutes in `-p`); `--wait` only lowers it, and the framework drives the polling (ADR 0012).
 - Audience: a personal project, published to npmjs. Docs are written for the author's own agents; no contributor guide.
 - Zod 4 stays the only schema library, with no schema interface in between: one adapter makes a hypothetical seam.
-- Layout: one package, core flat in `src/`, one folder per subpath (`src/setup/`, `src/testkit/`, `src/auth/`); the config folder lives in an internal `src/home.ts`; only `src/testkit/docs.ts` may import the parser. A cleanup commit before Sprint 1 dissolves `src/util.ts` and breaks the `invoke.ts`/`output.ts` type cycle.
+- Layout: see [the kernel spec](../kernel/spec.md) (Layout); the config folder is the kernel's public `configDir`.
 - Version 1.0: semver covers the TypeScript API, the `zod` peer range and `docs/contract.md`, which ships in the package; no `deprecated` fields; the two real CLIs are ztask-cli and any CLI that signs in with a real OAuth provider.
 - Against the [agent-friendly CLI research](../../../../../home/docs/research/agent-friendly-cli-design.md): the default job wait stays 600 s, fitted to Claude Code's move to the background (ADR 0012); an agent on a harness without one passes `--wait`, as the long-jobs how-to says. A CLI ships one Skill unless its jobs are genuinely separate.
 - Skills install with agentcli's own `setup`, not Vercel's `skills` CLI, in the same `~/.agents/skills` layout; a CLI keeps its Skills under `skills/<name>` so `skills experimental_sync` serves a project dependency ([ADR 0014](../../docs/adr/0014-a-cli-ships-a-folder-of-skills.md)).
@@ -30,22 +31,20 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 
 ## Sprints
 
-| # | Sprint | Spec | Features | Depends on |
-| --- | --- | --- | --- | --- |
-| 0 | Stderr probe | [eval](../eval/spec.md#probe) | One headless run by hand: do stderr and the exit code reach the agent, bare and piped? ADR 0006 and the testkit's `error-line` rest on the answer | — |
-| 1 | Conformance testkit | [testkit](../testkit/spec.md) | `agentcli/testkit` run against a spawned binary; EPIPE fix as its first failing check | 0 |
-| 2b | Skills and docs | [skills](../skills/spec.md), ADR 0014 | `skills` and `docs` declared in `package.json`, every Skill installed and recorded, `update` removing dropped ones, `SKILL_CONFLICT`, `docs` linked into each Skill | — |
-| 2 | Docs lint | [docs-lint](../docs-lint/spec.md) | Commands in skill and docs code blocks parsed against the command tree; Skill frontmatter within the Agent Skills limits | 1, 2b |
-| 1b | Calling conventions | [calling-conventions](../calling-conventions/spec.md) | `ctx.fail` with exit codes from the declaration, `UsageError` dropped; no inline JSON in help or docs | 1, 2 |
-| 3 | Eval | [eval](../eval/spec.md) | `eval/` harness with a real agent on fixed todo tasks: completion, calls, tokens | 2b (with-Skill mode only) |
-| 4 | Output under pipes | [output-under-pipes](../output-under-pipes/spec.md), partly; the rest waits on the eval | Log silence off a TTY and `--verbose`; `next` stays before data under `2>&1` (ADR 0006); NDJSON for lists or not | 1, 3 |
-| 5 | Target | [target](../target/spec.md), ADR 0010 | One Target field per command, `--confirm <value>` replacing `--yes`, every dry run handing back the call to run, `output` required on writes | 1, 1b, 3 |
-| 6 | Resources and cancellation | [resources](../resources/spec.md), ADR 0011 | `defineResource` and `uses`, read-only clients during `plan`, `signal` wired into `ctx.fetch` | 1b |
-| 7 | Long jobs | [long-jobs](../long-jobs/spec.md), ADR 0012 | Wait until done by default, `--wait <s>` lowers it, `next` to the status command, the framework polls | 6 |
-| 8 | Sign-in | [sign-in](../sign-in/spec.md), ADR 0013 | `agentcli/auth`: two-call device flow, `status` naming where the token comes from, tokens in a locked file behind the `auth` Resource, no runtime dependency; built to the RFCs, then checked against a real provider | 6, 7 |
-| 9 | Version 1.0 | [v1](../v1/spec.md) | `docs/contract.md`, semver on the contract, two real CLIs through testkit and eval | all |
+Build order after the kernel rewrite. The sprint specs below remain the decisions; the kernel spec builds the ones marked kernel.
+
+| # | Sprint | Spec | Depends on |
+| --- | --- | --- | --- |
+| K | Kernel rewrite (Sprints 1b, 4 decided half, 5, 6, 7) | [kernel](../kernel/spec.md), ADR 0015 | — |
+| S | Setup package: Skills sync, `SKILL_CONFLICT`, Skill checks, stale-Skills notice | [skills](../skills/spec.md), [setup](../setup/spec.md), ADR 0014 | K |
+| T | Testkit package: conformance, then docs-lint | [testkit](../testkit/spec.md), [docs-lint](../docs-lint/spec.md) | K, S |
+| E | Eval, then the output-under-pipes variants | [eval](../eval/spec.md), [output-under-pipes](../output-under-pipes/spec.md) | S |
+| A | Auth package | [sign-in](../sign-in/spec.md), ADR 0013 | K |
+| 1.0 | Version 1.0 | [v1](../v1/spec.md) | all |
 
 ## Fog
+
+- `doctor`: whether a CLI needs one once setup and auth exist ([kernel](../kernel/spec.md), Fog).
 
 - Sprint 4: which log and list-format variants win, once the eval runs.
 - Sprint 8: no real OAuth provider tried yet; the design follows the RFCs, and a check against ztask's sign-in comes before the how-to.

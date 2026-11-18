@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the kernel spec](../kernel/spec.md), which takes all of it except the Testkit section as input; its tickets here are replaced by the kernel's slices.
+
 ## Why
 
 Choosing the wrong Target is an agent's costliest mistake, and `--yes` is typed by habit. A `destructive` command runs only when `--confirm` repeats its Target. See [ADR 0010](../../docs/adr/0010-confirm-names-the-target.md), which moves to `accepted` when this lands, and Target in [the Glossary](../../GLOSSARY.md). Sprint 5 of [the completion map](../completion/map.md).

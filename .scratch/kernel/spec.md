@@ -1,0 +1,272 @@
+# Kernel
+
+Status: ready-for-agent
+
+The kernel rewritten from scratch on the `kernel-rewrite` branch, built straight to the end state the grilled sprint specs describe instead of sprint by sprint on v0.1.3. Grilled 2026-11-18. Domain terms are in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary (module, interface, seam, adapter, depth) is the `codebase-design` skill's. It supersedes [completion/architecture.md](../completion/architecture.md) and builds the kernel parts of the sprint specs listed under Inputs.
+
+## Problem Statement
+
+agentcli's author is a coding agent writing a CLI, and its caller is a coding agent running one. The finished framework is decided across five grilled sprint specs (calling conventions, output under pipes, Target, Resources, Long jobs) and fourteen ADRs, but the v0.1.3 code cannot take them cheaply. It reads a command's kind (List Command or not, its Effect) off the definition separately in six places: the parser, help, `--schema`, validation, the call itself and the input schema. Each sprint adds another such fact: a Target, `uses`, a Job Command. Building on it means six edits per sprint, and each missed one drifts silently, for example help without `--wait` or a parser without `--confirm`. The extensions (setup, testkit, auth) are subpaths of one package and keep their import boundaries only through lint rules. The kernel also lists the CLI's Skills in help and `--schema`. That runs the wrong way, because a Skill is how an agent finds a CLI, not something the CLI points to.
+
+## Solution
+
+Rewrite the kernel on its own branch as one package in a pnpm workspace. It is built test-first in vertical slices, straight to the end state of the decided specs. The one module that knows what the framework adds to a command exists from the first slice: a Compiled command. Every other module reads the Compiled command, so a Target, Resources or a Job Command each land in one place. Setup, the testkit and auth become sibling packages built on the kernel's public entry, ported after it. The Contract that callers see (stdout holds only data, the Framework Line, Exit Classes, global flags) is unchanged except where a decided spec changes it. The kernel stops naming Skills and knows only the CLI's docs.
+
+## User Stories
+
+Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running that CLI. Operator: as in the Glossary. Maintainer: whoever builds agentcli itself.
+
+### Defining commands
+
+1. As an author, I want to define a command once, with its input, output, Effect, examples and code, so that parsing, help, `--schema` and the call all come from one definition.
+2. As an author, I want a mistake in a command definition reported by `createCli` on the first run, with every issue at once, so that I fix them in one pass.
+3. As an author, I want a type error when I give a `read` command `plan` or a `write` command `run`, so that a dry run cannot be skipped by accident.
+4. As an author, I want each input field to become a `--kebab-case` flag, and chosen fields to be passable positionally, so that the call reads naturally.
+5. As an author, I want examples typed against the input and rendered as Command Lines, so that an example can never show a call that does not parse.
+6. As an author, I want a field that looks like a credential to be rejected from input, so that secrets go through the environment and not the Command Line.
+7. As an author, I want to declare a List Command with `list: { limit }`, so that `--limit`, `--cursor` and `next` come from the framework.
+8. As an author, I want to return `ctx.page(items, cursor)` when more items remain, so that the caller gets a `next` that is guaranteed to parse.
+9. As an author, I want to declare a Target field on a `write` or `destructive` command, so that a destructive call needs `--confirm` naming it.
+10. As an author, I want to declare a read job with `job: { done }`, so that the framework polls with backoff and I write only one check.
+11. As an author, I want a write job's `apply` to return `ctx.resume(statusInput)`, typed by the status command's input, so that the write's output is the status command's by construction.
+12. As an author, I want to declare a Resource with its own env, Error Codes, dependencies, `create` and `dispose`, so that a shared client is built and released in one place.
+13. As an author, I want a command to list the Resources it uses and get each as a typed field of its Context, so that a reader of the command file sees what it depends on.
+14. As an author, I want a Resource's env and Error Codes joined into each command that uses it, so that `MISSING_ENV`, help and `--schema` stay per command.
+
+### Failing
+
+15. As an author, I want one way to fail, `ctx.fail(code, message, { hint?, details?, run? })` with the code typed from my declaration, so that a failure's Exit Class is stated once.
+16. As an author, I want a `CliError` thrown from a shared helper or a Resource to take its Exit Class from the running command's declaration, so that helpers need no exit codes.
+17. As an author, I want a code I forgot to declare reported as `INTERNAL` naming it, so that I see the omission on the first run.
+18. As an author, I want a hint's `run` to name a command and typed input that the framework renders, so that a renamed command is a type error rather than a stale hint.
+19. As a caller, I want every failure to end stderr with one Error Line carrying code, message, hint and `retryable`, and stdout empty, so that I can branch on a failure without parsing the data.
+20. As a caller, I want the exit code to be the Exit Class (0, 1, 2, 3, 4, 5), so that I can branch before reading anything.
+21. As a caller, I want a usage failure's hint to give the command's usage line and where to find its help, so that I can correct the call in one step.
+22. As a caller, I want an unknown flag or command to suggest the close spelling or the synonym the CLI uses (`--limit` for `--max`, `--json` for `--format`, `--confirm` for `--yes`), so that I don't guess.
+
+### Calling
+
+23. As a caller, I want a successful call to print its data alone, as one JSON value on stdout, so that `| jq` and `$(…)` work.
+24. As a caller, I want the Framework Line (`next`, `dryRun`, `error`) written before the data and after every log line, so that `2>&1 | head -c N` and a head-only preview keep it.
+25. As a caller, I want piped output to be JSON with no ANSI, and a TTY to get the command's human rendering, so that one definition serves both.
+26. As a caller, I want to pass nested input as `--input @file.json` or `--input -` with flags winning over it, so that I avoid shell-quoting JSON.
+27. As a caller, I want `--fields a,b.c` to project the result, and an unknown field rejected before the command runs, so that a typo costs no call.
+28. As a caller, I want a List Command bounded by default, and `next: { command, cursor }` to fetch the rest, so that a long list never floods my context.
+29. As a caller, I want `--dry-run` on any `write` or `destructive` command to report what would change and hand back the exact call to run, so that I act on a preview I can trust.
+30. As a caller, I want a `destructive` call to require `--confirm <Target>` matching what the dry run named, so that a wrong Target or a habit-typed `--yes` cannot delete anything.
+31. As a caller, I want no hint, `next` or error to hand me a ready-to-run destructive call, so that only a dry run's line carries `--confirm`.
+32. As a caller, I want a Job Command to wait until done by default, up to 600 s, and `--wait` to lower that, so that one call usually finishes the job.
+33. As a caller, I want a job whose wait ran out, or that was interrupted, to print its latest status with `next` naming the status command and exit 0, so that I never lose the job.
+34. As a caller, I want a request the server never answered to fail as `UNAVAILABLE` (safe to re-run) or `UNANSWERED` (may have applied), so that I know whether re-running could apply it twice.
+35. As a caller, I want `Retry-After` turned into `details.retryAt` and named in the hint, so that I wait the right time.
+36. As a caller, I want a closed pipe (`| head`) to end the call quietly, with no stack trace and the call's own exit code, so that truncating output is safe.
+37. As a caller, I want `--input -` without piped stdin to fail at once, so that a call never hangs waiting for a terminal.
+38. As a caller, I want SIGINT or SIGTERM to cancel requests in flight and release Resources within a grace period, so that a stopped call cleans up.
+
+### Discovering
+
+39. As a caller, I want root `--help` to list commands with their Effect marks, the output contract, exit codes, environment and docs, so that one read tells me how to call the CLI.
+40. As a caller, I want command help with usage, flags, defaults, environment, Error Codes and runnable examples, so that I can call it right the first time.
+41. As a caller, I want `--schema` to describe the same as help, as JSON Schema with examples as `{ line, argv }`, List, Target and job marks, so that tools and the testkit read it.
+42. As a caller, I want `--help`, `--schema` and `--version` to work with no environment and no network, so that I can discover a CLI before configuring it.
+43. As a caller, I want root `--help` and `--schema` to name the CLI's docs folder and its files, so that I can read the workflows once I am using the CLI.
+
+### Environment and configuration
+
+44. As an author, I want to declare env per command, so that a variable only one command needs never blocks the others.
+45. As a caller, I want every missing or invalid variable reported together, never echoing a value, so that I fix the environment in one step without leaking secrets.
+46. As an Operator, I want variables read from an env file in the CLI's config folder, with the process environment winning, so that I configure a machine once.
+47. As a maintainer of an extension package, I want the kernel to export `configDir`, so that setup's record and auth's tokens live in the same folder as the env file.
+
+### Package metadata
+
+48. As an author, I want `createCli({ name, packageDir })` to read the version and docs folder from `package.json`, so that they are declared once.
+49. As an author, I want a docs folder that is missing, or not in `files`, reported by `createCli`, so that a published CLI never points to docs it lacks.
+50. As an author, I want commands to get `ctx.cli` (`name`, `version`, `packageDir`, `docs`), so that a command such as `setup` knows what it is running from.
+51. As an author, I want the kernel to ignore `agentcli.skills`, so that Skills stay the setup package's concern and the CLI never points an agent to its own Skill.
+
+### Testing a CLI
+
+52. As an author, I want `cli.run(argv, { env, stdin, fetch, signal, resources })` to run a call in-process and return its exit code, streams, data, error, `next` and `dryRun`, so that I test commands without spawning.
+53. As an author, I want `replace(resource, fake)` to swap a Resource in a test, type-checked against `create`, so that tests need no real database or token.
+54. As an author, I want a fake `fetch` and a fake clock through the same options, so that a 600 s job and a flaky server run instantly in a test.
+
+### Building agentcli
+
+55. As a maintainer, I want the kernel in its own package, and setup, testkit and auth as sibling packages that import only its public entry, so that the package boundary enforces what lint enforced before.
+56. As a maintainer, I want every workspace package released together under one version, so that the extensions move in lockstep with the Contract.
+57. As a maintainer, I want the example CLI as a workspace package running on the kernel's source with no build, so that `pnpm example` checks a change at once.
+58. As a maintainer, I want the behaviours the v0.1.3 tests pinned kept as an acceptance list, so that the rewrite drops none by accident.
+59. As a maintainer, I want the rewrite on its own branch with the old code frozen, so that nothing is built twice.
+
+## Implementation Decisions
+
+### Scope
+
+The kernel is everything a CLI needs to run one call to the Contract: defining commands and Resources, compiling them, parsing the Command Line, input, environment, scope (Resources, cancellation), job polling, Error Codes and Exit Classes, output and the Framework Line, help and `--schema`, `ctx.fetch`, `openFile`, `--fields`, and `createCli`/`run`/`main` with EPIPE-safe writes.
+
+Not part of the kernel: `setup` and the Skill sync (Sprint 2b), the conformance testkit and docs-lint (Sprints 1, 2), `auth` (Sprint 8) and the eval (Sprint 3). They are deleted on the branch and ported later as sibling packages built on the kernel.
+
+### Inputs
+
+The kernel is the union of these decisions. They are not reopened. A decision is reopened only where the rewrite exposes a contradiction or a design narrowed to one case, and the change is written into this spec with its reason.
+
+- [calling-conventions](../calling-conventions/spec.md): `ctx.fail`, `UsageError` dropped, `CliError` without `exitCode`, `run` hints, `--input` never shown inline. Its "Compile once" ticket is the Compiled command below.
+- [output-under-pipes](../output-under-pipes/spec.md), the decided half only: the Framework Line before data. The `needs-info` variants (log silence, NDJSON) stay out until the eval runs.
+- [target](../target/spec.md): `target`, `--confirm <value>`, the `dryRun: { command }` line, `output` required on writes.
+- [resources](../resources/spec.md): `defineResource`, `uses`, `replace`, scope, signal, cancellation grace.
+- [long-jobs](../long-jobs/spec.md): read and write jobs, `--wait`, `next: { command, cursor? }`.
+- [testkit](../testkit/spec.md), "Framework changes" only: EPIPE dropped, `list: { limit }` and examples as `{ line, argv }` in `--schema`, and `render` never adding a confirmation flag. `--schema` stays what the testkit and docs-lint packages read.
+- [skills](../skills/spec.md), the kernel part only, narrowed as under Package metadata.
+- ADRs 0001–0014, with 0014 amended and 0015 added by this spec.
+
+### Author API
+
+The names and shapes stay: `createCli`, `defineCommand`, `defineResource`, `CliError`, `plan`/`apply`, `--input`. They change only where an Input spec says so, or where building the kernel shows a reason, and each such change is recorded here with that reason. The project is greenfield, so no shim keeps an old shape.
+
+### Layout
+
+The repo is a pnpm workspace ([ADR 0015](../../docs/adr/0015-the-kernel-is-one-package.md)).
+
+- **The kernel package**, `@duyquangnvx/agentcli`, has no subpath exports. Its public entry exports `createCli`, `defineCommand`, `defineResource`, `replace`, `CliError`, `configDir` and the types.
+- **The example CLI** (`todo`) is a private workspace package that depends on the kernel the way a real CLI does.
+- **Setup, testkit and auth** come later as sibling packages that import only the kernel's public entry. The eval comes later as an unshipped workspace folder.
+- **Shared tooling:** lint, hooks and tests run from the workspace root. Each publishable package has its own build config and its own packed-install test. `pnpm check` keeps its meaning across the workspace.
+- **Running on source:** the kernel declares a `source` export condition that points at its TypeScript entry. The example, the tests and `pnpm example` resolve it, so nothing needs a build to run.
+- **No core/CLI split:** with one transport, that seam would have one adapter. Split when a second transport for the same Command is real, such as MCP.
+- **Rules inside the kernel:** only the CLI entry module touches `process`, and no module imports one that imports it back.
+
+The kernel's modules, by responsibility:
+
+| Module | Owns |
+| --- | --- |
+| Command | `defineCommand`, the definition and Context types: the author's surface |
+| Resource | `defineResource`, `replace` |
+| Compile | The Compiled command: the fields the framework adds, the joins, the authoring rules of List, Job, Target and `uses` |
+| Validate | Rules about the tree, positionals, env naming and examples, and the render→parse round trip of examples |
+| Command Line | Resolve, parse and render, from a Compiled command to words and back; never renders `--confirm` |
+| Input | Flags and `--input` merged; one `INVALID_INPUT` with every issue |
+| Env | The joined environment from the process and the env file |
+| Invoke | One call, step by step (One call, below) |
+| Scope | Resources created in order, the signal, dispose in reverse under grace |
+| Job | Polling a check until done, the deadline or the signal, on an injected clock |
+| Errors | `CliError`, the framework's codes, classifying a thrown error against the Compiled command's codes |
+| Output | Turning an Outcome into the Framework Line, the data and the exit code; the output contract text |
+| Help | Help text and `--schema`, both from the Compiled command |
+| Package | `package.json` metadata: version and docs |
+| Config folder | `configDir` |
+| Fetch, Files, Fields, Schema | `ctx.fetch` (ADR 0004), `openFile`, `--fields`, JSON Schema |
+| CLI | `createCli`, `run`, `main`: signals, EPIPE-safe writes |
+
+### Compiled
+
+`createCli` compiles each command once into a Compiled command. It is the one place that knows what the framework adds to a command. Every other module reads it and never branches on a definition field. Its shape was agreed while grilling:
+
+```ts
+type Shape =
+  | { kind: "read" }                                        // run
+  | { kind: "list"; limit: number }                         // run, ctx.page
+  | { kind: "readJob"; done: (status: unknown) => boolean } // run again with backoff until done
+  | { kind: "write" }                                       // plan → dry run | apply
+  | { kind: "writeJob"; resume: Compiled };                 // plan → dry run | apply → ctx.resume → poll
+```
+
+- **Runners:** each `Shape` kind has one runner, so the call is a single switch on the kind.
+- **Effect and Target:** `effect` (`write` or `destructive`) and `target` sit beside `Shape`, not in it. Both appear only on `write` and `writeJob`, and `target` is required when `destructive`. `write` and `destructive` run the same way and differ only in the gates.
+- **Contents:** besides its definition, path and `Shape`, a Compiled command holds:
+  - the input it is called with (its own fields plus `limit`/`cursor`, `confirm` or `wait`) and which of those fields the framework owns
+  - its joined env and Error Codes: its own, plus every used Resource's transitively, plus `resume`'s for a write job
+  - its Resources, in creation order and deduplicated by definition
+- **Compiling:** compilation is pure and cached per command. It returns the Compiled command or its authoring issues. It needs the tree only to check that a `resume` is a read job in it.
+- **Write jobs:** a write job's env, Error Codes and Resources join its `resume`'s. One scope serves both, and a missing variable fails before `apply` starts the job.
+
+### One call
+
+1. `main` turns SIGINT and SIGTERM into an abort signal and drops writes that hit EPIPE.
+2. `run` resolves the command path, parses the words and answers `--help`, `--schema` and `--version`.
+3. **Gates, before input:** `--dry-run` on a `read` command is rejected; a missing `--confirm` on a `destructive` command fails.
+4. **Input:** flags and `--input`, parsed against the Compiled input.
+5. **Confirm:** `--confirm` must deep-equal the Target, else `CONFIRMATION_MISMATCH`.
+6. **Environment:** the Compiled env; the env file is read only when it is non-empty.
+7. **Open scope:** the Compiled Resources are created, skipping replaced ones and stopping on the signal.
+8. **Runner by `Shape` kind:** `read` and `list` run once (`list` may return `ctx.page`). `readJob` polls `run` until `done` under `--wait`. `write` calls `plan` with a read-only fetch, then returns the dry run or calls `apply`. `writeJob` does the same, then follows `ctx.resume` into the status command's polling.
+9. **Conform:** the output schema, the list limit, and `next` rendered by the Command Line module.
+10. **Close scope:** dispose in reverse order, each within `DISPOSE_GRACE_MS`.
+11. **Classify:** a `CliError`'s code gets its Exit Class from the Compiled command's codes; an undeclared code becomes `INTERNAL`.
+12. **Print:** logs, then the Framework Line, then the data on stdout, then the exit code.
+13. **Cancellation:** the call ends with its own outcome within `ABORT_GRACE_MS` of a signal, or else exits 130/143 with no Framework Line.
+
+The Outcome is a tagged union that only the Output module prints: done (data, optional `next`), dry run (changes, command), failed (error) or cancelled (signal).
+
+### Package metadata
+
+A Skill is how an agent finds the CLI, never the other way round. Once an agent is calling the CLI, the Skill's first job is done, and the workflows it then needs come from the docs. So the kernel knows docs and nothing about Skills ([ADR 0014](../../docs/adr/0014-a-cli-ships-a-folder-of-skills.md), as amended).
+
+- **Reading `package.json`:** `createCli` with `packageDir` reads `version` and `agentcli.docs` from it. With `version` instead, it reads nothing.
+- **Docs issues:** `createCli` reports, with the other issues of ADR 0002, a malformed `agentcli.docs`, a docs folder that does not exist, and a docs path missing from `files`.
+- **Skills ignored:** `createCli` ignores `agentcli.skills`; the setup package reads and checks it.
+- **Help and `--schema`:** root `--help` ends with the docs folder and its top-level files, and root `--schema` has `docs: { path, files }`. Neither lists Skills, and root `--help` shows no stale-Skills notice.
+- **`ctx.cli`** is `{ name, version, packageDir, docs }`.
+- **`configDir(cli, env)`** is public. It returns `$XDG_CONFIG_HOME/<name>` when that is set and not empty, else `~/.config/<name>`. The env file (ADR 0005) lives there, and later setup's record and auth's tokens; each file's format belongs to the package that writes it.
+
+### Framework flags
+
+Each flag answers one question. None of them is a command, so the Command Tree's names stay the author's.
+
+| Flag | Answers | Behaviour |
+| --- | --- | --- |
+| `--help` | What can I call, and how | Static, from the Compiled commands; no network or environment needed; exit 0 |
+| `--schema` | The same, for a machine | Static, from the same Compiled commands as help |
+| `--version` | Which version is installed | Static, one string |
+
+A `doctor` command would answer why this machine fails: missing variables, an expired token, stale Skills. Most of that state belongs to the extensions, and the kernel already names every missing variable on each call (`MISSING_ENV`). It is in Further Notes.
+
+### Branch and release
+
+- **Branch:** `kernel-rewrite` is cut from `dev`. Until it merges, `dev` and `main` (v0.1.3) stand still. No sprint lands on the old code, and the unmerged `t3/*` branches on setup and Skills are frozen until they are ported into the setup package.
+- **Release:** nothing is published from the branch. After the merge is approved, the release is `0.2.0`, one version for every workspace package. Running it is the user's call.
+- **CHANGELOG:** one `## Unreleased` entry per slice that a caller or author notices, written against v0.1.3.
+
+### Slices
+
+One ticket each under [issues/](issues/), in this order. Each runs end to end, from `defineCommand` to stdout and the exit code.
+
+| # | Slice | Behaviour groups |
+| --- | --- | --- |
+| 01 | Workspace skeleton: old code and tests deleted, empty kernel, `pnpm check` green | — |
+| 02 | A `read` command: compile, flags and positionals, `run`, JSON stdout, Error Line, Exit Classes, `ctx.fail`, undeclared code as `INTERNAL`, `ctx.log` | Errors; Output; Command Line (flags, positionals); createCli issues (tree, positionals, examples) |
+| 03 | Help, `--schema`, `--version`, usage errors with "did you mean" | Help and --schema; Command Line (unknown flags and commands) |
+| 04 | `--input`, `--fields`, env and the env file, `configDir` | Input; --fields; Env and env file |
+| 05 | List Commands | List Commands |
+| 06 | `write`: `plan`/`apply`, dry run with `dryRun.command`, read-only fetch in `plan` | Write commands and dry run |
+| 07 | `destructive` and Target: `--confirm` | Write commands and dry run (Target lines) |
+| 08 | `ctx.fetch` and `openFile` | ctx.fetch and openFile |
+| 09 | Resources, scope, signal and cancellation, EPIPE, Framework Line before data | Process behaviour |
+| 10 | Job Commands | — (long-jobs spec) |
+| 11 | Package metadata: `packageDir`, docs, `ctx.cli` | Package metadata |
+
+## Testing Decisions
+
+- **What a good test is:** a test checks what a caller or author can observe, such as the exit code, stdout, stderr, the Framework Line, `RunResult`, a type error at the definition, or a `createCli` issue. It never checks a module's internals, so a module can change without touching its tests. No test recomputes its expected value with the code under test.
+- **Seams:** there are two, the highest available.
+  - `cli.run(argv, options)` is the in-process seam for almost everything. Its options (`env`, `stdin`, `fetch`, `signal`, `resources`, the clock) are the only adapters a test swaps. Each has a production adapter and a test adapter, so each is a real seam. Zod and the config folder are not seams: tests point `XDG_CONFIG_HOME` through `env`.
+  - A spawned process, of the example CLI or a fixture CLI, tests only what only a process shows: a closed pipe, signals, the real exit code, and the order of the streams under `2>&1`.
+- **Type-level tests** pin the author's surface: plan/apply versus run, `ctx.fail` codes, `uses` keys, Target fields, `ctx.page` and `ctx.resume`.
+- **How slices are built:** test-first (`/tdd`), one behaviour, its test, then the code.
+- **Acceptance:** [behaviours.md](behaviours.md) lists every behaviour the v0.1.3 tests pinned, with lines that a decided spec changes rewritten to it. A slice is done when each line in its groups has a test, along with the slice's own items.
+- **Prior art:** v0.1.3's tests already cross the same seam (`cli.run` with a fake `fetch`, a spawned CLI for EPIPE). They are deleted in slice 01, and `behaviours.md` keeps the record.
+- **Example CLI:** it runs on the kernel from the slice that first supports each of its commands. Its packed-install test proves that the published kernel installs, type-checks and runs as a dependency.
+
+## Out of Scope
+
+- **Sibling packages:** setup and the Skill sync, the conformance testkit, docs-lint, auth and the eval come after the kernel, each as a sibling package.
+- **Unmeasured output variants:** log silence off a TTY and NDJSON for List Commands wait for the eval.
+- **`doctor`.**
+- **The completion map's out list:** everything the [completion map](../completion/map.md) lists as out (`ctx.prompt()`, token-compressed formats, input hardening, MCP, shell completions, OpenAPI-generated commands, Bun/Deno, a single binary, `docs`/`skill show` commands, coloured tables).
+- **Publishing:** nothing is published from the branch.
+
+## Further Notes
+
+- **`doctor`:** once setup and auth exist, decide whether a CLI needs one. If so, add a `createCli({ checks })` seam that each of them fills; it is purely additive.
+- **After the last slice:** review every decision for a design narrowed to one case where the need is general.
+- **Decisions changed here:** this spec overrides two of the [completion map](../completion/map.md)'s decisions, "one package with subpaths" and "Layout". ADR 0015 records why, and ADR 0014 is amended so that the CLI never names its Skills.

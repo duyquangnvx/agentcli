@@ -2,6 +2,8 @@
 
 Status: needs-info
 
+Built by [the kernel spec](../kernel/spec.md), which takes the decided half (Framework Line before data) as input; its tickets here are replaced by the kernel's slices.
+
 The decided half is [ticket 01](issues/01-framework-line-first.md), ready for an agent; the variants wait on the eval.
 
 ## Why
