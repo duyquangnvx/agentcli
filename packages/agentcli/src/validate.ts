@@ -1,3 +1,4 @@
+import { inspect, isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 import { GLOBAL_FLAGS, parse, render } from "./command-line.ts";
 import type { Compiled } from "./compile.ts";
@@ -5,6 +6,8 @@ import { CliError, FRAMEWORK_ERRORS } from "./errors.ts";
 import type { FieldSpec } from "./schema.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
+const COMMAND_WORD = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const CAMEL_CASE = /^[a-z][a-zA-Z0-9]*$/;
 
 const CREDENTIAL_WORDS: readonly (readonly string[])[] = [
   ["password"],
@@ -31,16 +34,32 @@ const firstIssue = (error: z.ZodError): string => {
 
 /** Why a command is not callable or not self-explanatory to an agent reading only its help, one line each. */
 export function commandIssues(commands: readonly Compiled[]): string[] {
-  return commands.flatMap((command) => {
-    const label = command.path.join(" ");
-    return [
-      ...(command.definition.description?.trim() ? [] : ["Command has no description."]),
-      ...fieldIssues(command.fields),
-      ...errorCodeIssues(command),
-      ...positionalIssues(command.fields, command.positionals),
-      ...exampleIssues(command, label),
-    ].map((issue) => `${label}: ${issue}`);
-  });
+  return [...nameIssues(commands), ...commands.flatMap(definitionIssues)];
+}
+
+/** Each command or group name that is not one word a caller can type, once per path. */
+function nameIssues(commands: readonly Compiled[]): string[] {
+  const paths = new Map<string, string>();
+  for (const { path } of commands) {
+    path.forEach((name, index) => {
+      if (!COMMAND_WORD.test(name)) {
+        const at = path.slice(0, index + 1).join(" ");
+        paths.set(at, `${at}: Name "${name}" is not a lowercase kebab-case word.`);
+      }
+    });
+  }
+  return [...paths.values()];
+}
+
+function definitionIssues(command: Compiled): string[] {
+  const label = command.path.join(" ");
+  return [
+    ...(command.description?.trim() ? [] : ["Command has no description."]),
+    ...fieldIssues(command.fields),
+    ...errorCodeIssues(command),
+    ...positionalIssues(command.fields, command.positionals),
+    ...exampleIssues(command, label),
+  ].map((issue) => `${label}: ${issue}`);
 }
 
 function fieldIssues(fields: readonly FieldSpec[]): string[] {
@@ -50,6 +69,11 @@ function fieldIssues(fields: readonly FieldSpec[]): string[] {
     );
     return [
       ...(field.description?.trim() ? [] : [`Input field "${field.key}" has no .describe().`]),
+      ...(CAMEL_CASE.test(field.key)
+        ? []
+        : [
+            `Input field "${field.key}" is not camelCase, so its flag cannot be --kebab-case of it.`,
+          ]),
       ...(Object.hasOwn(GLOBAL_FLAGS, field.key)
         ? [`Input field "${field.key}" collides with the global ${field.flag} flag.`]
         : []),
@@ -113,14 +137,17 @@ function roundTrip(
   }
   const result = command.input.safeParse(values);
   if (!result.success) return firstIssue(result.error);
-  const back = JSON.stringify(result.data);
-  return back === JSON.stringify(command.input.parse(input))
-    ? undefined
-    : `it parses back as ${back}`;
+  const expected = command.input.parse(input);
+  const changed = command.fields.find(
+    (field) => !isDeepStrictEqual(result.data[field.key], expected[field.key]),
+  );
+  return changed
+    ? `${changed.flag} parses back as ${inspect(result.data[changed.key])}`
+    : undefined;
 }
 
 function exampleIssues(command: Compiled, label: string): string[] {
-  return command.definition.examples.flatMap((example, index) => {
+  return command.examples.flatMap((example, index) => {
     const result = command.input.safeParse(example.input);
     if (!result.success) {
       return [`Example ${index + 1} fails the input schema: ${firstIssue(result.error)}`];

@@ -82,8 +82,16 @@ test("input fields named like credentials fail createCli; cursors and token limi
   });
   const credential = (key: string) =>
     `login: Input field "${key}" looks like a credential; read it from env so it stays out of shell history and agent context.`;
+  const shouted = (key: string) =>
+    `login: Input field "${key}" is not camelCase, so its flag cannot be --kebab-case of it.`;
   expect(creatingCliWith({ login })).toThrow(
-    invalid(...["password", "clientSecret", "apiKey", "APIKey", "PASSWORD"].map(credential)),
+    invalid(
+      ...["password", "clientSecret", "apiKey"].map(credential),
+      shouted("APIKey"),
+      credential("APIKey"),
+      shouted("PASSWORD"),
+      credential("PASSWORD"),
+    ),
   );
 });
 
@@ -156,4 +164,80 @@ test("a command needs at least one example, typed against its input", () => {
     examples: [{ input: { id: 1 } }],
     run: () => 1,
   });
+});
+
+test("a command or group name that is not a lowercase kebab-case word fails createCli", () => {
+  const command = defineCommand({
+    description: "Go.",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ "a b": command, a: { b: command }, "-x": { Go: command } })).toThrow(
+    invalid(
+      'a b: Name "a b" is not a lowercase kebab-case word.',
+      '-x: Name "-x" is not a lowercase kebab-case word.',
+      '-x Go: Name "Go" is not a lowercase kebab-case word.',
+    ),
+  );
+});
+
+test("an input field that is not camelCase fails createCli, so no two fields share a flag", () => {
+  const go = defineCommand({
+    description: "Go.",
+    input: z.object({
+      fooBar: z.string().optional().describe("One"),
+      "foo-bar": z.string().optional().describe("Two"),
+      foo_baz: z.string().optional().describe("Three"),
+    }),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  expect(creatingCliWith({ go })).toThrow(
+    invalid(
+      'go: Input field "foo-bar" is not camelCase, so its flag cannot be --kebab-case of it.',
+      'go: Input field "foo_baz" is not camelCase, so its flag cannot be --kebab-case of it.',
+    ),
+  );
+});
+
+test.each([
+  ["a Date", new Date(0)],
+  ["NaN", Number.NaN],
+])(
+  "an example holding %s in an unknown field fails createCli, since it comes back changed",
+  (_, meta) => {
+    const go = defineCommand({
+      description: "Go.",
+      input: z.object({ meta: z.unknown().optional().describe("Anything") }),
+      examples: [{ input: { meta } }],
+      run: () => null,
+    });
+    expect(creatingCliWith({ go })).toThrow(/go: Example 1 does not survive its command line/);
+  },
+);
+
+test.each([true, false])(
+  "an example holding %s in an unknown field survives its Command Line",
+  (meta) => {
+    const go = defineCommand({
+      description: "Go.",
+      input: z.object({ meta: z.unknown().optional().describe("Anything") }),
+      examples: [{ input: { meta } }],
+      run: () => null,
+    });
+    expect(creatingCliWith({ go })).not.toThrow();
+  },
+);
+
+test("a command tree accepts only commands whose input is a Zod object", () => {
+  const notACommand = {
+    kind: "command",
+    description: "Go.",
+    input: "not a schema",
+    examples: [{ input: {} }],
+    run: () => null,
+  } as const;
+  // @ts-expect-error input must be a z.object()
+  expect(creatingCliWith({ notACommand })).toThrow();
 });

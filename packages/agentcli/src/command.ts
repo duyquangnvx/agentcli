@@ -42,12 +42,9 @@ export type Command<
   R extends ErrorCodes = ErrorCodes,
 > = ReadDef<I, O, R> & { readonly kind: "command" };
 
-// biome-ignore lint/suspicious/noExplicitAny: a command is invariant in its type parameters, so a tree mixing commands needs `any`.
-export type AnyCommand = Command<any, any, any>;
-
 /** Nested object of commands. Keys are the command names: `{ issue: { list } }` → `mycli issue list`. */
 export interface CommandTree {
-  readonly [name: string]: AnyCommand | CommandTree;
+  readonly [name: string]: Command | CommandTree;
 }
 
 export function defineCommand<
@@ -58,6 +55,6 @@ export function defineCommand<
   return { ...def, kind: "command" };
 }
 
-export function isCommand(node: AnyCommand | CommandTree): node is AnyCommand {
+export function isCommand(node: Command | CommandTree): node is Command {
   return node.kind === "command";
 }

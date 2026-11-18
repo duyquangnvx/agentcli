@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.ts";
+import { CliError, createCli, defineCommand } from "../src/index.ts";
 
 const returning = (value: unknown) =>
   defineCommand({
@@ -154,4 +154,62 @@ test("a render that throws on a TTY exits 1 as INTERNAL", async () => {
   expect(r.exitCode).toBe(1);
   expect(r.stdout).toBe("");
   expect(r.stderr).toMatch(/^error \[INTERNAL\]: render bug/);
+});
+
+const cyclic = (): unknown => {
+  const node: { self?: unknown } = {};
+  node.self = node;
+  return node;
+};
+
+test.each([
+  ["a bigint", () => 1n],
+  ["a cyclic object", cyclic],
+])(
+  "data JSON cannot hold (%s) fails exit 1 as OUTPUT_INVALID with an Error Line",
+  async (_, make) => {
+    const cli = cliOf({ get: returning(make()) });
+    for (const isTTY of [false, true]) {
+      const r = await cli.run(["get"], { isTTY });
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).toBe("");
+    }
+    const piped = await cli.run(["get"]);
+    expect(piped.error?.code).toBe("OUTPUT_INVALID");
+    expect(JSON.parse(piped.stderr.split("\n").at(-1) ?? "")).toEqual({ error: piped.error });
+  },
+);
+
+test("an error whose details JSON cannot hold still ends stderr with its Error Line", async () => {
+  const cli = cliOf({
+    go: defineCommand({
+      description: "Fail with odd details.",
+      input: z.object({}),
+      errors: { ODD: { exit: "notFound", description: "Odd." } },
+      examples: [{ input: {} }],
+      run: (_input, ctx) => {
+        throw ctx.fail("ODD", "Odd.", { details: { id: 1n } });
+      },
+    }),
+  });
+  const r = await cli.run(["go"]);
+  expect(r.exitCode).toBe(3);
+  expect(r.error).toMatchObject({ code: "ODD", message: "Odd." });
+  expect(JSON.parse(r.stderr.split("\n").at(-1) ?? "")).toEqual({ error: r.error });
+});
+
+test("a declared code thrown from render keeps its Exit Class", async () => {
+  const shown = defineCommand({
+    description: "Show.",
+    input: z.object({}),
+    errors: { GONE: { exit: "notFound", description: "Gone." } },
+    examples: [{ input: {} }],
+    run: () => ({}),
+    render: () => {
+      throw new CliError("GONE", "Gone.");
+    },
+  });
+  const r = await cliOf({ shown }).run(["shown"], { isTTY: true });
+  expect(r.exitCode).toBe(3);
+  expect(r.stderr).toBe("error [GONE]: Gone.");
 });

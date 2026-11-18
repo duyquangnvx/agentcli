@@ -164,3 +164,12 @@ test("an error code's exit must be an Exit Class other than ok", () => {
   failing({ BAD: { exit: "missing", description: "Bad." } });
   expect(failing({ BAD: { exit: "permission", description: "Bad." } }).errors).toBeDefined();
 });
+
+test("an author's CliError with a framework code fails as INTERNAL, hinting at a code of their own", async () => {
+  const r = await failingWith(new CliError("UNKNOWN_FLAG", "Bad flag.")).run(["go"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.hint).toMatch(
+    /UNKNOWN_FLAG is a code the framework uses; declare a code of your own/,
+  );
+});

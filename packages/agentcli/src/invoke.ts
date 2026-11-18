@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { Context } from "./command.ts";
 import type { Compiled } from "./compile.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError } from "./errors.ts";
@@ -8,7 +9,10 @@ export interface Runtime {
 }
 
 /** Checks the values against the input schema, naming every bad flag at once. */
-function inputOf(command: Compiled, values: Readonly<Record<string, unknown>>): unknown {
+function inputOf(
+  command: Compiled,
+  values: Readonly<Record<string, unknown>>,
+): z.output<z.ZodObject> {
   const result = command.input.safeParse(values);
   if (result.success) return result.data;
   const flagOf = (key: string) => command.fields.find((field) => field.key === key)?.flag ?? key;
@@ -28,9 +32,7 @@ function inputOf(command: Compiled, values: Readonly<Record<string, unknown>>): 
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
-  const { output } = command.definition;
-  if (!output) return data;
-  const checked = output.safeParse(data);
+  const checked = command.output.safeParse(data);
   if (checked.success) return checked.data;
   const first = checked.error.issues[0];
   throw frameworkError("OUTPUT_INVALID", `"${label}" returned data that fails its output schema.`, {
@@ -54,7 +56,7 @@ export async function invoke(
   };
   switch (command.shape.kind) {
     case "read": {
-      const data: unknown = await command.definition.run(input, ctx);
+      const data: unknown = await command.shape.run(input, ctx);
       return { kind: "done", data: conform(command, data, label) };
     }
   }

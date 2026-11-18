@@ -23,7 +23,27 @@ const captured = () => {
   return { stdout, stderr };
 };
 
-test("main writes the data to process stdout and sets the exit code", async () => {
+test("main writes the data to process stdout and exits 0", async () => {
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      get: defineCommand({
+        description: "Get one.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => ({ id: 1 }),
+      }),
+    },
+  });
+  const { stdout, stderr } = captured();
+  await cli.main(["get"]);
+  expect(process.exitCode).toBe(0);
+  expect(stdout).toEqual(['{"id":1}\n']);
+  expect(stderr).toEqual([]);
+});
+
+test("main writes a failure to process stderr and sets its exit code", async () => {
   const cli = createCli({
     name: "x",
     version: "1.0.0",

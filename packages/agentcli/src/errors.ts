@@ -30,7 +30,8 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
   OUTPUT_INVALID: {
     exit: "failure",
-    description: "The command returned data its output schema rejects; a bug in the CLI.",
+    description:
+      "The command returned data its output schema rejects or JSON cannot hold; a bug in the CLI.",
   },
   UNKNOWN_COMMAND: { exit: "usage", description: "No command has that name." },
   UNKNOWN_FLAG: { exit: "usage", description: "A flag the command does not take." },
@@ -108,7 +109,9 @@ export function classify(error: unknown, declared: ErrorCodes, label: string): F
     return {
       code: "INTERNAL",
       message: `"${label}" failed with ${error.code}, which it does not declare in errors: ${error.message}`,
-      hint: `${BUG_HINT} Declare ${error.code} in the command's errors.`,
+      hint: Object.hasOwn(FRAMEWORK_ERRORS, error.code)
+        ? `${BUG_HINT} ${error.code} is a code the framework uses; declare a code of your own in the command's errors and throw that.`
+        : `${BUG_HINT} Declare ${error.code} in the command's errors.`,
       details: { code: error.code },
       exit: FRAMEWORK_ERRORS.INTERNAL.exit,
       ...stackOf(error),

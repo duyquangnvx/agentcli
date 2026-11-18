@@ -1,4 +1,11 @@
-import { classify, ExitCode, type Failure } from "./errors.ts";
+import {
+  BUG_HINT,
+  classify,
+  type ErrorCodes,
+  ExitCode,
+  type Failure,
+  frameworkError,
+} from "./errors.ts";
 
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
@@ -20,8 +27,9 @@ export interface Mode {
   readonly json: boolean;
   /** The command's text for a person, used on a TTY. */
   readonly render?: ((data: unknown) => string) | undefined;
-  /** Names the command when a failure inside `render` is reported. */
+  /** Name the command and classify a failure in printing, such as one thrown from `render`. */
   readonly label: string;
+  readonly errors: ErrorCodes;
 }
 
 export interface Printed {
@@ -48,10 +56,20 @@ function bodyOf(failure: Failure): ErrorBody {
   };
 }
 
+/** The Error Line, without `details` when JSON cannot hold them, so a failure always ends with one. */
+function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
+  try {
+    return { line: JSON.stringify({ error: body }, describeBlob), body };
+  } catch {
+    const { details: _, ...kept } = body;
+    return { line: JSON.stringify({ error: kept }), body: kept };
+  }
+}
+
 function printFailure(failure: Failure, json: boolean): Printed {
-  const body = bodyOf(failure);
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
+  const { line, body } = errorLine(bodyOf(failure));
   if (!json) {
     const hint = body.hint ? `\n  hint: ${body.hint}` : "";
     return {
@@ -60,24 +78,37 @@ function printFailure(failure: Failure, json: boolean): Printed {
       exitCode,
     };
   }
-  return { stdout: [], stderr: [...stack, JSON.stringify({ error: body })], exitCode, error: body };
+  return { stdout: [], stderr: [...stack, line], exitCode, error: body };
+}
+
+/** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */
+function serialized(data: unknown, label: string, indent?: number): string {
+  try {
+    return JSON.stringify(data, describeBlob, indent) ?? "null";
+  } catch (error) {
+    throw frameworkError(
+      "OUTPUT_INVALID",
+      `"${label}" returned data JSON cannot hold: ${error instanceof Error ? error.message : String(error)}`,
+      { hint: BUG_HINT, cause: error },
+    );
+  }
 }
 
 function printData(data: unknown, mode: Mode): Printed {
-  if (mode.json) {
-    const line = JSON.stringify(data, describeBlob);
-    return {
-      stdout: [line ?? "null"],
-      stderr: [],
-      exitCode: ExitCode.ok,
-      data: line === undefined ? null : data,
-    };
-  }
   try {
-    const text = mode.render ? mode.render(data) : JSON.stringify(data, describeBlob, 2);
-    return { stdout: [text ?? "null"], stderr: [], exitCode: ExitCode.ok };
+    if (mode.json) {
+      const line = serialized(data, mode.label);
+      return {
+        stdout: [line],
+        stderr: [],
+        exitCode: ExitCode.ok,
+        data: line === "null" ? null : data,
+      };
+    }
+    const text = mode.render ? mode.render(data) : serialized(data, mode.label, 2);
+    return { stdout: [text], stderr: [], exitCode: ExitCode.ok };
   } catch (error) {
-    return printFailure(classify(error, {}, mode.label), false);
+    return printFailure(classify(error, mode.errors, mode.label), mode.json);
   }
 }
 

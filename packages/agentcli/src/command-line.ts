@@ -1,4 +1,4 @@
-import { type AnyCommand, type CommandTree, isCommand } from "./command.ts";
+import { type Command, type CommandTree, isCommand } from "./command.ts";
 import type { Compiled } from "./compile.ts";
 import { type CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
@@ -22,7 +22,7 @@ export interface Parsed {
 
 export interface Resolved {
   readonly path: readonly string[];
-  readonly node: AnyCommand | CommandTree;
+  readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
 }
@@ -47,7 +47,7 @@ function leadingFlag(word: string, following: string | undefined): string[] {
 function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const path: string[] = [];
   const rest: string[] = [];
-  let node: AnyCommand | CommandTree = tree;
+  let node: Command | CommandTree = tree;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const word = itemAt(argv, i);
@@ -57,7 +57,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
       i += words.length - 1;
       continue;
     }
-    const next: AnyCommand | CommandTree | undefined = Object.hasOwn(node, word)
+    const next: Command | CommandTree | undefined = Object.hasOwn(node, word)
       ? node[word]
       : undefined;
     if (!next) {
@@ -356,7 +356,7 @@ function renderFlags(
   return fields.flatMap((field) => {
     const value = input[field.key];
     if (value === undefined || isDefault(field, value)) return [];
-    if (typeof value === "boolean") return [value ? field.flag : `--no-${field.flag.slice(2)}`];
+    if (field.kind === "boolean") return [value ? field.flag : `--no-${field.flag.slice(2)}`];
     return spell(field, value).flatMap((item) => [field.flag, item]);
   });
 }

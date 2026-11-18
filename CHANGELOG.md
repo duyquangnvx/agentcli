@@ -18,6 +18,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `CliError` has no `exitCode` option. A `CliError` takes its Exit Class, and so `retryable`, from the running command's `errors` declaration of its code, wherever it is thrown. A code the command does not declare fails as `INTERNAL`, exit 1, with a message and hint naming the code. Authors declare every code they throw and drop `exitCode`.
 - **Breaking:** `RunResult.data` is `unknown` instead of `any`. Tests compare it with `toEqual` or narrow it before reading a field.
 - `createCli` rejects an example whose Command Line parses back to a different input, such as an empty array that comes back missing, not only one that parses back to invalid input.
+- **Breaking:** `createCli` rejects a command or group name that is not a lowercase kebab-case word, such as `"a b"` or `Go`, and an input field that is not camelCase, such as `"foo-bar"` or `APIKey`, whose flag could collide with another field's. Authors rename them.
+- Data JSON cannot hold, such as a `bigint` or a cyclic object, fails as `OUTPUT_INVALID`, exit 1, with an Error Line, and an error whose `details` JSON cannot hold still prints its Error Line, without `details`. Both used to make the call crash.
 
 ### Fixed
 

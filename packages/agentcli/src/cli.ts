@@ -88,7 +88,8 @@ export function createCli(config: CliConfig): Cli {
     ended = true;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
-      render: command?.definition.render,
+      render: command?.render,
+      errors: command?.errors ?? {},
       label: command ? labelOf(command.path) : config.name,
     });
     stderr.forEach(io.err);
