@@ -6,10 +6,10 @@ Status: ready-for-agent
 
 **Blocked by:** 01, ../../docs-lint/issues/01-fenced-blocks.md
 
-- [ ] With `repo` using `db`, a command using both gets one `db` instance; `create` order is db, repo; `dispose` order is repo, db
-- [ ] A throwing `repo.create` disposes `db` and fails the call with repo's error, even when `db`'s `dispose` throws too
-- [ ] A command using only `repo` fails `MISSING_ENV` naming `db`'s variable, and `--schema` lists `db`'s Error Codes
-- [ ] Two resources declaring `DB_URL` with different JSON Schemas is a `createCli` issue; two equal `z.string()` declarations are not
-- [ ] A refinement across two variables of one resource's `env` still reports its error
-- [ ] Replacing `repo` in a test creates no `db` and needs no `DB_URL`
+- [x] With `repo` using `db`, a command using both gets one `db` instance; `create` order is db, repo; `dispose` order is repo, db
+- [x] A throwing `repo.create` disposes `db` and fails the call with repo's error, even when `db`'s `dispose` throws too
+- [x] A command using only `repo` fails `MISSING_ENV` naming `db`'s variable, and `--schema` lists `db`'s Error Codes
+- [x] Two resources declaring `DB_URL` with different JSON Schemas is a `createCli` issue; two equal `z.string()` declarations are not
+- [x] A refinement across two variables of one resource's `env` still reports its error
+- [x] Replacing `repo` in a test creates no `db` and needs no `DB_URL`
 - [ ] The how-to's commands pass `checkDocs`

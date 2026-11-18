@@ -6,11 +6,11 @@ Status: ready-for-agent
 
 **Blocked by:** 01, ../../testkit/issues/01-spawn-and-output-checks.md
 
-- [ ] With `cli.run(argv, { signal })` aborted mid-request, a GET fails `UNAVAILABLE` and a POST fails `UNANSWERED`, each ending stderr with its Error Line
-- [ ] A command ignoring `ctx.signal` returns exit 143 after `ABORT_GRACE_MS` with no Error Line, and its resources were disposed before it returned
-- [ ] A first SIGINT on the spawned binary, with a command ignoring the signal, exits 130 after the grace
-- [ ] A second SIGINT exits 130 at once
-- [ ] A signal during the first of two `create` calls starts no second `create` and disposes the first
+- [x] With `cli.run(argv, { signal })` aborted mid-request, a GET fails `UNAVAILABLE` and a POST fails `UNANSWERED`, each ending stderr with its Error Line
+- [x] A command ignoring `ctx.signal` returns exit 143 after `ABORT_GRACE_MS` with no Error Line, and its resources were disposed before it returned
+- [x] A first SIGINT on the spawned binary, with a command ignoring the signal, exits 130 after the grace
+- [x] A second SIGINT exits 130 at once
+- [x] A signal during the first of two `create` calls starts no second `create` and disposes the first
 - [ ] `create` receives an already aborted signal when the call was cancelled before it
 - [ ] The testkit's checks still pass on the example CLI
-- [ ] An `### Added` line in CHANGELOG
+- [x] An `### Added` line in CHANGELOG

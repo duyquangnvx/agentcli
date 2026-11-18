@@ -7,6 +7,6 @@ Status: ready-for-agent
 **Blocked by:** testkit 01
 
 - [ ] A fake binary that writes its `next` line after the data fails `framework-line-first`; the example CLI passes
-- [ ] `todo list 2>&1 | head -c 200` on a store with more items than the default limit keeps the `{"next":…}` line
-- [ ] README and `todo --help` state that the Framework Line is the last line of stderr and is written before the data
-- [ ] A `### Changed` line in CHANGELOG
+- [x] `todo list 2>&1 | head -c 200` on a store with more items than the default limit keeps the `{"next":…}` line
+- [x] README and `todo --help` state that the Framework Line is the last line of stderr and is written before the data
+- [x] A `### Changed` line in CHANGELOG
