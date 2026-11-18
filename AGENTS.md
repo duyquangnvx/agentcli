@@ -18,6 +18,8 @@ A: The user approves the spec and every merge.
 
 ## Verify
 
+- `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `examples/todo` on the kernel's source. Piped, it prints the data as JSON on stdout. A scratch `TODO_FILE` keeps runs out of the repo.
+- `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`; `isTTY: true` gives the text a person reads. `examples/todo/test/todo.test.ts` shows it.
 - `pnpm test:pack` proves each published package installs, type-checks and runs as a dependency. `pnpm pack --dry-run` in a package's folder lists the files it ships; the release adds the root `CHANGELOG.md` to each tarball.
 
 ## Agent skills
