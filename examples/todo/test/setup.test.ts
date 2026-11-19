@@ -62,3 +62,12 @@ test("the README and the Skill hold the Setup Line", async () => {
     expect(await readFile(join(packageDir, file), "utf8")).toContain(line);
   }
 });
+
+test("update --help names the command and its Error Codes", async () => {
+  const r = await cli.run(["update", "--help"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout).toContain("todo update");
+  for (const code of ["NOT_GLOBAL_INSTALL", "SKILL_CONFLICT", "SKILL_INVALID"]) {
+    expect(r.stdout).toContain(code);
+  }
+});

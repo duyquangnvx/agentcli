@@ -16,6 +16,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { npm } from "../src/index.ts";
 import {
   cliOf,
+  isGone,
   isInstall,
   machine,
   readJson,
@@ -255,4 +256,31 @@ test("SKILL_CONFLICT over an unrecorded copy names it and says to move it aside"
     `\`${m.copyOf("tool")}\` is in the way: move it aside if it is an older copy of this Skill or holds changes you do not need, then re-run \`tool setup\``,
   );
   expect(await skillText(m.copyOf("tool"))).toBe("my own tool");
+});
+
+test.each([
+  ["over an earlier copy, puts the earlier copy back", "1.0.0"],
+  ["of a new copy, deletes it", null],
+])("a record write that fails after a placement %s, so a re-run succeeds", async (_, earlier) => {
+  const m =
+    earlier === null
+      ? await machine({ installed: "1.1.0", latest: "1.1.0" })
+      : await setUpAt(earlier, [SKILL]);
+  m.release("1.1.0", [SKILL]);
+  const actual = await fsActual();
+  let writes = 0;
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to) === m.recordPath && ++writes === 2) throw denied("rename");
+    return actual.rename(from, to);
+  });
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("WRITE_DENIED");
+  vi.mocked(rename).mockImplementation(actual.rename);
+  if (earlier === null) expect(await isGone(m.copyOf("tool"))).toBe(true);
+  else expect(await skillText(m.copyOf("tool"))).toBe(`skill of ${earlier}`);
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(earlier === null ? [] : ["tool"]);
+
+  expect((await runOn(m, ["setup"])).error).toBeUndefined();
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
 });

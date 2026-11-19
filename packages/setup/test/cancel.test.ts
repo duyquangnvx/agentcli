@@ -24,14 +24,22 @@ let registry: Registry | undefined;
 let spawned: ChildProcess | undefined;
 let descendants: readonly number[] = [];
 
+const ZOMBIE_STATE = "Z";
+
+// A zombie answers signal 0 until its parent reaps it, which a container's PID 1 may never do.
+const isZombie = (pid: number): boolean =>
+  spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+    .stdout.trim()
+    .startsWith(ZOMBIE_STATE);
+
 const isRunning = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
     throw error;
   }
+  return !isZombie(pid);
 };
 
 const childrenOf = (pid: number): number[] => {

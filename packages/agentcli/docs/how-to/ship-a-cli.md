@@ -85,7 +85,7 @@ Root `--schema` has the same as `docs: { path, files: [{ path, title }] }`. A co
 - **`registry`** installs from another registry than `publishConfig.registry`, such as a read mirror.
 - **`links`** replaces the folders that link each Skill, by default `$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills`. Each is absolute or starts with `~/`.
 
-Both record in `skills.json`, in the CLI's config folder, every Skill path they wrote, and replace or remove only those, so a folder another tool or the Operator made is never touched ([ADR 0014](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0014-a-cli-ships-a-folder-of-skills.md)).
+Both record in `skills.json`, in the CLI's config folder, every Skill path they wrote, and replace or remove only those ([ADR 0014](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0014-a-cli-ships-a-folder-of-skills.md)). A folder another tool or the Operator made at a path the record does not hold fails the call as `SKILL_CONFLICT` and is left. A recorded copy of a declared Skill is replaced even if edited, or deleted and made again, and listed in `skills.overwritten`, so edits to an installed Skill are lost on the next sync; a dropped Skill's edited copy is left and listed in `skills.kept`.
 
 ## Write the Skill
 
@@ -164,6 +164,8 @@ const fakeNpm =
     return { code: 1, stdout: "", stderr: `unexpected npm ${args.join(" ")}` };
   };
 
+const globalModules = process.platform === "win32" ? ["node_modules"] : ["lib", "node_modules"];
+
 test("setup --dry-run plans the install and the Skill without changing anything", async () => {
   const home = await mkdtemp(join(tmpdir(), "tracker-"));
   const r = await cli.run(["setup", "--dry-run"], {
@@ -181,7 +183,7 @@ test("setup --dry-run plans the install and the Skill without changing anything"
       add: [
         {
           name: "tracker",
-          from: join(home, "prefix", "lib", "node_modules", "@acme", "tracker", "skills", "tracker"),
+          from: join(home, "prefix", ...globalModules, "@acme", "tracker", "skills", "tracker"),
           copy: join(home, ".agents", "skills", "tracker"),
           links: [join(home, ".claude", "skills", "tracker")],
         },

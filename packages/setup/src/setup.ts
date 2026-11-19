@@ -90,7 +90,6 @@ interface Sync {
     skills: readonly string[],
     record: SkillsRecord | null,
   ) => Promise<SkillChanges>;
-  /** Syncs the Skills the package installed in `installedDir` declares. */
   readonly installed: (
     installedDir: string,
     record: SkillsRecord | null,
@@ -121,7 +120,6 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   };
 };
 
-/** The Skills `version` declares, read from the registry, which fail as SKILL_INVALID when they cannot install. */
 const registrySkills = async (calls: PackageNpm, name: string, version: string) => {
   const skills = await calls.skillsOf(version);
   const issues = declarationIssues(skills);

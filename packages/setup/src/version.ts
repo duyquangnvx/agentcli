@@ -42,7 +42,6 @@ const comparePrerelease = (a: readonly string[], b: readonly string[]): number =
   return a.length - b.length;
 };
 
-/** SemVer precedence: negative when `a` comes before `b`, zero when equal, positive after. */
 export function compareVersions(left: Version, right: Version): number {
   for (let i = 0; i < left.release.length; i++) {
     const order = compareNumbers(left.release[i] ?? "0", right.release[i] ?? "0");

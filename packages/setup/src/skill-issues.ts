@@ -2,17 +2,14 @@ import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { isShipped } from "@duyquangnvx/agentcli";
 import { duplicateIssues, pathIssue, readDeclaration } from "./declared.ts";
-import { deniedSync, errnoOf, skillInvalid } from "./errors.ts";
+import { deniedSync, isNothingThere, skillInvalid } from "./errors.ts";
 
-const UNREACHABLE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
-
-/** What `read` returns for `path`, or null when nothing can be reached there: it is missing, under a file, or behind a symlink loop. */
 const reachable = <T>(path: string, read: () => T): T | null =>
   deniedSync(path, () => {
     try {
       return read();
     } catch (error) {
-      if (UNREACHABLE.has(errnoOf(error) ?? "")) return null;
+      if (isNothingThere(error)) return null;
       throw error;
     }
   });
@@ -31,7 +28,6 @@ const realpathOrNull = (path: string): string | null => reachable(path, () => re
 
 const isSymlink = (path: string): boolean => lstatOf(path)?.isSymbolicLink() ?? false;
 
-/** A Skill folder must be a real folder inside the package, so a copy of it holds only the package's own files. */
 const outsideIssue = (packageDir: string, skill: string): string[] => {
   if (isSymlink(join(packageDir, skill))) {
     return [`Skill "${skill}" is a symlink; declare the folder it points to, inside the package.`];
@@ -50,6 +46,13 @@ const holdsDocs = (packageDir: string, skill: string): string[] =>
     ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]
     : [];
 
+const skillFileIssues = (skill: string, skillFile: string): string[] => {
+  if (isSymlink(skillFile)) {
+    return [`Skill "${skill}" has a SKILL.md that is a symlink, which npm does not pack.`];
+  }
+  return isFile(skillFile) ? [] : [`Skill "${skill}" has no SKILL.md.`];
+};
+
 const fileIssues = (
   packageDir: string,
   files: readonly string[] | undefined,
@@ -59,7 +62,7 @@ const fileIssues = (
   const outside = outsideIssue(packageDir, skill);
   if (outside.length > 0) return outside;
   return [
-    ...(isFile(join(dir, "SKILL.md")) ? [] : [`Skill "${skill}" has no SKILL.md.`]),
+    ...skillFileIssues(skill, join(dir, "SKILL.md")),
     ...holdsDocs(packageDir, skill),
     ...(isShipped(skill, files)
       ? []
@@ -83,7 +86,6 @@ export function skillIssues(packageDir: string): string[] {
 
 export interface InstalledDeclaration {
   readonly skills: readonly string[];
-  /** The docs folder, absolute, or null when none is declared. */
   readonly docs: string | null;
 }
 
@@ -105,7 +107,6 @@ const docsIssues = (packageDir: string, docs: string): string[] => {
     : [`Docs folder "${docs}" is not a folder inside the package after following links.`];
 };
 
-/** The Skills and docs folder the package installed in `packageDir` declares; it fails as SKILL_INVALID on a declaration that cannot install, and leaves a missing SKILL.md to the sync. */
 export function installedDeclaration(packageDir: string): InstalledDeclaration {
   const declaration = readDeclaration(packageDir);
   if (declaration.kind === "invalid") {

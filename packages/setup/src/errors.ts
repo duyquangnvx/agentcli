@@ -69,9 +69,8 @@ export const errnoOf = (error: unknown): string | undefined =>
 export const isDenied = (error: unknown): boolean =>
   errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";
 
-const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR"]);
+const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
 
-/** Whether `error` says nothing is at a path: it is missing, or a file stands where a folder on it should. */
 export const isNothingThere = (error: unknown): boolean => NOTHING_THERE.has(errnoOf(error) ?? "");
 
 export const writeDenied = (path: string): CliError =>

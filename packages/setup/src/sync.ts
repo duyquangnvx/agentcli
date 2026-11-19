@@ -16,7 +16,9 @@ import {
   placeLink,
   removeOwned,
   type SkillPlace,
+  type Swap,
   standingAt,
+  undoSwap,
 } from "./skills.ts";
 
 const SkillPlaceSchema = z.object({
@@ -74,13 +76,11 @@ const claimsOf = (record: SkillsRecord | null): ReadonlyMap<string, Claim> =>
     ]),
   );
 
-/** A Skill's recorded paths, links first, so its copy goes last. */
 const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
   ...links.map(({ path }) => path),
   copy,
 ];
 
-/** The declared paths holding a recorded copy changed since it was written; it fails as SKILL_CONFLICT on one the record does not own. */
 const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
@@ -103,7 +103,6 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
   return standing === "ours" ? "remove" : "keep";
 };
 
-/** What syncing `declared` against `record` changes; it fails as SKILL_CONFLICT on a path in the way that the record does not own, and lists a recorded copy changed since it was written as overwritten. */
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
@@ -160,7 +159,6 @@ const withLink = (record: SkillsRecord, name: string, link: RecordedLink): Skill
   return { ...record, skills: { ...record.skills, [name]: { ...entry, links } } };
 };
 
-/** The record without claims on paths no declared Skill uses, which the sync has removed, kept aside or found gone. */
 const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): SkillsRecord => ({
   ...record,
   skills: Object.fromEntries(
@@ -174,11 +172,9 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
 
 export interface Installed {
   readonly version: string;
-  /** The installed package's docs folder, absolute, or null when it declares none. */
   readonly docs: string | null;
 }
 
-/** Applies `changes`, writing the record after each step so it claims exactly the paths written; the first write clears `version`, and the last sets it once every step is done. */
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
@@ -202,6 +198,15 @@ export async function applySync(
     current = next;
     await writeRecord(recordPath, current);
   };
+  const claimPlaced = async (next: SkillsRecord, target: string, swap: Swap): Promise<void> => {
+    try {
+      await step(next);
+    } catch (error) {
+      await undoSwap(target, swap);
+      throw error;
+    }
+    await discardAside(swap.aside, log);
+  };
   await step(current);
   const kept = [...changes.kept];
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
@@ -213,13 +218,11 @@ export async function applySync(
   const overwritten: string[] = [];
   for (const skill of declared) {
     const copy = await placeCopy(skill, docs, claims.get(skill.copy), cliName);
-    await step(withCopy(current, skill.name, skill.copy, copy.hash));
-    await discardAside(copy.aside, log);
+    await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);
     for (const path of skill.links) {
       const placed = await placeLink(skill.copy, path, claims.get(path), cliName);
-      await step(withLink(current, skill.name, placed.link));
-      await discardAside(placed.aside, log);
+      await claimPlaced(withLink(current, skill.name, placed.link), path, placed);
       if (placed.overwrote) overwritten.push(path);
     }
   }

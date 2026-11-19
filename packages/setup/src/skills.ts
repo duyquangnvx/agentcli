@@ -24,7 +24,6 @@ import {
 import { isWithin, realpathLoose } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
 
-/** Where one declared Skill comes from and where a sync puts it. */
 export interface SkillPlace {
   readonly name: string;
   readonly from: string;
@@ -32,7 +31,6 @@ export interface SkillPlace {
   readonly links: readonly string[];
 }
 
-/** What the record says a sync wrote at a path: a copy or link-folder copy holding `hash`, or a symlink to `copy`. */
 export type Claim =
   | { readonly kind: "copy"; readonly hash: string }
   | { readonly kind: "link"; readonly copy: string }
@@ -68,7 +66,6 @@ export const linkFoldersOf = (
   return [CLAUDE_CONFIG_DIR ? join(CLAUDE_CONFIG_DIR, "skills") : join(home, ".claude", "skills")];
 };
 
-/** Fails when a links folder really is the copy root or lies inside it, where its links would replace the copies, or is the same folder as another. */
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
@@ -90,7 +87,6 @@ export async function assertLinkFolders(
   }
 }
 
-/** Where each Skill, a folder relative to `packageDir` with a valid name, is copied and linked. */
 export const placesOf = (
   skills: readonly string[],
   packageDir: string,
@@ -129,7 +125,6 @@ const isFile = async (path: string): Promise<boolean> => {
 
 const SKILL_FILE = "SKILL.md";
 
-/** Fails as SKILL_MISSING when any of `skills` lacks its SKILL.md, before a sync changes anything. */
 export async function assertShipped(skills: readonly SkillPlace[]): Promise<void> {
   for (const { from } of skills) {
     const skillFile = join(from, SKILL_FILE);
@@ -139,7 +134,6 @@ export async function assertShipped(skills: readonly SkillPlace[]): Promise<void
   }
 }
 
-/** A digest of every entry under the folder `dir`: its type and path, a file's size and content, a symlink's target. */
 export async function hashOf(dir: string): Promise<string> {
   const hash = createHash("sha256");
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
@@ -170,21 +164,17 @@ const realpathOrNull = async (path: string): Promise<string | null> => {
   }
 };
 
-/** The relative target a sync gives a link at `link` to `copy`, from where the links folder really is. */
 const linkTargetOf = async (link: string, copy: string): Promise<string> =>
   relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
 
-/** Whether the symlink at `at` reaches `copy`, or, dangling, holds the very target the sync wrote to it. */
 async function linksTo(at: string, copy: string): Promise<boolean> {
   const target = await realpathOrNull(at);
   if (target !== null) return target === (await realpathOrNull(copy));
   return (await readlink(at)) === (await linkTargetOf(at, copy));
 }
 
-/** How an entry stands against what the record says a sync wrote there: as written, a copy changed since, or not the sync's. */
 export type Standing = "ours" | "changed" | "theirs";
 
-/** How the entry at `at`, in the folder where it belongs, stands against `claim`. */
 async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
   if (claim === undefined) return "theirs";
   const stats = await lstat(at);
@@ -195,7 +185,6 @@ async function standingOf(at: string, claim: Claim | undefined): Promise<Standin
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
 }
 
-/** How the entry moved aside to `backup` stands against `claim`; a failing check puts it back at `path` first. */
 const standingAside = async (
   backup: string,
   path: string,
@@ -209,7 +198,6 @@ const standingAside = async (
   }
 };
 
-/** How what is at `path` stands against `claim`, or null when nothing is there. */
 export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
   deniedAsWriteDenied(path, async () =>
     (await exists(path)) ? await standingOf(path, claim) : null,
@@ -237,7 +225,6 @@ const entriesOf = async (folder: string): Promise<readonly string[]> => {
   }
 };
 
-/** Deletes what an interrupted sync staged beside `target`, which only a sync makes; what it moved aside is left for the Operator. */
 export const clearStaged = (target: string): Promise<void> =>
   deniedAsWriteDenied(dirname(target), async () => {
     const staged = stagedPattern(target);
@@ -248,7 +235,6 @@ export const clearStaged = (target: string): Promise<void> =>
     }
   });
 
-/** Moves what is at `path` to `backup`; false when nothing is there. */
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
   try {
     await rename(path, backup);
@@ -259,13 +245,11 @@ const moveAside = async (path: string, backup: string): Promise<boolean> => {
   }
 };
 
-/** What a swap moved aside, for the caller to delete once the record claims what replaced it, and whether it was a copy changed since the sync wrote it. */
 export interface Swap {
   readonly aside: string | null;
   readonly overwrote: boolean;
 }
 
-/** Puts `staged` at `target`. Whatever is there is moved aside first and kept aside only when `claim` says the sync wrote it, a copy even if changed since; otherwise it is put back and the sync fails as SKILL_CONFLICT. */
 async function swapIn(
   staged: string,
   target: string,
@@ -291,7 +275,14 @@ async function swapIn(
   return { aside: backup, overwrote: standing === "changed" };
 }
 
-/** Deletes what a swap moved aside; one that cannot be deleted is left and logged, since what replaced it is already in place. */
+export const undoSwap = (target: string, { aside }: Swap): Promise<void> =>
+  deniedAsWriteDenied(target, async () => {
+    const placed = siblingOf(target, "new");
+    await rename(target, placed);
+    if (aside !== null) await rename(aside, target);
+    await rm(placed, { recursive: true, force: true });
+  });
+
 export const discardAside = async (
   aside: string | null,
   log: (message: string) => void,
@@ -329,7 +320,6 @@ const trySymlink = async (target: string, path: string): Promise<boolean> => {
   }
 };
 
-/** Makes `path`, which will lie in the real folder `folder`, a symlink to `source` by a relative path, or a copy of `source` where a relative symlink cannot be made; true when it linked. */
 const linkOrCopy = async (source: string, path: string, folder: string): Promise<boolean> => {
   const target = relative(folder, await realpath(source));
   const linked = !isAbsolute(target) && (await trySymlink(target, path));
@@ -343,7 +333,6 @@ export interface PlacedCopy extends Swap {
   readonly hash: string;
 }
 
-/** Copies the Skill, with every symlink in it replaced by what it points to and `docs` reaching the package's docs folder, to its copy path through a staged sibling, and returns the hash of what it staged. */
 export const placeCopy = (
   { from, copy }: SkillPlace,
   docs: string | null,
@@ -364,7 +353,6 @@ export interface PlacedLink extends Swap {
   readonly link: RecordedLink;
 }
 
-/** Links `link` to `copy` by a path relative to where the links folder really is, or copies `copy`, its `docs` included as files, where a relative symlink cannot be made. */
 export const placeLink = (
   copy: string,
   link: string,
@@ -379,7 +367,6 @@ export const placeLink = (
 
 export type Removal = "removed" | "kept" | "gone";
 
-/** Deletes `path` once it proves, moved aside, to be what `claim` says the sync wrote, unchanged; otherwise puts it back as kept. */
 export const removeOwned = (
   path: string,
   claim: Claim,

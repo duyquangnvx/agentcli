@@ -100,6 +100,7 @@ test.each([
   ["skills/__proto__", `Skill "skills/__proto__" has no folder name to install it under.`],
   ["skills/constructor", `Skill "skills/constructor" has no folder name to install it under.`],
   ["skills/.hidden", `Skill "skills/.hidden" has no folder name to install it under.`],
+  ["skills\0/acme", `Skill "skills\0/acme" holds a NUL character.`],
 ])("skillIssues reports a Skill declared at %s", async (path, issue) => {
   const dir = await packageWith({
     manifest: { agentcli: { skills: [path] } },
@@ -165,3 +166,18 @@ test("skillIssues reports a Skill under a path where a file stands, as a Skill w
 
   expect(skillIssues(dir)).toEqual([`Skill "skills/acme" has no SKILL.md.`]);
 });
+
+test.skipIf(process.platform === "win32")(
+  "skillIssues reports a SKILL.md that is a symlink, which npm does not pack",
+  async () => {
+    const dir = await packageWith({
+      manifest: { agentcli: { skills: ["skills/acme"] } },
+      files: ["skills/acme/README.md", "real.md"],
+    });
+    await symlink(join(dir, "real.md"), join(dir, "skills/acme/SKILL.md"));
+
+    expect(skillIssues(dir)).toEqual([
+      `Skill "skills/acme" has a SKILL.md that is a symlink, which npm does not pack.`,
+    ]);
+  },
+);

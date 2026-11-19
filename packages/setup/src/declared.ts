@@ -30,7 +30,6 @@ export type Declaration =
 const issueLine = (path: string, issue: z.core.$ZodIssue): string =>
   `${path}: ${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`;
 
-/** The Skill folders and docs folder `package.json` in `packageDir` declares in `agentcli`, relative to it, and its `files`. */
 export function readDeclaration(packageDir: string): Declaration {
   const path = join(packageDir, "package.json");
   const text = deniedSync(path, () => readFileSync(path, "utf8"));
@@ -48,7 +47,6 @@ export function readDeclaration(packageDir: string): Declaration {
 
 const PARENT = "..";
 
-/** The name a Skill installs under: its folder's base name, or null when that is not one plain path segment. */
 export const skillNameOf = (skill: string): string | null => {
   const name = posix.basename(posix.normalize(skill));
   return isSkillName(name) ? name : null;
@@ -60,9 +58,9 @@ const OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export const isSkillName = (name: string): boolean =>
   name !== "" && !name.startsWith(".") && !/[/\\\0]/.test(name) && !OBJECT_KEYS.has(name);
 
-/** The issue with where `skill` is declared, without looking at the files, or undefined when there is none. */
 export const pathIssue = (skill: string): string | undefined => {
   if (skill.includes("\\")) return `Skill "${skill}" holds a backslash; declare paths with /.`;
+  if (skill.includes("\0")) return `Skill "${skill}" holds a NUL character.`;
   const normalized = posix.normalize(skill);
   if (posix.isAbsolute(skill) || normalized === PARENT || normalized.startsWith(`${PARENT}/`)) {
     return `Skill "${skill}" is not a folder inside the package.`;
@@ -83,7 +81,6 @@ export const duplicateIssues = (skills: readonly string[]): string[] =>
       : [`Skills "${earlier}" and "${skill}" share the name "${name}".`];
   });
 
-/** What is wrong with a list of declared Skill paths, whether a manifest or the registry declares it. */
 export const declarationIssues = (skills: readonly string[]): string[] => [
   ...skills.flatMap((skill) => pathIssue(skill) ?? []),
   ...duplicateIssues(skills),

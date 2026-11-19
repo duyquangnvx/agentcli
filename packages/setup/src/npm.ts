@@ -166,7 +166,6 @@ export const globalDirOf = (prefix: string, name: string): string =>
 
 export interface PackageNpm {
   latestVersion(): Promise<string>;
-  /** The Skill folders `version` declares in its `agentcli.skills`, read from the registry. */
   skillsOf(version: string): Promise<readonly string[]>;
   globalPrefix(): Promise<string>;
   install(version: string): Promise<void>;

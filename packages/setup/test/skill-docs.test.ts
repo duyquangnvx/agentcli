@@ -24,7 +24,6 @@ afterEach(() => {
 const noSymlink = (): Error =>
   Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" });
 
-/** Makes every symlink fail whose path lies in a folder named `.claude` or, with no folder given, everywhere. */
 const failSymlinks = async (only?: string): Promise<void> => {
   const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   vi.mocked(symlink).mockImplementation(async (target, path, type) => {
@@ -212,4 +211,24 @@ test("update fails as SKILL_INVALID when the installed package declares a docs p
   expect(r.error?.details).toEqual({
     issues: [`Docs folder "do\0cs" is not a folder inside the package.`],
   });
+});
+
+test("update fails as SKILL_MISSING when the installed Skills' folder is a symlink loop", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        await rm(join(dir, "skills"), { recursive: true });
+        await symlink("skills", join(dir, "skills"), "dir");
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
 });

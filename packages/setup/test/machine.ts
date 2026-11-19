@@ -77,9 +77,7 @@ export interface MachineOptions {
   readonly skills?: readonly string[];
   /** What the package npm installs holds at the Skill paths it declares. */
   readonly ships?: Shipping;
-  /** Whether each package declares and ships a docs folder, `docs`, holding `deploy.md`. */
   readonly docs?: boolean;
-  /** Runs after the fake npm installs `version` into `dir`. */
   readonly afterInstall?: (dir: string, version: string) => Promise<void>;
 }
 

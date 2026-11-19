@@ -743,3 +743,34 @@ test("setup re-run after failing at a second Skill succeeds over the first Skill
   expect(r.error).toBeUndefined();
   expect(await skillText(m.linkOf("tracker-admin"))).toBe("skill of 1.1.0");
 });
+
+test.each([
+  ["still declared, fails as SKILL_CONFLICT", "tracker"],
+  ["dropped, is kept", "tracker-old"],
+])("a recorded link replaced by one pointing at itself, %s", async (_, name) => {
+  const m = await setUpAt("1.0.0", V1);
+  await rm(m.linkOf(name));
+  await symlink(name, m.linkOf(name), "dir");
+  m.release("2.0.0", V2);
+
+  const r = await runOn(m, ["update"]);
+  if (name === "tracker") {
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: m.linkOf(name) });
+  } else {
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { kept: [m.linkOf(name)] } });
+  }
+  expect(await readlink(m.linkOf(name))).toBe(name);
+});
+
+test("update --dry-run lists a recorded copy changed since it was written as overwritten, and leaves it", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+  m.release("2.0.0", [SKILL]);
+
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")] } });
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+});

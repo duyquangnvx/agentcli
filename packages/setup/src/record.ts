@@ -7,7 +7,6 @@ import { deniedAsWriteDenied, isNothingThere, recordInvalid } from "./errors.ts"
 import { parseJson } from "./json.ts";
 import { isWithin } from "./paths.ts";
 
-/** A link folder's entry for a Skill: a symlink to its copy when `hash` is null, else a copy holding that hash. */
 export interface RecordedLink {
   readonly path: string;
   readonly hash: string | null;
@@ -19,7 +18,6 @@ export interface RecordedSkill {
   readonly links: readonly RecordedLink[];
 }
 
-/** The paths a sync wrote; `version` is the CLI version whose sync completed, null until one has. */
 export interface SkillsRecord {
   readonly version: string | null;
   readonly skills: Readonly<Record<string, RecordedSkill>>;
@@ -91,7 +89,6 @@ const textOf = async (path: string): Promise<string | null> => {
   }
 };
 
-/** The record at `path`, or null when there is none; its copies must be `<copyRoot>/<name>`. */
 export async function readRecord(
   path: string,
   cliName: string,
@@ -106,7 +103,6 @@ export async function readRecord(
   return record.data;
 }
 
-/** Replaces the record at `path` in one step, by a rename over it, which also replaces a symlink there rather than following it. */
 export async function writeRecord(path: string, record: SkillsRecord): Promise<void> {
   await deniedAsWriteDenied(path, async () => {
     await mkdir(dirname(path), { recursive: true });
