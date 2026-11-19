@@ -169,7 +169,7 @@ function environment(
 }
 
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
-  const examples = command.examples.map(
+  const examples = (command.examples ?? []).map(
     (example) =>
       `${example.description ? `  # ${example.description}\n` : ""}  ${offeredLine(cli.name, command, example.input)}`,
   );
@@ -194,7 +194,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
         `${ExitCode[exit]}  ${description}`,
       ]),
     ),
-    `Examples:\n${examples.join("\n")}`,
+    examples.length ? `Examples:\n${examples.join("\n")}` : "",
     section("Also", command.globals.filter((name) => name !== "help").map(globalRow)),
     `Run "${cli.name} --help" for the output format and exit codes.`,
   ]
@@ -225,7 +225,7 @@ export interface CommandDescription {
   readonly output?: JsonSchema;
   readonly env?: JsonSchema;
   readonly errors?: PublishedErrors;
-  readonly examples: readonly PublishedExample[];
+  readonly examples?: readonly PublishedExample[];
 }
 
 export interface CliDescription extends CliMeta {
@@ -287,10 +287,14 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(command.output ? { output: toJsonSchema(command.output, "output") } : {}),
     ...(command.env.variables.length ? { env: envSchema(command.env) } : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
-    examples: command.examples.map((example) => ({
-      line: commandLine(cli.name, command, example.input),
-      argv: argvOf(command, example.input),
-    })),
+    ...(command.examples?.length
+      ? {
+          examples: command.examples.map((example) => ({
+            line: commandLine(cli.name, command, example.input),
+            argv: argvOf(command, example.input),
+          })),
+        }
+      : {}),
   };
 }
 

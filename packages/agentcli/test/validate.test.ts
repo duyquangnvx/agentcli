@@ -147,12 +147,21 @@ test("a command that declares a framework code fails createCli", () => {
   );
 });
 
+test("a command without examples passes createCli", () => {
+  const ping = defineCommand({ description: "Ping.", input: z.object({}), run: () => null });
+  const none = defineCommand({
+    description: "None.",
+    input: z.object({}),
+    examples: [],
+    run: () => null,
+  });
+  expect(creatingCliWith({ ping, none })).not.toThrow();
+});
+
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
-test("a command needs at least one example, typed against its input", () => {
+test("examples are optional, and each one given is typed against the input", () => {
   const input = z.object({ id: z.number().describe("Id") });
-  // @ts-expect-error examples is required
   defineCommand({ description: "x", input, run: () => 1 });
-  // @ts-expect-error examples must not be empty
   defineCommand({ description: "x", input, examples: [], run: () => 1 });
   // @ts-expect-error an example's input must fit the input schema
   defineCommand({ description: "x", input, examples: [{ input: { id: "1" } }], run: () => 1 });

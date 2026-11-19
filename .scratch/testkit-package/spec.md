@@ -122,6 +122,19 @@ The testkit spec has twelve checks. This port adds the deferred ones, worded as 
   - A `next`, when present, must name a read job in `--schema`.
 - **`framework-line-first`** (output-under-pipes spec): under `2>&1`, the Framework Line comes before the data. This check runs the calls that produce a Framework Line: the dry run of a write, and a List Command's first page.
 
+### Author API
+
+Where the build departs from or settles what the inputs left open, slice by slice:
+
+- **`checkConformance` reads `--schema` first, alone, and rejects a bad `skip` before any other call** (slice 01). `--schema` is the one call a `skip` check needs, so "before any call" means before any judged call. A binary whose `--schema` is not agentcli-shaped lists no commands, so every `skip` path rejects there. `--help` and the examples then run concurrently.
+- **A call is settled only once its process group is empty** (slice 01). After the child closes, whatever is left in its group is sent SIGKILL. A call killed at the deadline is settled when the group empties after SIGTERM, or at the end of `KILL_GRACE_MS` with SIGKILL. So `checkConformance` never returns while a process it started still runs, and a grandchild that ignores SIGTERM dies after the grace even when the child has exited.
+- **Until slice 02, a binary that is not agentcli-shaped gets `help` alone, and until slice 04, a destructive example runs only with `--dry-run`** (slice 01). `usage-exit` and `destructive-guard` arrive with their slices, which extend the Running tests to the full lines.
+- **`Failure` and `Conformance` are read-only**: `argv`, `ran` and `failures` are `readonly` arrays, since a caller only reads them.
+- **The testkit imports no kernel type** (slice 01). It learns the CLI from `--schema`, validated by its own zod schema, so the kernel peer dependency only pins the pair an Author installs.
+- **The example CLI's conformance test is `examples/todo/test/conformance.test.ts`** (slice 01), where an Author's would be, with the testkit as the example's devDependency. Its `TODO_FILE` is a copy of `examples/todo/test/fixtures/todos.json`: two open items and no id 3, so `todo show 3` fails as `NOT_FOUND` and `error-line` judges a real failure.
+- **The Compiled command's `examples` is optional** (slice 01), and `CommandDescription.examples` too, so help and `--schema` tell "none" from an empty list without a default spread through `compile`.
+- **The testkit package is versioned with the kernel but not yet added to the release script**, since publishing is out of scope.
+
 ### Slices
 
 One ticket each under [issues/](issues/), in this order, with no release between them:

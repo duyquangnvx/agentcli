@@ -269,7 +269,7 @@ export function commandLineIssue(
 }
 
 function exampleIssues(command: Compiled, label: string): string[] {
-  return command.examples.flatMap((example, index) => {
+  return (command.examples ?? []).flatMap((example, index) => {
     const issue = commandLineIssue(command, example.input, label);
     return issue ? [`Example ${index + 1} ${issue}`] : [];
   });

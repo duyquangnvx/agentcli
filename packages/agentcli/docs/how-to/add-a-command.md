@@ -28,7 +28,7 @@ export const show = defineCommand({
 
 - **`input`** is a `z.object`. Each key becomes a flag in `--kebab-case` (`withTitle` is `--with-title`, a boolean also takes `--no-with-title`), and each field needs a `.describe()`, which help shows. Defaults come from the schema. Every key is declared: `createCli` rejects `z.looseObject()`, `.passthrough()` and `.catchall()`, since an undeclared key has no flag. `createCli` rejects a field named like a credential, such as `apiKey`; read it from `env`.
 - **`positionals`** lists the input keys a caller may also pass by position, in order: `bookmarks show https://example.com`.
-- **`examples`** holds at least one typed input. Help renders each as a Command Line, so an example that no longer fits the schema fails the type check and `createCli`.
+- **`examples`** is optional; each is a typed input. Help already lists every flag with its type, values, default and position, so write an example where a call combines flags or a value has a format its type does not show, such as a date or a URL; a command without input, or with one obvious flag, needs none. Help renders each example as a Command Line, so one that no longer fits the schema fails the type check and `createCli`. Without examples, help and `--schema` leave them out.
 - **`output`**, when set, checks the result: a result that fails it becomes `OUTPUT_INVALID` instead of reaching the caller. `--schema` publishes it, and `--fields` can only name its paths.
 - **`effect`** defaults to `read`, which defines `run(input, ctx)`. `ctx.log` writes to stderr, never into the result.
 
@@ -105,7 +105,6 @@ const list = defineCommand({
   description: "List saved bookmark URLs.",
   input: z.object({}),
   output: z.array(z.string()),
-  examples: [{ input: {} }],
   run: () => ["https://example.com"],
 });
 

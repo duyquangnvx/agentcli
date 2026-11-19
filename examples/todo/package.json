@@ -20,5 +20,8 @@
   },
   "bin": {
     "todo": "./todo.ts"
+  },
+  "devDependencies": {
+    "@duyquangnvx/agentcli-testkit": "workspace:*"
   }
 }

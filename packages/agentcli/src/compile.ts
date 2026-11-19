@@ -179,7 +179,7 @@ export interface Compiled {
   readonly reaches: readonly Used[];
   /** Every resource it uses, transitively, once each, in the order they are created. */
   readonly resources: readonly CompiledResource[];
-  readonly examples: readonly Example<z.ZodObject>[];
+  readonly examples?: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
   /** The paths `--fields` can name in the result. */

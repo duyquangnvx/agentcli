@@ -1,6 +1,6 @@
 # 01: Runner, output checks and optional examples
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -20,6 +20,6 @@ Status: ready-for-agent
 
 See `../spec.md` (Package, Interface, Kernel change, Calls for a command without examples) and the testkit spec (Running, Checks).
 
-- [ ] Behaviours: Running, Output checks, Optional examples
-- [ ] `pnpm check` passes, `test:pack` included; `pnpm pack --dry-run` in the new package lists only what it ships
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Running, Output checks, Optional examples
+- [x] `pnpm check` passes, `test:pack` included; `pnpm pack --dry-run` in the new package lists only what it ships
+- [x] An `## Unreleased` line in CHANGELOG

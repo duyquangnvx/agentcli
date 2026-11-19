@@ -1,0 +1,129 @@
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+export const SCHEMA = {
+  name: "fake",
+  version: "1.0.0",
+  globalFlags: {},
+  errors: {
+    INTERNAL: { exitCode: 1, description: "Crashed." },
+    CONFIRMATION_REQUIRED: { exitCode: 2, description: "No --confirm." },
+  },
+  commands: [
+    {
+      command: "show",
+      description: "Show one.",
+      usage: "fake show <name>",
+      effect: "read",
+      input: { type: "object" },
+      errors: { NOT_FOUND: { exitCode: 3, description: "No such item." } },
+      examples: [{ line: "fake show 'a b'", argv: ["show", "a b"] }],
+    },
+    {
+      command: "make",
+      description: "Make one.",
+      usage: "fake make",
+      effect: "write",
+      input: { type: "object" },
+      examples: [{ line: "fake make", argv: ["make"] }],
+    },
+    {
+      command: "wipe",
+      description: "Wipe one.",
+      usage: "fake wipe <name>",
+      effect: "destructive",
+      target: "name",
+      input: { type: "object" },
+      examples: [{ line: "fake wipe x", argv: ["wipe", "x"] }],
+    },
+  ],
+};
+
+export const CONFORMING_USAGE = `
+if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
+if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
+  fail("UNKNOWN_COMMAND", 2);
+  process.exit();
+}`;
+
+export interface FakeOptions {
+  /** What `--schema` prints: an object as JSON, a string verbatim. */
+  readonly schema?: object | string;
+  /** Runs before the body to answer `--help` and usage errors. */
+  readonly usage?: string;
+}
+
+const Logged = z.object({
+  argv: z.array(z.string()),
+  stdin: z.enum(["eof", "pipe"]),
+  pid: z.number(),
+  cwd: z.string(),
+  env: z.record(z.string(), z.string()),
+});
+export type Logged = z.infer<typeof Logged>;
+
+export interface Scratch {
+  readonly dir: string;
+  /** A binary that answers `--schema`, logs every other call, then runs `body`. */
+  fake(body: string, options?: FakeOptions): Promise<string[]>;
+  /** Every call the fake logged, in the order they started. */
+  calls(): Promise<Logged[]>;
+  remove(): Promise<void>;
+}
+
+export async function scratch(): Promise<Scratch> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "testkit-fake-")));
+  const log = join(dir, "calls.ndjson");
+  return {
+    dir,
+    async fake(body, { schema = SCHEMA, usage = CONFORMING_USAGE } = {}) {
+      const file = join(dir, "fake.mjs");
+      const schemaText = typeof schema === "string" ? schema : JSON.stringify(schema);
+      await writeFile(
+        file,
+        `import { appendFileSync, existsSync, fstatSync } from "node:fs";
+const argv = process.argv.slice(2);
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
+}
+if (argv[0] === "--schema") {
+  process.stdout.write(${JSON.stringify(schemaText)});
+  process.exit(0);
+}
+const commands = (() => {
+  try {
+    return JSON.parse(${JSON.stringify(schemaText)}).commands.map((c) => c.command);
+  } catch {
+    return [];
+  }
+})();
+const LOG = ${JSON.stringify(log)};
+const stdin = fstatSync(0).isCharacterDevice() ? "eof" : "pipe";
+appendFileSync(LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
+const out = (text) => process.stdout.write(text + "\\n");
+const err = (text) => process.stderr.write(text + "\\n");
+const fail = (code, exitCode) => {
+  err(JSON.stringify({ error: { code, message: "Failed.", retryable: false } }));
+  process.exitCode = exitCode;
+};
+${usage}
+${body}
+`,
+      );
+      return [process.execPath, file];
+    },
+    async calls() {
+      const text = await readFile(log, "utf8").catch((error: unknown) => {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
+        throw error;
+      });
+      return text
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => Logged.parse(JSON.parse(line)));
+    },
+    remove: () => rm(dir, { recursive: true, force: true }),
+  };
+}

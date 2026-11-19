@@ -154,7 +154,7 @@ Example CLI = `examples/todo` (`todo`). "Piped" = not a TTY.
 - `--dry-run` on a read command fails exit 2 DRY_RUN_UNSUPPORTED, before input validation (test/dry-run.test.ts)
 - Help offers `--dry-run` only on write/destructive commands (test/dry-run.test.ts)
 - A dry run prints an opened file as `{name, size, type}` (test/upload.test.ts)
-- Type-level: write/destructive commands need plan+apply and no run; read commands no plan; plan's return type must match apply's input; examples required and non-empty (test/effect-types.test.ts)
+- Type-level: write/destructive commands need plan+apply and no run; read commands no plan; plan's return type must match apply's input (test/effect-types.test.ts); `examples` optional, each typed against the input ([testkit-package spec](../testkit-package/spec.md), Kernel change; test/validate.test.ts)
 
 ## ctx.fetch and openFile
 

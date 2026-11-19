@@ -154,7 +154,7 @@ interface BaseDef<
   readonly env?: E;
   /** The resources the command needs, each put on its ctx under its key. */
   readonly uses?: U & NotReserved<U>;
-  readonly examples: readonly [Example<X>, ...Example<X>[]];
+  readonly examples?: readonly Example<X>[];
   /** Text shown to a person on a TTY. Piped output is always JSON. */
   render?(data: z.output<O>): string;
 }

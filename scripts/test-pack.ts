@@ -71,6 +71,34 @@ if (failed.error?.code !== "NPM_FAILED") {
 }
 `;
 
+const TESTKIT_PACKAGE = "@duyquangnvx/agentcli-testkit";
+
+const SMALL_CLI = `import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const greet = defineCommand({
+  description: "Greet someone.",
+  input: z.object({ name: z.string().describe("Who to greet") }),
+  positionals: ["name"],
+  examples: [{ input: { name: "Ada" } }],
+  run: ({ name }) => ({ greeting: \`Hello, \${name}\` }),
+});
+const ping = defineCommand({ description: "Answer pong.", input: z.object({}), run: () => "pong" });
+
+await createCli({ name: "small", version: "1.0.0", commands: { greet, ping } }).main();
+`;
+
+const TESTKIT_CHECK = `import { join } from "node:path";
+import { checkConformance } from "${TESTKIT_PACKAGE}";
+
+const { ran, failures } = await checkConformance({
+  command: [process.execPath, join(import.meta.dirname, "small-cli.ts")],
+});
+if (failures.length > 0 || !ran.includes("stdout-json")) {
+  throw new Error(\`checkConformance on the small CLI: ran \${ran.join(", ")}; \${JSON.stringify(failures)}\`);
+}
+`;
+
 const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
 
 const TSCONFIG = {
@@ -140,6 +168,10 @@ const testPack = (packages: readonly Publishable[]): void => {
       mkdirSync(join(work, "tool"));
       writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
     }
+    if (names.has(TESTKIT_PACKAGE)) {
+      writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
+      writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
+    }
     writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
     const peers = packages
       .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
@@ -154,6 +186,7 @@ const testPack = (packages: readonly Publishable[]): void => {
     execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
     if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);
+    if (names.has(TESTKIT_PACKAGE)) run(process.execPath, ["testkit-check.ts"], work);
     console.log(`The packed ${[...names].join(" and ")} install side by side, type-check and run.`);
   } finally {
     rmSync(work, { recursive: true, force: true });

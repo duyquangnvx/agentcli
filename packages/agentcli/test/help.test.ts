@@ -188,6 +188,20 @@ test("--schema lists examples as { line, argv }", async () => {
   ]);
 });
 
+test("help and --schema of a command without examples have no Examples section and no examples key", async () => {
+  const ping = defineCommand({ description: "Ping.", input: z.object({}), run: () => null });
+  const bare = createCli({ name: "todo", version: "1.2.3", commands: { ping } });
+  const help = await bare.run(["ping", "--help"]);
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout).not.toContain("Examples:");
+  expect(help.stdout).toMatch(/^Usage: todo ping \[flags\]\n\nPing\.\n\nAlso:\n/);
+  const [described] = z
+    .object({ commands: z.array(z.record(z.string(), z.unknown())) })
+    .parse(bare.schema()).commands;
+  expect(described).not.toHaveProperty("examples");
+  expect((await bare.run(["ping", "--schema"])).data).not.toHaveProperty("examples");
+});
+
 /** The words a POSIX shell gives `line`, after the CLI name. */
 const shellWords = (line: string): string[] =>
   execFileSync("sh", ["-c", `printf '%s\\0' ${line}`], { encoding: "utf8" })
