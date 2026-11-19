@@ -1,17 +1,25 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { CALL_DEADLINE_MS, type Call, call, type Exited, type Spawner } from "./call.ts";
 import {
-  type CliSchema,
-  cliSchemaOf,
-  type PublishedCommand,
-  type PublishedErrors,
-  parseJson,
-} from "./schema.ts";
+  CALL_DEADLINE_MS,
+  type Call,
+  call,
+  type Exited,
+  OUTPUT_LIMIT_BYTES,
+  type Spawner,
+} from "./call.ts";
 
-const CHECKS = ["deadline", "help", "stdout-json", "error-line", "no-ansi"] as const;
+const CHECKS = [
+  "deadline",
+  "output-limit",
+  "schema",
+  "help",
+  "stdout-json",
+  "error-line",
+  "no-ansi",
+] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export interface Failure {
@@ -45,6 +53,32 @@ interface Judged {
 
 type Finding = Omit<Failure, "argv">;
 
+const MAX_PARALLEL_CALLS = availableParallelism();
+
+const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
+type PublishedErrors = z.infer<typeof PublishedErrors>;
+
+const PublishedCommand = z.object({
+  command: z.string(),
+  effect: z.enum(["read", "write", "destructive"]),
+  errors: PublishedErrors.optional(),
+  examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })).optional(),
+});
+type PublishedCommand = z.infer<typeof PublishedCommand>;
+
+const CliSchema = z.object({ errors: PublishedErrors, commands: z.array(PublishedCommand) });
+type CliSchema = z.infer<typeof CliSchema>;
+
+const ErrorLine = z.strictObject({
+  error: z.strictObject({
+    code: z.string(),
+    message: z.string(),
+    hint: z.string().optional(),
+    details: z.unknown().optional(),
+    retryable: z.boolean(),
+  }),
+});
+
 /** Spawns the binary for each call and judges what it does against the agentcli Contract. */
 export async function checkConformance(options: ConformanceOptions): Promise<Conformance> {
   if (process.platform === "win32") {
@@ -70,32 +104,62 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
         ? cliSchemaOf(schemaCall.stdout)
         : undefined;
     const skip = new Set(options.skip);
-    const unknown = [...skip].filter((path) => !schema?.commands.some((c) => c.command === path));
-    if (unknown.length > 0) {
-      throw new Error(
-        unknown
-          .map((path) => `skip names "${path}", which is not a command in --schema.`)
-          .join(" "),
-      );
-    }
+    if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
     if (schema === undefined) {
-      return summarize([judgeOwn("help", await call(spawner, ["--help"]), help)]);
+      const helpCall = await call(spawner, ["--help"]);
+      return summarize([
+        ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall)]),
+        judgeOwn("help", helpCall, help),
+      ]);
     }
-    const [helpCall, ...judged] = await Promise.all([
-      call(spawner, ["--help"]),
-      ...examplesOf(schema, skip).map(async (example) =>
-        judgeExample(await call(spawner, example.argv), example.errors),
-      ),
-    ]);
+    const { examples, problems } = examplesOf(schema, skip);
+    const judged = await settleAll(
+      [
+        async () => judgeHelp(await call(spawner, ["--help"])),
+        ...examples.map((example) => async () => [
+          judgeExample(await call(spawner, example.argv), example.errors),
+        ]),
+      ],
+      MAX_PARALLEL_CALLS,
+    );
     return summarize([
-      judgeDeadline(schemaCall),
-      judgeDeadline(helpCall),
-      ...(helpCall.kind === "exited" ? [judgeOwn("help", helpCall, help)] : []),
-      ...judged,
+      judgeLimits(schemaCall),
+      { ran: ["schema"], failures: problems },
+      ...judged.flat(),
     ]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {
+  const unknown = [...skip].filter((path) => !schema?.commands.some((c) => c.command === path));
+  if (unknown.length > 0) {
+    throw new Error(
+      unknown.map((path) => `skip names "${path}", which is not a command in --schema.`).join(" "),
+    );
+  }
+}
+
+async function settleAll<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const results: PromiseSettledResult<T>[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < tasks.length; index = next++) {
+      const task = tasks[index];
+      if (task) {
+        [results[index]] = await Promise.allSettled([task()]);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  const rejected = results.find((result) => result.status === "rejected");
+  if (rejected) throw rejected.reason;
+  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+}
+
+function judgeHelp(c: Call): Judged[] {
+  return [judgeLimits(c), ...(c.kind === "exited" ? [judgeOwn("help", c, help)] : [])];
 }
 
 function summarize(judged: readonly Judged[]): Conformance {
@@ -105,59 +169,101 @@ function summarize(judged: readonly Judged[]): Conformance {
   };
 }
 
+function cliSchemaOf(text: string): CliSchema | undefined {
+  const parsed = CliSchema.safeParse(parseJson(text));
+  return parsed.success ? parsed.data : undefined;
+}
+
 interface Example {
   readonly argv: readonly string[];
   readonly errors: PublishedErrors;
 }
 
-function examplesOf(schema: CliSchema, skip: ReadonlySet<string>): Example[] {
-  return schema.commands
+type Planned =
+  | { readonly kind: "run"; readonly example: Example }
+  | { readonly kind: "problem"; readonly failure: Failure };
+
+function examplesOf(
+  schema: CliSchema,
+  skip: ReadonlySet<string>,
+): { examples: Example[]; problems: Failure[] } {
+  const planned = schema.commands
     .filter((command) => !skip.has(command.command))
-    .flatMap((command) =>
-      argvsOrBareCall(command).map((argv) => ({
-        argv: command.effect === "read" ? argv : [...argv, "--dry-run"],
-        errors: { ...schema.errors, ...command.errors },
-      })),
-    );
-}
-
-function argvsOrBareCall(command: PublishedCommand): readonly (readonly string[])[] {
-  const examples = command.examples ?? [];
-  return examples.length > 0
-    ? examples.map((example) => example.argv)
-    : [command.command.split(" ")];
-}
-
-function judgeDeadline(c: Call): Judged {
-  if (c.kind === "exited") return { ran: ["deadline"], failures: [] };
+    .flatMap((command): Planned[] => {
+      const path = command.command.split(" ");
+      const errors = { ...schema.errors, ...command.errors };
+      return argvsOrBareCall(command).map(({ argv, line }) =>
+        path.every((word, i) => argv[i] === word)
+          ? {
+              kind: "run",
+              example: { argv: command.effect === "read" ? argv : [...argv, "--dry-run"], errors },
+            }
+          : {
+              kind: "problem",
+              failure: {
+                check: "schema",
+                argv,
+                expected: `an example of ${command.command} whose argv starts with ${command.command}`,
+                actual: line,
+              },
+            },
+      );
+    });
   return {
-    ran: ["deadline"],
-    failures: [
-      {
-        check: "deadline",
-        argv: c.argv,
-        expected: `exits within ${CALL_DEADLINE_MS} ms`,
-        actual: "still running; killed",
-      },
-    ],
+    examples: planned.flatMap((p) => (p.kind === "run" ? [p.example] : [])),
+    problems: planned.flatMap((p) => (p.kind === "problem" ? [p.failure] : [])),
   };
 }
 
-function judgeOwn(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): Judged {
-  if (c.kind === "killed") {
-    return {
-      ran: [check],
-      failures: judgeDeadline(c).failures.map((f) => ({ ...f, check })),
-    };
+function argvsOrBareCall(command: PublishedCommand): { argv: string[]; line: string }[] {
+  const examples = command.examples ?? [];
+  return examples.length > 0
+    ? examples
+    : [{ argv: command.command.split(" "), line: command.command }];
+}
+
+function judgeLimits(c: Call): Judged {
+  const ran: CheckId[] = ["deadline", "output-limit"];
+  switch (c.kind) {
+    case "exited":
+      return { ran, failures: [] };
+    case "killed":
+      return { ran, failures: [{ check: "deadline", argv: c.argv, ...killed() }] };
+    case "overflowed":
+      return {
+        ran,
+        failures: [
+          {
+            check: "output-limit",
+            argv: c.argv,
+            expected: `at most ${OUTPUT_LIMIT_BYTES} bytes on ${c.stream}`,
+            actual: `more than ${OUTPUT_LIMIT_BYTES} bytes on ${c.stream}; killed`,
+          },
+        ],
+      };
   }
-  return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+}
+
+const killed = (): Omit<Finding, "check"> => ({
+  expected: `exits within ${CALL_DEADLINE_MS} ms`,
+  actual: "still running; killed",
+});
+
+function judgeOwn(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): Judged {
+  if (c.kind === "exited") {
+    return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+  }
+  return {
+    ran: [check],
+    failures: judgeLimits(c).failures.map((f) => ({ ...f, check })),
+  };
 }
 
 function judgeExample(c: Call, errors: PublishedErrors): Judged {
-  if (c.kind === "killed") return judgeDeadline(c);
+  if (c.kind !== "exited") return judgeLimits(c);
   const failed = c.exitCode !== 0;
   return {
-    ran: ["deadline", failed ? "error-line" : "stdout-json", "no-ansi"],
+    ran: ["deadline", "output-limit", failed ? "error-line" : "stdout-json", "no-ansi"],
     failures: [...(failed ? errorLine(c, errors) : stdoutJson(c)), ...noAnsi(c)].map((f) => ({
       ...f,
       argv: c.argv,
@@ -181,9 +287,11 @@ function stdoutJson(c: Exited): Finding[] {
   return [{ check: "stdout-json", expected: "exactly one JSON value on stdout", actual: c.stdout }];
 }
 
-const ErrorLine = z.object({
-  error: z.object({ code: z.string(), message: z.string(), retryable: z.boolean() }),
-});
+const LINE_END = /\r?\n$/;
+
+function lastLine(text: string): string {
+  return text.replace(LINE_END, "").split("\n").at(-1) ?? "";
+}
 
 function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
   const fail = (expected: string, actual: string): Finding => ({
@@ -191,24 +299,34 @@ function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
     expected,
     actual,
   });
-  const lastLine = c.stderr.trimEnd().split("\n").at(-1) ?? "";
-  const line = ErrorLine.safeParse(parseJson(lastLine));
+  const last = lastLine(c.stderr);
+  const line = ErrorLine.safeParse(parseJson(last));
   const exitCode = line.success ? errors[line.data.error.code]?.exitCode : undefined;
   return [
     ...(c.stdout === "" ? [] : [fail("nothing on stdout after a failure", c.stdout)]),
-    ...(line.success ? [] : [fail("an Error Line as the last line of stderr", lastLine)]),
+    ...(line.success ? [] : [fail("an Error Line as the last line of stderr", last)]),
     ...(exitCode === undefined || exitCode === c.exitCode
       ? []
       : [fail(`exit code ${exitCode}, the Exit Class of its code`, `exit code ${c.exitCode}`)]),
   ];
 }
 
-const ANSI_ESCAPE = "\u001b";
+const ANSI_ESCAPES = ["\u001b", "\u009b"];
 
 function noAnsi(c: Exited): Finding[] {
-  const line = `${c.stdout}\n${c.stderr}`.split("\n").find((l) => l.includes(ANSI_ESCAPE));
+  const line = `${c.stdout}\n${c.stderr}`
+    .split("\n")
+    .find((l) => ANSI_ESCAPES.some((mark) => l.includes(mark)));
   if (line === undefined) return [];
   return [
     { check: "no-ansi", expected: "no ANSI escape when piped", actual: JSON.stringify(line) },
   ];
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }

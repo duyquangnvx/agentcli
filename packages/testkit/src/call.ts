@@ -1,8 +1,19 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { constants } from "node:os";
+import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 
 export const CALL_DEADLINE_MS = 10_000;
 export const KILL_GRACE_MS = 5_000;
+export const OUTPUT_LIMIT_BYTES: number = 4 * 1024 * 1024;
+const SETTLE_AFTER_KILL_MS = 2_000;
+const GROUP_POLL_MS = 25;
+const SIGNAL_EXIT_BASE = 128;
+const ZOMBIE_STATE = "Z";
+
+export type Stream = "stdout" | "stderr";
 
 export type Call =
   | {
@@ -12,7 +23,8 @@ export type Call =
       readonly stdout: string;
       readonly stderr: string;
     }
-  | { readonly kind: "killed"; readonly argv: readonly string[] };
+  | { readonly kind: "killed"; readonly argv: readonly string[] }
+  | { readonly kind: "overflowed"; readonly argv: readonly string[]; readonly stream: Stream };
 
 export type Exited = Extract<Call, { kind: "exited" }>;
 
@@ -22,80 +34,141 @@ export interface Spawner {
   readonly cwd: string;
 }
 
-export function call(spawner: Spawner, argv: readonly string[]): Promise<Call> {
+interface Captured {
+  readonly text: () => string;
+  readonly overflowed: Promise<Stream>;
+}
+
+function capture(stream: Readable, name: Stream): Captured {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const overflowed = new Promise<Stream>((resolve) => {
+    stream.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > OUTPUT_LIMIT_BYTES) resolve(name);
+      else chunks.push(chunk);
+    });
+  });
+  return { text: () => Buffer.concat(chunks).toString("utf8"), overflowed };
+}
+
+type Ending =
+  | {
+      readonly kind: "closed";
+      readonly code: number | null;
+      readonly signal: NodeJS.Signals | null;
+    }
+  | { readonly kind: "deadline" }
+  | { readonly kind: "overflowed"; readonly stream: Stream };
+
+export async function call(spawner: Spawner, argv: readonly string[]): Promise<Call> {
   const [file = "", ...args] = spawner.command;
-  return new Promise((resolve, reject) => {
-    const child = spawn(file, [...args, ...argv], {
+  const cannotRun = (error: unknown): Error =>
+    new Error(`Cannot run ${[...spawner.command, ...argv].join(" ")}: ${String(error)}`, {
+      cause: error,
+    });
+  let child: ChildProcessByStdio<null, Readable, Readable>;
+  try {
+    child = spawn(file, [...args, ...argv], {
       cwd: spawner.cwd,
       env: spawner.env,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const group = child.pid;
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    let killed = false;
-    let grace: NodeJS.Timeout | undefined;
-    const finish = (ended: Call): void => {
-      clearTimeout(deadline);
-      clearTimeout(grace);
-      signalGroup(group, "SIGKILL");
-      resolve(ended);
-    };
-    const deadline = setTimeout(() => {
-      killed = true;
-      signalGroup(group, "SIGTERM");
-      grace = setTimeout(() => finish({ kind: "killed", argv }), KILL_GRACE_MS);
-    }, CALL_DEADLINE_MS);
-    child.on("error", (error) => {
-      clearTimeout(deadline);
-      clearTimeout(grace);
-      reject(
-        new Error(`Cannot run ${spawner.command.join(" ")}: ${error.message}`, { cause: error }),
-      );
-    });
+  } catch (error) {
+    throw cannotRun(error);
+  }
+  const group = child.pid;
+  if (group === undefined) {
+    const [error]: unknown[] = await once(child, "error");
+    throw cannotRun(error);
+  }
+  const stdout = capture(child.stdout, "stdout");
+  const stderr = capture(child.stderr, "stderr");
+  let closed = false;
+  const closing = new Promise<Ending>((resolve) => {
     child.on("close", (code, signal) => {
-      if (!killed) {
-        finish({
-          kind: "exited",
-          argv,
-          exitCode: code ?? SIGNAL_EXIT_BASE + signalNumber(signal),
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8"),
-        });
-      } else if (!groupAlive(group)) {
-        finish({ kind: "killed", argv });
-      }
+      closed = true;
+      resolve({ kind: "closed", code, signal });
     });
   });
+  const deadline = new AbortController();
+  const ending = await Promise.race([
+    closing,
+    sleep(CALL_DEADLINE_MS, { kind: "deadline" } as const, { signal: deadline.signal }),
+    Promise.race([stdout.overflowed, stderr.overflowed]).then(
+      (stream): Ending => ({ kind: "overflowed", stream }),
+    ),
+  ]).finally(() => deadline.abort());
+  const gone = async () => closed && !(await groupAlive(group));
+  switch (ending.kind) {
+    case "closed":
+      await stopGroup(group, gone);
+      return {
+        kind: "exited",
+        argv,
+        exitCode: ending.code ?? SIGNAL_EXIT_BASE + signalNumber(ending.signal),
+        stdout: stdout.text(),
+        stderr: stderr.text(),
+      };
+    case "deadline":
+      signalGroup(group, "SIGTERM");
+      if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
+      release(child.stdout, child.stderr);
+      return { kind: "killed", argv };
+    case "overflowed":
+      await stopGroup(group, gone);
+      release(child.stdout, child.stderr);
+      return { kind: "overflowed", argv, stream: ending.stream };
+  }
 }
 
-const SIGNAL_EXIT_BASE = 128;
+async function stopGroup(group: number, gone: () => Promise<boolean>): Promise<void> {
+  if (await gone()) return;
+  signalGroup(group, "SIGKILL");
+  await until(gone, SETTLE_AFTER_KILL_MS);
+}
+
+function release(...streams: readonly Readable[]): void {
+  for (const stream of streams) stream.destroy();
+}
+
+async function until(done: () => Promise<boolean>, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!(await done())) {
+    if (Date.now() >= end) return false;
+    await sleep(GROUP_POLL_MS);
+  }
+  return true;
+}
 
 const signalNumber = (signal: NodeJS.Signals | null): number =>
   signal === null ? 0 : constants.signals[signal];
 
-const isGone = (error: unknown): boolean =>
-  error instanceof Error && "code" in error && error.code === "ESRCH";
+const codeOf = (error: unknown): unknown =>
+  error instanceof Error && "code" in error ? error.code : undefined;
 
-function signalGroup(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (pid === undefined) return;
+function signalGroup(group: number, signal: NodeJS.Signals): void {
   try {
-    process.kill(-pid, signal);
+    process.kill(-group, signal);
   } catch (error) {
-    if (!isGone(error)) throw error;
+    if (codeOf(error) !== "ESRCH") throw error;
   }
 }
 
-function groupAlive(pid: number | undefined): boolean {
-  if (pid === undefined) return false;
+const execFileAsync = promisify(execFile);
+
+/** A group of zombies only is gone: they cannot run, and their parent may never reap them. */
+async function groupAlive(group: number): Promise<boolean> {
   try {
-    process.kill(-pid, 0);
-    return true;
+    process.kill(-group, 0);
   } catch (error) {
-    if (isGone(error)) return false;
-    throw error;
+    if (codeOf(error) === "ESRCH") return false;
+    if (codeOf(error) !== "EPERM") throw error;
   }
+  const { stdout } = await execFileAsync("ps", ["-A", "-o", "pgid=,stat="]);
+  return stdout
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .some(([pgid, stat]) => Number(pgid) === group && !stat?.startsWith(ZOMBIE_STATE));
 }

@@ -53,6 +53,8 @@ export interface FakeOptions {
   readonly schema?: object | string;
   /** Runs before the body to answer `--help` and usage errors. */
   readonly usage?: string;
+  /** Whether `--schema` never ends instead of printing the schema. */
+  readonly hangOnSchema?: boolean;
 }
 
 const Logged = z.object({
@@ -63,6 +65,8 @@ const Logged = z.object({
   env: z.record(z.string(), z.string()),
 });
 export type Logged = z.infer<typeof Logged>;
+
+export const SPAWN_TEST_MS = 60_000;
 
 export interface Scratch {
   readonly dir: string;
@@ -78,9 +82,12 @@ export async function scratch(): Promise<Scratch> {
   const log = join(dir, "calls.ndjson");
   return {
     dir,
-    async fake(body, { schema = SCHEMA, usage = CONFORMING_USAGE } = {}) {
+    async fake(body, { schema = SCHEMA, usage = CONFORMING_USAGE, hangOnSchema = false } = {}) {
       const file = join(dir, "fake.mjs");
       const schemaText = typeof schema === "string" ? schema : JSON.stringify(schema);
+      const onSchema = hangOnSchema
+        ? "setInterval(() => {}, 1000);"
+        : `process.stdout.write(${JSON.stringify(schemaText)}); process.exit(0);`;
       await writeFile(
         file,
         `import { appendFileSync, existsSync, fstatSync } from "node:fs";
@@ -88,10 +95,12 @@ const argv = process.argv.slice(2);
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
 }
+const LOG = ${JSON.stringify(log)};
+const stdin = fstatSync(0).isCharacterDevice() ? "eof" : "pipe";
+appendFileSync(LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
 if (argv[0] === "--schema") {
-  process.stdout.write(${JSON.stringify(schemaText)});
-  process.exit(0);
-}
+  ${onSchema}
+} else {
 const commands = (() => {
   try {
     return JSON.parse(${JSON.stringify(schemaText)}).commands.map((c) => c.command);
@@ -99,9 +108,6 @@ const commands = (() => {
     return [];
   }
 })();
-const LOG = ${JSON.stringify(log)};
-const stdin = fstatSync(0).isCharacterDevice() ? "eof" : "pipe";
-appendFileSync(LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process.cwd(), env: process.env }) + "\\n");
 const out = (text) => process.stdout.write(text + "\\n");
 const err = (text) => process.stderr.write(text + "\\n");
 const fail = (code, exitCode) => {
@@ -110,6 +116,7 @@ const fail = (code, exitCode) => {
 };
 ${usage}
 ${body}
+}
 `,
       );
       return [process.execPath, file];

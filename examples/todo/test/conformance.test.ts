@@ -22,7 +22,15 @@ test(
         env: { TODO_FILE: store },
       });
       expect(failures).toEqual([]);
-      expect(ran).toEqual(["deadline", "help", "stdout-json", "error-line", "no-ansi"]);
+      expect(ran).toEqual([
+        "deadline",
+        "output-limit",
+        "schema",
+        "help",
+        "stdout-json",
+        "error-line",
+        "no-ansi",
+      ]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
