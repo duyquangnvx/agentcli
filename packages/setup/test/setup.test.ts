@@ -1,4 +1,5 @@
 import { chmodSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createCli, replace } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
@@ -22,7 +23,7 @@ test("setup reinstalls a version already installed, to repair it", async () => {
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
 });
 
-test("setup --dry-run shows the package, both versions and the prefix, and installs nothing", async () => {
+test("setup --dry-run lists the install, the copy and every link, and touches nothing", async () => {
   const m = await machine();
   const r = await runOn(m, ["setup", "--dry-run"]);
   expect(r.exitCode).toBe(0);
@@ -32,9 +33,23 @@ test("setup --dry-run shows the package, both versions and the prefix, and insta
     latest: "1.1.0",
     prefix: m.prefix,
     registry: "https://npm.acme.dev/",
+    skills: {
+      add: [
+        {
+          name: "tool",
+          from: join(m.packageDir, "skills/tool"),
+          copy: join(m.home, ".agents/skills/tool"),
+          links: [join(m.home, ".claude/skills/tool")],
+        },
+      ],
+      replace: [],
+      remove: [],
+      kept: [],
+    },
   });
   expect(r.dryRun).toEqual({ command: "tool setup" });
   expect(m.calls.some(isInstall)).toBe(false);
+  expect(await readdir(m.home)).toEqual([]);
 });
 
 test("a registry option makes npm install from that registry instead of publishConfig.registry", async () => {

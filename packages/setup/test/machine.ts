@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Cli, createCli, type RunResult, replace } from "@duyquangnvx/agentcli";
@@ -13,24 +13,35 @@ import {
 export interface Manifest {
   readonly name: string;
   readonly version: string;
-  readonly registry?: string;
+  readonly registry?: string | undefined;
+  readonly skills?: readonly string[] | undefined;
 }
 
 export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
 
 export const writePackage = async (
   dir: string,
-  { name, version, registry }: Manifest,
+  { name, version, registry, skills }: Manifest,
 ): Promise<void> => {
   await mkdir(dir, { recursive: true });
   const publishConfig = registry ? { publishConfig: { registry } } : {};
-  await writeFile(join(dir, "package.json"), JSON.stringify({ name, version, ...publishConfig }));
+  const declared = skills ? { files: ["skills"], agentcli: { skills } } : {};
+  await writeFile(
+    join(dir, "package.json"),
+    JSON.stringify({ name, version, ...declared, ...publishConfig }),
+  );
 };
 
 export const SCOPED = { name: "@acme/tool", registry: "https://npm.acme.dev/" } as const;
 export const REGISTRY_FLAG = "--@acme:registry=https://npm.acme.dev/";
+export const SKILL = "skills/tool";
 
 export type Answer = (args: readonly string[]) => NpmOutcome | undefined;
+
+export interface Release {
+  readonly version: string;
+  readonly skills: readonly string[];
+}
 
 export interface Machine {
   readonly root: string;
@@ -40,6 +51,15 @@ export interface Machine {
   readonly calls: readonly (readonly string[])[];
   readonly npm: NpmRun;
   readonly env: Readonly<Record<string, string>>;
+  readonly recordPath: string;
+  /** Makes `version`, declaring `skills`, the registry's latest. */
+  release(version: string, skills: readonly string[]): void;
+  /** Writes a package of this name, declaring and shipping `skills`, into `dir`, as npm would. */
+  installTo(dir: string, release: Release, options?: { readonly ships?: boolean }): Promise<void>;
+  /** A running package outside the global install, as `npx` runs it. */
+  npxCache(release?: Partial<Release>): Promise<string>;
+  copyOf(name: string): string;
+  linkOf(name: string): string;
 }
 
 export interface MachineOptions {
@@ -47,6 +67,10 @@ export interface MachineOptions {
   readonly latest?: string;
   readonly manifest?: Partial<Manifest>;
   readonly answer?: Answer;
+  /** The Skills the installed package and the registry's latest declare. */
+  readonly skills?: readonly string[];
+  /** Whether the package npm installs ships the Skills it declares. */
+  readonly ships?: boolean;
 }
 
 const ok = (stdout: string): NpmOutcome => ({ code: 0, stdout, stderr: "" });
@@ -56,6 +80,8 @@ export const machine = async ({
   latest = "1.1.0",
   manifest = {},
   answer = () => undefined,
+  skills = [SKILL],
+  ships = true,
 }: MachineOptions = {}): Promise<Machine> => {
   const root = await scratch();
   const prefix = join(root, "prefix");
@@ -65,19 +91,61 @@ export const machine = async ({
     process.platform === "win32"
       ? join(prefix, "node_modules", name)
       : join(prefix, "lib", "node_modules", name);
+  const installTo = async (
+    dir: string,
+    release: Release,
+    options: { readonly ships?: boolean } = {},
+  ): Promise<void> => {
+    await rm(dir, { recursive: true, force: true });
+    await writePackage(dir, { ...SCOPED, ...manifest, ...release });
+    if (options.ships === false) return;
+    for (const skill of release.skills) {
+      await mkdir(join(dir, skill), { recursive: true });
+      await writeFile(join(dir, skill, "SKILL.md"), `skill of ${release.version}`);
+    }
+  };
   await mkdir(home);
-  await writePackage(packageDir, { ...SCOPED, version: installed, ...manifest });
+  await installTo(packageDir, { version: installed, skills });
+  const registry = { latest, skills };
   const calls: (readonly string[])[] = [];
   const npm: NpmRun = async (args) => {
     calls.push([...args]);
     const answered = answer(args);
     if (answered) return answered;
     if (args[0] === "exec") return ok(`${prefix}\n`);
-    if (args[0] === "view") return ok(`${latest}\n`);
+    if (args[0] === "view" && args.includes("agentcli")) {
+      return ok(`${JSON.stringify({ skills: registry.skills })}\n`);
+    }
+    if (args[0] === "view") return ok(`${registry.latest}\n`);
+    await installTo(packageDir, { version: registry.latest, skills: registry.skills }, { ships });
     return ok("");
   };
   const env = { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
-  return { root, prefix, home, packageDir, calls, npm, env };
+  return {
+    root,
+    prefix,
+    home,
+    packageDir,
+    calls,
+    npm,
+    env,
+    recordPath: join(home, ".config", "tool", "skills.json"),
+    release: (version, declared) => {
+      registry.latest = version;
+      registry.skills = declared;
+    },
+    installTo,
+    npxCache: async ({ version = registry.latest, skills: declared = registry.skills } = {}) => {
+      const dir = join(await scratch(), "_npx", "node_modules", name);
+      await installTo(dir, { version, skills: declared });
+      for (const skill of declared) {
+        await writeFile(join(dir, skill, "SKILL.md"), "skill of the npx cache");
+      }
+      return dir;
+    },
+    copyOf: (skill) => join(home, ".agents", "skills", skill),
+    linkOf: (skill) => join(home, ".claude", "skills", skill),
+  };
 };
 
 export const cliOf = (
@@ -91,9 +159,13 @@ export const runOn = (
   argv: readonly string[],
   options: GlobalSetupOptions = {},
   packageDir: string = m.packageDir,
+  env: Readonly<Record<string, string>> = m.env,
 ): Promise<RunResult> =>
-  cliOf(m, options, packageDir).run(argv, { env: m.env, resources: [replace(npm, m.npm)] });
+  cliOf(m, options, packageDir).run(argv, { env, resources: [replace(npm, m.npm)] });
 
 export const npmFailure = (stderr: string): NpmOutcome => ({ code: 1, stdout: "", stderr });
 
 export const isInstall = (args: readonly string[]): boolean => args[0] === "install";
+
+export const readJson = async (path: string): Promise<unknown> =>
+  JSON.parse(await readFile(path, "utf8"));

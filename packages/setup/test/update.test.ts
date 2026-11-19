@@ -102,15 +102,17 @@ test("update installs a release over its own prerelease", async () => {
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@2.0.0", REGISTRY_FLAG]);
 });
 
-test("update declares setup's variables and Error Codes, and NOT_GLOBAL_INSTALL", async () => {
+test("update declares setup's variables and Error Codes, NOT_GLOBAL_INSTALL instead of SKILL_INVALID", async () => {
   const m = await machine();
   const commands = cliOf(m).schema().commands;
   const setup = commands.find(({ command }) => command === "setup");
   const update = commands.find(({ command }) => command === "update");
   expect(setup?.errors).toHaveProperty("NPM_FAILED");
   expect(update?.env).toEqual(setup?.env);
+  const { SKILL_INVALID, ...shared } = setup?.errors ?? {};
+  expect(SKILL_INVALID).toEqual({ exitCode: 1, description: expect.stringContaining("Skills") });
   expect(update?.errors).toEqual({
-    ...setup?.errors,
+    ...shared,
     NOT_GLOBAL_INSTALL: { exitCode: 2, description: expect.stringContaining("global install") },
   });
 });

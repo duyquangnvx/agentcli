@@ -27,6 +27,7 @@ export type { CliDescription, CommandDescription } from "./help.ts";
 export type { Clock } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
 export type { CliInfo } from "./package.ts";
+export { isShipped } from "./package.ts";
 export type {
   DisposeContext,
   EnvOf,

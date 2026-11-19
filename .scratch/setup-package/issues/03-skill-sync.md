@@ -1,6 +1,6 @@
 # 03: Skill sync
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 02
 
@@ -17,5 +17,5 @@ Blocked by: 02
 
 Export `isShipped(path, files)` from the kernel and record it under Author API in `../../kernel/spec.md`. See the skills spec (Syncing Skills) and `../spec.md` (Kernel change, Skills and docs sync).
 
-- [ ] Behaviours: Skill checks, Skill sync
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Skill checks, Skill sync
+- [x] An `## Unreleased` line in CHANGELOG

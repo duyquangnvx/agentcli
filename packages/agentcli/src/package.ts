@@ -46,13 +46,14 @@ const normalize = (path: string): string => posix.normalize(path).replace(/\/$/,
 
 const GLOB = /[*?[\]{}!]/;
 
-/** npm ships a path when a `files` entry is it or a folder above it; a glob counts as covering it, unmatched. */
-function isShipped(path: string, files: readonly string[] | undefined): boolean {
+/** Whether npm ships `path`, relative to the package root: a `files` entry is it or a folder above it, any glob counts as covering it unmatched, and no `files` field ships everything. */
+export function isShipped(path: string, files: readonly string[] | undefined): boolean {
   if (files === undefined) return true;
+  const shipped = normalize(path);
   return files.some((entry) => {
     if (GLOB.test(entry)) return true;
     const folder = normalize(entry);
-    return path === folder || path.startsWith(`${folder}/`);
+    return shipped === folder || shipped.startsWith(`${folder}/`);
   });
 }
 

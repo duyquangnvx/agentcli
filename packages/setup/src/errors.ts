@@ -12,7 +12,30 @@ export const SETUP_ERRORS = {
   },
   WRITE_DENIED: {
     exit: "permission",
-    description: "The filesystem denied access to the npm prefix or the package's own files.",
+    description:
+      "The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json.",
+  },
+  SKILL_CONFLICT: {
+    exit: "failure",
+    description:
+      "A Skill's copy or link path exists and skills.json does not record it, or a recorded link no longer points at its copy; details.path names it.",
+  },
+  SKILL_MISSING: {
+    exit: "failure",
+    description:
+      "The installed package lacks a declared Skill's SKILL.md, so the Skills on the machine were left as they were.",
+  },
+  RECORD_INVALID: {
+    exit: "failure",
+    description: "skills.json is not JSON of the record's shape; details.path names it.",
+  },
+} as const;
+
+export const SETUP_ONLY_ERRORS = {
+  SKILL_INVALID: {
+    exit: "failure",
+    description:
+      "The running package declares Skills that cannot be installed; details.issues lists what skillIssues reports.",
   },
 } as const;
 
@@ -47,4 +70,36 @@ export const isDenied = (error: unknown): boolean =>
 export const writeDenied = (path: string): CliError =>
   new CliError("WRITE_DENIED", `Access to ${path} was denied.`, {
     hint: `Run it where it may read and write ${path}.`,
+  });
+
+export const deniedAsWriteDenied = async <T>(path: string, step: () => Promise<T>): Promise<T> => {
+  try {
+    return await step();
+  } catch (error) {
+    if (isDenied(error)) throw writeDenied(path);
+    throw error;
+  }
+};
+
+export const skillInvalid = (issues: readonly string[]): CliError =>
+  new CliError("SKILL_INVALID", "This CLI's package.json declares Skills that cannot install.", {
+    hint: "The package author must fix the issues in details.issues, which skillIssues(packageDir) reports, and publish again.",
+    details: { issues },
+  });
+
+export const skillMissing = (skillFile: string): CliError =>
+  new CliError("SKILL_MISSING", `The installed package has no ${skillFile}.`, {
+    hint: "The package author must list the Skill folder in package.json files and publish again.",
+  });
+
+export const skillConflict = (path: string, cliName: string): CliError =>
+  new CliError("SKILL_CONFLICT", `${path} exists, and ${cliName} did not install it.`, {
+    hint: `remove \`${path}\` if it is an older copy of this Skill, then re-run \`${cliName} setup\``,
+    details: { path },
+  });
+
+export const recordInvalid = (path: string, cliName: string, reason: string): CliError =>
+  new CliError("RECORD_INVALID", `${path} is not a Skills record: ${reason}`, {
+    hint: `remove \`${path}\` and the Skill folders it lists, then re-run \`${cliName} setup\``,
+    details: { path },
   });

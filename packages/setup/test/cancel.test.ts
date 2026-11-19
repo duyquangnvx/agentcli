@@ -119,6 +119,8 @@ test.skipIf(!hasPgrep).each(["packument", "tarball", "postinstall"] as const)(
       env: {
         ...process.env,
         FIXTURE_PACKAGE_DIR: packageDir,
+        HOME: join(root, "home"),
+        XDG_CONFIG_HOME: join(root, "home", ".config"),
         npm_config_cache: join(root, "npm-cache"),
         npm_config_prefix: join(root, "prefix"),
         ...blocked.env,

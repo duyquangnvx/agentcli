@@ -18,11 +18,17 @@ afterEach(async () => {
   registry = undefined;
 });
 
-const realMachine = async (prefixName = "prefix") => {
+const scratchEnv = (root: string): Readonly<Record<string, string>> => ({
+  HOME: join(root, "home"),
+  XDG_CONFIG_HOME: join(root, "home", ".config"),
+});
+
+const realMachine = async (prefixName = "prefix", skills?: readonly string[]) => {
   registry = await startRegistry({
     name: SCOPED.name,
     latest: "1.1.0",
     tarball: await tarballOf(SCOPED.name, "1.1.0"),
+    ...(skills && { agentcli: { skills } }),
   });
   const root = await scratch();
   const prefix = join(root, prefixName);
@@ -30,14 +36,15 @@ const realMachine = async (prefixName = "prefix") => {
   await writePackage(packageDir, { name: SCOPED.name, version: "1.0.0", registry: registry.url });
   vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
   const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
-  const run = (argv: readonly string[]): Promise<RunResult> => cli.run(argv);
+  const env = scratchEnv(root);
+  const run = (argv: readonly string[]): Promise<RunResult> => cli.run(argv, { env });
   const dryRun = (): Promise<RunResult> => run(["setup", "--dry-run"]);
   const globalDir =
     process.platform === "win32"
       ? join(prefix, "node_modules", SCOPED.name)
       : join(prefix, "lib", "node_modules", SCOPED.name);
   const installed = join(globalDir, "package.json");
-  return { root, prefix, run, dryRun, globalDir, installed, registry: registry.url };
+  return { root, prefix, env, run, dryRun, globalDir, installed, registry: registry.url };
 };
 
 const userNpmrc = async (root: string, lines: readonly string[]): Promise<void> => {
@@ -69,6 +76,7 @@ test(
       latest: "1.1.0",
       prefix: m.prefix,
       registry: m.registry,
+      skills: { add: [], replace: [], remove: [], kept: [] },
     });
   },
   REAL_NPM_TIMEOUT_MS,
@@ -85,7 +93,7 @@ test(
       packageDir: m.globalDir,
       commands: { ...globalSetup() },
     });
-    const r = await cli.run(["update", "--dry-run"]);
+    const r = await cli.run(["update", "--dry-run"], { env: m.env });
     expect(r.error).toBeUndefined();
     expect(r.data).toMatchObject({ prefix: m.prefix, latest: "1.1.0", upToDate: false });
   },
@@ -172,6 +180,24 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
+test.each([
+  ["by default", undefined],
+  ["when npm's environment asks for JSON output", "true"],
+])(
+  "setup --dry-run from an older version reads the latest's Skills from the registry %s",
+  async (_, json) => {
+    const m = await realMachine("prefix", ["skills/tracker", "skills/tracker-admin"]);
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    if (json) vi.stubEnv("npm_config_json", json);
+    const r = await m.dryRun();
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({
+      skills: { add: [{ name: "tracker" }, { name: "tracker-admin" }] },
+    });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
 test(
   "a missing package is PACKAGE_NOT_FOUND even when npm's environment silences its log",
   async () => {
@@ -186,7 +212,7 @@ test(
     vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
     vi.stubEnv("npm_config_loglevel", "silent");
     const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
-    const r = await cli.run(["setup", "--dry-run"]);
+    const r = await cli.run(["setup", "--dry-run"], { env: scratchEnv(root) });
     expect(r.error).toMatchObject({
       code: "PACKAGE_NOT_FOUND",
       details: { package: "@acme/gone", registry: registry.url },
@@ -258,7 +284,9 @@ test(
       await writeFile(join(projectDir, ".npmrc"), `registry=${project.url}\n`);
       const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
 
-      const r = await runIn(projectDir, () => cli.run(["setup", "--dry-run"]));
+      const r = await runIn(projectDir, () =>
+        cli.run(["setup", "--dry-run"], { env: scratchEnv(root) }),
+      );
       expect(r.error).toBeUndefined();
       expect(r.data).toMatchObject({ latest: "1.1.0", registry: null });
     } finally {

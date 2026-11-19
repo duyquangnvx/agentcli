@@ -21,6 +21,8 @@ export interface RegistryOptions {
   readonly tarball?: Buffer;
   /** The scripts `latest` declares, as its tarball's package.json does. */
   readonly scripts?: Readonly<Record<string, string>>;
+  /** The `agentcli` field `latest` declares. */
+  readonly agentcli?: { readonly skills: readonly string[] };
 }
 
 const packument = (
@@ -28,6 +30,7 @@ const packument = (
   latest: string,
   url: string,
   scripts: Readonly<Record<string, string>>,
+  agentcli: RegistryOptions["agentcli"],
 ): string =>
   JSON.stringify({
     name,
@@ -37,6 +40,7 @@ const packument = (
         name,
         version: latest,
         scripts,
+        ...(agentcli && { agentcli }),
         hasInstallScript: Object.keys(scripts).length > 0,
         dist: { tarball: `${url}${name}/-/tool-${latest}.tgz` },
       },
@@ -50,6 +54,7 @@ export const startRegistry = async ({
   hang,
   tarball,
   scripts = {},
+  agentcli,
 }: RegistryOptions): Promise<Registry> => {
   let onHold: () => void = () => undefined;
   const holding = new Promise<void>((resolve) => {
@@ -72,7 +77,9 @@ export const startRegistry = async ({
     const known = path === name;
     response.writeHead(known ? 200 : 404, { "content-type": "application/json" });
     response.end(
-      known ? packument(name, latest, url, scripts) : JSON.stringify({ error: "Not found" }),
+      known
+        ? packument(name, latest, url, scripts, agentcli)
+        : JSON.stringify({ error: "Not found" }),
     );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

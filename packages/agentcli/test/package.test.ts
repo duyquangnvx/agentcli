@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.ts";
+import { createCli, defineCommand, isShipped } from "../src/index.ts";
 
 const about = defineCommand({
   description: "Show what the CLI knows about itself.",
@@ -256,4 +256,16 @@ test("a docs folder linked inside a linked package folder is accepted", async ()
   await symlink(dir, linked);
 
   expect(createFrom(linked)).not.toThrow();
+});
+
+test.each([
+  ["equal to an entry", "skills/acme", ["skills/acme"], true],
+  ["under a parent folder entry", "skills/acme", ["./skills/"], true],
+  ["written with ./ and a trailing slash", "./skills/acme/", ["skills/acme"], true],
+  ["covered by a glob, unmatched", "skills/acme", ["dist/*"], true],
+  ["in a package with no files field", "skills/acme", undefined, true],
+  ["beside a folder that only shares its prefix", "skills/acme", ["skills/ac"], false],
+  ["under no entry", "skills/acme", ["dist", "skills/acme-admin"], false],
+] as const)("isShipped: a path %s is %s", (_, path, files, shipped) => {
+  expect(isShipped(path, files)).toBe(shipped);
 });

@@ -3,7 +3,9 @@ import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError, defineResource, type Resource } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+import { AgentcliField } from "./declared.ts";
 import { packageNotFound, writeDenied } from "./errors.ts";
+import { parseJson } from "./json.ts";
 import type { Package } from "./package.ts";
 import { SEMVER } from "./version.ts";
 
@@ -20,7 +22,7 @@ export type NpmRun = (args: readonly string[]) => Promise<NpmOutcome>;
 const NPM_NOT_FOUND = 127;
 const NPM_KILL_GRACE_MS = 1000;
 
-// What setup reads from npm's stdout and stderr depends on these, which an Operator's environment or .npmrc may change.
+// What setup reads from npm's stdout and stderr depends on these, which an Operator's environment or .npmrc may change; a call that sets one itself keeps its own.
 const PINNED_CONFIG = [
   "--dry-run=false",
   "--json=false",
@@ -34,11 +36,14 @@ const PINNED_CONFIG = [
 
 const END_OF_OPTIONS = "--";
 
+const configKeyOf = (flag: string): string => flag.slice(2).split("=")[0] ?? "";
+
 const pinned = (args: readonly string[]): string[] => {
   const end = args.indexOf(END_OF_OPTIONS);
-  return end === -1
-    ? [...args, ...PINNED_CONFIG]
-    : [...args.slice(0, end), ...PINNED_CONFIG, ...args.slice(end)];
+  const options = end === -1 ? args : args.slice(0, end);
+  const set = new Set(options.filter((arg) => arg.startsWith("--")).map(configKeyOf));
+  const pins = PINNED_CONFIG.filter((pin) => !set.has(configKeyOf(pin)));
+  return end === -1 ? [...args, ...pins] : [...options, ...pins, ...args.slice(end)];
 };
 
 // npm's launcher scripts differ per platform; its CLI module sits beside the Node that ships it.
@@ -136,6 +141,8 @@ export const npm: Resource<
 
 const STDERR_TAIL_LINES = 20;
 const Version = z.string().regex(SEMVER);
+// npm 12 prints a field of one version as a one-element array; earlier npm prints the value itself.
+const ViewedAgentcli = z.union([AgentcliField, z.tuple([AgentcliField])]);
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
 const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
@@ -161,6 +168,8 @@ export const globalDirOf = (prefix: string, name: string): string =>
 
 export interface PackageNpm {
   latestVersion(): Promise<string>;
+  /** The Skill folders `version` declares in its `agentcli.skills`, read from the registry. */
+  skillsOf(version: string): Promise<readonly string[]>;
   globalPrefix(): Promise<string>;
   install(version: string): Promise<void>;
 }
@@ -220,6 +229,15 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       }
       if (NOT_FOUND.test(outcome.stderr)) throw packageNotFound(pkg.name, pkg.registry);
       throw failed(args, outcome);
+    },
+    skillsOf: async (version) => {
+      const args = ["view", "-g", `${pkg.name}@${version}`, "agentcli", "--json"];
+      const stdout = (await stdoutOf(args)).trim();
+      if (stdout === "") return [];
+      const parsed = ViewedAgentcli.safeParse(parseJson(stdout));
+      if (!parsed.success) throw unreadable(args, "the agentcli field as JSON", stdout);
+      const [field] = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
+      return field?.skills ?? [];
     },
     globalPrefix: async () => {
       const stdout = (await stdoutOf(PRINT_GLOBAL_PREFIX)).replace(LAST_NEWLINE, "");
