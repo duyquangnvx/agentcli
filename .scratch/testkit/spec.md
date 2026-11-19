@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the testkit package spec](../testkit-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-testkit` and records where the port departs from it.
+
 ## Why
 
 `cli.run` tests a command in-process, so it cannot see what only a real process shows: a pipe closed early, stdin closed, the real exit code. `todo list --limit 20000 | head -c 10` crashes today with an unhandled `write EPIPE` stack and exit 1. A testkit that spawns the binary checks the runtime contract from outside, for the example CLI and for any CLI built on agentcli. Sprint 1 of [the completion map](../completion/map.md).

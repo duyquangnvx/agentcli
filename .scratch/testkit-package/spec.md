@@ -1,0 +1,161 @@
+# Testkit package
+
+Status: ready-for-agent
+
+This spec ports the conformance testkit onto the rewritten kernel as a sibling package, `@duyquangnvx/agentcli-testkit`. The design was grilled on 2026-11-19. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
+
+Fixed inputs, not reopened:
+
+- the [testkit spec](../testkit/spec.md);
+- the Testkit parts of [target](../target/spec.md), [long-jobs](../long-jobs/spec.md) and [output-under-pipes](../output-under-pipes/spec.md);
+- ADRs 0002 (amended by this spec), 0006, 0010, 0012 and 0015.
+
+This spec records only where the port departs from those inputs, and the slices. [docs-lint](../docs-lint/spec.md) is dropped (`wontfix`), so the testkit holds only `checkConformance`.
+
+## Problem Statement
+
+`cli.run` tests a command in-process. It cannot see what only a real process shows:
+
+- a pipe closed early;
+- stdin left open;
+- the real exit code;
+- the order of stderr and stdout under `2>&1`;
+- a call that never ends.
+
+The kernel rewrite deleted v0.1.3's testkit. Four kernel tickets left checks waiting for it: `destructive-guard` with `--confirm`, `framework-line-first`, `job-wait`, and "the testkit's checks pass on the example CLI". An Author therefore cannot prove their CLI keeps the Contract from outside. agentcli itself also has no check that its example keeps it.
+
+The kernel also requires every command to have at least one example. That forces meaningless examples on commands with no input, such as `setup` and `update`. Those examples then make a conformance run call the network.
+
+## Solution
+
+`@duyquangnvx/agentcli-testkit` exports `checkConformance`. An Author calls it from any test runner with the argv that starts their binary. It spawns the binary as a real process for each example and judges the calls against the Contract. It returns which checks ran and every failure, with the argv that produced it.
+
+agentcli runs it on the example CLI in `pnpm check`. The kernel makes `examples` optional, and a command without examples is judged through one bare call.
+
+## User Stories
+
+Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running that CLI. Maintainer: whoever builds agentcli.
+
+### Running a conformance check
+
+1. As an Author, I want `checkConformance({ command })` with the argv prefix that starts my binary, so that any test runner can assert `failures` is empty.
+2. As an Author, I want the result to list the checks that judged at least one call, so that a check with nothing to run is visible by its absence.
+3. As an Author, I want each failure to name its check, the argv, what was expected and what happened, so that I can reproduce it by hand.
+4. As an Author, I want each call to see only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, and the `env` I pass, so that my own tokens and env file never reach a run.
+5. As an Author, I want calls to run in a temporary folder unless I pass `cwd`, so that a run never touches my working tree.
+6. As an Author, I want write commands run only with `--dry-run`, so that a conformance run never changes anything.
+7. As an Author, I want to pass `skip` with command paths the testkit must not run, so that commands that reach the network even in a dry run, such as `setup` and `update`, stay out of my tests.
+8. As an Author, I want a `skip` path that is not a command in `--schema` to be reported, so that a typo does not silently skip nothing.
+9. As an Author, I want every call killed after a deadline, its whole process group included, so that a hung command fails the check instead of hanging my test suite.
+10. As an Author, I want a clear error on Windows, so that I am not misled by checks that rely on POSIX process groups and signals.
+
+### What is checked
+
+11. As a Caller, I want `--help` to exit 0 and print something, so that I can always discover the CLI.
+12. As a Caller, I want a successful example to print exactly one JSON value on stdout, so that I can parse it.
+13. As a Caller, I want a failure to print nothing on stdout, to end stderr with an Error Line, and to exit with its code's Exit Class, so that I can react to it.
+14. As a Caller, I want no example to end in a framework failure code (`INTERNAL`, `OUTPUT_INVALID`, `UNSAFE_METHOD_IN_PLAN`), so that a crash is caught before I meet it.
+15. As a Caller, I want every failure code declared on the command or by the framework, so that `--schema` tells me every code I can get.
+16. As a Caller, I want no ANSI escapes when output is piped, so that what I read is clean.
+17. As a Caller, I want an unknown command and an unknown flag to exit 2, so that I can tell my mistake from the CLI's.
+18. As a Caller, I want a command to end even when stdin is an open pipe nobody writes, so that a call never hangs waiting for input.
+19. As a Caller, I want a read command to end quietly with its own exit code when I close its stdout or stderr early, so that `| head` never prints a stack.
+20. As a Caller, I want a List Command to honour `--limit 1`, and its `next.command` to name a real command, so that paging works.
+21. As a Caller, I want a `destructive` command to refuse to run without `--confirm`, with `CONFIRMATION_REQUIRED` and exit 2, and its dry run to hand back a call that carries `--confirm`, so that I never destroy by accident.
+22. As a Caller, I want a Job Command run with `--wait 0` to end within the job deadline, and its `next` to name a read job, so that I can always get back to a started job.
+23. As a Caller, I want the Framework Line before the data under `2>&1`, so that `head -c` keeps it.
+24. As an Author, I want a binary whose `--schema` is not agentcli-shaped to get only the generic checks, so that the testkit is usable on any CLI.
+
+### Examples
+
+25. As an Author, I want `examples` to be optional on every command, so that a command whose help already says everything needs none.
+26. As an Author, I want help and `--schema` to leave out the Examples section when a command has none, so that output never shows an empty heading.
+27. As an Author, I want each example I do give still checked against the input schema and its rendered Command Line, so that the examples I write stay correct.
+28. As an Author, I want a command without examples judged through one bare call (`--dry-run` for a write), so that the testkit still covers it.
+29. As an Author, I want the add-a-command how-to to say when an example earns its place, so that I write examples where they help.
+
+### Building agentcli
+
+30. As a Maintainer, I want the testkit as a sibling package with the kernel and zod as peerDependencies, so that it runs against the one kernel the CLI uses.
+31. As a Maintainer, I want `pnpm check` to run `checkConformance` on the example CLI from source, so that every change to the kernel is checked from outside.
+32. As a Maintainer, I want `test:pack` to install the kernel and testkit tarballs side by side and run `checkConformance`, so that the published pair is shown to work.
+33. As a Maintainer, I want the kernel tickets' deferred testkit items closed, so that nothing waits on a package that exists.
+
+## Implementation Decisions
+
+### Package
+
+- `@duyquangnvx/agentcli-testkit` sits in its own workspace package. The kernel and `zod` are peerDependencies, as for setup. An Author installs it as a devDependency.
+- It imports only `zod`, `node:` builtins and, for types, the kernel's public entry. zod validates `--schema`, which is external input. `checkConformance` is black-box: it learns everything about a CLI from the binary's `--help` and `--schema`.
+- The old spec's Biome boundary rules are dropped, because the package boundary enforces them (ADR 0015).
+- `Failure` keeps one shape, `{ check, argv, expected, actual }`. It was only going to become a tagged union for docs-lint.
+
+### Interface
+
+- `checkConformance({ command, env?, cwd?, skip? }) → Promise<{ ran, failures }>`, otherwise as in the testkit spec.
+- `skip` lists command paths as `--schema` names them. A skipped command runs no call in any check. A path that `--schema` does not list makes `checkConformance` reject before any call, naming the path.
+- On a platform other than POSIX, `checkConformance` rejects before any call, with a message saying the testkit needs POSIX process groups and signals.
+
+### Kernel change: optional `examples`
+
+- `examples` becomes optional in the definition types. `createCli` keeps checking each example given: its input schema, and that its rendered Command Line survives a parse. A command without examples is no longer an issue.
+- Help leaves out the Examples section, and `--schema` leaves out `examples`, for a command without any.
+- ADR 0002 is amended to match (done during grilling), and the kernel spec's Author API section records the change.
+- The add-a-command how-to says an example belongs where a call combines flags or a value has a format its type does not show.
+- `setup` and `update` in the setup package drop their `{ input: {} }` examples.
+
+### Calls for a command without examples
+
+The testkit makes one bare call for a command that has no examples: its path alone, with `--dry-run` for a `write` or `destructive` command. Every check that judges an example judges this call the same way. A failure caused by required input missing from that call follows the contract, so it passes, as any failing example does.
+
+### Checks
+
+The testkit spec has twelve checks. This port adds the deferred ones, worded as their own specs decide:
+
+- **`destructive-guard`** (target spec, Testkit):
+  - It reads `target` from `--schema`, asserts a destructive example carries no `--confirm`, and runs it without `--dry-run`, expecting exit 2 with `CONFIRMATION_REQUIRED`.
+  - It parses the dry run's `dryRun.command` to the same command path and asserts it carries `--confirm`.
+  - It never runs that confirmed call.
+- **`job-wait`** (long-jobs spec):
+  - It appends `--wait 0` to every Job Command it runs. It runs read jobs that way, and write jobs only with `--dry-run`.
+  - Each call must end within `JOB_WAIT_DEADLINE_MS` (40 s).
+  - A `next`, when present, must name a read job in `--schema`.
+- **`framework-line-first`** (output-under-pipes spec): under `2>&1`, the Framework Line comes before the data. This check runs the calls that produce a Framework Line: the dry run of a write, and a List Command's first page.
+
+### Slices
+
+One ticket each under [issues/](issues/), in this order, with no release between them:
+
+| # | Slice |
+|---|---|
+| 01 | Package skeleton, peer deps, `test:pack` for kernel + testkit, the spawning runner (minimal env, temporary folder, process group, deadlines, POSIX guard), `skip`, `deadline`, `help`, `stdout-json`, `error-line`, `no-ansi`; kernel: optional `examples` and the bare call; the example CLI's conformance test |
+| 02 | `usage-exit`, `stdin-closed`, `pipe-closed` |
+| 03 | `internal-error`, `undeclared-code` |
+| 04 | `list-limit`, `destructive-guard` with `--confirm` and `dryRun.command` |
+| 05 | `job-wait`, `framework-line-first`; how-to for the testkit, README, `ship-a-cli` mentions `skip`, setup's examples dropped; kernel tickets' deferred testkit items closed |
+
+## Testing Decisions
+
+- **What a good test is:** a test calls `checkConformance` as an Author would and asserts on `ran` and `failures`, or on what a fake binary recorded about the calls it received. It never checks the testkit's internals. No test recomputes the expected value with the code under test.
+- **Seam:** one, the public `checkConformance`. It is run against two kinds of binary:
+  - **The example CLI from source.** Every check passes, and `ran` lists each check the example can exercise. A `TODO_FILE` fixture holds more than one open item, so `list-limit` judges a real page.
+  - **Fake binaries written by the tests.** These are small Node scripts that print a fixed agentcli-shaped `--schema`, behave as the test needs, and log each call's argv, env, cwd and stdin. Every check has a fake that breaks it, and the check must fail with the right `check` and `argv`. The logs show what the testkit passes: minimal env, temporary folder, `--dry-run` only on writes, `--wait 0`, no call for a skipped command.
+- **Kernel change:** tested at the kernel's existing seams. `createCli` accepts a command without examples. `cli.run([..., "--help"])` and `cli.schema()` leave out examples. A type-level test covers a definition without `examples`.
+- **Acceptance:** [behaviours.md](behaviours.md) lists every behaviour v0.1.3's testkit tests pinned, plus the deferred checks and this spec's changes. A slice is done when every line in its groups has a test.
+- **Prior art:** `34bc5a1:test/testkit.test.ts`, with its fake-binary generator and call log, and `34bc5a1:src/testkit/conformance.ts`. The setup package's cancel test shows spawning, process groups and descendant cleanup on this kernel.
+- **Platform:** the suite runs on POSIX only and has only run on macOS. A spawned test kills its process group in teardown.
+- **How slices are built:** test-first (`/tdd`), one behaviour at a time.
+
+## Out of Scope
+
+- docs-lint (`checkDocs`), including `SKILL.md` frontmatter checks: dropped.
+- Windows.
+- A CLI wrapper or separate binary around `checkConformance`.
+- Running a write command for real, or observing state.
+- Checks for the output-under-pipes variants that wait on the eval.
+- Publishing.
+
+## Further Notes
+
+- The `skip` option exists because a dry run of `setup` or `update` asks the npm registry. If a second reason to skip appears, look again at whether a command should declare that its dry run reaches the network.
+- Closing the deferred items means editing kernel tickets 07, 09 and 10 to point here. The docs-lint deferrals in kernel tickets 09, 10 and 11 are closed as dropped.

@@ -1,6 +1,8 @@
 # Docs lint
 
-Status: ready-for-agent
+Status: wontfix
+
+Dropped 2026-11-19: a CLI's docs and Skills are shipped as files, not checked against its commands; parsing every documented command line costs more than the drift it catches. See the [completion map](../completion/map.md).
 
 ## Why
 

@@ -27,6 +27,7 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 - Against the [agent-friendly CLI research](../../../../../home/docs/research/agent-friendly-cli-design.md): the default job wait stays 600 s, fitted to Claude Code's move to the background (ADR 0012); an agent on a harness without one passes `--wait`, as the long-jobs how-to says. A CLI ships one Skill unless its jobs are genuinely separate.
 - Skills install with agentcli's own `setup`, not Vercel's `skills` CLI, in the same `~/.agents/skills` layout; a CLI keeps its Skills under `skills/<name>` so `skills experimental_sync` serves a project dependency ([ADR 0014](../../docs/adr/0014-a-cli-ships-a-folder-of-skills.md)).
 - First real CLI: the ztask-cli branch that replaces agent-cli with agentcli. It gates 1.0, can carry the eval's wrong-Target task, and may supply a real OAuth provider.
+- 2026-11-19: docs-lint (`checkDocs`) is dropped. Docs and Skills ship as files; checking the command lines in them against the Command Tree is more machinery than the drift it would catch.
 - Out: `ctx.prompt()`, TOON or any token-compressed format, input hardening against invented values (control or invisible characters, path traversal: scaffolding, only once the eval or a real incident shows it helps), MCP, shell completions, commands generated from OpenAPI, Bun/Deno, single binary, `docs`/`skill show` commands, coloured tables on a TTY.
 
 ## Sprints
@@ -37,7 +38,7 @@ Build order after the kernel rewrite. The sprint specs below remain the decision
 | --- | --- | --- | --- |
 | K | Kernel rewrite (Sprints 1b, 4 decided half, 5, 6, 7) | [kernel](../kernel/spec.md), ADR 0015 | — |
 | S | Setup package: Skills sync, `SKILL_CONFLICT`, Skill checks, stale-Skills notice | [skills](../skills/spec.md), [setup](../setup/spec.md), ADR 0014 | K |
-| T | Testkit package: conformance, then docs-lint | [testkit](../testkit/spec.md), [docs-lint](../docs-lint/spec.md) | K, S |
+| T | Testkit package: conformance | [testkit](../testkit/spec.md) | K, S |
 | E | Eval, then the output-under-pipes variants | [eval](../eval/spec.md), [output-under-pipes](../output-under-pipes/spec.md) | S |
 | A | Auth package | [sign-in](../sign-in/spec.md), ADR 0013 | K |
 | 1.0 | Version 1.0 | [v1](../v1/spec.md) | all |
