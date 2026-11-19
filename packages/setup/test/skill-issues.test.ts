@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { skillIssues } from "../src/index.ts";
@@ -90,3 +90,52 @@ test.each([
 test("skillIssues of the example CLI is empty", () => {
   expect(skillIssues(join(import.meta.dirname, "../../../examples/todo"))).toEqual([]);
 });
+
+test.each([
+  [".", `Skill "." has no folder name to install it under.`],
+  ["skills/..", `Skill "skills/.." has no folder name to install it under.`],
+  ["../outside", `Skill "../outside" is not a folder inside the package.`],
+  ["/etc/acme", `Skill "/etc/acme" is not a folder inside the package.`],
+  ["skills\\acme", `Skill "skills\\acme" has no folder name to install it under.`],
+])("skillIssues reports a Skill declared at %s", async (path, issue) => {
+  const dir = await packageWith({
+    manifest: { agentcli: { skills: [path] } },
+    files: ["SKILL.md", "skills/SKILL.md"],
+  });
+
+  expect(skillIssues(dir)).toEqual([issue]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "skillIssues reports a Skill folder that is a symlink out of the package",
+  async () => {
+    const outside = await scratch();
+    await writeFile(join(outside, "SKILL.md"), "");
+    const dir = await packageWith({ manifest: { agentcli: { skills: ["skills/acme"] } } });
+    await mkdir(join(dir, "skills"));
+    await symlink(outside, join(dir, "skills/acme"), "dir");
+
+    expect(skillIssues(dir)).toEqual([
+      `Skill "skills/acme" is not a folder inside the package after following links.`,
+    ]);
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "skillIssues on a Skill folder it may not read fails as WRITE_DENIED naming it",
+  async () => {
+    const dir = await packageWith({
+      manifest: { agentcli: { skills: ["skills/acme"] } },
+      files: ["skills/acme/SKILL.md"],
+    });
+    const skill = join(dir, "skills/acme");
+    await chmod(skill, 0);
+    try {
+      expect(() => skillIssues(dir)).toThrow(
+        expect.objectContaining({ code: "WRITE_DENIED", hint: expect.stringContaining(skill) }),
+      );
+    } finally {
+      await chmod(skill, 0o755);
+    }
+  },
+);

@@ -162,6 +162,7 @@ Changes and clarifications so far:
 - **`Resume<S>` is nominal** (slice 10 review), through a private member, and carries the status command's input type, so only `ctx.resume(input)` makes what a write job's `apply` returns.
 - **No check after the first starts at or after the deadline** (slice 10 review), even when a sleep ends late; the first always runs, so `--wait 0` is one check. The last sleep is still clipped to the time left, so the call ends at the deadline.
 - **`isShipped(path, files)` is exported** (setup-package slice 03): whether npm ships `path`, relative to the package root, by `package.json` `files` (`undefined` when it has none): an entry equal to it or a folder above it, any glob, or no `files` at all. It normalizes `./` and a trailing slash on both sides. The setup package's `skillIssues` checks Skill paths by it, so the kernel's docs check and setup's Skill check cannot drift, as with `configDir`.
+- **`configDir(cli, env)` reads `HOME` from `env` before the user's home folder** (setup-package slice 03 review): `$XDG_CONFIG_HOME/<name>`, else `$HOME/.config/<name>`, else `os.homedir()/.config/<name>`. A test that points `HOME` at a scratch folder through `cli.run`'s `env` then keeps an extension's files there too, and setup needs no fallback of its own.
 - **A read job whose `next` cannot be rendered fails as `INVALID_INPUT`**, as a dry run does (slice 10): the call came from the caller's input, such as a NUL in `--input`. A write job whose `ctx.resume` input fails the status command's schema or round trip fails as `OUTPUT_INVALID`, a bug in the CLI.
 
 ### Layout
@@ -257,7 +258,7 @@ A Skill is how an agent finds the CLI, never the other way round. Once an agent 
 - **Skills ignored:** `createCli` ignores `agentcli.skills`; the setup package reads and checks it.
 - **Help and `--schema`:** root `--help` ends with the docs folder and its top-level files, and root `--schema` has `docs: { path, files }`. Neither lists Skills, and root `--help` shows no stale-Skills notice.
 - **`ctx.cli`** is `{ name, version, packageDir, docs }`.
-- **`configDir(cli, env)`** is public. It returns `$XDG_CONFIG_HOME/<name>` when that is set and not empty, else `~/.config/<name>`. The env file (ADR 0005) lives there, and later setup's record and auth's tokens; each file's format belongs to the package that writes it.
+- **`configDir(cli, env)`** is public. It returns `$XDG_CONFIG_HOME/<name>` when that is set and not empty, else `$HOME/.config/<name>`, with `os.homedir()` when `HOME` is unset or empty. The env file (ADR 0005) lives there, and later setup's record and auth's tokens; each file's format belongs to the package that writes it.
 
 ### Framework flags
 

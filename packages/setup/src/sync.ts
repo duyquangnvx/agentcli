@@ -1,13 +1,21 @@
-import { rm } from "node:fs/promises";
 import { z } from "zod";
-import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
-import { type RecordedSkill, type SkillsRecord, writeRecord } from "./record.ts";
+import { skillConflict } from "./errors.ts";
+import {
+  EMPTY_RECORD,
+  type RecordedLink,
+  type RecordedSkill,
+  type SkillsRecord,
+  writeRecord,
+} from "./record.ts";
 import {
   assertShipped,
+  type Claim,
   exists,
-  hashOf,
+  isOurs,
   isUnchanged,
-  placeSkill,
+  placeCopy,
+  placeLink,
+  removeOwned,
   type SkillPlace,
 } from "./skills.ts";
 
@@ -35,7 +43,7 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
   replace: z.array(SkillPlaceSchema).describe("Skills declared and recorded, copied again"),
   remove: z
     .array(z.object({ name: z.string(), paths: z.array(z.string()) }))
-    .describe("Recorded copies and links no declared Skill uses, deleted"),
+    .describe("Recorded links and copies no declared Skill uses, deleted"),
   kept: z
     .array(z.string())
     .describe("Recorded copies changed since they were written, and links pointed elsewhere, left"),
@@ -43,60 +51,62 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
 
 export const NO_SKILL_CHANGES: SkillChanges = { add: [], replace: [], remove: [], kept: [] };
 
-const ownersOf = (record: SkillsRecord | null): Map<string, RecordedSkill> =>
+const claimOfLink = (copy: string, { hash }: RecordedLink): Claim =>
+  hash === null ? { kind: "link", copy } : { kind: "linkCopy", hash };
+
+const claimsOf = (record: SkillsRecord | null): ReadonlyMap<string, Claim> =>
   new Map(
-    Object.values(record?.skills ?? {}).flatMap((entry) =>
-      [entry.copy, ...entry.links].map((path) => [path, entry] as const),
-    ),
+    Object.values(record?.skills ?? {}).flatMap(({ copy, hash, links }) => [
+      [copy, { kind: "copy", hash }] as const,
+      ...links.map((link) => [link.path, claimOfLink(copy, link)] as const),
+    ]),
   );
 
-const isOurs = async (path: string, entry: RecordedSkill | undefined): Promise<boolean> => {
-  if (!(await exists(path))) return true;
-  if (entry === undefined) return false;
-  return path === entry.copy || (await isUnchanged(path, entry));
-};
+/** A Skill's recorded paths, links first, so its copy goes last. */
+const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
+  ...links.map(({ path }) => path),
+  copy,
+];
 
 const assertNoConflict = async (
   declared: readonly SkillPlace[],
-  record: SkillsRecord | null,
+  claims: ReadonlyMap<string, Claim>,
   cliName: string,
 ): Promise<void> => {
-  const owners = ownersOf(record);
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
-    if (!(await deniedAsWriteDenied(path, () => isOurs(path, owners.get(path))))) {
-      throw skillConflict(path, cliName);
-    }
+    if (!(await isOurs(path, claims.get(path)))) throw skillConflict(path, cliName);
   }
 };
 
-interface Disposal {
-  readonly path: string;
-  readonly kind: "remove" | "keep" | "gone";
-}
+type Disposal = "remove" | "keep" | "gone";
 
-const disposalOf = async (path: string, entry: RecordedSkill): Promise<Disposal> =>
-  deniedAsWriteDenied(path, async () => {
-    if (!(await exists(path))) return { path, kind: "gone" };
-    return { path, kind: (await isUnchanged(path, entry)) ? "remove" : "keep" };
-  });
+const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
+  if (!(await exists(path))) return "gone";
+  return (await isUnchanged(path, claim)) ? "remove" : "keep";
+};
 
-/** What syncing `declared` against `record` changes; it fails as SKILL_CONFLICT on a path the record does not own. */
+/** What syncing `declared` against `record` changes; it fails as SKILL_CONFLICT on a path in the way that the record does not own. */
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
   cliName: string,
 ): Promise<SkillChanges> {
-  await assertNoConflict(declared, record, cliName);
+  const claims = claimsOf(record);
+  await assertNoConflict(declared, claims, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
   const kept: string[] = [];
   for (const [name, entry] of Object.entries(recorded)) {
-    const unused = [entry.copy, ...entry.links].filter((path) => !used.has(path));
-    const disposals = await Promise.all(unused.map((path) => disposalOf(path, entry)));
-    const paths = disposals.filter(({ kind }) => kind === "remove").map(({ path }) => path);
+    const unused = pathsOf(entry).filter((path) => !used.has(path));
+    const disposals: (readonly [string, Disposal])[] = [];
+    for (const path of unused) {
+      const claim = claims.get(path);
+      if (claim !== undefined) disposals.push([path, await disposalOf(path, claim)]);
+    }
+    const paths = disposals.filter(([, kind]) => kind === "remove").map(([path]) => path);
     if (paths.length > 0) remove.push({ name, paths });
-    kept.push(...disposals.filter(({ kind }) => kind === "keep").map(({ path }) => path));
+    kept.push(...disposals.filter(([, kind]) => kind === "keep").map(([path]) => path));
   }
   const isRecorded = ({ name }: SkillPlace) => Object.hasOwn(recorded, name);
   return {
@@ -107,49 +117,62 @@ export async function planSync(
   };
 }
 
-const union = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])];
+const withoutPath = (record: SkillsRecord, path: string): SkillsRecord => ({
+  ...record,
+  skills: Object.fromEntries(
+    Object.entries(record.skills).flatMap(([name, entry]) =>
+      entry.copy === path
+        ? []
+        : [[name, { ...entry, links: entry.links.filter((link) => link.path !== path) }]],
+    ),
+  ),
+});
 
-const hashOfCopy = (copy: string): Promise<string> => deniedAsWriteDenied(copy, () => hashOf(copy));
-
-/** `record` with every path `declared` may write, so a sync failing midway leaves none unrecorded. */
-const intentOf = async (
-  record: SkillsRecord | null,
-  declared: readonly SkillPlace[],
-  version: string,
-): Promise<SkillsRecord> => {
-  const entries: [string, RecordedSkill][] = [];
-  for (const { name, from, copy, links } of declared) {
-    const earlier = record?.skills[name];
-    const hash = earlier?.hash ?? (await deniedAsWriteDenied(from, () => hashOf(from)));
-    entries.push([name, { copy, links: union(earlier?.links ?? [], links), hash }]);
-  }
-  return {
-    version: record?.version ?? version,
-    skills: { ...record?.skills, ...Object.fromEntries(entries) },
-  };
+const withCopy = (record: SkillsRecord, name: string, copy: string, hash: string): SkillsRecord => {
+  const earlier = record.skills[name];
+  const links = earlier?.copy === copy ? earlier.links : [];
+  return { ...record, skills: { ...record.skills, [name]: { copy, hash, links } } };
 };
 
-/** Applies `changes` and records in `recordPath` the version and every copy and link written. */
+const withLink = (record: SkillsRecord, name: string, link: RecordedLink): SkillsRecord => {
+  const entry = record.skills[name];
+  if (entry === undefined) throw new Error(`A link for "${name}" was placed before its copy.`);
+  const links = [...entry.links.filter(({ path }) => path !== link.path), link];
+  return { ...record, skills: { ...record.skills, [name]: { ...entry, links } } };
+};
+
+/** Applies `changes`, writing the record after each step so it claims exactly the paths written, and sets `version` once all of them are done. */
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
   recordPath: string,
   version: string,
+  cliName: string,
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.replace];
   await assertShipped(declared);
-  await writeRecord(recordPath, await intentOf(record, declared, version));
+  const claims = claimsOf(record);
+  let current = changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD);
+  const step = async (next: SkillsRecord): Promise<void> => {
+    current = next;
+    await writeRecord(recordPath, current);
+  };
+  if (changes.kept.length > 0) await step(current);
+  const kept = [...changes.kept];
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
-    await deniedAsWriteDenied(path, () => rm(path, { recursive: true, force: true }));
+    const claim = claims.get(path);
+    if (claim === undefined) continue;
+    if ((await removeOwned(path, claim)) === "kept") kept.push(path);
+    await step(withoutPath(current, path));
   }
-  const entries: [string, RecordedSkill][] = [];
   for (const skill of declared) {
-    await placeSkill(skill);
-    entries.push([
-      skill.name,
-      { copy: skill.copy, links: [...skill.links], hash: await hashOfCopy(skill.copy) },
-    ]);
+    const hash = await placeCopy(skill, claims.get(skill.copy), cliName);
+    await step(withCopy(current, skill.name, skill.copy, hash));
+    for (const link of skill.links) {
+      const placed = await placeLink(skill.copy, link, claims.get(link), cliName);
+      await step(withLink(current, skill.name, placed));
+    }
   }
-  await writeRecord(recordPath, { version, skills: Object.fromEntries(entries) });
-  return changes;
+  await step({ ...current, version });
+  return { ...changes, kept };
 }

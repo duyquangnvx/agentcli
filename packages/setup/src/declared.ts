@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { z } from "zod";
+import { deniedSync } from "./errors.ts";
 
 export interface AgentcliField {
   readonly skills?: readonly string[] | undefined;
@@ -29,7 +30,8 @@ const issueLine = (path: string, issue: z.core.$ZodIssue): string =>
 /** The Skill folders `package.json` in `packageDir` declares in `agentcli.skills`, relative to it, and its `files`. */
 export function readDeclaration(packageDir: string): Declaration {
   const path = join(packageDir, "package.json");
-  const parsed = Declaring.safeParse(JSON.parse(readFileSync(path, "utf8")));
+  const text = deniedSync(path, () => readFileSync(path, "utf8"));
+  const parsed = Declaring.safeParse(JSON.parse(text));
   if (!parsed.success) {
     return { kind: "invalid", issues: parsed.error.issues.map((issue) => issueLine(path, issue)) };
   }
@@ -40,9 +42,41 @@ export function readDeclaration(packageDir: string): Declaration {
   };
 }
 
-/** The Skill folders the package in `packageDir` declares; a declaration of the wrong shape is the Author's bug. */
-export function declaredSkills(packageDir: string): readonly string[] {
-  const declaration = readDeclaration(packageDir);
-  if (declaration.kind === "invalid") throw new Error(declaration.issues.join("\n"));
-  return declaration.skills;
-}
+const PARENT = "..";
+
+/** The name a Skill installs under: its folder's base name, or null when that is not one plain path segment. */
+export const skillNameOf = (skill: string): string | null => {
+  const name = posix.basename(posix.normalize(skill));
+  return isSkillName(name) ? name : null;
+};
+
+export const isSkillName = (name: string): boolean =>
+  name !== "" && name !== "." && name !== PARENT && !/[/\\\0]/.test(name);
+
+/** The issue with where `skill` is declared, without looking at the files, or undefined when there is none. */
+export const pathIssue = (skill: string): string | undefined => {
+  const normalized = posix.normalize(skill);
+  if (posix.isAbsolute(skill) || normalized === PARENT || normalized.startsWith(`${PARENT}/`)) {
+    return `Skill "${skill}" is not a folder inside the package.`;
+  }
+  if (skillNameOf(skill) === null)
+    return `Skill "${skill}" has no folder name to install it under.`;
+  return undefined;
+};
+
+export const duplicateIssues = (skills: readonly string[]): string[] =>
+  skills.flatMap((skill, i) => {
+    const name = skillNameOf(skill);
+    const earlier = skills
+      .slice(0, i)
+      .find((other) => name !== null && skillNameOf(other) === name);
+    return earlier === undefined
+      ? []
+      : [`Skills "${earlier}" and "${skill}" share the name "${name}".`];
+  });
+
+/** What is wrong with a list of declared Skill paths, whether a manifest or the registry declares it. */
+export const declarationIssues = (skills: readonly string[]): string[] => [
+  ...skills.flatMap((skill) => pathIssue(skill) ?? []),
+  ...duplicateIssues(skills),
+];

@@ -100,6 +100,14 @@ test("configDir is $XDG_CONFIG_HOME/<name>, else ~/.config/<name> when that is u
   expect(configDir({ name: "x" }, {})).toBe(join(homedir(), ".config", "x"));
 });
 
+test("configDir falls back to $HOME/.config/<name> when HOME is set and XDG_CONFIG_HOME is not", () => {
+  expect(configDir({ name: "x" }, { HOME: "/home/op" })).toBe(join("/home/op", ".config", "x"));
+  expect(configDir({ name: "x" }, { HOME: "/home/op", XDG_CONFIG_HOME: "/xdg" })).toBe(
+    join("/xdg", "x"),
+  );
+  expect(configDir({ name: "x" }, { HOME: "" })).toBe(join(homedir(), ".config", "x"));
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();

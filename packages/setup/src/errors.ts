@@ -29,13 +29,10 @@ export const SETUP_ERRORS = {
     exit: "failure",
     description: "skills.json is not JSON of the record's shape; details.path names it.",
   },
-} as const;
-
-export const SETUP_ONLY_ERRORS = {
   SKILL_INVALID: {
     exit: "failure",
     description:
-      "The running package declares Skills that cannot be installed; details.issues lists what skillIssues reports.",
+      "The running package, the registry or the installed package declares Skills that cannot be installed; details.issues lists them.",
   },
 } as const;
 
@@ -64,8 +61,18 @@ export const packageNotFound = (name: string, registry: string | null): CliError
     },
   );
 
+export const errnoOf = (error: unknown): string | undefined =>
+  error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+
 export const isDenied = (error: unknown): boolean =>
-  error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
+  errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";
+
+const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR"]);
+
+/** Whether `error` says nothing is at a path: it is missing, or a file stands where a folder on it should. */
+export const isNothingThere = (error: unknown): boolean => NOTHING_THERE.has(errnoOf(error) ?? "");
 
 export const writeDenied = (path: string): CliError =>
   new CliError("WRITE_DENIED", `Access to ${path} was denied.`, {
@@ -81,8 +88,17 @@ export const deniedAsWriteDenied = async <T>(path: string, step: () => Promise<T
   }
 };
 
-export const skillInvalid = (issues: readonly string[]): CliError =>
-  new CliError("SKILL_INVALID", "This CLI's package.json declares Skills that cannot install.", {
+export const deniedSync = <T>(path: string, step: () => T): T => {
+  try {
+    return step();
+  } catch (error) {
+    if (isDenied(error)) throw writeDenied(path);
+    throw error;
+  }
+};
+
+export const skillInvalid = (issues: readonly string[], where: string): CliError =>
+  new CliError("SKILL_INVALID", `${where} declares Skills that cannot install.`, {
     hint: "The package author must fix the issues in details.issues, which skillIssues(packageDir) reports, and publish again.",
     details: { issues },
   });
@@ -100,6 +116,6 @@ export const skillConflict = (path: string, cliName: string): CliError =>
 
 export const recordInvalid = (path: string, cliName: string, reason: string): CliError =>
   new CliError("RECORD_INVALID", `${path} is not a Skills record: ${reason}`, {
-    hint: `remove \`${path}\` and the Skill folders it lists, then re-run \`${cliName} setup\``,
+    hint: `inspect \`${path}\` and the paths it names: once none of them is in use, move the file aside and re-run \`${cliName} setup\``,
     details: { path },
   });

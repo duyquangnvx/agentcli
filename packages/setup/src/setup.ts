@@ -1,21 +1,27 @@
 import { lstat, stat } from "node:fs/promises";
-import { type CliInfo, type Command, defineCommand } from "@duyquangnvx/agentcli";
+import { type CliInfo, type Command, configDir, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { declaredSkills } from "./declared.ts";
+import { declarationIssues } from "./declared.ts";
 import {
   isDenied,
   notGlobalInstall,
   SETUP_ERRORS,
-  SETUP_ONLY_ERRORS,
   skillInvalid,
   UPDATE_ONLY_ERRORS,
   writeDenied,
 } from "./errors.ts";
-import { globalDirOf, type NpmRun, npm, packageNpm } from "./npm.ts";
+import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
-import { readRecord, recordPathOf, type SkillsRecord } from "./record.ts";
-import { skillIssues } from "./skill-issues.ts";
-import { homeOf, linkFoldersOf, placesOf, type SkillEnv } from "./skills.ts";
+import { readRecord, recordPathIn, type SkillsRecord } from "./record.ts";
+import { installedSkills, skillIssues } from "./skill-issues.ts";
+import {
+  assertLinkFolders,
+  copyRootOf,
+  homeOf,
+  linkFoldersOf,
+  placesOf,
+  type SkillEnv,
+} from "./skills.ts";
 import { applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
@@ -88,18 +94,32 @@ interface Sync {
 
 const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync => {
   const home = homeOf(env);
+  const copyRoot = copyRootOf(home);
   const folders = linkFoldersOf(links, env, home);
-  const recordPath = recordPathOf(cli, env, home);
-  const plan: Sync["plan"] = (packageDir, skills, record) =>
-    planSync(placesOf(skills, packageDir, home, folders), record, cli.name);
+  const recordPath = recordPathIn(
+    configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME }),
+  );
+  const plan: Sync["plan"] = async (packageDir, skills, record) => {
+    await assertLinkFolders(folders, copyRoot);
+    return planSync(placesOf(skills, packageDir, copyRoot, folders), record, cli.name);
+  };
   return {
-    record: () => readRecord(recordPath, cli.name),
+    record: () => readRecord(recordPath, cli.name, copyRoot),
     plan,
     installed: async (installedDir, record) => {
-      const changes = await plan(installedDir, declaredSkills(installedDir), record);
-      return applySync(changes, record, recordPath, readPackage(installedDir).version);
+      const changes = await plan(installedDir, installedSkills(installedDir), record);
+      const { version } = readPackage(installedDir);
+      return applySync(changes, record, recordPath, version, cli.name);
     },
   };
+};
+
+/** The Skills `version` declares, read from the registry, which fail as SKILL_INVALID when they cannot install. */
+const registrySkills = async (calls: PackageNpm, name: string, version: string) => {
+  const skills = await calls.skillsOf(version);
+  const issues = declarationIssues(skills);
+  if (issues.length > 0) throw skillInvalid(issues, `${name}@${version} on the registry`);
+  return skills;
 };
 
 const installPlanned = async (
@@ -124,19 +144,18 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
     input: z.object({}),
     output: SetUp,
     env: SetupEnv,
-    errors: { ...SETUP_ERRORS, ...SETUP_ONLY_ERRORS },
+    errors: SETUP_ERRORS,
     uses: { npm },
     examples: [{ input: {} }],
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, registry);
       const packageDir = runningDir(ctx.cli);
       const issues = skillIssues(packageDir);
-      if (issues.length > 0) throw skillInvalid(issues);
+      if (issues.length > 0) throw skillInvalid(issues, `This CLI's ${packageDir}`);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const latest = await calls.latestVersion();
       const prefix = await calls.globalPrefix();
-      const declared =
-        latest === pkg.version ? declaredSkills(packageDir) : await calls.skillsOf(latest);
+      const declared = await registrySkills(calls, pkg.name, latest);
       const sync = syncFor(ctx.cli, ctx.env, links);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, await sync.record());
       return {
@@ -216,7 +235,9 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       if (record === null || (upToDate && record.version === pkg.version)) {
         return { ...plan, upToDate, skills: NO_SKILL_CHANGES };
       }
-      const declared = upToDate ? declaredSkills(packageDir) : await calls.skillsOf(latest);
+      const declared = upToDate
+        ? installedSkills(packageDir)
+        : await registrySkills(calls, pkg.name, latest);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, record);
       return { ...plan, upToDate, skills };
     },

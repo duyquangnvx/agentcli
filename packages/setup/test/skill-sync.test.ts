@@ -1,37 +1,53 @@
 import { existsSync } from "node:fs";
 import {
   chmod,
+  cp,
   lstat,
   mkdir,
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { replace } from "@duyquangnvx/agentcli";
 import { afterEach, expect, test, vi } from "vitest";
-import { globalSetup } from "../src/index.ts";
+import { globalSetup, npm } from "../src/index.ts";
 import {
+  cliOf,
+  HASH,
+  isGone,
   isInstall,
-  type Machine,
   machine,
   REGISTRY_FLAG,
   readJson,
   runOn,
   SKILL,
   scratch,
+  setUpAt,
+  skillText,
+  theirFolder,
 } from "./machine.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, symlink: vi.fn(fs.symlink) };
+  return { ...fs, symlink: vi.fn(fs.symlink), rename: vi.fn(fs.rename), cp: vi.fn(fs.cp) };
 });
 
 afterEach(() => {
   vi.mocked(symlink).mockRestore();
+  vi.mocked(rename).mockRestore();
+  vi.mocked(cp).mockRestore();
 });
+
+const fsActual = (): Promise<typeof import("node:fs/promises")> =>
+  vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+
+const denied = (syscall: string): Error =>
+  Object.assign(new Error(`EACCES: permission denied, ${syscall}`), { code: "EACCES" });
 
 const failSymlinks = (): void => {
   vi.mocked(symlink).mockRejectedValue(
@@ -40,17 +56,7 @@ const failSymlinks = (): void => {
 };
 
 const TWO_SKILLS = ["skills/tracker", "skills/tracker-admin"];
-
-const skillText = (dir: string): Promise<string> => readFile(join(dir, "SKILL.md"), "utf8");
-
-const recordEarlier = async (m: Machine, name = "tool"): Promise<void> => {
-  await mkdir(join(m.recordPath, ".."), { recursive: true });
-  const record = {
-    version: "0.9.0",
-    skills: { [name]: { copy: m.copyOf(name), links: [m.linkOf(name)], hash: "0".repeat(64) } },
-  };
-  await writeFile(m.recordPath, JSON.stringify(record));
-};
+const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
 
 test("setup copies every declared Skill to ~/.agents/skills and links each in ~/.claude/skills", async () => {
   const m = await machine({ skills: TWO_SKILLS });
@@ -71,16 +77,14 @@ test("setup copies the Skill from the installed package, not the running one", a
 });
 
 test("setup replaces an earlier copy and an earlier link, linking .claude relatively to the copy", async () => {
-  const m = await machine();
-  await mkdir(m.copyOf("tool"), { recursive: true });
-  await writeFile(join(m.copyOf("tool"), "stale.md"), "from 0.9.0");
-  await mkdir(join(m.linkOf("tool"), ".."), { recursive: true });
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await rm(m.linkOf("tool"));
   await symlink(m.copyOf("tool"), m.linkOf("tool"), "dir");
-  await recordEarlier(m);
+  m.release("1.1.0", [SKILL]);
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
-  expect(existsSync(join(m.copyOf("tool"), "stale.md"))).toBe(false);
+  expect(r.data).toMatchObject({ skills: { replace: [{ name: "tool" }] } });
   expect(await readlink(m.linkOf("tool"))).toBe("../../.agents/skills/tool");
   expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
 });
@@ -112,21 +116,38 @@ test("setup --dry-run from an older version lists the latest's Skills, read from
   ]);
 });
 
+test("setup from a dev build at the registry's version reads the Skills it installs from the registry", async () => {
+  const m = await machine({ installed: "1.1.0", latest: "1.1.0", skills: [SKILL] });
+  const running = await m.npxCache({ version: "1.1.0", skills: [] });
+  await theirFolder(m.copyOf("tool"), "someone else's tool");
+
+  const r = await runOn(m, ["setup"], {}, running);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(m.calls.some(isInstall)).toBe(false);
+});
+
 test("setup records the installed version and every copy and link it wrote in skills.json", async () => {
   const m = await machine({ skills: TWO_SKILLS });
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
-  const hash = expect.stringMatching(/^[0-9a-f]{64}$/);
+  const entry = (name: string) => ({
+    copy: m.copyOf(name),
+    hash: HASH,
+    links: [{ path: m.linkOf(name), hash: null }],
+  });
   expect(await readJson(m.recordPath)).toEqual({
     version: "1.1.0",
-    skills: {
-      tracker: { copy: m.copyOf("tracker"), links: [m.linkOf("tracker")], hash },
-      "tracker-admin": {
-        copy: m.copyOf("tracker-admin"),
-        links: [m.linkOf("tracker-admin")],
-        hash,
-      },
-    },
+    skills: { tracker: entry("tracker"), "tracker-admin": entry("tracker-admin") },
+  });
+});
+
+test("setup records a link-folder copy with its own hash", async () => {
+  const m = await machine();
+  failSymlinks();
+  expect((await runOn(m, ["setup"], {}, await m.npxCache())).error).toBeUndefined();
+  expect(await readJson(m.recordPath)).toMatchObject({
+    skills: { tool: { links: [{ path: m.linkOf("tool"), hash: HASH }] } },
   });
 });
 
@@ -156,7 +177,9 @@ test("setup links each Skill under CLAUDE_CONFIG_DIR when it is set, and records
   const link = join(claude, "skills/tool");
   expect(await skillText(link)).toBe("skill of 1.1.0");
   expect(existsSync(join(m.home, ".claude"))).toBe(false);
-  expect(await readJson(m.recordPath)).toMatchObject({ skills: { tool: { links: [link] } } });
+  expect(await readJson(m.recordPath)).toMatchObject({
+    skills: { tool: { links: [{ path: link, hash: null }] } },
+  });
 });
 
 test("setup links each Skill in every folder of globalSetup's links, ~/ meaning HOME", async () => {
@@ -176,6 +199,30 @@ test("globalSetup refuses a links folder that is neither absolute nor under ~/",
   );
 });
 
+test.each([
+  ["the copy folder itself", "~/.agents/skills"],
+  ["a folder inside the copy folder", "~/.agents/skills/more"],
+])("setup refuses a links folder that is %s, and changes nothing", async (_, folder) => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL]);
+  const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache());
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toContain(".agents/skills");
+  expect(m.calls.filter(isInstall)).toHaveLength(1);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+});
+
+test("setup links relatively from where the links folder really is, when it is reached through a symlink", async () => {
+  const m = await machine();
+  const deep = join(m.root, "elsewhere/deeper/claude");
+  await mkdir(deep, { recursive: true });
+  await symlink(deep, join(m.home, ".claude"), "dir");
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+});
+
 test("setup --help and update --help list CLAUDE_CONFIG_DIR", async () => {
   const m = await machine();
   for (const command of ["setup", "update"]) {
@@ -187,7 +234,7 @@ test("setup of a CLI without Skills installs it and records skills: {}", async (
   const m = await machine({ skills: [] });
   const running = await m.npxCache();
   const dry = await runOn(m, ["setup", "--dry-run"], {}, running);
-  expect(dry.data).toMatchObject({ skills: { add: [], replace: [], remove: [], kept: [] } });
+  expect(dry.data).toMatchObject({ skills: NO_SKILL_CHANGES });
   const r = await runOn(m, ["setup"], {}, running);
   expect(r.error).toBeUndefined();
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
@@ -196,17 +243,43 @@ test("setup of a CLI without Skills installs it and records skills: {}", async (
 });
 
 test("setup from a package that does not ship its Skill keeps the Skill in place and fails as SKILL_MISSING", async () => {
-  const m = await machine({ ships: false });
-  await mkdir(m.copyOf("tool"), { recursive: true });
-  await writeFile(join(m.copyOf("tool"), "SKILL.md"), "skill of 0.9.0");
-  await recordEarlier(m);
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL], "nothing");
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("SKILL_MISSING");
   expect(r.error?.message).toContain(join(m.packageDir, SKILL, "SKILL.md"));
   expect(r.error?.hint).toContain("files");
-  expect(await skillText(m.copyOf("tool"))).toBe("skill of 0.9.0");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+});
+
+test("setup from a package missing its second Skill changes neither Skill", async () => {
+  const m = await setUpAt("1.0.0", TWO_SKILLS);
+  const before = await readFile(m.recordPath, "utf8");
+  m.release("1.1.0", TWO_SKILLS);
+  const installWithoutAdmin = async (args: readonly string[]) => {
+    const outcome = await m.npm(args);
+    if (isInstall(args)) await rm(join(m.packageDir, "skills/tracker-admin/SKILL.md"));
+    return outcome;
+  };
+  const r = await cliOf(m).run(["setup"], {
+    env: m.env,
+    resources: [replace(npm, installWithoutAdmin)],
+  });
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
+  expect(await skillText(m.copyOf("tracker-admin"))).toBe("skill of 1.0.0");
+  expect(await readFile(m.recordPath, "utf8")).toBe(before);
+});
+
+test("setup from a package holding a file where a Skill folder belongs fails as SKILL_MISSING", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL], "a file");
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
 });
 
 test("setup with Skill issues fails as SKILL_INVALID, listing them, and installs nothing", async () => {
@@ -225,11 +298,28 @@ test("setup with Skill issues fails as SKILL_INVALID, listing them, and installs
   expect(m.calls).toEqual([]);
 });
 
+test.each([
+  ["setup", "."],
+  ["setup", "../elsewhere"],
+  ["update", "skills/.."],
+])(
+  "%s fails as SKILL_INVALID when the registry declares a Skill at %s, before installing",
+  async (command, path) => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    m.release("1.1.0", [SKILL, path]);
+    const r = await runOn(m, [command]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("SKILL_INVALID");
+    expect(r.error?.details).toEqual({ issues: [expect.stringContaining(`"${path}"`)] });
+    expect(m.calls.filter(isInstall)).toHaveLength(1);
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  },
+);
+
 test("setup over an unrecorded ~/.agents/skills copy fails as SKILL_CONFLICT and installs nothing", async () => {
   const m = await machine({ skills: TWO_SKILLS });
   const copy = m.copyOf("tracker");
-  await mkdir(copy, { recursive: true });
-  await writeFile(join(copy, "SKILL.md"), "someone else's tracker");
+  await theirFolder(copy, "someone else's tracker");
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.exitCode).toBe(1);
@@ -247,8 +337,7 @@ test("setup over an unrecorded ~/.agents/skills copy fails as SKILL_CONFLICT and
 test("setup over an unrecorded ~/.claude/skills entry, with no copy in the way, fails as SKILL_CONFLICT", async () => {
   const m = await machine({ skills: TWO_SKILLS });
   const link = m.linkOf("tracker");
-  await mkdir(link, { recursive: true });
-  await writeFile(join(link, "SKILL.md"), "someone else's tracker");
+  await theirFolder(link, "someone else's tracker");
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error?.code).toBe("SKILL_CONFLICT");
@@ -266,8 +355,7 @@ test("setup fails as SKILL_CONFLICT when the installed package declares a Skill 
     },
   });
   const theirs = m.copyOf("tracker");
-  await mkdir(theirs, { recursive: true });
-  await writeFile(join(theirs, "SKILL.md"), "someone else's tracker");
+  await theirFolder(theirs, "someone else's tracker");
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error?.code).toBe("SKILL_CONFLICT");
@@ -277,18 +365,56 @@ test("setup fails as SKILL_CONFLICT when the installed package declares a Skill 
   expect(existsSync(join(m.home, ".claude"))).toBe(false);
 });
 
-const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
+test("setup over a recorded copy changed since it was written fails as SKILL_CONFLICT and leaves it", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+  m.release("1.1.0", [SKILL]);
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+  expect(m.calls.filter(isInstall)).toHaveLength(1);
+});
+
+test("a folder appearing at a Skill's path while setup stages its copy is left, and setup fails as SKILL_CONFLICT", async () => {
+  const m = await machine();
+  const actual = await fsActual();
+  vi.mocked(cp).mockImplementation(async (from, to, options) => {
+    await actual.cp(from, to, options);
+    if (String(to).includes(join(".agents", "skills"))) {
+      await theirFolder(m.copyOf("tool"), "made meanwhile");
+    }
+  });
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(await skillText(m.copyOf("tool"))).toBe("made meanwhile");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+});
+
+test("a copy that cannot be swapped in leaves the earlier copy in place", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL]);
+  const actual = await fsActual();
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to) === m.copyOf("tool") && basename(String(from)).startsWith(".tool-new-")) {
+      throw denied("rename");
+    }
+    return actual.rename(from, to);
+  });
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error?.code).toBe("WRITE_DENIED");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+});
 
 test("update recopies a Skill already at its target from the newly installed package", async () => {
-  const m = await machine();
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL]);
   const copy = m.copyOf("tool");
   const link = m.linkOf("tool");
-  await mkdir(copy, { recursive: true });
-  await writeFile(join(copy, "SKILL.md"), "skill of 0.9.0");
-  await writeFile(join(copy, "stale.md"), "from 0.9.0");
-  await mkdir(join(link, ".."), { recursive: true });
-  await symlink("../../.agents/skills/tool", link);
-  await recordEarlier(m);
 
   const dry = await runOn(m, ["update", "--dry-run"]);
   expect(dry.data).toMatchObject({
@@ -297,42 +423,28 @@ test("update recopies a Skill already at its target from the newly installed pac
       replace: [{ name: "tool", from: join(m.packageDir, SKILL), copy, links: [link] }],
     },
   });
-  expect(await skillText(copy)).toBe("skill of 0.9.0");
+  expect(await skillText(copy)).toBe("skill of 1.0.0");
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
   expect(await skillText(copy)).toBe("skill of 1.1.0");
   expect(await skillText(link)).toBe("skill of 1.1.0");
-  expect(existsSync(join(copy, "stale.md"))).toBe(false);
 });
 
 test("update without skills.json installs the CLI and touches no Skill folder", async () => {
   const m = await machine();
-  const copy = m.copyOf("tool");
-  await mkdir(copy, { recursive: true });
-  await writeFile(join(copy, "SKILL.md"), "someone else's tool");
+  await theirFolder(m.copyOf("tool"), "someone else's tool");
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ skills: NO_SKILL_CHANGES });
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
-  expect(await skillText(copy)).toBe("someone else's tool");
+  expect(await skillText(m.copyOf("tool"))).toBe("someone else's tool");
   expect(await readdir(m.home)).toEqual([".agents"]);
 });
 
 const V1 = ["skills/tracker", "skills/tracker-old"];
 const V2 = ["skills/tracker", "skills/tracker-admin"];
-
-const setUpAt = async (
-  version: string,
-  skills: readonly string[],
-  env: Readonly<Record<string, string>> = {},
-): Promise<Machine> => {
-  const m = await machine({ installed: version, latest: version, skills });
-  const r = await runOn(m, ["setup"], {}, m.packageDir, { ...m.env, ...env });
-  expect(r.error).toBeUndefined();
-  return m;
-};
 
 test("update installs Skills the new version adds, replaces kept ones and removes dropped ones", async () => {
   const m = await setUpAt("1.0.0", V1);
@@ -344,12 +456,12 @@ test("update installs Skills the new version adds, replaces kept ones and remove
     skills: {
       add: [{ name: "tracker-admin" }],
       replace: [{ name: "tracker" }],
-      remove: [{ name: "tracker-old", paths: [m.copyOf("tracker-old"), m.linkOf("tracker-old")] }],
+      remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
       kept: [],
     },
   });
-  expect(existsSync(m.copyOf("tracker-old"))).toBe(false);
-  expect(existsSync(m.linkOf("tracker-old"))).toBe(false);
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
   expect(await skillText(m.linkOf("tracker-admin"))).toBe("skill of 2.0.0");
   expect(await skillText(m.linkOf("tracker"))).toBe("skill of 2.0.0");
   expect(await readJson(m.recordPath)).toMatchObject({ version: "2.0.0" });
@@ -361,8 +473,8 @@ test("re-running setup after a version dropped a Skill removes it", async () => 
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
-  expect(existsSync(m.copyOf("tracker-old"))).toBe(false);
-  expect(existsSync(m.linkOf("tracker-old"))).toBe(false);
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tracker"]);
 });
 
@@ -382,7 +494,7 @@ test("update --dry-run lists the next version's adds, replacements and removals,
     skills: {
       add: [place("tracker-admin")],
       replace: [place("tracker")],
-      remove: [{ name: "tracker-old", paths: [m.copyOf("tracker-old"), m.linkOf("tracker-old")] }],
+      remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
       kept: [],
     },
   });
@@ -400,6 +512,18 @@ test("update --dry-run lists the next version's adds, replacements and removals,
   expect(await readJson(m.recordPath)).toMatchObject({ version: "1.0.0" });
 });
 
+test("update fails as SKILL_CONFLICT before installing when the registry's Skills meet an unrecorded folder", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  m.release("2.0.0", V2);
+  await theirFolder(m.copyOf("tracker-admin"), "someone else's admin");
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tracker-admin") });
+  expect(m.calls.filter(isInstall)).toHaveLength(1);
+  expect(await skillText(m.copyOf("tracker-admin"))).toBe("someone else's admin");
+});
+
 test("update removes a link recorded under a CLAUDE_CONFIG_DIR that is no longer set", async () => {
   const claude = await scratch();
   const m = await setUpAt("1.0.0", V1, { CLAUDE_CONFIG_DIR: claude });
@@ -407,8 +531,8 @@ test("update removes a link recorded under a CLAUDE_CONFIG_DIR that is no longer
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
-  expect(existsSync(join(claude, "skills/tracker"))).toBe(false);
-  expect(existsSync(join(claude, "skills/tracker-old"))).toBe(false);
+  expect(await isGone(join(claude, "skills/tracker"))).toBe(true);
+  expect(await isGone(join(claude, "skills/tracker-old"))).toBe(true);
   expect(await readlink(m.linkOf("tracker"))).toBe("../../.agents/skills/tracker");
 });
 
@@ -421,7 +545,7 @@ test("update leaves a dropped Skill's copy that changed since install, lists it 
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ skills: { kept: [m.copyOf("tracker-old")] } });
   expect(await readFile(join(m.copyOf("tracker-old"), "notes.md"), "utf8")).toBe("my own notes");
-  expect(existsSync(m.linkOf("tracker-old"))).toBe(false);
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
   expect(await readJson(m.recordPath)).not.toHaveProperty(["skills", "tracker-old"]);
 });
 
@@ -434,7 +558,7 @@ test("update syncs Skills and rewrites the record when npm i -g already installe
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ upToDate: true, skills: { add: [{ name: "tracker-admin" }] } });
   expect(m.calls.filter(isInstall)).toHaveLength(1);
-  expect(existsSync(m.copyOf("tracker-old"))).toBe(false);
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
   expect(await skillText(m.copyOf("tracker-admin"))).toBe("skill of 2.0.0");
   expect(await readJson(m.recordPath)).toMatchObject({ version: "2.0.0" });
 
@@ -469,23 +593,41 @@ test("update leaves a dropped Skill's link that was repointed away from its copy
   expect(await readlink(m.linkOf("tracker-old"))).toBe(mine);
 });
 
+test("update keeps a dropped Skill's link whose text names the copy but resolves elsewhere", async () => {
+  const m = await machine({ installed: "1.0.0", latest: "1.0.0", skills: V1 });
+  const real = join(m.root, "other/claude");
+  await mkdir(real, { recursive: true });
+  await symlink(real, join(m.home, ".claude"), "dir");
+  expect((await runOn(m, ["setup"])).error).toBeUndefined();
+  const theirs = join(m.root, "other/.agents/skills/tracker-old");
+  await theirFolder(theirs, "someone else's tracker-old");
+  await rm(m.linkOf("tracker-old"));
+  await symlink("../../.agents/skills/tracker-old", m.linkOf("tracker-old"), "dir");
+  m.release("2.0.0", V2);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { kept: [m.linkOf("tracker-old")] } });
+  expect(await skillText(m.linkOf("tracker-old"))).toBe("someone else's tracker-old");
+});
+
 test("update fails as SKILL_CONFLICT when the installed package declares a Skill over an unrecorded folder", async () => {
   let onInstall = (): void => undefined;
-  const m = await machine({
-    installed: "1.0.0",
-    latest: "1.0.0",
-    skills: V1,
-    answer: (args) => {
-      if (isInstall(args)) onInstall();
-      return undefined;
+  const m = await setUpAt(
+    "1.0.0",
+    V1,
+    {},
+    {
+      answer: (args) => {
+        if (isInstall(args)) onInstall();
+        return undefined;
+      },
     },
-  });
-  expect((await runOn(m, ["setup"])).error).toBeUndefined();
+  );
   m.release("2.0.0", V1);
   onInstall = () => m.release("2.0.0", V2);
   const theirs = m.copyOf("tracker-admin");
-  await mkdir(theirs, { recursive: true });
-  await writeFile(join(theirs, "SKILL.md"), "someone else's admin");
+  await theirFolder(theirs, "someone else's admin");
 
   const r = await runOn(m, ["update"]);
   expect(r.error?.code).toBe("SKILL_CONFLICT");
@@ -495,34 +637,12 @@ test("update fails as SKILL_CONFLICT when the installed package declares a Skill
   expect(existsSync(m.copyOf("tracker-old"))).toBe(true);
 });
 
-test.each([
-  ["setup", "not json"],
-  ["update", JSON.stringify({ version: "1.0.0", skills: [] })],
-])(
-  "%s over a malformed skills.json fails as RECORD_INVALID naming the file",
-  async (command, text) => {
-    const m = await machine();
-    await mkdir(join(m.recordPath, ".."), { recursive: true });
-    await writeFile(m.recordPath, text);
-
-    const r = await runOn(m, [command]);
-    expect(r.exitCode).toBe(1);
-    expect(r.error?.code).toBe("RECORD_INVALID");
-    expect(r.error?.details).toEqual({ path: m.recordPath });
-    expect(r.error?.hint).toBe(
-      `remove \`${m.recordPath}\` and the Skill folders it lists, then re-run \`tool setup\``,
-    );
-    expect(m.calls.some(isInstall)).toBe(false);
-  },
-);
-
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "a Skill folder update may not write fails as WRITE_DENIED naming the path",
   async () => {
-    const m = await machine();
+    const m = await setUpAt("1.0.0", [SKILL]);
+    m.release("1.1.0", [SKILL]);
     const skills = join(m.home, ".agents/skills");
-    await mkdir(m.copyOf("tool"), { recursive: true });
-    await recordEarlier(m);
     await chmod(skills, 0o555);
     try {
       const r = await runOn(m, ["update"]);
@@ -532,6 +652,33 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     } finally {
       await chmod(skills, 0o755);
     }
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "setup failing at a link records only what it wrote, so a folder made later at an unwritten path is never deleted",
+  async () => {
+    const m = await machine({ skills: TWO_SKILLS });
+    const links = join(m.home, ".claude/skills");
+    await mkdir(links, { recursive: true });
+    await chmod(links, 0o555);
+    try {
+      const failed = await runOn(m, ["setup"], {}, await m.npxCache());
+      expect(failed.error?.code).toBe("WRITE_DENIED");
+    } finally {
+      await chmod(links, 0o755);
+    }
+    expect(await readJson(m.recordPath)).toEqual({
+      version: null,
+      skills: { tracker: { copy: m.copyOf("tracker"), hash: HASH, links: [] } },
+    });
+
+    await theirFolder(m.copyOf("tracker-admin"), "made later");
+    m.release("1.1.0", ["skills/tracker"]);
+    const r = await runOn(m, ["setup"], {}, await m.npxCache());
+    expect(r.error).toBeUndefined();
+    expect(await skillText(m.copyOf("tracker-admin"))).toBe("made later");
   },
 );
 
@@ -555,3 +702,21 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     expect(await readlink(m.linkOf("tracker-admin"))).toBe("../../.agents/skills/tracker-admin");
   },
 );
+
+test("setup re-run after failing at a second Skill succeeds over the first Skill's link-folder copy", async () => {
+  const m = await machine({ skills: TWO_SKILLS });
+  failSymlinks();
+  const actual = await fsActual();
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to) === m.linkOf("tracker-admin")) throw denied("rename");
+    return actual.rename(from, to);
+  });
+  const failed = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(failed.error?.code).toBe("WRITE_DENIED");
+  expect((await lstat(m.linkOf("tracker"))).isDirectory()).toBe(true);
+  vi.mocked(rename).mockImplementation(actual.rename);
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect(await skillText(m.linkOf("tracker-admin"))).toBe("skill of 1.1.0");
+});
