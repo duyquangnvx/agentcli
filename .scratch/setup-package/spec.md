@@ -106,6 +106,18 @@ The [setup](../setup/spec.md) and [skills](../skills/spec.md) specs hold, togeth
 
 - The kernel exports `isShipped(path, files)`, its rule for "a `files` entry ships this path": equal, a parent folder, a glob, or no `files` at all. `skillIssues` needs the same rule for Skill paths. One rule keeps the two checks from drifting, which is the reason ADR 0015 gives for exporting `configDir`. It is recorded under Author API in the kernel spec.
 
+### Author API
+
+Changes and clarifications found while building, each with its reason:
+
+- **`globalSetup` grows with its slices** (slice 01): it returns `{ setup }` and takes `{ registry? }` until slice 02 adds `update` and slice 03 adds `links`. A stub `update` or an option nothing reads would be a shape no test pins.
+- **The `npm` Resource's value is the run function itself**, `ctx.npm(args)`, so a fake is a plain `async (args) => ({ code, stdout, stderr })` (slice 01).
+- **`code` is `number | null`, null when a signal ended npm** (slice 01), as Node reports it, rather than a made-up exit code.
+- **`setup` adds the registry flag to each argv before calling the Resource; the adapter adds nothing** (slice 01). The Resource is one module-level value shared by every CLI, while the registry belongs to each `globalSetup` call, and the fake must see the flag for a test to check it.
+- **A step during which the call's signal aborted fails as `NPM_FAILED` with `details.signal`, whatever npm's exit** (slice 01): `setup` reads `ctx.signal` after each npm call, so a fake needs no signal of its own, and the real adapter starts no npm once the signal has aborted.
+- **Real-npm tests run against a local registry server** (slice 01), so `npm view` needs no network and the cancellation fixture can block on a registry that never answers.
+- **`test:pack` shows one kernel by a declared code** (slice 01): its CLI's `setup --dry-run` on a name npm rejects locally must fail as `NPM_FAILED`, not `INTERNAL`.
+
 ### Environment
 
 `setup` and `update` declare optional `HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` (ADR 0003).

@@ -1,0 +1,191 @@
+import { createCli, replace } from "@duyquangnvx/agentcli";
+import { expect, test } from "vitest";
+import { z } from "zod";
+import { globalSetup, type NpmOutcome, npm } from "../src/index.ts";
+import { cliOf, isInstall, machine, npmFailure, REGISTRY_FLAG, runOn } from "./machine.ts";
+
+test("setup installs the latest version globally, with the registry flag on every npm call", async () => {
+  const m = await machine();
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
+});
+
+test("setup reinstalls a version already installed, to repair it", async () => {
+  const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+  const r = await runOn(m, ["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+});
+
+test("setup --dry-run shows the package, both versions and the prefix, and installs nothing", async () => {
+  const m = await machine();
+  const r = await runOn(m, ["setup", "--dry-run"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({
+    package: "@acme/tool",
+    from: "1.0.0",
+    latest: "1.1.0",
+    prefix: m.prefix,
+  });
+  expect(r.dryRun).toEqual({ command: "tool setup" });
+  expect(m.calls.some(isInstall)).toBe(false);
+});
+
+test("a registry option makes npm install from that registry instead of publishConfig.registry", async () => {
+  const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
+  const r = await runOn(m, ["setup"], { registry: "https://npm.acme.dev/" });
+  expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+});
+
+test("setup --help describes setup without a Setup Line, and lists the variables it reads", async () => {
+  const m = await machine();
+  const r = await runOn(m, ["setup", "--help"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout).toContain("Install the latest version of this CLI globally");
+  expect(r.stdout).not.toContain("npx");
+  for (const name of ["HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) {
+    expect(r.stdout).toContain(name);
+  }
+});
+
+test.each([
+  ["nothing", ""],
+  ["two paths", "/usr/local\n/usr/local\n"],
+  ["a relative path", "usr/local\n"],
+  ["the variable unexpanded", "%npm_config_global_prefix%\n"],
+])(
+  "npm printing %s as the global prefix fails as NPM_FAILED with what it printed",
+  async (_, stdout) => {
+    const m = await machine({
+      answer: (args) => (args[0] === "exec" ? { code: 0, stdout, stderr: "" } : undefined),
+    });
+    const r = await runOn(m, ["setup", "--dry-run"]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("NPM_FAILED");
+    expect(r.error?.details).toMatchObject({ stdout: stdout.trim() });
+  },
+);
+
+test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of its stderr", async () => {
+  const noise = Array.from({ length: 30 }, (_, i) => `npm http fetch ${i}`);
+  const stderr = [...noise, "npm error code ETARGET", "npm error notarget No matching version"];
+  const m = await machine({
+    answer: (args) => (isInstall(args) ? npmFailure(`${stderr.join("\n")}\n`) : undefined),
+  });
+  const r = await runOn(m, ["setup"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("NPM_FAILED");
+  expect(r.error?.details).toMatchObject({
+    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
+  });
+  const { stderr: tail } = z.object({ stderr: z.array(z.string()) }).parse(r.error?.details);
+  expect(tail.at(-1)).toBe("npm error notarget No matching version");
+  expect(tail).toContain("npm http fetch 29");
+  expect(tail).not.toContain("npm http fetch 0");
+});
+
+const NPM_VIEW_E404 = [
+  "npm error code E404",
+  "npm error 404 Not Found - GET https://npm.acme.dev/@acme%2ftool - Not found",
+  "npm error 404",
+  "npm error 404  The requested resource '@acme/tool@latest' could not be found or you do not have permission to access it.",
+].join("\n");
+
+const failingView = (args: readonly string[]) =>
+  args[0] === "view" ? npmFailure(NPM_VIEW_E404) : undefined;
+
+test("a registry without the package fails as PACKAGE_NOT_FOUND, naming the package and the registry", async () => {
+  const m = await machine({ answer: failingView });
+  const r = await runOn(m, ["setup", "--dry-run"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "PACKAGE_NOT_FOUND",
+    details: { package: "@acme/tool", registry: "https://npm.acme.dev/" },
+  });
+  expect(r.error?.hint).toMatch(/publish/);
+});
+
+test("a package missing from npm's own registry gives a null registry", async () => {
+  const m = await machine({ answer: failingView, manifest: { name: "tool", registry: undefined } });
+  const r = await runOn(m, ["setup", "--dry-run"]);
+  expect(r.error).toMatchObject({
+    code: "PACKAGE_NOT_FOUND",
+    details: { package: "tool", registry: null },
+  });
+});
+
+test("a dependency the registry lacks fails the install as NPM_FAILED with npm's stderr", async () => {
+  const stderr = [
+    "npm error code E404",
+    "npm error 404 Not Found - GET https://registry.npmjs.org/left-pad-gone - Not found",
+    "npm error 404  The requested resource 'left-pad-gone@^1.0.0' could not be found or you do not have permission to access it.",
+  ].join("\n");
+  const m = await machine({ answer: (args) => (isInstall(args) ? npmFailure(stderr) : undefined) });
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("NPM_FAILED");
+  expect(r.error?.details).toMatchObject({
+    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
+    stderr: stderr.split("\n"),
+  });
+});
+
+test("npm denied a write to the prefix fails as WRITE_DENIED, exit 5, naming the path", async () => {
+  const stderr = [
+    "npm error code EACCES",
+    "npm error syscall mkdir",
+    "npm error path /usr/local/lib/node_modules/@acme",
+    "npm error errno -13",
+  ].join("\n");
+  const m = await machine({ answer: (args) => (isInstall(args) ? npmFailure(stderr) : undefined) });
+  const r = await runOn(m, ["setup"]);
+  expect(r.exitCode).toBe(5);
+  expect(r.error?.code).toBe("WRITE_DENIED");
+  expect(r.error?.hint).toContain("/usr/local/lib/node_modules/@acme");
+});
+
+test("without packageDir in createCli, setup fails as INTERNAL naming the missing option", async () => {
+  const m = await machine();
+  const cli = createCli({ name: "tool", version: "1.0.0", commands: { ...globalSetup() } });
+  const r = await cli.run(["setup", "--dry-run"], { env: m.env, resources: [replace(npm, m.npm)] });
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toContain("packageDir");
+  expect(m.calls).toEqual([]);
+});
+
+test("a signal during an npm step fails as NPM_FAILED, naming the signal, with a hint to re-run setup", async () => {
+  const cancel = new AbortController();
+  const m = await machine();
+  const blocked = (): Promise<NpmOutcome> =>
+    new Promise((resolve) => {
+      cancel.signal.addEventListener("abort", () =>
+        resolve({ code: null, stdout: "", stderr: "" }),
+      );
+    });
+  const npmUntilCancelled = (args: readonly string[]) => {
+    if (isInstall(args)) {
+      setImmediate(() => cancel.abort("SIGTERM"));
+      return blocked();
+    }
+    return m.npm(args);
+  };
+  const r = await cliOf(m).run(["setup"], {
+    env: m.env,
+    signal: cancel.signal,
+    resources: [replace(npm, npmUntilCancelled)],
+  });
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "NPM_FAILED",
+    details: {
+      argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
+      signal: "SIGTERM",
+    },
+  });
+  expect(r.error?.hint).toContain("tool setup");
+  expect(r.error?.hint).toMatch(/partial/);
+});

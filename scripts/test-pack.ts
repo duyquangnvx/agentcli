@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -34,10 +42,34 @@ const publishables = (): Publishable[] =>
     .map((dir) => ({ dir, manifest: readManifest(dir) }))
     .filter(({ manifest }) => manifest.private !== true);
 
-const consumerOf = (name: string): string => `import * as entry from "${name}";
+const consumerOf = (names: readonly string[]): string =>
+  names
+    .map(
+      (name, i) =>
+        `import * as entry${i} from "${name}";\nexport type Entry${i} = typeof entry${i};\n`,
+    )
+    .join("");
 
-export type Entry = typeof entry;
+const SETUP_PACKAGE = "@duyquangnvx/agentcli-setup";
+
+// npm rejects the name before it reaches a registry, so the CliError setup throws shows whether the CLI has one kernel.
+const SETUP_CLI = `import { join } from "node:path";
+import { createCli } from "@duyquangnvx/agentcli";
+import { globalSetup } from "${SETUP_PACKAGE}";
+
+const packageDir = join(import.meta.dirname, "tool");
+const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+const help = await cli.run(["setup", "--help"]);
+if (help.exitCode !== 0 || !help.stdout.startsWith("Usage: tool setup")) {
+  throw new Error(\`setup --help failed: \${help.stdout}\${help.stderr}\`);
+}
+const failed = await cli.run(["setup", "--dry-run"]);
+if (failed.error?.code !== "NPM_FAILED") {
+  throw new Error(\`setup's CliError lost its code, so two kernels ran: \${failed.stderr}\`);
+}
 `;
+
+const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
 
 const TSCONFIG = {
   compilerOptions: {
@@ -49,7 +81,7 @@ const TSCONFIG = {
     noEmit: true,
     allowImportingTsExtensions: true,
   },
-  include: ["consumer.ts"],
+  include: ["*.ts"],
 };
 
 const run = (command: string, args: string[], cwd: string): void => {
@@ -83,31 +115,48 @@ const assertShipped = (installed: string, manifest: Manifest): void => {
   }
 };
 
-const testPack = ({ dir, manifest }: Publishable): void => {
+const packInto = (work: string, { dir }: Publishable): string => {
+  const before = new Set(readdirSync(work));
+  run("pnpm", ["pack", "--pack-destination", work], dir);
+  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz") && !before.has(name));
+  if (!tarball) throw new Error(`pnpm pack wrote no .tgz for ${dir} into ${work}`);
+  return tarball;
+};
+
+const testPack = (packages: readonly Publishable[]): void => {
   const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
-  const dist = join(dir, "dist");
+  const dists = packages.map(({ dir }) => join(dir, "dist"));
+  const names = new Set(packages.map(({ manifest }) => manifest.name));
   try {
-    rmSync(dist, { recursive: true, force: true });
-    run("pnpm", ["pack", "--pack-destination", work], dir);
-    const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
-    if (!tarball) throw new Error(`pnpm pack wrote no .tgz into ${work}`);
+    for (const dist of dists) rmSync(dist, { recursive: true, force: true });
+    const tarballs = packages.map((publishable) => packInto(work, publishable));
 
     writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
-    writeFileSync(join(work, "consumer.ts"), consumerOf(manifest.name));
+    writeFileSync(join(work, "consumer.ts"), consumerOf([...names]));
+    if (names.has(SETUP_PACKAGE)) {
+      writeFileSync(join(work, "setup-cli.ts"), SETUP_CLI);
+      mkdirSync(join(work, "tool"));
+      writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
+    }
     writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
-    const peers = Object.entries(manifest.peerDependencies ?? {}).map(
-      ([peer, range]) => `${peer}@${range}`,
-    );
-    run("pnpm", ["add", "--prefer-offline", `./${tarball}`, ...peers, "@types/node@^22"], work);
+    const peers = packages
+      .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
+      .filter(([peer]) => !names.has(peer))
+      .map(([peer, range]) => `${peer}@${range}`);
+    const local = tarballs.map((tarball) => `./${tarball}`);
+    run("pnpm", ["add", "--prefer-offline", ...local, ...new Set(peers), "@types/node@^22"], work);
 
-    assertShipped(join(work, "node_modules", manifest.name), manifest);
+    for (const { manifest } of packages) {
+      assertShipped(join(work, "node_modules", manifest.name), manifest);
+    }
     execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
-    console.log(`The packed ${manifest.name} installs, type-checks and runs.`);
+    if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);
+    console.log(`The packed ${[...names].join(" and ")} install side by side, type-check and run.`);
   } finally {
     rmSync(work, { recursive: true, force: true });
-    rmSync(dist, { recursive: true, force: true });
+    for (const dist of dists) rmSync(dist, { recursive: true, force: true });
   }
 };
 
-for (const publishable of publishables()) testPack(publishable);
+testPack(publishables());
