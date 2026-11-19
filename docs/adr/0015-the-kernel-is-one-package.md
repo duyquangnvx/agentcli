@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # The kernel is one package; setup, testkit and auth are sibling packages
