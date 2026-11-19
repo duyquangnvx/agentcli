@@ -157,7 +157,7 @@ test(
     expect(distinctArgvs(await exampleCalls(at))).toEqual([
       ["make", "--dry-run"],
       ["show", "a b"],
-      ["wipe", "x", "--dry-run"],
+      ["wipe", "--dry-run", "x"],
       ["wipe", "x"],
     ]);
   },

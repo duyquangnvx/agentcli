@@ -52,7 +52,8 @@ if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
 }`;
 
 export const CONFIRMATION_GUARD = `
-if (destructive.includes(argv[0]) && !argv.includes("--dry-run") && !argv.includes("--confirm")) {
+const flags = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
+if (destructive.includes(argv[0]) && !flags.includes("--dry-run") && !flags.includes("--confirm")) {
   fail("CONFIRMATION_REQUIRED", 2);
   process.exit();
 }`;

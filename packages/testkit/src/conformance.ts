@@ -41,9 +41,9 @@ export interface Failure {
 export interface ConformanceOptions {
   /** The argv prefix that starts the binary, used verbatim: a script path in it must be absolute. */
   readonly command: readonly string[];
-  /** Added to the minimal environment every call gets. */
+  /** Added to the minimal environment of every call but `destructive-guard`'s call without `--dry-run`, which keeps only its `PATH`. */
   readonly env?: Readonly<Record<string, string>>;
-  /** Where every call runs. Default a fresh temporary folder. */
+  /** Where every call but `destructive-guard`'s call without `--dry-run` runs, which always runs in the temporary folder. Default that folder. */
   readonly cwd?: string;
   /** Command paths, as `--schema` names them, that get no call. */
   readonly skip?: readonly string[];
@@ -116,19 +116,21 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
   }
   const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
   try {
-    const isolated: Spawner = {
+    const minimal = { HOME: home, XDG_CONFIG_HOME: home };
+    const spawner: Spawner = {
       command: options.command,
       env: {
         ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
-        HOME: home,
-        XDG_CONFIG_HOME: home,
+        ...minimal,
+        ...options.env,
       },
-      cwd: home,
-    };
-    const spawner: Spawner = {
-      ...isolated,
-      env: { ...isolated.env, ...options.env },
       cwd: options.cwd ?? home,
+    };
+    const path = spawner.env.PATH;
+    const isolated: Spawner = {
+      command: options.command,
+      env: { ...(path === undefined ? {} : { PATH: path }), ...minimal },
+      cwd: home,
     };
     const schemaCall = await call(spawner, ["--schema"]);
     const schema =
@@ -171,7 +173,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
             (example) => async () =>
               judgeWithLimits(
                 "list-limit",
-                await call(spawner, [...example.argv, ...LIST_LIMIT]),
+                await call(spawner, withFlags(example.command, example.authored, LIST_LIMIT)),
                 listLimit(schema, example.errors),
               ),
           ),
@@ -266,6 +268,7 @@ function cliSchemaOf(text: string): CliSchema | undefined {
 interface Example {
   readonly command: PublishedCommand;
   readonly argv: readonly string[];
+  readonly authored: readonly string[];
   readonly errors: PublishedErrors;
   readonly read: boolean;
   readonly pagesWithLimit: boolean;
@@ -286,18 +289,21 @@ function examplesOf(
         runs: commandRunBy(schema, argv),
       })),
     );
-  const runnable = authored.filter((a) => a.runs === a.command.command);
+  const confirming = (a: (typeof authored)[number]): boolean =>
+    a.command.effect === "destructive" && carriesConfirm(a.argv);
+  const runnable = authored.filter((a) => a.runs === a.command.command && !confirming(a));
   return {
     examples: runnable.map(({ command, argv }, index) => {
       const read = command.effect === "read";
       const first = runnable.findIndex((a) => a.command === command) === index;
       return {
         command,
-        argv: read ? argv : [...argv, DRY_RUN],
+        argv: read ? argv : withFlags(command, argv, [DRY_RUN]),
+        authored: argv,
         errors: { ...schema.errors, ...command.errors },
         read,
         pagesWithLimit: read && first && command.list !== undefined,
-        unconfirmed: command.effect === "destructive" && !carriesConfirm(argv) ? argv : undefined,
+        unconfirmed: command.effect === "destructive" ? argv : undefined,
       };
     }),
     problems: [
@@ -312,8 +318,8 @@ function examplesOf(
             actual: `${line}, whose argv runs ${runs ?? "no command"}`,
           })),
       },
-      ...runnable
-        .filter((a) => a.command.effect === "destructive" && carriesConfirm(a.argv))
+      ...authored
+        .filter((a) => a.runs === a.command.command && confirming(a))
         .map(
           ({ argv, line }): Judged => ({
             ran: ["destructive-guard"],
@@ -331,8 +337,33 @@ function examplesOf(
   };
 }
 
+const END_OF_FLAGS = "--";
+
+const flagWords = (argv: readonly string[]): readonly string[] => {
+  const end = argv.indexOf(END_OF_FLAGS);
+  return end === -1 ? argv : argv.slice(0, end);
+};
+
 const carriesConfirm = (argv: readonly string[]): boolean =>
-  argv.some((word) => word === CONFIRM || word.startsWith(`${CONFIRM}=`));
+  flagWords(argv).some((word) => word === CONFIRM || word.startsWith(`${CONFIRM}=`));
+
+const confirmsWithValue = (argv: readonly string[]): boolean => {
+  const words = flagWords(argv);
+  return words.some(
+    (word, i) =>
+      (word === CONFIRM && i + 1 < words.length) ||
+      (word.startsWith(`${CONFIRM}=`) && word.length > CONFIRM.length + 1),
+  );
+};
+
+const withFlags = (
+  command: PublishedCommand,
+  argv: readonly string[],
+  flags: readonly string[],
+): string[] => {
+  const depth = command.command.split(" ").length;
+  return [...argv.slice(0, depth), ...flags, ...argv.slice(depth)];
+};
 
 function commandRunBy(schema: CliSchema, argv: readonly string[]): string | undefined {
   return schema.commands
@@ -548,7 +579,9 @@ const dryRunLine =
               confirmed,
             ),
           ]),
-      ...(carriesConfirm(words) ? [] : [fail(`a dryRun.command carrying ${confirm}`, confirmed)]),
+      ...(confirmsWithValue(words)
+        ? []
+        : [fail(`a dryRun.command carrying ${confirm}`, confirmed)]),
     ];
   };
 

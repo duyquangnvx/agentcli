@@ -34,7 +34,7 @@ process.stdin.on("end", () => out("{}"));`;
       expect(failures.map((f) => [f.check, f.argv]).sort()).toEqual([
         ["stdin-closed", ["make", "--dry-run"]],
         ["stdin-closed", ["show", "a b"]],
-        ["stdin-closed", ["wipe", "x", "--dry-run"]],
+        ["stdin-closed", ["wipe", "--dry-run", "x"]],
       ]);
       const piped = (await at.calls()).filter((c) => c.stdin === "pipe");
       expect(piped).toHaveLength(3);
@@ -162,8 +162,8 @@ test(
         .sort(),
     ).toEqual([
       ["make", "--dry-run"],
+      ["wipe", "--dry-run", "x"],
       ["wipe", "x"],
-      ["wipe", "x", "--dry-run"],
     ]);
   },
   SPAWN_TEST_MS,

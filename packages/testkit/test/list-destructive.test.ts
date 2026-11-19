@@ -1,8 +1,10 @@
-import { basename } from "node:path";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
+import { z } from "zod";
 import { checkConformance } from "../src/index.ts";
-import { check, SCHEMA, SPAWN_TEST_MS, test, UNGUARDED_USAGE } from "./fake.ts";
+import { check, type Logged, SCHEMA, SPAWN_TEST_MS, test, UNGUARDED_USAGE } from "./fake.ts";
 
 const LIST_SCHEMA = {
   ...SCHEMA,
@@ -23,7 +25,7 @@ const LIST_SCHEMA = {
   ],
 };
 
-const LIMITED = ["items", "--tag", "a", "--limit", "1"];
+const LIMITED = ["items", "--limit", "1", "--tag", "a"];
 
 test(
   "a List Command's first example runs once more with --limit 1",
@@ -210,11 +212,12 @@ const withWipeExamples = (examples: readonly { line: string; argv: string[] }[])
 });
 
 test(
-  "a destructive example that carries --confirm fails destructive-guard and never runs without --dry-run",
+  "a destructive example that carries --confirm before any -- fails destructive-guard and is never run",
   async ({ at }) => {
     const examples = [
       { line: "fake wipe x --confirm x", argv: ["wipe", "x", "--confirm", "x"] },
       { line: "fake wipe x --confirm=x", argv: ["wipe", "x", "--confirm=x"] },
+      { line: "fake wipe --name --confirm", argv: ["wipe", "--name", "--confirm"] },
     ];
     const { ran, failures } = await check(at, 'out("{}")', {
       schema: withWipeExamples(examples),
@@ -228,8 +231,15 @@ test(
       })),
     );
     expect(ran).toContain("destructive-guard");
-    const wipes = (await at.calls()).filter((c) => c.argv[0] === "wipe");
-    expect(wipes.filter((c) => !c.argv.includes("--dry-run"))).toEqual([]);
+    expect((await at.calls()).filter((c) => c.argv[0] === "wipe")).toEqual([]);
+    const afterEnd = { line: "fake wipe -- --confirm", argv: ["wipe", "--", "--confirm"] };
+    expect(
+      (await check(at, 'out("{}")', { schema: withWipeExamples([afterEnd]) })).failures,
+    ).toEqual([]);
+    expect(distinctArgvs((await at.calls()).filter((c) => c.argv[0] === "wipe"))).toEqual([
+      ["wipe", "--", "--confirm"],
+      ["wipe", "--dry-run", "--", "--confirm"],
+    ]);
   },
   SPAWN_TEST_MS,
 );
@@ -243,13 +253,18 @@ test(
     const failures = async (command: unknown) =>
       (await check(at, withDryRun({ command }))).failures;
     expect(await failures("fake wipe x --confirm x")).toEqual([]);
+    expect(await failures("fake wipe x --confirm=x")).toEqual([]);
     expect(await failures("fake 'wipe' 'it'\\''s' --confirm 'it'\\''s'")).toEqual([]);
-    const argv = ["wipe", "x", "--dry-run"];
+    const argv = ["wipe", "--dry-run", "x"];
     const runs = "a dryRun.command whose words after the CLI name run wipe";
     const confirms = "a dryRun.command carrying --confirm <name>";
     const cases: [unknown, [string, unknown][]][] = [
       ["fake wipe x", [[confirms, "fake wipe x"]]],
       ["fake wipe 'x --confirm x'", [[confirms, "fake wipe 'x --confirm x'"]]],
+      ["fake wipe x --confirm", [[confirms, "fake wipe x --confirm"]]],
+      ["fake wipe x --confirm=", [[confirms, "fake wipe x --confirm="]]],
+      ["fake wipe x -- --confirm x", [[confirms, "fake wipe x -- --confirm x"]]],
+      ["fake wipe x --confirm -- x", [[confirms, "fake wipe x --confirm -- x"]]],
       ["fake make x --confirm x", [[runs, "fake make x --confirm x"]]],
       [7, [["a dryRun line whose dryRun.command is a string", '{"dryRun":{"command":7}}']]],
     ];
@@ -265,7 +280,7 @@ test(
     }
     expect((await at.calls()).filter((c) => c.argv.includes("--confirm"))).toEqual([]);
   },
-  6 * SPAWN_TEST_MS,
+  10 * SPAWN_TEST_MS,
 );
 
 const quotingCli = fileURLToPath(new URL("./fixtures/quoting-cli.ts", import.meta.url));
@@ -278,6 +293,76 @@ test(
     });
     expect(failures).toEqual([]);
     expect(ran).toEqual(expect.arrayContaining(["list-limit", "destructive-guard"]));
+  },
+  SPAWN_TEST_MS,
+);
+
+const distinctArgvs = (calls: readonly Logged[]): string[][] =>
+  [...new Set(calls.map((c) => JSON.stringify(c.argv)))]
+    .sort()
+    .map((argv) => z.array(z.string()).parse(JSON.parse(argv)));
+
+test(
+  "the testkit puts the flags it adds right after the command path, so no example word can take them as its value",
+  async ({ at }) => {
+    const examples = [{ line: "fake wipe x --note", argv: ["wipe", "x", "--note"] }];
+    await check(at, 'out("[]")', { schema: withWipeExamples(examples) });
+    await check(at, 'out("[]")', { schema: LIST_SCHEMA });
+    const derived = (await at.calls()).filter((c) =>
+      c.argv.some((word) => word === "--dry-run" || word === "--limit"),
+    );
+    expect(distinctArgvs(derived)).toEqual([
+      ["items", "--limit", "1", "--tag", "a"],
+      ["make", "--dry-run"],
+      ["wipe", "--dry-run", "x", "--note"],
+    ]);
+  },
+  2 * SPAWN_TEST_MS,
+);
+
+test(
+  "destructive-guard's call keeps the PATH every other call uses",
+  async ({ at }) => {
+    const bin = join(at.dir, "bin");
+    await mkdir(bin);
+    await symlink(process.execPath, join(bin, "testkit-node"));
+    const [, script = ""] = await at.fake('out("{}")');
+    const { failures } = await checkConformance({
+      command: ["testkit-node", script],
+      env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+    });
+    expect(failures).toEqual([]);
+    const guard = (await at.calls()).filter((c) => c.argv.join(" ") === "wipe x");
+    expect(guard.map((c) => c.env.PATH)).toEqual([`${bin}:${process.env.PATH ?? ""}`]);
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "the kernel's dryRun line is judged: one that loses its --confirm fails destructive-guard",
+  async ({ at }) => {
+    const wrapper = join(at.dir, "strip-confirm.mjs");
+    await writeFile(
+      wrapper,
+      `import { spawnSync } from "node:child_process";
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
+}
+const r = spawnSync(process.execPath, ["--conditions=source", ${JSON.stringify(quotingCli)}, ...process.argv.slice(2)], { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8" });
+process.stdout.write(r.stdout);
+process.stderr.write(r.stderr.replace(/^({"dryRun".*) --confirm /m, "$1 --keep "));
+process.exitCode = r.status ?? 1;
+`,
+    );
+    const { failures } = await checkConformance({ command: [process.execPath, wrapper] });
+    expect(failures.filter((f) => f.check === "destructive-guard")).toEqual([
+      {
+        check: "destructive-guard",
+        argv: ["forget", "--dry-run", "it's done"],
+        expected: "a dryRun.command carrying --confirm <name>",
+        actual: "fixture forget 'it'\\''s done' --keep 'it'\\''s done'",
+      },
+    ]);
   },
   SPAWN_TEST_MS,
 );

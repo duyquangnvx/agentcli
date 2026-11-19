@@ -41,7 +41,7 @@ test(
       },
       {
         check: "undeclared-code",
-        argv: ["wipe", "x", "--dry-run"],
+        argv: ["wipe", "--dry-run", "x"],
         expected: "a code in the command's errors or the framework's codes in --schema",
         actual: "constructor",
       },
