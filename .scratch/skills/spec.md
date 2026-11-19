@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+The setup half is built by [the setup package spec](../setup-package/spec.md), which records where the port departs from it.
+
 ## Why
 
 `globalSetup` takes one Skill folder, a renamed Skill stays behind on the machine, and a CLI has no way to ship reference docs an agent can find from its Skill. See [ADR 0014](../../docs/adr/0014-a-cli-ships-a-folder-of-skills.md), which moves to `accepted` when the last ticket here lands. Sprint 2b of [the completion map](../completion/map.md).

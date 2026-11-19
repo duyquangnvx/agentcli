@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the setup package spec](../setup-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-setup` and records where the port departs from it.
+
 ## Why
 
 An agent can only call a CLI that is on `PATH`, and it only calls it well with the CLI's skill loaded. Getting both onto a machine takes several hand-typed steps today:

@@ -1,0 +1,173 @@
+# Setup package
+
+Status: ready-for-agent
+
+This spec ports `setup` and the Skill sync onto the rewritten kernel. They become a sibling package, `@duyquangnvx/agentcli-setup`. The design was grilled on 2026-11-19. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md), and design vocabulary comes from the `codebase-design` skill. Two specs are fixed inputs and are not reopened: [setup](../setup/spec.md), for npm, `setup`, `update` and the Error Codes, and [skills](../skills/spec.md), for the sync, the record and docs. This spec records only where the port departs from them, and the slices.
+
+## Problem Statement
+
+The kernel rewrite deleted `agentcli/setup`. A CLI built on the new kernel cannot install itself or its Skills, so an Operator is back to typing several steps by hand:
+
+- a global install from the right registry;
+- a copy of each Skill into every harness folder;
+- an upgrade of both, later.
+
+Each step fails in known ways. Under nvm, the `npm` on `PATH` installs beside the old version. A forgotten Skill leaves an agent driving a new CLI with an old Skill. The decided design exists in two specs and in v0.1.3 code. That code was a subpath of a single package, so it cannot be reused: it reached the kernel through internals and was held apart only by a lint rule.
+
+## Solution
+
+`@duyquangnvx/agentcli-setup` gives any CLI on the kernel two commands, `setup` and `update`, through `globalSetup()`. Pasting the Setup Line on a machine with nothing installed leaves a globally installed CLI with every declared Skill in `~/.agents/skills` and a link to each in `~/.claude/skills`. `update` upgrades the CLI and syncs its Skills together. The package uses only the kernel's public entry, which is a peer dependency, so every CLI runs on exactly one kernel. It is built in five vertical slices, and nothing is released until the last one.
+
+## User Stories
+
+Operator, Author and Caller are as in the Glossary. Maintainer is whoever builds agentcli.
+
+### Installing
+
+1. As an Operator, I want to paste one Setup Line on a machine with nothing installed, so that the CLI and its Skills end up installed globally.
+2. As an Operator, I want `setup` to use the npm beside the running Node, so that under nvm the new version replaces the old one instead of landing beside it.
+3. As an Operator, I want `setup` to reinstall a version that is already installed, so that re-running it repairs a broken install.
+4. As an Operator, I want `setup --dry-run` to show the package, the version it comes from, the latest version, the prefix and the Skill changes, without changing anything, so that I can see what will happen first.
+5. As an Operator, I want the registry flag on every npm call, so that my `.npmrc` does not need the scope configured.
+6. As an Operator, I want the global prefix resolved the way npm resolves it, even inside a project with its own `.npmrc` or with workspaces, and even when the path holds a UUID, so that the install lands where a global install belongs.
+7. As an Operator, I want `setup` to work from `npx`, from a global install, or from a linked dev build, so that it never matters how I started it.
+
+### Updating
+
+8. As an Operator, I want `update` to install the latest version only when it is newer, so that it never downgrades, including a release that is newer than its own prerelease.
+9. As an Operator, I want `update` on the latest version, or a newer one, to change nothing and say so in its data, so that re-running it is safe.
+10. As an Operator, I want `update` to refuse anything other than an npm global install that is a real directory, with the Setup Line as its hint, so that a linked dev build or an `npx` cache is never overwritten.
+11. As an Operator, I want `update` to sync Skills when the record's version differs from the running version, so that a CLI upgraded with `npm i -g` still gets its new Skills.
+12. As an Operator, I want `update` with no record to install the CLI and leave Skills alone, so that it never writes Skills that `setup` did not put there.
+
+### Skills
+
+13. As an Operator, I want every declared Skill copied to `~/.agents/skills/<name>` and linked in `~/.claude/skills/<name>`, so that each harness sees a single copy.
+14. As an Operator, I want the link folder to follow `CLAUDE_CONFIG_DIR` when it is set, so that a non-default Claude Code config also gets the Skills.
+15. As an Operator, I want a copy wherever a symlink cannot be made, so that Windows without developer mode still works.
+16. As an Operator, I want the Skills read from the installed package, never from the running one, so that the Skills always match the CLI that will run, and a copy made under `npx` never points into a cache.
+17. As an Operator, I want a sync to add new Skills, replace kept ones and remove dropped ones, so that a renamed Skill never stays behind.
+18. As an Operator, I want a removal to delete only recorded paths, and a link only while it still points at its copy, so that `setup` never deletes something I made.
+19. As an Operator, I want a dropped Skill whose copy I changed to be kept and listed as `kept`, so that my edits survive.
+20. As an Operator, I want `SKILL_CONFLICT` before anything installs when an unrecorded path is in the way, with the hint naming it, so that I decide what happens to it.
+21. As an Operator, I want `--dry-run` on either command to list the Skills it would add, replace and remove, with `update` reading that list from the registry, so that I see the next version's Skills before installing it.
+22. As an Operator, I want `skills.json` in the CLI's config folder (under `XDG_CONFIG_HOME` when that is set) to record each copy and link, so that the next sync knows what it owns.
+23. As a Caller, I want each installed Skill to have a `docs` folder that links to, or copies, the installed package's docs, so that `SKILL.md` can link `docs/<file>.md`.
+
+### Failing
+
+24. As a Caller, I want npm's non-zero exit to fail as `NPM_FAILED`, with its argv and the last lines of its stderr in `details`, so that I see npm's own words without its noise.
+25. As a Caller, I want a package the registry lacks to fail as `PACKAGE_NOT_FOUND`, naming the package and the registry, so that I know whether to fix the name, the registry or the publish.
+26. As a Caller, I want `EACCES` or `EPERM` from any step to fail as `WRITE_DENIED`, naming the path, so that I know which folder needs permissions.
+27. As a Caller, I want an installed package that lacks a Skill's `SKILL.md` to fail as `SKILL_MISSING` and keep the Skill already on the machine, so that a bad publish does not delete a working Skill.
+28. As a Caller, I want Ctrl-C or SIGTERM during an npm step to stop npm and end the call within the kernel's grace, with an Error Line saying the install may be partial and to re-run `setup`, so that no orphaned npm keeps installing after I was told the call ended.
+29. As a Caller, I want `setup` and `update` to declare every code they can fail with, so that `--schema` lists them.
+
+### Authoring
+
+30. As an Author, I want `const { setup, update } = globalSetup({ registry?, links? })` added to my tree, so that two lines give my CLI both commands.
+31. As an Author, I want `setup` and `update` to read everything from `ctx.cli` and `package.json`, so that I declare the name, registry and Skills only once.
+32. As an Author, I want `skillIssues(packageDir)` to list what is wrong with my declared Skills (wrong shape, no `SKILL.md`, a duplicate name, a Skill holding its own `docs` folder, a path not in `files`), so that one test catches a bad Skill before I publish.
+33. As an Author, I want `setup` to fail as `SKILL_INVALID` with those issues before installing, so that a Skill the test missed never reaches a machine.
+34. As an Author, I want `setupLineOf(packageDir, { registry? })`, so that a test can check the README and the Skill hold the right Setup Line.
+35. As an Author, I want to replace the exported `npm` Resource and pass `HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` through `cli.run`'s `env`, so that I can test my CLI's setup without touching the real machine.
+36. As an Author, I want the ship-a-cli how-to to cover `files`, `publishConfig.registry`, `agentcli.skills`, `globalSetup`, the Setup Line test and the `skillIssues` test, so that shipping a CLI is one guide.
+
+### Building agentcli
+
+37. As a Maintainer, I want setup to be a sibling package with the kernel and zod as peer dependencies, so that `CliError` and `Resume` are always the one kernel's classes.
+38. As a Maintainer, I want `test:pack` to install the kernel and setup tarballs side by side and build a CLI with `setup` and `update`, so that the published pair is shown to work together.
+39. As a Maintainer, I want the example CLI to have `setup` and `update`, so that `pnpm example setup --dry-run` exercises the package on its source.
+
+## Implementation Decisions
+
+### Inputs
+
+The [setup](../setup/spec.md) and [skills](../skills/spec.md) specs hold, together with ADRs 0009, 0014 and 0015, except where this section changes them. Each change is recorded here with its reason. The kernel parts of the skills spec are already superseded by the [kernel spec](../kernel/spec.md) (Package metadata).
+
+### Package
+
+- `@duyquangnvx/agentcli-setup` lives in its own workspace package beside the kernel.
+- `@duyquangnvx/agentcli` and `zod` are peerDependencies, never dependencies. Two copies of the kernel would mean two `CliError` classes, and the framework tells a declared error from an `INTERNAL` one by identity. The kernel peer is pinned to the workspace version and rewritten at pack. The package is released under the shared version (ADR 0015).
+- It imports only the kernel's public entry, zod and `node:` builtins. The package boundary enforces that rule, so v0.1.3's boundary test and Biome rule are dropped.
+
+### Public interface
+
+- `globalSetup({ registry?, links? })` returns `{ setup, update }`.
+  - The `npm` and `home` options are dropped. The Resource and `env` below replace them as seams.
+  - Without `packageDir` in `createCli`, either command fails as `INTERNAL`, naming the missing option.
+- `npm` is a Resource from `defineResource`. Its value is `run(args) → Promise<{ code, stdout, stderr }>`. It returns npm's raw outcome and never throws on a non-zero exit, so the meaning of an outcome is decided in setup and is covered by the same tests.
+  - The real adapter spawns `process.execPath <npm-cli.js>` beside Node with the registry flag. It wires the Resource's `signal` to the child, as described under Cancellation.
+- `skillIssues(packageDir) → string[]` reads `package.json` `agentcli.skills` and reports the issues in user story 32. They are the checks that v0.1.3's `createCli` ran and that the kernel dropped.
+- `setupLineOf(packageDir, { registry? }) → string`.
+- Nothing else is exported. The Error Codes stay internal to the two commands.
+
+### Kernel change
+
+- The kernel exports `isShipped(path, files)`, its rule for "a `files` entry ships this path": equal, a parent folder, a glob, or no `files` at all. `skillIssues` needs the same rule for Skill paths. One rule keeps the two checks from drifting, which is the reason ADR 0015 gives for exporting `configDir`. It is recorded under Author API in the kernel spec.
+
+### Environment
+
+`setup` and `update` declare optional `HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` (ADR 0003).
+
+- `HOME` falls back to `os.homedir()`.
+- The record's folder is `configDir(ctx.cli, ctx.env)`.
+- Declaring these variables is what lets a test point the whole machine at a scratch folder through `cli.run`'s `env`, which defaults to empty. It also keeps a developer's real home out of every test.
+
+### Commands
+
+Both commands are `effect: "write"` with no Target. The changes they make can be undone by running them again, and `--dry-run` shows the plan (ADR 0001). Their data, plan steps, `update`'s install rule and the Setup Line are as in the setup spec. The changes are:
+
+- **`SKILL_INVALID`** (failure): `plan` runs `skillIssues` on the running package and fails before installing. `details.issues` lists the issues, and the hint addresses the Author.
+- **Stale-Skills notice dropped:** root `--help` no longer names a recorded Skills version, and an invalid `skills.json` no longer affects `--help`. That notice was the CLI pointing at its own Skills, which the kernel spec rules out. `update` still syncs when the record's version differs from the running version.
+- **Cancellation:** when the call's signal aborts during an npm step, the `npm` Resource sends SIGTERM to npm and waits for it to exit, within the kernel's `ABORT_GRACE_MS`.
+  - The step then fails as `NPM_FAILED` with `details.signal`. The hint says the install may be partial and to re-run `<cli> setup`.
+  - The call ends inside the grace, with its own Error Line.
+  - Without this wiring, `main()`'s `process.exit` would leave npm running as an orphan whenever the signal reached only the CLI's process.
+  - No new code is added. The hint tells an agent what to do, and the setup spec's out-of-scope "Ctrl-C during the install" was only about finishing the step on purpose.
+
+### Skills and docs sync
+
+The sync is internal to `setup` and `update`, with no public hook. Only one adapter, the sync, would use a hook, so it would be a hypothetical seam. A hook can be added later without breaking anything. There is no separate skills package. Declaring, the record, sync rules, conflicts, `kept`, links, the copy fallback and the `docs` link are as in the skills spec.
+
+### Slices
+
+Each slice has one ticket under [issues/](issues/), done in this order with no release between them. A Skill is never written before the record that owns it exists, so "no record → leave Skills alone" holds at every step.
+
+| # | Slice |
+|---|---|
+| 01 | Package skeleton, peer deps, `test:pack` for both packages, the `npm` Resource (npm beside Node, signal-aware), `setup` without Skills, the Setup Line, `setupLineOf`, the npm Error Codes |
+| 02 | `update`: detecting a global install, `NOT_GLOBAL_INSTALL`, never downgrading |
+| 03 | The Skill sync: `agentcli.skills`, `skillIssues` / `SKILL_INVALID`, copies and links, the `skills.json` record, `SKILL_CONFLICT`, `SKILL_MISSING`, `CLAUDE_CONFIG_DIR`, removals and `kept`, the dry-run listing; the kernel's `isShipped` export |
+| 04 | Docs in each Skill: a symlink, or a copy where a link cannot be made |
+| 05 | Example CLI with `setup`/`update`, the ship-a-cli how-to, README, ADR 0009's title and ADR 0014 to accepted |
+
+## Testing Decisions
+
+- **What a good test is:** a test checks what an Operator, Caller or Author can observe. That means the exit code, the Error Line, `RunResult.data` and `dryRun`, the npm argv the fake received, and the files and links in the scratch home. It never checks a module's internals, and it never asserts what the fake npm was told to return.
+- **Seams:**
+  - The main seam is `cli.run` on a CLI built with `globalSetup()`.
+    - Most tests run it with `resources: [replace(npm, fake)]` and with `env` pointing `HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` at a scratch folder. The fake answers `view`, `exec` and `install`, writes the "installed" package into a scratch prefix on install, and records each argv.
+    - A few tests run it without `replace`, on the real npm beside Node: a prefix holding a UUID, a project `.npmrc` or workspaces, `update` from a dev build, and cancellation. The cancellation test uses a spawned fixture CLI whose npm step blocks: it sends SIGTERM and expects the call to end with the `NPM_FAILED` hint within the grace and no npm child left behind.
+  - `skillIssues` and `setupLineOf` are tested directly, as an Author's test would call them.
+  - `test:pack` installs both tarballs into one scratch project, type-checks it, and runs a CLI's `setup --help`.
+- **Symlink failure:** a test simulates it by stubbing `node:fs` `symlink` to reject with `EPERM`, as v0.1.3 did. No real Windows run is needed.
+- **Acceptance:** [behaviours.md](behaviours.md) lists every behaviour v0.1.3's setup and skills tests pinned, with lines changed by this spec rewritten and linked. A slice is done when every line in its groups has a test.
+- **Prior art:** `34bc5a1:test/setup.test.ts`, `skills-sync.test.ts` and `setup-machine.ts`, the fake machine. Also the kernel's `examples/todo/test/todo.test.ts` for `cli.run` with `replace`.
+- **How slices are built:** test-first (`/tdd`): one behaviour, its test, then the code.
+
+## Out of Scope
+
+- `doctor` (kernel spec, Further Notes).
+- Installs by pnpm, yarn or bun. `update` refuses them as `NOT_GLOBAL_INSTALL`.
+- Installing a subset of Skills, Skills for a dependency install, and installing through Vercel's `skills` CLI (skills spec).
+- A public post-install hook.
+- The stale-Skills notice in root `--help`.
+- Printing upgrade steps from `CHANGELOG.md`.
+- The docs-lint `checkDocs` Skill checks, which come with the docs-lint package.
+- Publishing. The release is the user's call.
+
+## Further Notes
+
+- The kernel spec's deferred item "setup-package Skill checks" is `skillIssues` here.
+- After slice 05, check `globalSetup`'s options and the `npm` Resource's shape against the example and the how-to. Any narrowing found is recorded here, as the kernel spec did under Author API.
