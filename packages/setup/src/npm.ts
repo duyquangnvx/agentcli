@@ -92,14 +92,21 @@ const npmBesideNode =
         windowsHide: true,
       });
       let killTimer: NodeJS.Timeout | undefined;
+      let killed = false;
+      // Once, so a later kill cannot reach another group that reused the PGID.
+      const kill = () => {
+        if (killed) return;
+        killed = true;
+        signalTree(child, "SIGKILL", log);
+      };
       // npm ignores SIGTERM while it waits on a tarball, so it is killed once the grace runs out.
       const stop = () => {
         signalTree(child, "SIGTERM", log);
-        killTimer = setTimeout(() => signalTree(child, "SIGKILL", log), NPM_KILL_GRACE_MS);
+        killTimer = setTimeout(kill, NPM_KILL_GRACE_MS);
       };
       const settle = (outcome: NpmOutcome) => {
         clearTimeout(killTimer);
-        if (signal.aborted) signalTree(child, "SIGKILL", log);
+        if (signal.aborted) kill();
         signal.removeEventListener("abort", stop);
         resolve(outcome);
       };
@@ -152,7 +159,7 @@ const printedPrefix = (stdout: string): string =>
 export interface PackageNpm {
   latestVersion(): Promise<string>;
   globalPrefix(): Promise<string>;
-  install(version: string, prefix: string): Promise<void>;
+  install(version: string): Promise<void>;
 }
 
 export interface NpmCalls {
@@ -219,8 +226,8 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       }
       return prefix;
     },
-    install: async (version, prefix) => {
-      await stdoutOf(["install", "-g", `${pkg.name}@${version}`, `--prefix=${prefix}`]);
+    install: async (version) => {
+      await stdoutOf(["install", "-g", `${pkg.name}@${version}`]);
     },
   };
 };

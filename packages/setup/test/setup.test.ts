@@ -11,13 +11,7 @@ test("setup installs the latest version globally, with the registry flag on ever
   const r = await runOn(m, ["setup"]);
   expect(r.error).toBeUndefined();
   expect(r.exitCode).toBe(0);
-  expect(m.calls).toContainEqual([
-    "install",
-    "-g",
-    "@acme/tool@1.1.0",
-    `--prefix=${m.prefix}`,
-    REGISTRY_FLAG,
-  ]);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
 });
 
@@ -25,13 +19,7 @@ test("setup reinstalls a version already installed, to repair it", async () => {
   const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
   const r = await runOn(m, ["setup"]);
   expect(r.exitCode).toBe(0);
-  expect(m.calls).toContainEqual([
-    "install",
-    "-g",
-    "@acme/tool@1.1.0",
-    `--prefix=${m.prefix}`,
-    REGISTRY_FLAG,
-  ]);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
 });
 
 test("setup --dry-run shows the package, both versions and the prefix, and installs nothing", async () => {
@@ -53,13 +41,7 @@ test("a registry option makes npm install from that registry instead of publishC
   const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
   const r = await runOn(m, ["setup"], { registry: "https://npm.acme.dev/" });
   expect(r.exitCode).toBe(0);
-  expect(m.calls).toContainEqual([
-    "install",
-    "-g",
-    "@acme/tool@1.1.0",
-    `--prefix=${m.prefix}`,
-    REGISTRY_FLAG,
-  ]);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
 });
 
 test("setup --help describes setup without a Setup Line, and lists the variables it reads", async () => {
@@ -101,7 +83,7 @@ test("npm exiting non-zero fails as NPM_FAILED with its arguments and the end of
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("NPM_FAILED");
   expect(r.error?.details).toMatchObject({
-    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", `--prefix=${m.prefix}`, REGISTRY_FLAG],
+    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
   });
   const { stderr: tail } = z.object({ stderr: z.array(z.string()) }).parse(r.error?.details);
   expect(tail.at(-1)).toBe("npm error notarget No matching version");
@@ -149,7 +131,7 @@ test("a dependency the registry lacks fails the install as NPM_FAILED with npm's
   const r = await runOn(m, ["setup"]);
   expect(r.error?.code).toBe("NPM_FAILED");
   expect(r.error?.details).toMatchObject({
-    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", `--prefix=${m.prefix}`, REGISTRY_FLAG],
+    argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
     stderr: stderr.split("\n"),
   });
 });
@@ -203,7 +185,7 @@ test("a signal during an npm step fails as NPM_FAILED, naming the signal, with a
   expect(r.error).toMatchObject({
     code: "NPM_FAILED",
     details: {
-      argv: ["npm", "install", "-g", "@acme/tool@1.1.0", `--prefix=${m.prefix}`, REGISTRY_FLAG],
+      argv: ["npm", "install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG],
       signal: "SIGTERM",
     },
   });
@@ -228,9 +210,7 @@ test("setup installs the package its plan read, even when package.json changes b
   const r = await runOn(m, ["setup"]);
   expect(r.exitCode).toBe(0);
   expect(r.data).toMatchObject({ package: "@acme/tool", from: "1.0.0", latest: "1.1.0" });
-  expect(m.calls.filter(isInstall)).toEqual([
-    ["install", "-g", "@acme/tool@1.1.0", `--prefix=${m.prefix}`, REGISTRY_FLAG],
-  ]);
+  expect(m.calls.filter(isInstall)).toEqual([["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]]);
 });
 
 test.each([
@@ -268,15 +248,6 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     expect(r.error?.hint).toContain(manifest);
   },
 );
-
-test("setup installs into the prefix its plan found", async () => {
-  const m = await machine();
-  const r = await runOn(m, ["setup"]);
-  expect(r.exitCode).toBe(0);
-  expect(m.calls.filter(isInstall)).toEqual([
-    ["install", "-g", "@acme/tool@1.1.0", `--prefix=${m.prefix}`, REGISTRY_FLAG],
-  ]);
-});
 
 test("a global prefix ending in a space keeps it", async () => {
   const prefix = "/opt/npm prefix ";
