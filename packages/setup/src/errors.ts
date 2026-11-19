@@ -18,7 +18,7 @@ export const SETUP_ERRORS = {
   SKILL_CONFLICT: {
     exit: "failure",
     description:
-      "A Skill's copy or link path exists and skills.json does not record it, or a recorded link no longer points at its copy; details.path names it.",
+      "A Skill's copy or link path is in the way: skills.json does not record it, it is a copy this CLI installed that was changed since, or a recorded link points elsewhere; details.path names it.",
   },
   SKILL_MISSING: {
     exit: "failure",
@@ -109,10 +109,14 @@ export const skillMissing = (skillFile: string): CliError =>
   });
 
 export const skillConflict = (path: string, cliName: string): CliError =>
-  new CliError("SKILL_CONFLICT", `${path} exists, and ${cliName} did not install it.`, {
-    hint: `remove \`${path}\` if it is an older copy of this Skill, then re-run \`${cliName} setup\``,
-    details: { path },
-  });
+  new CliError(
+    "SKILL_CONFLICT",
+    `${path} is not what ${cliName} installed there: it did not install it, or it changed since.`,
+    {
+      hint: `\`${path}\` is in the way: move it aside if it is an older copy of this Skill or holds changes you do not need, then re-run \`${cliName} setup\``,
+      details: { path },
+    },
+  );
 
 export const recordInvalid = (path: string, cliName: string, reason: string): CliError =>
   new CliError("RECORD_INVALID", `${path} is not a Skills record: ${reason}`, {

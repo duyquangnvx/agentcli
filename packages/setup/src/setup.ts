@@ -1,4 +1,5 @@
 import { lstat, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { type CliInfo, type Command, configDir, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { declarationIssues } from "./declared.ts";
@@ -36,9 +37,10 @@ const SetupEnv = z.object({
     .describe("Where the CLI's config folder is (default: ~/.config)"),
   CLAUDE_CONFIG_DIR: z
     .string()
+    .refine(isAbsolute, "Must be an absolute path.")
     .optional()
     .describe(
-      "Claude Code's config folder, whose skills folder links each Skill (default: ~/.claude)",
+      "Claude Code's config folder, an absolute path, whose skills folder links each Skill (default: ~/.claude)",
     ),
 });
 

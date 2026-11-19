@@ -50,11 +50,15 @@ export const skillNameOf = (skill: string): string | null => {
   return isSkillName(name) ? name : null;
 };
 
+// A record keyed by these names would not survive a parse into a plain object.
+const OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const isSkillName = (name: string): boolean =>
-  name !== "" && name !== "." && name !== PARENT && !/[/\\\0]/.test(name);
+  name !== "" && name !== "." && name !== PARENT && !/[/\\\0]/.test(name) && !OBJECT_KEYS.has(name);
 
 /** The issue with where `skill` is declared, without looking at the files, or undefined when there is none. */
 export const pathIssue = (skill: string): string | undefined => {
+  if (skill.includes("\\")) return `Skill "${skill}" holds a backslash; declare paths with /.`;
   const normalized = posix.normalize(skill);
   if (posix.isAbsolute(skill) || normalized === PARENT || normalized.startsWith(`${PARENT}/`)) {
     return `Skill "${skill}" is not a folder inside the package.`;
@@ -66,10 +70,10 @@ export const pathIssue = (skill: string): string | undefined => {
 
 export const duplicateIssues = (skills: readonly string[]): string[] =>
   skills.flatMap((skill, i) => {
-    const name = skillNameOf(skill);
+    const name = skillNameOf(skill)?.toLowerCase() ?? null;
     const earlier = skills
       .slice(0, i)
-      .find((other) => name !== null && skillNameOf(other) === name);
+      .find((other) => name !== null && skillNameOf(other)?.toLowerCase() === name);
     return earlier === undefined
       ? []
       : [`Skills "${earlier}" and "${skill}" share the name "${name}".`];

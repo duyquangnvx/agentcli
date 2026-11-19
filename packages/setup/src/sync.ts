@@ -10,6 +10,7 @@ import {
 import {
   assertShipped,
   type Claim,
+  clearStaged,
   exists,
   isOurs,
   isUnchanged,
@@ -141,7 +142,19 @@ const withLink = (record: SkillsRecord, name: string, link: RecordedLink): Skill
   return { ...record, skills: { ...record.skills, [name]: { ...entry, links } } };
 };
 
-/** Applies `changes`, writing the record after each step so it claims exactly the paths written, and sets `version` once all of them are done. */
+/** The record without claims on paths no declared Skill uses, which the sync has removed, kept aside or found gone. */
+const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): SkillsRecord => ({
+  ...record,
+  skills: Object.fromEntries(
+    declared.flatMap(({ name, links }) => {
+      const entry = record.skills[name];
+      if (entry === undefined) return [];
+      return [[name, { ...entry, links: entry.links.filter(({ path }) => links.includes(path)) }]];
+    }),
+  ),
+});
+
+/** Applies `changes`, writing the record after each step so it claims exactly the paths written; the first write clears `version`, and the last sets it once every step is done. */
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
@@ -152,12 +165,20 @@ export async function applySync(
   const declared = [...changes.add, ...changes.replace];
   await assertShipped(declared);
   const claims = claimsOf(record);
-  let current = changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD);
+  const touched = [
+    ...changes.remove.flatMap(({ paths }) => paths),
+    ...declared.flatMap(({ copy, links }) => [copy, ...links]),
+  ];
+  for (const path of touched) await clearStaged(path);
+  let current: SkillsRecord = {
+    ...changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD),
+    version: null,
+  };
   const step = async (next: SkillsRecord): Promise<void> => {
     current = next;
     await writeRecord(recordPath, current);
   };
-  if (changes.kept.length > 0) await step(current);
+  await step(current);
   const kept = [...changes.kept];
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
     const claim = claims.get(path);
@@ -173,6 +194,6 @@ export async function applySync(
       await step(withLink(current, skill.name, placed));
     }
   }
-  await step({ ...current, version });
+  await step({ ...declaredOnly(current, declared), version });
   return { ...changes, kept };
 }

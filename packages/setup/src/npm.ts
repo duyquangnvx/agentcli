@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { CliError, defineResource, type Resource } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { AgentcliField } from "./declared.ts";
-import { packageNotFound, writeDenied } from "./errors.ts";
+import { packageNotFound, skillInvalid, writeDenied } from "./errors.ts";
 import { parseJson } from "./json.ts";
 import type { Package } from "./package.ts";
 import { SEMVER } from "./version.ts";
@@ -141,8 +141,6 @@ export const npm: Resource<
 
 const STDERR_TAIL_LINES = 20;
 const Version = z.string().regex(SEMVER);
-// npm 12 prints a field of one version as a one-element array; earlier npm prints the value itself.
-const ViewedAgentcli = z.union([AgentcliField, z.tuple([AgentcliField])]);
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
 const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
@@ -234,10 +232,19 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       const args = ["view", "-g", `${pkg.name}@${version}`, "agentcli", "--json"];
       const stdout = (await stdoutOf(args)).trim();
       if (stdout === "") return [];
-      const parsed = ViewedAgentcli.safeParse(parseJson(stdout));
-      if (!parsed.success) throw unreadable(args, "the agentcli field as JSON", stdout);
-      const [field] = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
-      return field?.skills ?? [];
+      // npm 12 prints a field of one version as a one-element array; earlier npm prints the value itself.
+      const json = parseJson(stdout);
+      if (json === undefined) throw unreadable(args, "the agentcli field as JSON", stdout);
+      const field = Array.isArray(json) && json.length === 1 ? json[0] : json;
+      const parsed = AgentcliField.safeParse(field);
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map(
+          (issue) =>
+            `agentcli${issue.path.map((key) => `.${String(key)}`).join("")}: ${issue.message}`,
+        );
+        throw skillInvalid(issues, `${pkg.name}@${version} on the registry`);
+      }
+      return parsed.data.skills ?? [];
     },
     globalPrefix: async () => {
       const stdout = (await stdoutOf(PRINT_GLOBAL_PREFIX)).replace(LAST_NEWLINE, "");

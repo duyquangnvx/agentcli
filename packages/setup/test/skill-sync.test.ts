@@ -325,9 +325,7 @@ test("setup over an unrecorded ~/.agents/skills copy fails as SKILL_CONFLICT and
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("SKILL_CONFLICT");
   expect(r.error?.details).toEqual({ path: copy });
-  expect(r.error?.hint).toBe(
-    `remove \`${copy}\` if it is an older copy of this Skill, then re-run \`tool setup\``,
-  );
+  expect(r.error?.hint).toContain(`\`${copy}\` is in the way: move it aside`);
   expect(await skillText(copy)).toBe("someone else's tracker");
   expect(m.calls.some(isInstall)).toBe(false);
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tracker"]);

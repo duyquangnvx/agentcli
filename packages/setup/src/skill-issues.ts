@@ -20,7 +20,14 @@ const realpathOrNull = (path: string): string | null =>
     }
   });
 
+const isSymlink = (path: string): boolean =>
+  deniedSync(path, () => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false);
+
+/** A Skill folder must be a real folder inside the package, so a copy of it holds only the package's own files. */
 const outsideIssue = (packageDir: string, skill: string): string[] => {
+  if (isSymlink(join(packageDir, skill))) {
+    return [`Skill "${skill}" is a symlink; declare the folder it points to, inside the package.`];
+  }
   const real = realpathOrNull(join(packageDir, skill));
   if (real === null) return [];
   return real.startsWith(`${realpathSync(packageDir)}${sep}`)
@@ -34,8 +41,9 @@ const fileIssues = (
   skill: string,
 ): string[] => {
   const dir = join(packageDir, skill);
+  const outside = outsideIssue(packageDir, skill);
+  if (outside.length > 0) return outside;
   return [
-    ...outsideIssue(packageDir, skill),
     ...(isFile(join(dir, "SKILL.md")) ? [] : [`Skill "${skill}" has no SKILL.md.`]),
     ...(isThere(join(dir, "docs"))
       ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]

@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import {
   cp,
   lstat,
   mkdir,
   readdir,
-  readFile,
   readlink,
   realpath,
   rename,
@@ -12,7 +12,7 @@ import {
   symlink,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { skillNameOf } from "./declared.ts";
 import {
   deniedAsWriteDenied,
@@ -68,12 +68,13 @@ export const linkFoldersOf = (
   return [CLAUDE_CONFIG_DIR ? join(CLAUDE_CONFIG_DIR, "skills") : join(home, ".claude", "skills")];
 };
 
-/** Fails when a links folder really is the copy root or lies inside it, where its links would replace the copies. */
+/** Fails when a links folder really is the copy root or lies inside it, where its links would replace the copies, or is the same folder as another. */
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
 ): Promise<void> {
   const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
+  const seen = new Map<string, string>();
   for (const folder of folders) {
     const real = await deniedAsWriteDenied(folder, () => realpathLoose(folder));
     if (isWithin(real, realRoot)) {
@@ -81,6 +82,11 @@ export async function assertLinkFolders(
         `The Skill links folder ${folder} is ${realRoot} or lies inside it, where the Skills are copied.`,
       );
     }
+    const earlier = seen.get(real);
+    if (earlier !== undefined) {
+      throw new Error(`The Skill links folders ${earlier} and ${folder} are one folder, ${real}.`);
+    }
+    seen.set(real, folder);
   }
 }
 
@@ -133,7 +139,7 @@ export async function assertShipped(skills: readonly SkillPlace[]): Promise<void
   }
 }
 
-/** A digest of every path, file content and symlink target under the folder `dir`. */
+/** A digest of every entry under the folder `dir`: its type and path, a file's size and content, a symlink's target. */
 export async function hashOf(dir: string): Promise<string> {
   const hash = createHash("sha256");
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
@@ -141,38 +147,89 @@ export async function hashOf(dir: string): Promise<string> {
     .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
     .sort((a, b) => (a < b ? -1 : Number(a > b)));
   for (const path of paths) {
-    const stats = await lstat(join(dir, path));
-    hash.update(`${path}\0`);
-    if (stats.isSymbolicLink()) hash.update(`-> ${await readlink(join(dir, path))}\0`);
-    else if (stats.isFile()) hash.update(`${stats.size}\0`).update(await readFile(join(dir, path)));
+    const full = join(dir, path);
+    const stats = await lstat(full);
+    if (stats.isSymbolicLink()) {
+      hash.update(`l\0${path}\0${await readlink(full)}\0`);
+    } else if (stats.isFile()) {
+      hash.update(`f\0${path}\0${stats.size}\0`);
+      for await (const chunk of createReadStream(full)) hash.update(chunk);
+    } else {
+      hash.update(`${stats.isDirectory() ? "d" : "o"}\0${path}\0`);
+    }
   }
   return hash.digest("hex");
 }
 
-/** Whether the entry now at `at`, which belongs at `place`, is what `claim` says the sync wrote there. */
-async function holds(at: string, place: string, claim: Claim): Promise<boolean> {
+const realpathOrNull = async (path: string): Promise<string | null> => {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (isNothingThere(error)) return null;
+    throw error;
+  }
+};
+
+/** Whether the entry at `at`, in the folder where it belongs, is what `claim` says the sync wrote there. */
+async function holds(at: string, claim: Claim): Promise<boolean> {
   const stats = await lstat(at);
   if (claim.kind === "link") {
     if (!stats.isSymbolicLink()) return false;
-    const target = resolve(await realpathLoose(dirname(place)), await readlink(at));
-    return (await realpathLoose(target)) === (await realpathLoose(claim.copy));
+    const target = await realpathOrNull(at);
+    return target !== null && target === (await realpathOrNull(claim.copy));
   }
   return stats.isDirectory() && (await hashOf(at)) === claim.hash;
 }
+
+/** Whether the entry moved aside to `backup` is what `claim` says; a failing check puts it back at `path` first. */
+const holdsAside = async (
+  backup: string,
+  path: string,
+  claim: Claim | undefined,
+): Promise<boolean> => {
+  try {
+    return claim !== undefined && (await holds(backup, claim));
+  } catch (error) {
+    await rename(backup, path);
+    throw error;
+  }
+};
 
 /** Whether `path` is absent, or holds what `claim` says the sync wrote there. */
 export const isOurs = (path: string, claim: Claim | undefined): Promise<boolean> =>
   deniedAsWriteDenied(path, async () => {
     if (!(await exists(path))) return true;
-    return claim !== undefined && (await holds(path, path, claim));
+    return claim !== undefined && (await holds(path, claim));
   });
 
 /** Whether a recorded `path` still holds what the sync wrote, so a removal may delete it. */
 export const isUnchanged = (path: string, claim: Claim): Promise<boolean> =>
-  deniedAsWriteDenied(path, () => holds(path, path, claim));
+  deniedAsWriteDenied(path, () => holds(path, claim));
+
+const siblingPrefix = (path: string, role: "new" | "old"): string => `.${basename(path)}-${role}-`;
 
 const siblingOf = (path: string, role: "new" | "old"): string =>
-  join(dirname(path), `.${basename(path)}-${role}-${randomUUID()}`);
+  join(dirname(path), `${siblingPrefix(path, role)}${randomUUID()}`);
+
+const entriesOf = async (folder: string): Promise<readonly string[]> => {
+  try {
+    return await readdir(folder);
+  } catch (error) {
+    if (isNothingThere(error)) return [];
+    throw error;
+  }
+};
+
+/** Deletes what an interrupted sync staged beside `target`, which only a sync makes; what it moved aside is left for the Operator. */
+export const clearStaged = (target: string): Promise<void> =>
+  deniedAsWriteDenied(dirname(target), async () => {
+    const prefix = siblingPrefix(target, "new");
+    for (const entry of await entriesOf(dirname(target))) {
+      if (entry.startsWith(prefix)) {
+        await rm(join(dirname(target), entry), { recursive: true, force: true });
+      }
+    }
+  });
 
 /** Moves what is at `path` to `backup`; false when nothing is there. */
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
@@ -194,7 +251,7 @@ async function swapIn(
 ): Promise<void> {
   const backup = siblingOf(target, "old");
   const moved = await moveAside(target, backup);
-  if (moved && !(claim !== undefined && (await holds(backup, target, claim)))) {
+  if (moved && !(await holdsAside(backup, target, claim))) {
     await rename(backup, target);
     throw skillConflict(target, cliName);
   }
@@ -218,16 +275,17 @@ const staging = async <T>(target: string, step: (staged: string) => Promise<T>):
     }
   });
 
-/** Copies the Skill to its copy path through a staged sibling and returns the hash of what it wrote. */
+/** Copies the Skill, with every symlink in it replaced by what it points to, to its copy path through a staged sibling, and returns the hash of what it staged. */
 export const placeCopy = (
   { from, copy }: SkillPlace,
   claim: Claim | undefined,
   cliName: string,
 ): Promise<string> =>
   staging(copy, async (staged) => {
-    await cp(from, staged, { recursive: true });
+    await cp(from, staged, { recursive: true, dereference: true });
+    const hash = await hashOf(staged);
     await swapIn(staged, copy, claim, cliName);
-    return hashOf(copy);
+    return hash;
   });
 
 // Windows without developer mode refuses symlinks with EPERM, and some file systems have none.
@@ -253,9 +311,10 @@ export const placeLink = (
   staging(link, async (staged) => {
     const target = relative(await realpath(dirname(link)), await realpath(copy));
     const linked = !isAbsolute(target) && (await trySymlink(target, staged));
-    if (!linked) await cp(copy, staged, { recursive: true });
+    if (!linked) await cp(copy, staged, { recursive: true, dereference: true });
+    const hash = linked ? null : await hashOf(staged);
     await swapIn(staged, link, claim, cliName);
-    return { path: link, hash: linked ? null : await hashOf(link) };
+    return { path: link, hash };
   });
 
 export type Removal = "removed" | "kept" | "gone";
@@ -265,7 +324,7 @@ export const removeOwned = (path: string, claim: Claim): Promise<Removal> =>
   deniedAsWriteDenied(path, async () => {
     const backup = siblingOf(path, "old");
     if (!(await moveAside(path, backup))) return "gone";
-    if (await holds(backup, path, claim)) {
+    if (await holdsAside(backup, path, claim)) {
       await rm(backup, { recursive: true, force: true });
       return "removed";
     }

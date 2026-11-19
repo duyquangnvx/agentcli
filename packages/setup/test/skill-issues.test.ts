@@ -96,7 +96,9 @@ test.each([
   ["skills/..", `Skill "skills/.." has no folder name to install it under.`],
   ["../outside", `Skill "../outside" is not a folder inside the package.`],
   ["/etc/acme", `Skill "/etc/acme" is not a folder inside the package.`],
-  ["skills\\acme", `Skill "skills\\acme" has no folder name to install it under.`],
+  ["skills\\acme", `Skill "skills\\acme" holds a backslash; declare paths with /.`],
+  ["skills/__proto__", `Skill "skills/__proto__" has no folder name to install it under.`],
+  ["skills/constructor", `Skill "skills/constructor" has no folder name to install it under.`],
 ])("skillIssues reports a Skill declared at %s", async (path, issue) => {
   const dir = await packageWith({
     manifest: { agentcli: { skills: [path] } },
@@ -106,20 +108,34 @@ test.each([
   expect(skillIssues(dir)).toEqual([issue]);
 });
 
-test.skipIf(process.platform === "win32")(
-  "skillIssues reports a Skill folder that is a symlink out of the package",
-  async () => {
-    const outside = await scratch();
-    await writeFile(join(outside, "SKILL.md"), "");
-    const dir = await packageWith({ manifest: { agentcli: { skills: ["skills/acme"] } } });
-    await mkdir(join(dir, "skills"));
-    await symlink(outside, join(dir, "skills/acme"), "dir");
+test.skipIf(process.platform === "win32").each([
+  ["out of the package", true],
+  ["inside the package", false],
+])("skillIssues reports a Skill folder that is a symlink %s", async (_, outside) => {
+  const target = outside ? await scratch() : "";
+  const dir = await packageWith({
+    manifest: { agentcli: { skills: ["skills/acme"] } },
+    files: ["real/acme/SKILL.md"],
+  });
+  if (outside) await writeFile(join(target, "SKILL.md"), "");
+  await mkdir(join(dir, "skills"));
+  await symlink(outside ? target : join(dir, "real/acme"), join(dir, "skills/acme"), "dir");
 
-    expect(skillIssues(dir)).toEqual([
-      `Skill "skills/acme" is not a folder inside the package after following links.`,
-    ]);
-  },
-);
+  expect(skillIssues(dir)).toEqual([
+    `Skill "skills/acme" is a symlink; declare the folder it points to, inside the package.`,
+  ]);
+});
+
+test("skillIssues reports two Skills whose names differ only in case", async () => {
+  const dir = await packageWith({
+    manifest: { agentcli: { skills: ["skills/Acme", "extra/acme"] } },
+    files: ["skills/Acme/SKILL.md", "extra/acme/SKILL.md"],
+  });
+
+  expect(skillIssues(dir)).toEqual([
+    `Skills "skills/Acme" and "extra/acme" share the name "acme".`,
+  ]);
+});
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "skillIssues on a Skill folder it may not read fails as WRITE_DENIED naming it",
