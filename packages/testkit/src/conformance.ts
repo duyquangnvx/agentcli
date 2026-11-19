@@ -8,6 +8,7 @@ import {
   call,
   type Exited,
   OUTPUT_LIMIT_BYTES,
+  resolveExecutable,
   type Spawner,
   type Stream,
 } from "./call.ts";
@@ -128,18 +129,18 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
   const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
   try {
     const minimal = { HOME: home, XDG_CONFIG_HOME: home };
-    const spawner: Spawner = {
-      command: options.command,
-      env: {
-        ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
-        ...minimal,
-        ...options.env,
-      },
-      cwd: options.cwd ?? home,
+    const env = {
+      ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
+      ...minimal,
+      ...options.env,
     };
+    const cwd = options.cwd ?? home;
+    const [file = "", ...args] = options.command;
+    const command = [await resolveExecutable(file, env.PATH, cwd), ...args];
+    const spawner: Spawner = { command, env, cwd };
     const path = spawner.env.PATH;
     const isolated: Spawner = {
-      command: options.command,
+      command,
       env: { ...(path === undefined ? {} : { PATH: path }), ...minimal },
       cwd: home,
     };
@@ -329,7 +330,11 @@ function examplesOf(
     );
   const confirming = (a: (typeof authored)[number]): boolean =>
     a.command.effect === "destructive" && carriesConfirm(a.argv);
-  const runnable = authored.filter((a) => a.runs === a.command.command && !confirming(a));
+  const dryRunning = (a: (typeof authored)[number]): boolean =>
+    a.command.effect !== "read" && carriesDryRun(a.argv);
+  const runnable = authored.filter(
+    (a) => a.runs === a.command.command && !confirming(a) && !dryRunning(a),
+  );
   return {
     examples: runnable.map(({ command, argv }, index) => {
       const read = command.effect === "read";
@@ -357,6 +362,17 @@ function examplesOf(
             argv,
             expected: `an example of ${command.command} whose argv runs ${command.command}`,
             actual: `${line}, whose argv runs ${runs ?? "no command"}`,
+          })),
+      },
+      {
+        ran: ["schema"],
+        failures: authored
+          .filter((a) => a.runs === a.command.command && dryRunning(a))
+          .map(({ command, argv, line }) => ({
+            check: "schema",
+            argv,
+            expected: `an example of ${command.command} without ${DRY_RUN}, which the testkit adds`,
+            actual: line,
           })),
       },
       ...authored
@@ -388,6 +404,13 @@ const flagWords = (argv: readonly string[]): readonly string[] => {
 const carriesConfirm = (argv: readonly string[]): boolean =>
   flagWords(argv).some((word) => word === CONFIRM || word.startsWith(`${CONFIRM}=`));
 
+const NO_DRY_RUN = "--no-dry-run";
+
+const carriesDryRun = (argv: readonly string[]): boolean =>
+  flagWords(argv).some((word) =>
+    [DRY_RUN, NO_DRY_RUN].some((flag) => word === flag || word.startsWith(`${flag}=`)),
+  );
+
 const confirmsWithValue = (argv: readonly string[]): boolean => {
   const words = flagWords(argv);
   return words.some(
@@ -403,8 +426,23 @@ const withFlags = (
   flags: readonly string[],
 ): string[] => {
   const depth = command.command.split(" ").length;
-  return [...argv.slice(0, depth), ...flags, ...argv.slice(depth)];
+  const replaced = new Set(flags.filter((flag) => VALUED_FLAGS.has(flag)));
+  return [...argv.slice(0, depth), ...flags, ...without(replaced, argv.slice(depth))];
 };
+
+const VALUED_FLAGS: ReadonlySet<string> = new Set(["--limit", "--wait"]);
+
+function without(names: ReadonlySet<string>, words: readonly string[]): string[] {
+  const end = words.indexOf(END_OF_FLAGS);
+  const flags = end === -1 ? words : words.slice(0, end);
+  const kept: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const word = flags[i] ?? "";
+    if (names.has(word)) i++;
+    else if (![...names].some((name) => word.startsWith(`${name}=`))) kept.push(word);
+  }
+  return [...kept, ...(end === -1 ? [] : words.slice(end))];
+}
 
 function commandRunBy(schema: CliSchema, argv: readonly string[]): string | undefined {
   return schema.commands

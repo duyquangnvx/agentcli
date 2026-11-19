@@ -154,8 +154,12 @@ export const test = base.extend<{ at: Scratch }>({
   // biome-ignore lint/correctness/noEmptyPattern: vitest reads a fixture's dependencies from this destructuring.
   at: async ({}, use) => {
     const at = await scratch();
-    await use(at);
-    await at.remove();
+    try {
+      await use(at);
+    } finally {
+      killGroups((await at.calls()).map((c) => c.pid));
+      await at.remove();
+    }
   },
 });
 
@@ -203,4 +207,15 @@ export const pidsIn = async (file: string): Promise<number[]> =>
 
 export const killStrays = (pids: readonly number[]): void => {
   for (const pid of pids.filter(isRunning)) process.kill(pid, "SIGKILL");
+};
+
+const killGroups = (leaders: readonly number[]): void => {
+  for (const leader of new Set(leaders)) {
+    try {
+      process.kill(-leader, "SIGKILL");
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code !== "ESRCH" && code !== "EPERM") throw error;
+    }
+  }
 };

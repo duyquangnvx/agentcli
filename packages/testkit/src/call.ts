@@ -1,6 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { constants as fsConstants } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { constants } from "node:os";
+import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -88,9 +91,13 @@ export async function call(
   const start = () => {
     const options = { cwd: spawner.cwd, env: spawner.env, detached: true };
     const throughShell = (script: string) => {
-      const added = SHELL_EXPORTS.filter((name) => !Object.hasOwn(spawner.env, name));
-      const unset = added.flatMap((name) => ["-u", name]);
-      return ["-c", script, "sh", ENV, ...unset, file, ...args, ...argv];
+      const given = SHELL_EXPORTS.filter((name) => Object.hasOwn(spawner.env, name));
+      const unset = SHELL_EXPORTS.filter((name) => !given.includes(name)).flatMap((name) => [
+        "-u",
+        name,
+      ]);
+      const restored = given.map((name) => `${name}=${spawner.env[name]}`);
+      return ["-c", script, "sh", ENV, ...unset, ...restored, file, ...args, ...argv];
     };
     if (closes) {
       return spawn(SHELL, throughShell(GATED_EXEC), {
@@ -164,6 +171,33 @@ export async function call(
     throw error;
   } finally {
     release(child.stdin, child.stdout, child.stderr);
+  }
+}
+
+const PATH_SEPARATOR = ":";
+
+export async function resolveExecutable(
+  file: string,
+  path: string | undefined,
+  cwd: string,
+): Promise<string> {
+  if (file.includes("/")) return resolve(cwd, file);
+  for (const dir of path?.split(PATH_SEPARATOR) ?? []) {
+    const candidate = resolve(cwd, dir, file);
+    if (await isExecutableFile(candidate)) return candidate;
+  }
+  return file;
+}
+
+async function isExecutableFile(path: string): Promise<boolean> {
+  try {
+    await access(path, fsConstants.X_OK);
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (codeOf(error) === "ENOENT" || codeOf(error) === "EACCES" || codeOf(error) === "ENOTDIR") {
+      return false;
+    }
+    throw error;
   }
 }
 

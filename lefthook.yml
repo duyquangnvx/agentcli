@@ -12,4 +12,4 @@ pre-commit:
     - name: test
       glob: "*.{ts,tsx,mts,cts}"
       files: git diff --name-only --cached --diff-filter=ACMR
-      run: node_modules/.bin/vitest run --exclude 'packages/testkit/test/**' --exclude 'examples/todo/test/conformance.test.ts'
+      run: node_modules/.bin/vitest run --project unit && node_modules/.bin/vitest run --project spawned packages/agentcli packages/setup

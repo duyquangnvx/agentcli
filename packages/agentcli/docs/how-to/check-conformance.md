@@ -31,10 +31,10 @@ test("the CLI keeps the contract", { timeout: 120_000 }, async () => {
 });
 ```
 
-- **`command`** is the argv that starts the binary, used as it is: a script path in it must be absolute. Each call appends its own words to it.
+- **`command`** is the argv that starts the binary. Its first word is found once, through `PATH` and against `cwd`, and every call runs that same file; a script path among the other words is used as it is, so it must be absolute. Each call appends its own words to it.
 - **`skip`** lists command paths, as `--schema` names them, that get no call at all. Put `setup` and `update` from `@duyquangnvx/agentcli-setup` in it: even their dry run asks the npm registry for the latest version. A path that is not a command in `--schema` makes `checkConformance` reject, so a typo never skips nothing.
-- **`env`** is added to every call's environment: a variable your commands declare, a scratch data file, or, as here, a server URL where nothing listens, so an example that calls the server fails fast as `UNAVAILABLE` instead of reaching it. A call otherwise sees only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`, so your own tokens and env file never reach it.
-- **`cwd`** is where the calls run, by default a temporary folder that is removed afterwards.
+- **`env`** is added to the environment of every call but the destructive guard's, which keeps only its `PATH`: a variable your commands declare, a scratch data file, or, as here, a server URL where nothing listens, so an example that calls the server fails fast as `UNAVAILABLE` instead of reaching it. A call otherwise sees only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`, so your own tokens and env file never reach it.
+- **`cwd`** is where the calls run, by default a temporary folder that is removed afterwards. The destructive guard's call always runs in that temporary folder.
 
 `checkConformance` returns `{ ran, failures }`. `ran` lists each check that judged at least one call, so a check with nothing to judge is visible by its absence. Each failure is `{ check, argv, expected, actual }`, with the words after `command` in `argv`, so you can repeat the call by hand. It rejects on a bad `skip`, a call it cannot spawn, or a platform other than POSIX: it needs process groups and signals, so it does not run on Windows.
 
@@ -47,7 +47,7 @@ It reads `--schema` first, then runs `--help`, two usage errors, and each comman
 - **A Job Command** gets `--wait 0` on every call, so it checks once and hands back `next`.
 - **A List Command** runs its first example once more with `--limit 1`.
 
-The flags it adds go right after the command path, as in `tracker remove --dry-run 3`, so an example ending in a flag that takes a value cannot swallow them. It never runs a confirmed destructive call, a `next.command` or a `dryRun.command`.
+The flags it adds go right after the command path, as in `tracker remove --dry-run 3`, so an example ending in a flag that takes a value cannot swallow them. Where it adds `--limit 1` or `--wait 0`, it drops the example's own `--limit` or `--wait` before any `--`, so each call carries one value, its own. A `write` or `destructive` example that carries `--dry-run` or `--no-dry-run` in any form before `--` fails `schema` and is never run, since it could turn the dry run off. It never runs a confirmed destructive call, a `next.command` or a `dryRun.command`.
 
 ## The checks
 
@@ -55,7 +55,7 @@ The flags it adds go right after the command path, as in `tracker remove --dry-r
 |---|---|
 | `deadline` | it runs past 10 s |
 | `output-limit` | it prints more than 4 MiB on stdout or stderr |
-| `schema` | an example's argv runs another command than its own |
+| `schema` | an example's argv runs another command than its own, or a `write` or `destructive` example carries `--dry-run` |
 | `help` | `--help` does not exit 0 with text on stdout |
 | `stdout-json` | a success prints anything but one JSON value on stdout |
 | `error-line` | a failure prints on stdout, does not end stderr with an Error Line, or exits with another code than its Exit Class |
@@ -65,9 +65,9 @@ The flags it adds go right after the command path, as in `tracker remove --dry-r
 | `usage-exit` | an unknown command or flag does not exit 2 |
 | `stdin-closed` | it does not end while stdin is an open pipe nobody writes |
 | `pipe-closed` | with stdout or stderr closed it prints a stack or exits with another code |
-| `list-limit` | `--limit 1` prints more than one item, or its `next.command` names no command |
+| `list-limit` | `--limit 1` prints anything but a JSON array of at most one item, ends stderr with a Next Line whose `next.command` is not a string or names no command, or fails without keeping the failure contract that `error-line`, `internal-error` and `undeclared-code` judge |
 | `destructive-guard` | it runs without `--confirm`, or its dry run's `dryRun.command` lacks `--confirm <target>` |
-| `job-wait` | a Job Command call runs past 40 s, or its `next.command` names no read job |
+| `job-wait` | a Job Command call other than its stdin one runs past 40 s, which fails `stdin-closed` instead, or its own call ends stderr with a Next Line whose `next.command` is not a string or names no read job |
 | `framework-line-first` | under `2>&1` its `next` or `dryRun` line comes after the data |
 
 `framework-line-first` runs a call again with stdout and stderr on one pipe, for each call whose own run succeeded with a `next` or `dryRun` line: a dry run, a List Command's page with more to come, and a job still running. A binary whose `--schema` is not agentcli-shaped gets only `help` and `usage-exit`.

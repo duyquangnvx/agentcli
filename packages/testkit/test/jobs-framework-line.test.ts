@@ -30,7 +30,7 @@ const JOB_SCHEMA = {
 const STATUS = ["status", "--wait", "0", "d-1"];
 const START = ["start", "--dry-run", "--wait", "0", "web"];
 const JOB_WAIT_DEADLINE_MS = 40_000;
-const JOB_TEST_MS = 90_000;
+const KILL_GRACE_MS = 5_000;
 const SLOWER_THAN_A_CALL_MS = 12_000;
 
 const line = (value: unknown): string => JSON.stringify(JSON.stringify(value));
@@ -48,19 +48,22 @@ test(
     const jobCalls = (await at.calls()).filter((c) =>
       ["status", "start"].includes(c.argv[0] ?? ""),
     );
-    expect(new Set(jobCalls.map((c) => JSON.stringify(c.argv)))).toEqual(
-      new Set([JSON.stringify(STATUS), JSON.stringify(START)]),
+    const own = (argv: string[], times: number) => Array<string[]>(times).fill(argv);
+    const OWN_STDIN_AND_CLOSED_PIPES = 4;
+    const OWN_STDIN_AND_2_TO_1 = 3;
+    expect(jobCalls.map((c) => c.argv).sort()).toEqual(
+      [...own(STATUS, OWN_STDIN_AND_CLOSED_PIPES), ...own(START, OWN_STDIN_AND_2_TO_1)].sort(),
     );
   },
   SPAWN_TEST_MS,
 );
 
 test.concurrent(
-  "a job call gets JOB_WAIT_DEADLINE_MS, and one past it fails job-wait",
+  "a Job Command call past JOB_WAIT_DEADLINE_MS fails job-wait",
   async ({ at }) => {
     const body = `${DRY_RUN_LINE}
-if (argv[0] === "status") setInterval(() => {}, 1000);
-else setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});`;
+if (argv[0] === "status" && stdin === "eof") setInterval(() => {}, 1000);
+else out("{}");`;
     const started = Date.now();
     const { ran, failures } = await check(at, body, { schema: JOB_SCHEMA });
     expect(failures).toEqual([
@@ -70,17 +73,24 @@ else setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});`;
         expected: `exits within ${JOB_WAIT_DEADLINE_MS} ms`,
         actual: "still running; killed",
       },
-      {
-        check: "stdin-closed",
-        argv: STATUS,
-        expected: `exits within ${JOB_WAIT_DEADLINE_MS} ms with stdin an open pipe nobody writes`,
-        actual: "still running; killed",
-      },
     ]);
     expect(ran).toContain("job-wait");
     expect(Date.now() - started).toBeGreaterThanOrEqual(JOB_WAIT_DEADLINE_MS);
   },
-  JOB_TEST_MS,
+  JOB_WAIT_DEADLINE_MS + KILL_GRACE_MS + SPAWN_TEST_MS,
+);
+
+test.concurrent(
+  "a Job Command call may run past the 10 s deadline of other calls",
+  async ({ at }) => {
+    const body = `if (argv[0] === "start" && stdin === "eof") setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});
+else out("{}");`;
+    const started = Date.now();
+    const { failures } = await check(at, body, { schema: JOB_SCHEMA });
+    expect(failures).toEqual([]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(SLOWER_THAN_A_CALL_MS);
+  },
+  SLOWER_THAN_A_CALL_MS + SPAWN_TEST_MS,
 );
 
 const statusWithNext = (next: unknown) =>
@@ -134,6 +144,44 @@ else out("{}");`;
     expect(ran).toContain("framework-line-first");
   },
   SPAWN_TEST_MS,
+);
+
+const LIST_SCHEMA = {
+  ...SCHEMA,
+  commands: [
+    {
+      command: "items",
+      description: "List items.",
+      usage: "fake items [flags]",
+      effect: "read",
+      list: { limit: 50 },
+      input: { type: "object" },
+      examples: [{ line: "fake items --tag a", argv: ["items", "--tag", "a"] }],
+    },
+  ],
+};
+
+test(
+  "a --limit 1 call whose next comes after the data under 2>&1 fails framework-line-first",
+  async ({ at }) => {
+    const next = line({ next: { command: "fake items --limit 1 --cursor 1" } });
+    const failures = async (body: string) =>
+      (
+        await check(at, `if (argv.includes("--limit")) { ${body} } else out("[]");`, {
+          schema: LIST_SCHEMA,
+        })
+      ).failures;
+    expect(await failures(`err(${next}); out("[]");`)).toEqual([]);
+    expect(await failures(`out("[]"); err(${next});`)).toEqual([
+      {
+        check: "framework-line-first",
+        argv: ["items", "--limit", "1", "--tag", "a"],
+        expected: "the next line before the data under 2>&1",
+        actual: '[]\n{"next":{"command":"fake items --limit 1 --cursor 1"}}\n',
+      },
+    ]);
+  },
+  2 * SPAWN_TEST_MS,
 );
 
 const jobCli = fileURLToPath(new URL("./fixtures/job-cli.ts", import.meta.url));
