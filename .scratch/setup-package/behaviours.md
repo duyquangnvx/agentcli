@@ -74,6 +74,7 @@ This is the acceptance list for the [setup package spec](spec.md). It holds ever
 - `update` leaves a dropped Skill's copy that changed since install, lists it as `kept`, and removes its link (skills-sync.test.ts)
 - `update` syncs Skills and rewrites the record when `npm i -g` already installed the latest (skills-sync.test.ts)
 - `update` fails as `SKILL_CONFLICT` over a recorded link repointed away from its copy, and leaves it (skills-sync.test.ts)
+- `setup` and `update` replace a recorded copy or link-folder copy of a declared Skill changed since it was written, and list it in `overwritten`, the dry run too (skill-sync.test.ts)
 - `update` leaves a dropped Skill's link that was repointed away from its copy, and lists it as `kept` (skills-sync.test.ts)
 - Dropped: root `--help` naming the recorded Skills' version, and root `--help` with a malformed `skills.json` ([spec](spec.md), Commands)
 

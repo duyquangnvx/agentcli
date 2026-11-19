@@ -1,10 +1,10 @@
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
   readdir,
   readFile,
-  readlink,
   rename,
   rm,
   symlink,
@@ -95,8 +95,8 @@ test("the record holds the hash of what setup staged, so a change made as the co
   vi.mocked(rename).mockImplementation(actual.rename);
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
-  expect(r.error?.code).toBe("SKILL_CONFLICT");
-  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("written meanwhile");
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")] } });
 });
 
 test("a copy that cannot be read once moved aside is put back before setup fails", async () => {
@@ -115,17 +115,71 @@ test("a copy that cannot be read once moved aside is put back before setup fails
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
 });
 
+const LEFT = "0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f";
+
 test("setup deletes a staged copy an earlier run left behind, and leaves a moved-aside one", async () => {
   const m = await machine();
   const skills = join(m.home, ".agents/skills");
-  await theirFolder(join(skills, ".tool-new-left"), "staged earlier");
-  await theirFolder(join(skills, ".tool-old-left"), "moved aside earlier");
-  await theirFolder(join(m.home, ".claude/skills/.tool-new-left"), "staged earlier");
+  await theirFolder(join(skills, `.tool-new-${LEFT}`), "staged earlier");
+  await theirFolder(join(skills, `.tool-old-${LEFT}`), "moved aside earlier");
+  await theirFolder(join(m.home, `.claude/skills/.tool-new-${LEFT}`), "staged earlier");
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
-  expect((await readdir(skills)).sort()).toEqual([".tool-old-left", "tool"]);
+  expect((await readdir(skills)).sort()).toEqual([`.tool-old-${LEFT}`, "tool"]);
   expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
+});
+
+test("setup leaves a folder whose name only starts like a staged copy's", async () => {
+  const m = await machine();
+  const notes = join(m.home, ".agents/skills/.tool-new-notes");
+  await theirFolder(notes, "my notes");
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect(await skillText(notes)).toBe("my notes");
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a moved-aside copy that cannot be deleted is left and logged, and the record claims the new copy",
+  async () => {
+    const m = await setUpAt(
+      "1.0.0",
+      [SKILL],
+      {},
+      {
+        afterInstall: async (dir) => {
+          await mkdir(join(dir, SKILL, "sub"));
+          await writeFile(join(dir, SKILL, "sub", "file.md"), "a file");
+        },
+      },
+    );
+    const sub = join(m.copyOf("tool"), "sub");
+    await chmod(sub, 0o555);
+    m.release("1.1.0", [SKILL]);
+
+    const r = await runOn(m, ["setup"]);
+    expect(r.error).toBeUndefined();
+    const aside = (await readdir(join(m.home, ".agents/skills"))).filter((entry) =>
+      entry.startsWith(".tool-old-"),
+    );
+    expect(aside).toHaveLength(1);
+    await chmod(join(m.home, ".agents/skills", aside[0] ?? "", "sub"), 0o755);
+    expect(r.stderr).toContain(join(m.home, ".agents/skills", aside[0] ?? ""));
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+
+    expect((await runOn(m, ["setup"])).error).toBeUndefined();
+  },
+);
+
+test("setup restores a deleted copy and its link, which dangled meanwhile", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await rm(m.copyOf("tool"), { recursive: true });
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.0.0");
 });
 
 test("setup fails as SKILL_INVALID when the registry's agentcli field is JSON of the wrong shape", async () => {
@@ -192,14 +246,13 @@ test("setup copies what a symlink inside a Skill points to, so the copy never re
   expect(await readFile(copied, "utf8")).toBe("the package's readme");
 });
 
-test("SKILL_CONFLICT over an edited copy names it and says to move it aside", async () => {
-  const m = await setUpAt("1.0.0", [SKILL]);
-  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
-  m.release("1.1.0", [SKILL]);
+test("SKILL_CONFLICT over an unrecorded copy names it and says to move it aside", async () => {
+  const m = await machine();
+  await theirFolder(m.copyOf("tool"), "my own tool");
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error?.code).toBe("SKILL_CONFLICT");
   expect(r.error?.hint).toBe(
     `\`${m.copyOf("tool")}\` is in the way: move it aside if it is an older copy of this Skill or holds changes you do not need, then re-run \`tool setup\``,
   );
-  expect(await readlink(m.linkOf("tool"))).toBe("../../.agents/skills/tool");
+  expect(await skillText(m.copyOf("tool"))).toBe("my own tool");
 });

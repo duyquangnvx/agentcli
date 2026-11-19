@@ -91,7 +91,11 @@ interface Sync {
     record: SkillsRecord | null,
   ) => Promise<SkillChanges>;
   /** Syncs the Skills the package installed in `installedDir` declares. */
-  readonly installed: (installedDir: string, record: SkillsRecord | null) => Promise<SkillChanges>;
+  readonly installed: (
+    installedDir: string,
+    record: SkillsRecord | null,
+    log: (message: string) => void,
+  ) => Promise<SkillChanges>;
 }
 
 const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync => {
@@ -108,11 +112,11 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   return {
     record: () => readRecord(recordPath, cli.name, copyRoot),
     plan,
-    installed: async (installedDir, record) => {
+    installed: async (installedDir, record, log) => {
       const { skills, docs } = installedDeclaration(installedDir);
       const changes = await plan(installedDir, skills, record);
       const { version } = readPackage(installedDir);
-      return applySync(changes, record, recordPath, { version, docs }, cli.name);
+      return applySync(changes, record, recordPath, { version, docs }, { cliName: cli.name, log });
     },
   };
 };
@@ -174,7 +178,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       await installPlanned(plan, ctx);
       const sync = syncFor(ctx.cli, ctx.env, links);
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      return { ...plan, skills: await sync.installed(installedDir, await sync.record()) };
+      return { ...plan, skills: await sync.installed(installedDir, await sync.record(), ctx.log) };
     },
   });
 }
@@ -252,7 +256,7 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       if (record === null || record.version === readPackage(installedDir).version) {
         return { ...plan, skills: NO_SKILL_CHANGES };
       }
-      return { ...plan, skills: await sync.installed(installedDir, record) };
+      return { ...plan, skills: await sync.installed(installedDir, record, ctx.log) };
     },
   });
 }

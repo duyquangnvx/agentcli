@@ -170,46 +170,63 @@ const realpathOrNull = async (path: string): Promise<string | null> => {
   }
 };
 
-/** Whether the entry at `at`, in the folder where it belongs, is what `claim` says the sync wrote there. */
-async function holds(at: string, claim: Claim): Promise<boolean> {
-  const stats = await lstat(at);
-  if (claim.kind === "link") {
-    if (!stats.isSymbolicLink()) return false;
-    const target = await realpathOrNull(at);
-    return target !== null && target === (await realpathOrNull(claim.copy));
-  }
-  return stats.isDirectory() && (await hashOf(at)) === claim.hash;
+/** The relative target a sync gives a link at `link` to `copy`, from where the links folder really is. */
+const linkTargetOf = async (link: string, copy: string): Promise<string> =>
+  relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
+
+/** Whether the symlink at `at` reaches `copy`, or, dangling, holds the very target the sync wrote to it. */
+async function linksTo(at: string, copy: string): Promise<boolean> {
+  const target = await realpathOrNull(at);
+  if (target !== null) return target === (await realpathOrNull(copy));
+  return (await readlink(at)) === (await linkTargetOf(at, copy));
 }
 
-/** Whether the entry moved aside to `backup` is what `claim` says; a failing check puts it back at `path` first. */
-const holdsAside = async (
+/** How an entry stands against what the record says a sync wrote there: as written, a copy changed since, or not the sync's. */
+export type Standing = "ours" | "changed" | "theirs";
+
+/** How the entry at `at`, in the folder where it belongs, stands against `claim`. */
+async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
+  if (claim === undefined) return "theirs";
+  const stats = await lstat(at);
+  if (claim.kind === "link") {
+    return stats.isSymbolicLink() && (await linksTo(at, claim.copy)) ? "ours" : "theirs";
+  }
+  if (!stats.isDirectory()) return "theirs";
+  return (await hashOf(at)) === claim.hash ? "ours" : "changed";
+}
+
+/** How the entry moved aside to `backup` stands against `claim`; a failing check puts it back at `path` first. */
+const standingAside = async (
   backup: string,
   path: string,
   claim: Claim | undefined,
-): Promise<boolean> => {
+): Promise<Standing> => {
   try {
-    return claim !== undefined && (await holds(backup, claim));
+    return await standingOf(backup, claim);
   } catch (error) {
     await rename(backup, path);
     throw error;
   }
 };
 
-/** Whether `path` is absent, or holds what `claim` says the sync wrote there. */
-export const isOurs = (path: string, claim: Claim | undefined): Promise<boolean> =>
-  deniedAsWriteDenied(path, async () => {
-    if (!(await exists(path))) return true;
-    return claim !== undefined && (await holds(path, claim));
-  });
+/** How what is at `path` stands against `claim`, or null when nothing is there. */
+export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
+  deniedAsWriteDenied(path, async () =>
+    (await exists(path)) ? await standingOf(path, claim) : null,
+  );
 
-/** Whether a recorded `path` still holds what the sync wrote, so a removal may delete it. */
-export const isUnchanged = (path: string, claim: Claim): Promise<boolean> =>
-  deniedAsWriteDenied(path, () => holds(path, claim));
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-const siblingPrefix = (path: string, role: "new" | "old"): string => `.${basename(path)}-${role}-`;
+const siblingName = (path: string, role: "new" | "old", id: string): string =>
+  `.${basename(path)}-${role}-${id}`;
 
 const siblingOf = (path: string, role: "new" | "old"): string =>
-  join(dirname(path), `${siblingPrefix(path, role)}${randomUUID()}`);
+  join(dirname(path), siblingName(path, role, randomUUID()));
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const stagedPattern = (path: string): RegExp =>
+  new RegExp(`^${escapeRegExp(siblingName(path, "new", ""))}${UUID}$`);
 
 const entriesOf = async (folder: string): Promise<readonly string[]> => {
   try {
@@ -223,9 +240,9 @@ const entriesOf = async (folder: string): Promise<readonly string[]> => {
 /** Deletes what an interrupted sync staged beside `target`, which only a sync makes; what it moved aside is left for the Operator. */
 export const clearStaged = (target: string): Promise<void> =>
   deniedAsWriteDenied(dirname(target), async () => {
-    const prefix = siblingPrefix(target, "new");
+    const staged = stagedPattern(target);
     for (const entry of await entriesOf(dirname(target))) {
-      if (entry.startsWith(prefix)) {
+      if (staged.test(entry)) {
         await rm(join(dirname(target), entry), { recursive: true, force: true });
       }
     }
@@ -242,27 +259,51 @@ const moveAside = async (path: string, backup: string): Promise<boolean> => {
   }
 };
 
-/** Puts `staged` at `target`. Whatever is there is moved aside first and deleted only once it proves to be what `claim` says the sync wrote; otherwise it is put back and the sync fails as SKILL_CONFLICT. */
+/** What a swap moved aside, for the caller to delete once the record claims what replaced it, and whether it was a copy changed since the sync wrote it. */
+export interface Swap {
+  readonly aside: string | null;
+  readonly overwrote: boolean;
+}
+
+/** Puts `staged` at `target`. Whatever is there is moved aside first and kept aside only when `claim` says the sync wrote it, a copy even if changed since; otherwise it is put back and the sync fails as SKILL_CONFLICT. */
 async function swapIn(
   staged: string,
   target: string,
   claim: Claim | undefined,
   cliName: string,
-): Promise<void> {
+): Promise<Swap> {
   const backup = siblingOf(target, "old");
-  const moved = await moveAside(target, backup);
-  if (moved && !(await holdsAside(backup, target, claim))) {
+  if (!(await moveAside(target, backup))) {
+    await rename(staged, target);
+    return { aside: null, overwrote: false };
+  }
+  const standing = await standingAside(backup, target, claim);
+  if (standing === "theirs") {
     await rename(backup, target);
     throw skillConflict(target, cliName);
   }
   try {
     await rename(staged, target);
   } catch (error) {
-    if (moved) await rename(backup, target);
+    await rename(backup, target);
     throw error;
   }
-  if (moved) await rm(backup, { recursive: true, force: true });
+  return { aside: backup, overwrote: standing === "changed" };
 }
+
+/** Deletes what a swap moved aside; one that cannot be deleted is left and logged, since what replaced it is already in place. */
+export const discardAside = async (
+  aside: string | null,
+  log: (message: string) => void,
+): Promise<void> => {
+  if (aside === null) return;
+  try {
+    await rm(aside, { recursive: true, force: true });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    log(`Could not delete ${aside}, which the sync replaced (${reason}); delete it by hand.`);
+  }
+};
 
 const staging = async <T>(target: string, step: (staged: string) => Promise<T>): Promise<T> =>
   deniedAsWriteDenied(target, async () => {
@@ -298,13 +339,17 @@ const linkOrCopy = async (source: string, path: string, folder: string): Promise
 
 const DOCS = "docs";
 
+export interface PlacedCopy extends Swap {
+  readonly hash: string;
+}
+
 /** Copies the Skill, with every symlink in it replaced by what it points to and `docs` reaching the package's docs folder, to its copy path through a staged sibling, and returns the hash of what it staged. */
 export const placeCopy = (
   { from, copy }: SkillPlace,
   docs: string | null,
   claim: Claim | undefined,
   cliName: string,
-): Promise<string> =>
+): Promise<PlacedCopy> =>
   staging(copy, async (staged) => {
     await cp(from, staged, { recursive: true, dereference: true });
     if (docs !== null) {
@@ -312,9 +357,12 @@ export const placeCopy = (
       await linkOrCopy(docs, join(staged, DOCS), realCopy);
     }
     const hash = await hashOf(staged);
-    await swapIn(staged, copy, claim, cliName);
-    return hash;
+    return { ...(await swapIn(staged, copy, claim, cliName)), hash };
   });
+
+export interface PlacedLink extends Swap {
+  readonly link: RecordedLink;
+}
 
 /** Links `link` to `copy` by a path relative to where the links folder really is, or copies `copy`, its `docs` included as files, where a relative symlink cannot be made. */
 export const placeLink = (
@@ -322,23 +370,26 @@ export const placeLink = (
   link: string,
   claim: Claim | undefined,
   cliName: string,
-): Promise<RecordedLink> =>
+): Promise<PlacedLink> =>
   staging(link, async (staged) => {
     const linked = await linkOrCopy(copy, staged, await realpath(dirname(link)));
     const hash = linked ? null : await hashOf(staged);
-    await swapIn(staged, link, claim, cliName);
-    return { path: link, hash };
+    return { ...(await swapIn(staged, link, claim, cliName)), link: { path: link, hash } };
   });
 
 export type Removal = "removed" | "kept" | "gone";
 
-/** Deletes `path` once it proves, moved aside, to be what `claim` says the sync wrote; otherwise puts it back as kept. */
-export const removeOwned = (path: string, claim: Claim): Promise<Removal> =>
+/** Deletes `path` once it proves, moved aside, to be what `claim` says the sync wrote, unchanged; otherwise puts it back as kept. */
+export const removeOwned = (
+  path: string,
+  claim: Claim,
+  log: (message: string) => void,
+): Promise<Removal> =>
   deniedAsWriteDenied(path, async () => {
     const backup = siblingOf(path, "old");
     if (!(await moveAside(path, backup))) return "gone";
-    if (await holdsAside(backup, path, claim)) {
-      await rm(backup, { recursive: true, force: true });
+    if ((await standingAside(backup, path, claim)) === "ours") {
+      await discardAside(backup, log);
       return "removed";
     }
     await rename(backup, path);

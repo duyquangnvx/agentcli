@@ -16,7 +16,7 @@ import {
 
 const isView = (args: readonly string[]): boolean => args[0] === "view";
 
-const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
+const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [], overwritten: [] };
 
 test("update --dry-run shows what it would install and installs nothing", async () => {
   const m = await machine();

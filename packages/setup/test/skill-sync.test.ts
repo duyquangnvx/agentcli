@@ -56,7 +56,7 @@ const failSymlinks = (): void => {
 };
 
 const TWO_SKILLS = ["skills/tracker", "skills/tracker-admin"];
-const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
+const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [], overwritten: [] };
 
 test("setup copies every declared Skill to ~/.agents/skills and links each in ~/.claude/skills", async () => {
   const m = await machine({ skills: TWO_SKILLS });
@@ -363,16 +363,39 @@ test("setup fails as SKILL_CONFLICT when the installed package declares a Skill 
   expect(existsSync(join(m.home, ".claude"))).toBe(false);
 });
 
-test("setup over a recorded copy changed since it was written fails as SKILL_CONFLICT and leaves it", async () => {
+test("setup replaces a recorded copy changed since it was written, and lists it as overwritten", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
   m.release("1.1.0", [SKILL]);
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
-  expect(r.error?.code).toBe("SKILL_CONFLICT");
-  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")] } });
+  expect(await isGone(join(m.copyOf("tool"), "notes.md"))).toBe(true);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("setup --dry-run lists a recorded copy changed since it was written as overwritten, and leaves it", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+
+  const r = await runOn(m, ["setup", "--dry-run"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")] } });
   expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
-  expect(m.calls.filter(isInstall)).toHaveLength(1);
+});
+
+test("update replaces a recorded link-folder copy changed since it was written, and lists it as overwritten", async () => {
+  failSymlinks();
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.linkOf("tool"), "notes.md"), "my own notes");
+  m.release("2.0.0", [SKILL]);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [m.linkOf("tool")] } });
+  expect(await isGone(join(m.linkOf("tool"), "notes.md"))).toBe(true);
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 2.0.0");
 });
 
 test("a folder appearing at a Skill's path while setup stages its copy is left, and setup fails as SKILL_CONFLICT", async () => {
@@ -456,6 +479,7 @@ test("update installs Skills the new version adds, replaces kept ones and remove
       replace: [{ name: "tracker" }],
       remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
       kept: [],
+      overwritten: [],
     },
   });
   expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
@@ -494,6 +518,7 @@ test("update --dry-run lists the next version's adds, replacements and removals,
       replace: [place("tracker")],
       remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
       kept: [],
+      overwritten: [],
     },
   });
   expect(m.calls).toContainEqual([

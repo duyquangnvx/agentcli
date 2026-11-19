@@ -11,13 +11,12 @@ import {
   assertShipped,
   type Claim,
   clearStaged,
-  exists,
-  isOurs,
-  isUnchanged,
+  discardAside,
   placeCopy,
   placeLink,
   removeOwned,
   type SkillPlace,
+  standingAt,
 } from "./skills.ts";
 
 const SkillPlaceSchema = z.object({
@@ -37,6 +36,7 @@ export interface SkillChanges {
   readonly replace: readonly SkillPlace[];
   readonly remove: readonly SkillRemoval[];
   readonly kept: readonly string[];
+  readonly overwritten: readonly string[];
 }
 
 export const SkillChanges: z.ZodType<SkillChanges> = z.object({
@@ -47,10 +47,21 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
     .describe("Recorded links and copies no declared Skill uses, deleted"),
   kept: z
     .array(z.string())
-    .describe("Recorded copies changed since they were written, and links pointed elsewhere, left"),
+    .describe(
+      "Recorded copies of dropped Skills changed since they were written, and links pointed elsewhere, left",
+    ),
+  overwritten: z
+    .array(z.string())
+    .describe("Recorded copies of declared Skills changed since they were written, replaced"),
 });
 
-export const NO_SKILL_CHANGES: SkillChanges = { add: [], replace: [], remove: [], kept: [] };
+export const NO_SKILL_CHANGES: SkillChanges = {
+  add: [],
+  replace: [],
+  remove: [],
+  kept: [],
+  overwritten: [],
+};
 
 const claimOfLink = (copy: string, { hash }: RecordedLink): Claim =>
   hash === null ? { kind: "link", copy } : { kind: "linkCopy", hash };
@@ -69,31 +80,37 @@ const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
   copy,
 ];
 
-const assertNoConflict = async (
+/** The declared paths holding a recorded copy changed since it was written; it fails as SKILL_CONFLICT on one the record does not own. */
+const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
   cliName: string,
-): Promise<void> => {
+): Promise<string[]> => {
+  const overwritten: string[] = [];
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
-    if (!(await isOurs(path, claims.get(path)))) throw skillConflict(path, cliName);
+    const standing = await standingAt(path, claims.get(path));
+    if (standing === "theirs") throw skillConflict(path, cliName);
+    if (standing === "changed") overwritten.push(path);
   }
+  return overwritten;
 };
 
 type Disposal = "remove" | "keep" | "gone";
 
 const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
-  if (!(await exists(path))) return "gone";
-  return (await isUnchanged(path, claim)) ? "remove" : "keep";
+  const standing = await standingAt(path, claim);
+  if (standing === null) return "gone";
+  return standing === "ours" ? "remove" : "keep";
 };
 
-/** What syncing `declared` against `record` changes; it fails as SKILL_CONFLICT on a path in the way that the record does not own. */
+/** What syncing `declared` against `record` changes; it fails as SKILL_CONFLICT on a path in the way that the record does not own, and lists a recorded copy changed since it was written as overwritten. */
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
   cliName: string,
 ): Promise<SkillChanges> {
   const claims = claimsOf(record);
-  await assertNoConflict(declared, claims, cliName);
+  const overwritten = await overwrittenOf(declared, claims, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
@@ -115,6 +132,7 @@ export async function planSync(
     replace: declared.filter(isRecorded),
     remove,
     kept,
+    overwritten,
   };
 }
 
@@ -166,7 +184,7 @@ export async function applySync(
   record: SkillsRecord | null,
   recordPath: string,
   { version, docs }: Installed,
-  cliName: string,
+  { cliName, log }: { readonly cliName: string; readonly log: (message: string) => void },
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.replace];
   await assertShipped(declared);
@@ -189,17 +207,22 @@ export async function applySync(
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
     const claim = claims.get(path);
     if (claim === undefined) continue;
-    if ((await removeOwned(path, claim)) === "kept") kept.push(path);
+    if ((await removeOwned(path, claim, log)) === "kept") kept.push(path);
     await step(withoutPath(current, path));
   }
+  const overwritten: string[] = [];
   for (const skill of declared) {
-    const hash = await placeCopy(skill, docs, claims.get(skill.copy), cliName);
-    await step(withCopy(current, skill.name, skill.copy, hash));
-    for (const link of skill.links) {
-      const placed = await placeLink(skill.copy, link, claims.get(link), cliName);
-      await step(withLink(current, skill.name, placed));
+    const copy = await placeCopy(skill, docs, claims.get(skill.copy), cliName);
+    await step(withCopy(current, skill.name, skill.copy, copy.hash));
+    await discardAside(copy.aside, log);
+    if (copy.overwrote) overwritten.push(skill.copy);
+    for (const path of skill.links) {
+      const placed = await placeLink(skill.copy, path, claims.get(path), cliName);
+      await step(withLink(current, skill.name, placed.link));
+      await discardAside(placed.aside, log);
+      if (placed.overwrote) overwritten.push(path);
     }
   }
   await step({ ...declaredOnly(current, declared), version });
-  return { ...changes, kept };
+  return { ...changes, kept, overwritten };
 }

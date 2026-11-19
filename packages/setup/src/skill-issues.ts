@@ -1,30 +1,35 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { isShipped } from "@duyquangnvx/agentcli";
 import { duplicateIssues, pathIssue, readDeclaration } from "./declared.ts";
-import { deniedSync, isNothingThere, skillInvalid } from "./errors.ts";
+import { deniedSync, errnoOf, skillInvalid } from "./errors.ts";
 
-const isFile = (path: string): boolean =>
-  deniedSync(path, () => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false);
+const UNREACHABLE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
 
-const isFolder = (path: string): boolean =>
-  deniedSync(path, () => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false);
-
-const isThere = (path: string): boolean =>
-  deniedSync(path, () => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
-
-const realpathOrNull = (path: string): string | null =>
+/** What `read` returns for `path`, or null when nothing can be reached there: it is missing, under a file, or behind a symlink loop. */
+const reachable = <T>(path: string, read: () => T): T | null =>
   deniedSync(path, () => {
     try {
-      return realpathSync(path);
+      return read();
     } catch (error) {
-      if (isNothingThere(error)) return null;
+      if (UNREACHABLE.has(errnoOf(error) ?? "")) return null;
       throw error;
     }
   });
 
-const isSymlink = (path: string): boolean =>
-  deniedSync(path, () => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false);
+const statOf = (path: string): Stats | null => reachable(path, () => statSync(path));
+
+const lstatOf = (path: string): Stats | null => reachable(path, () => lstatSync(path));
+
+const isFile = (path: string): boolean => statOf(path)?.isFile() ?? false;
+
+const isFolder = (path: string): boolean => statOf(path)?.isDirectory() ?? false;
+
+const isThere = (path: string): boolean => lstatOf(path) !== null;
+
+const realpathOrNull = (path: string): string | null => reachable(path, () => realpathSync(path));
+
+const isSymlink = (path: string): boolean => lstatOf(path)?.isSymbolicLink() ?? false;
 
 /** A Skill folder must be a real folder inside the package, so a copy of it holds only the package's own files. */
 const outsideIssue = (packageDir: string, skill: string): string[] => {
@@ -86,6 +91,7 @@ const docsIssues = (packageDir: string, docs: string): string[] => {
   const normalized = posix.normalize(docs);
   if (
     docs.includes("\\") ||
+    docs.includes("\0") ||
     posix.isAbsolute(docs) ||
     normalized === ".." ||
     normalized.startsWith("../")

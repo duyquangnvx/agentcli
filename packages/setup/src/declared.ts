@@ -58,7 +58,7 @@ export const skillNameOf = (skill: string): string | null => {
 const OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export const isSkillName = (name: string): boolean =>
-  name !== "" && name !== "." && name !== PARENT && !/[/\\\0]/.test(name) && !OBJECT_KEYS.has(name);
+  name !== "" && !name.startsWith(".") && !/[/\\\0]/.test(name) && !OBJECT_KEYS.has(name);
 
 /** The issue with where `skill` is declared, without looking at the files, or undefined when there is none. */
 export const pathIssue = (skill: string): string | undefined => {

@@ -45,6 +45,7 @@ test("setup --dry-run lists the install, the copy and every link, and touches no
       replace: [],
       remove: [],
       kept: [],
+      overwritten: [],
     },
   });
   expect(r.dryRun).toEqual({ command: "tool setup" });

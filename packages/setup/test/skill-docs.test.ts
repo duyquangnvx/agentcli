@@ -1,7 +1,16 @@
-import { lstat, mkdir, readFile, readlink, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { DOCS, deployDoc, isGone, runOn, scratch, setUpAt, skillText } from "./machine.ts";
+import {
+  DOCS,
+  deployDoc,
+  isGone,
+  readJson,
+  runOn,
+  scratch,
+  setUpAt,
+  skillText,
+} from "./machine.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -138,4 +147,69 @@ test("update fails as SKILL_INVALID when the installed docs folder leads outside
     issues: [`Docs folder "docs" is not a folder inside the package after following links.`],
   });
   expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
+});
+
+test("update fails as SKILL_MISSING when a file stands where the installed Skills' folder belongs", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        await rm(join(dir, "skills"), { recursive: true });
+        await writeFile(join(dir, "skills"), "not a folder");
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
+});
+
+test("update fails as SKILL_INVALID when the installed docs folder is a symlink loop", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      docs: true,
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        await rm(join(dir, DOCS), { recursive: true });
+        await symlink(DOCS, join(dir, DOCS), "dir");
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_INVALID");
+  expect(r.error?.details).toEqual({ issues: [`Docs folder "docs" does not exist.`] });
+});
+
+test("update fails as SKILL_INVALID when the installed package declares a docs path holding NUL", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      docs: true,
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        const manifest = await readJson(join(dir, "package.json"));
+        const declared = { ...Object(manifest), agentcli: { skills: TWO_SKILLS, docs: "do\0cs" } };
+        await writeFile(join(dir, "package.json"), JSON.stringify(declared));
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_INVALID");
+  expect(r.error?.details).toEqual({
+    issues: [`Docs folder "do\0cs" is not a folder inside the package.`],
+  });
 });

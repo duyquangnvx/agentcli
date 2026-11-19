@@ -99,6 +99,7 @@ test.each([
   ["skills\\acme", `Skill "skills\\acme" holds a backslash; declare paths with /.`],
   ["skills/__proto__", `Skill "skills/__proto__" has no folder name to install it under.`],
   ["skills/constructor", `Skill "skills/constructor" has no folder name to install it under.`],
+  ["skills/.hidden", `Skill "skills/.hidden" has no folder name to install it under.`],
 ])("skillIssues reports a Skill declared at %s", async (path, issue) => {
   const dir = await packageWith({
     manifest: { agentcli: { skills: [path] } },
@@ -155,3 +156,12 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+test("skillIssues reports a Skill under a path where a file stands, as a Skill without SKILL.md", async () => {
+  const dir = await packageWith({
+    manifest: { agentcli: { skills: ["skills/acme"] } },
+    files: ["skills"],
+  });
+
+  expect(skillIssues(dir)).toEqual([`Skill "skills/acme" has no SKILL.md.`]);
+});
