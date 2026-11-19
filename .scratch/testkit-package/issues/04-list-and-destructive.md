@@ -1,6 +1,6 @@
 # 04: List and destructive checks
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 03
 
@@ -17,5 +17,5 @@ Blocked by: 03
 
 See the testkit spec (Checks) and the target spec (Testkit). Close kernel ticket 07's deferred item by pointing it here.
 
-- [ ] Behaviours: List and destructive
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: List and destructive
+- [x] An `## Unreleased` line in CHANGELOG

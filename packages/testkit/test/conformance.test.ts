@@ -148,7 +148,7 @@ test(
 );
 
 test(
-  "--schema runs once, then write and destructive examples only with --dry-run",
+  "--schema runs once, then write examples only with --dry-run, and destructive ones with --dry-run and once more with no flag added",
   async ({ at }) => {
     await check(at, 'out("{}")');
     const calls = await at.calls();
@@ -158,6 +158,7 @@ test(
       ["make", "--dry-run"],
       ["show", "a b"],
       ["wipe", "x", "--dry-run"],
+      ["wipe", "x"],
     ]);
   },
   SPAWN_TEST_MS,
@@ -180,19 +181,22 @@ const withParentEnv = async (vars: Record<string, string>, body: () => Promise<u
 };
 
 test(
-  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME and the caller's env",
+  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME and the caller's env, and destructive-guard's not even that",
   async ({ at }) => {
     await withParentEnv({ TESTKIT_LEAK: "secret" }, async () =>
       checkConformance({ command: await at.fake('out("{}")'), env: { MINE: "1" } }),
     );
     const calls = await at.calls();
     expect(calls.map((c) => c.argv[0])).toContain("--schema");
-    for (const { env } of calls) {
+    for (const { argv, env } of calls) {
+      const guard = argv.join(" ") === "wipe x";
       expect(
         Object.keys(env)
           .filter((key) => !NODE_ADDED.has(key))
           .sort(),
-      ).toEqual(["HOME", "MINE", "PATH", "XDG_CONFIG_HOME"]);
+      ).toEqual(
+        guard ? ["HOME", "PATH", "XDG_CONFIG_HOME"] : ["HOME", "MINE", "PATH", "XDG_CONFIG_HOME"],
+      );
       expect(env.HOME).not.toBe(homedir());
       expect(env.PATH).toBe(process.env.PATH);
     }
@@ -224,7 +228,7 @@ test(
 );
 
 test(
-  "with no cwd, every call runs in the temporary folder, and with one, there",
+  "with no cwd, every call runs in the temporary folder, and with one, every call but destructive-guard's runs there",
   async ({ at }) => {
     await check(at, 'out("{}")');
     const calls = await at.calls();
@@ -236,8 +240,9 @@ test(
     const own = join(at.dir, "own");
     await mkdir(own);
     await checkConformance({ command: await at.fake('out("{}")'), cwd: own });
-    expect((await at.calls()).slice(calls.length).map((c) => c.cwd)).toEqual(
-      Array(calls.length).fill(own),
+    const withCwd = (await at.calls()).slice(calls.length);
+    expect(withCwd.filter((c) => c.argv.join(" ") !== "wipe x").map((c) => c.cwd)).toEqual(
+      Array(calls.length - 1).fill(own),
     );
   },
   2 * SPAWN_TEST_MS,
@@ -663,7 +668,11 @@ test(
       skip: ["make"],
     });
     expect(failures).toEqual([]);
-    expect(distinctArgvs(await exampleCalls(at)).map((argv) => argv[0])).toEqual(["show", "wipe"]);
+    expect(distinctArgvs(await exampleCalls(at)).map((argv) => argv[0])).toEqual([
+      "show",
+      "wipe",
+      "wipe",
+    ]);
   },
   SPAWN_TEST_MS,
 );
@@ -727,7 +736,7 @@ test(
       ["stdout-json", ["ping"]],
       ["no-ansi", ["ping"]],
     ]);
-    expect(ran).toEqual(PASSING);
+    expect(ran).toEqual(PASSING.filter((c) => c !== "destructive-guard"));
   },
   SPAWN_TEST_MS,
 );

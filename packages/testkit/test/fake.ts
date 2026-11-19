@@ -44,12 +44,20 @@ export const SCHEMA = {
   ],
 };
 
-export const CONFORMING_USAGE = `
+export const UNGUARDED_USAGE = `
 if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
 if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
   fail("UNKNOWN_COMMAND", 2);
   process.exit();
 }`;
+
+export const CONFIRMATION_GUARD = `
+if (destructive.includes(argv[0]) && !argv.includes("--dry-run") && !argv.includes("--confirm")) {
+  fail("CONFIRMATION_REQUIRED", 2);
+  process.exit();
+}`;
+
+export const CONFORMING_USAGE = `${UNGUARDED_USAGE}${CONFIRMATION_GUARD}`;
 
 export interface FakeOptions {
   /** What `--schema` prints: an object as JSON, a string verbatim. */
@@ -104,13 +112,16 @@ appendFileSync(LOG, JSON.stringify({ argv, stdin, pid: process.pid, cwd: process
 if (argv[0] === "--schema") {
   ${onSchema}
 } else {
-const commands = (() => {
+const published = (() => {
   try {
-    return JSON.parse(${JSON.stringify(schemaText)}).commands.map((c) => c.command);
+    const listed = JSON.parse(${JSON.stringify(schemaText)}).commands;
+    return Array.isArray(listed) ? listed : [];
   } catch {
     return [];
   }
 })();
+const commands = published.map((c) => c.command);
+const destructive = published.filter((c) => c.effect === "destructive").map((c) => c.command);
 const out = (text) => process.stdout.write(text + "\\n");
 const err = (text) => process.stderr.write(text + "\\n");
 const fail = (code, exitCode) => {
@@ -157,6 +168,7 @@ export const PASSING = [
   "usage-exit",
   "stdin-closed",
   "pipe-closed",
+  "destructive-guard",
 ];
 
 export const check = async (at: Scratch, body: string, options?: FakeOptions) =>

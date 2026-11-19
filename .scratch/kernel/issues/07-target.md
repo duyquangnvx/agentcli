@@ -15,5 +15,5 @@ Blocked by: 06
 
 Lines left to later slices, because what they observe arrives there:
 
-- testkit package: `destructive-guard` (target spec, Testkit).
+- testkit package: `destructive-guard` (target spec, Testkit): done in [testkit-package 04](../../testkit-package/issues/04-list-and-destructive.md).
 - eval: the task that removes one todo among similar ones (target spec, Example and docs).

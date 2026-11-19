@@ -35,6 +35,8 @@ test(
         "usage-exit",
         "stdin-closed",
         "pipe-closed",
+        "list-limit",
+        "destructive-guard",
       ]);
     } finally {
       await rm(dir, { recursive: true, force: true });

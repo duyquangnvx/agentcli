@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { checkConformance } from "../src/index.ts";
 import {
+  CONFIRMATION_GUARD,
   CONFORMING_USAGE,
   check,
   EXAMPLE_COMMANDS,
@@ -49,7 +50,7 @@ test(
   "an unknown command or unknown flag that exits 1 fails usage-exit",
   async ({ at }) => {
     const usage = `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }
-if (!["show", "make", "wipe"].includes(argv[0])) { fail("USAGE", 1); process.exit(); }`;
+if (!["show", "make", "wipe"].includes(argv[0])) { fail("USAGE", 1); process.exit(); }${CONFIRMATION_GUARD}`;
     const { ran, failures } = await check(at, 'out("{}")', { usage });
     expect(ran).toContain("usage-exit");
     expect(failures).toEqual([
@@ -161,6 +162,7 @@ test(
         .sort(),
     ).toEqual([
       ["make", "--dry-run"],
+      ["wipe", "x"],
       ["wipe", "x", "--dry-run"],
     ]);
   },
