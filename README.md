@@ -6,7 +6,8 @@ A TypeScript framework for CLIs that coding agents write and agents call. The pa
 
 - `packages/agentcli`: the kernel, published as `@duyquangnvx/agentcli`.
 - `packages/setup`: [`@duyquangnvx/agentcli-setup`](packages/setup/README.md), a CLI's `setup` and `update` commands, which install it globally with its Skills. Released with the kernel under one version.
-- `examples/todo`: the example CLI, a private package that depends on the kernel and on setup.
+- `packages/testkit`: [`@duyquangnvx/agentcli-testkit`](packages/testkit/README.md), `checkConformance`, which spawns a CLI's binary and judges its calls against the contract. Released with the kernel under one version.
+- `examples/todo`: the example CLI, a private package that depends on the kernel and on setup, and checks itself with the testkit.
 - [`.agents/skills/agent-friendly-cli`](.agents/skills/agent-friendly-cli/SKILL.md): the conventions every agentcli feature serves, for designing or reviewing a CLI.
 
 ## Develop

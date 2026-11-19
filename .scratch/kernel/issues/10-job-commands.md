@@ -14,8 +14,8 @@ Blocked by: 09
 
 Deferred:
 
-- Testkit port: the `job-wait` check (read jobs with `--wait 0`, write jobs only with `--dry-run`, each within `JOB_WAIT_DEADLINE_MS`, a `next` naming a read job in `--schema`) and appending `--wait 0` to every Job Command it runs, once the testkit package exists.
-- Docs-lint port: the how-to's snippets pass `checkDocs`. Until then they were type-checked and run by hand.
+- Testkit port: the `job-wait` check (read jobs with `--wait 0`, write jobs only with `--dry-run`, each within `JOB_WAIT_DEADLINE_MS`, a `next` naming a read job in `--schema`) and appending `--wait 0` to every Job Command it runs: done in [testkit-package 05](../../testkit-package/issues/05-jobs-framework-line-docs.md).
+- Docs-lint port: the how-to's snippets pass `checkDocs`: dropped, since docs-lint is `wontfix` ([testkit-package spec](../../testkit-package/spec.md)). They were type-checked and run by hand.
 - Eval: whether the 600 s default should drop for harnesses that kill a long command (ADR 0012), with the harness tasks.
 
 The example CLI has no Job Command, as the long-jobs spec decides. Decisions are recorded under Author API in `../spec.md` (slice 10).

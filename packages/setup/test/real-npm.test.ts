@@ -306,7 +306,6 @@ test.skipIf(process.platform === "win32")(
       description: "Print the arguments a command run by npm exec gets.",
       input: z.object({}),
       uses: { npm },
-      examples: [{ input: {} }],
       run: async (_input, ctx) => {
         const outcome = await ctx.npm(["exec", "--", process.execPath, "-e", printArgs, "only"]);
         return JSON.parse(outcome.stdout);

@@ -37,6 +37,7 @@ test(
         "pipe-closed",
         "list-limit",
         "destructive-guard",
+        "framework-line-first",
       ]);
     } finally {
       await rm(dir, { recursive: true, force: true });

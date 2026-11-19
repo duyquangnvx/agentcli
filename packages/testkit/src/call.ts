@@ -16,11 +16,17 @@ const SHELL = "/bin/sh";
 const PS = "/bin/ps";
 const ENV = "/usr/bin/env";
 const GATED_EXEC = 'read gate; exec "$@" </dev/null';
+const MERGED_EXEC = 'exec "$@" 2>&1';
 const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
 
 export type Stream = "stdout" | "stderr";
 
-export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed";
+export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
+
+export interface CallOptions {
+  readonly condition?: Condition;
+  readonly deadlineMs?: number;
+}
 
 export type Call =
   | {
@@ -71,7 +77,7 @@ type Ending =
 export async function call(
   spawner: Spawner,
   argv: readonly string[],
-  condition?: Condition,
+  { condition, deadlineMs = CALL_DEADLINE_MS }: CallOptions = {},
 ): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
@@ -81,12 +87,21 @@ export async function call(
   const closes = condition === "stdout-closed" || condition === "stderr-closed";
   const start = () => {
     const options = { cwd: spawner.cwd, env: spawner.env, detached: true };
-    if (closes) {
+    const throughShell = (script: string) => {
       const added = SHELL_EXPORTS.filter((name) => !Object.hasOwn(spawner.env, name));
       const unset = added.flatMap((name) => ["-u", name]);
-      return spawn(SHELL, ["-c", GATED_EXEC, "sh", ENV, ...unset, file, ...args, ...argv], {
+      return ["-c", script, "sh", ENV, ...unset, file, ...args, ...argv];
+    };
+    if (closes) {
+      return spawn(SHELL, throughShell(GATED_EXEC), {
         ...options,
         stdio: ["pipe", "pipe", "pipe"],
+      });
+    }
+    if (condition === "merged") {
+      return spawn(SHELL, throughShell(MERGED_EXEC), {
+        ...options,
+        stdio: ["ignore", "pipe", "pipe"],
       });
     }
     return condition === "stdin-open"
@@ -119,7 +134,7 @@ export async function call(
   const deadline = new AbortController();
   const ending = await Promise.race([
     closing,
-    sleep(CALL_DEADLINE_MS, { kind: "deadline" } as const, { signal: deadline.signal }),
+    sleep(deadlineMs, { kind: "deadline" } as const, { signal: deadline.signal }),
     Promise.race([stdout.overflowed, stderr.overflowed]).then(
       (stream): Ending => ({ kind: "overflowed", stream }),
     ),

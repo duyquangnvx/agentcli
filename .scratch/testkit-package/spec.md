@@ -120,7 +120,7 @@ The testkit spec has twelve checks. This port adds the deferred ones, worded as 
   - It appends `--wait 0` to every Job Command it runs. It runs read jobs that way, and write jobs only with `--dry-run`.
   - Each call must end within `JOB_WAIT_DEADLINE_MS` (40 s).
   - A `next`, when present, must name a read job in `--schema`.
-- **`framework-line-first`** (output-under-pipes spec): under `2>&1`, the Framework Line comes before the data. This check runs the calls that produce a Framework Line: the dry run of a write, and a List Command's first page.
+- **`framework-line-first`** (output-under-pipes spec): under `2>&1`, the Framework Line comes before the data. This check runs the calls that produce a Framework Line with data: the dry run of a write, a List Command's page with `next`, and a job still running (slice 05, Author API).
 
 ### Author API
 
@@ -146,7 +146,11 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - **The testkit imports no kernel type** (slice 01). It learns the CLI from `--schema`, validated by its own zod schema, so the kernel peer dependency only pins the pair an Author installs.
 - **The example CLI's conformance test is `examples/todo/test/conformance.test.ts`** (slice 01), where an Author's would be, with the testkit as the example's devDependency. Its `TODO_FILE` is a copy of `examples/todo/test/fixtures/todos.json`: two open items and no id 3, so `todo show 3` fails as `NOT_FOUND` and `error-line` judges a real failure.
 - **The Compiled command's `examples` is optional** (slice 01), and `CommandDescription.examples` too, so help and `--schema` tell "none" from an empty list without a default spread through `compile`.
-- **The testkit package is versioned with the kernel but not yet added to the release script**, since publishing is out of scope.
+- **The testkit package is versioned with the kernel and released with it** (slice 05): `scripts/release.ts` lists it beside the kernel and setup.
+- **A Job Command is one `--schema` marks with `job`, and every call of it gets `--wait 0` and `JOB_WAIT_DEADLINE_MS`** (slice 05): its example, stdin, closed-pipe and `2>&1` calls, and `destructive-guard`'s call without `--dry-run`. `--wait 0` goes right after the command path, after `--dry-run` for a write: `start --dry-run --wait 0 web`. Such a call past 40 s fails `job-wait` in place of `deadline`; its stdin call still fails `stdin-closed`, naming 40000 ms. `next` is judged on the example's own call only, read as strictly as `list-limit` reads it: a malformed Next Line, or a `next.command` whose words after the CLI name do not run a read job, a `read` command whose `job.resume` is its own path, fails `job-wait`.
+- **`framework-line-first` re-runs a call that succeeded with a `next` or `dryRun` line as its last stderr line, with stdout and stderr on one pipe** (slice 05): an example's own call, a dry run included, and `list-limit`'s call. The call starts as `/bin/sh -c 'exec "$@" 2>&1'` through `/usr/bin/env -u PWD -u OLDPWD -u SHLVL`, as the closed-pipe calls do, so the binary keeps the call's pid and group. It passes when a line of that output is a JSON object with the same key and the text after the first such line parses as one JSON value, the data; the two runs' values are not compared, so a CLI whose data or cursor changes between calls still passes. A call that fails is not re-run, since its Error Line comes with no data. This departs from "a dry run without its line is left to `framework-line-first`" (slice 04): a successful dry run without a `dryRun` line is judged by no check, since judging it would fail every non-agentcli dry run that prints none. A known limit: data that is itself a one-line object with that key, printed before the Framework Line, passes.
+- **`checkConformance`'s options stay `{ command, env?, cwd?, skip? }`** (slice 05 review): the example CLI's test uses `command`, `skip` and `env`, and the how-to, `docs/how-to/check-conformance.md` in the kernel package, documents all four. No per-check switch: a check that cannot pass is a Contract break to fix, and `skip` covers a command the testkit must not run.
+- **Setup's `setup` and `update` carry no examples** (slice 05), so their help has no Examples section and a conformance run gives each one bare `--dry-run` call, unless skipped.
 
 ### Slices
 

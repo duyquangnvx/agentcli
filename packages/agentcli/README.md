@@ -59,6 +59,7 @@ These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the on
 - [Call an API](docs/how-to/call-an-api.md): `ctx.fetch`, `UNAVAILABLE` vs `UNANSWERED`, a cursor holding an API's page token, `ctx.openFile`, and a token from the env file.
 - [Share a resource between commands](docs/how-to/share-a-resource.md): `defineResource` with `env`, `errors` and `dispose`, a resource using another, `uses` on a command, and `replace` in a test.
 - [Test a CLI](docs/how-to/test-a-cli.md): `cli.run` and what it returns, a fake server, stdin, the environment and the env file.
+- [Check a CLI from outside](docs/how-to/check-conformance.md): `checkConformance` from `@duyquangnvx/agentcli-testkit`, its `command`, `skip`, `env` and `cwd`, what each call sees, and what each check judges.
 - [Ship a CLI](docs/how-to/ship-a-cli.md): the package's `bin`, `files`, `publishConfig.registry`, Skills and docs folder, `createCli`'s `packageDir`, `setup` and `update` from `@duyquangnvx/agentcli-setup`, writing the Skill, and testing the Setup Line, the Skills and `setup`.
 
 ## What the calling agent gets

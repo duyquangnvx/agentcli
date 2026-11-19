@@ -151,7 +151,6 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
     env: SetupEnv,
     errors: SETUP_ERRORS,
     uses: { npm },
-    examples: [{ input: {} }],
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, registry);
       const packageDir = runningDir(ctx.cli);
@@ -222,7 +221,6 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
     env: SetupEnv,
     errors: { ...SETUP_ERRORS, ...UPDATE_ONLY_ERRORS },
     uses: { npm },
-    examples: [{ input: {} }],
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, registry);
       const running = parseVersion(pkg.version);

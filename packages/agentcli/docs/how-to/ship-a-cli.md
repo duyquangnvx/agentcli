@@ -25,7 +25,7 @@ A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and
 - **`agentcli.docs`** is one folder of reference docs, optional. Root `--help` and `--schema` name it and its files, and each installed Skill gets a `docs` link to it.
 - **`files`** ships the Skill folders and the docs folder. `createCli` fails on a docs folder that does not exist or that `files` does not cover, so a published CLI never points to docs it lacks. It fails too on a `package.json` without a `version` or with an `agentcli.docs` that is not a path, listing these with its other issues.
 - **`publishConfig.registry`** is where the package publishes, and where `setup` and `update` install it from. Without it they use npm's configured registry.
-- **Both packages, one version.** The kernel and `@duyquangnvx/agentcli-setup` are released together under one version; setup takes the kernel and `zod` as peer dependencies, so the CLI runs on exactly one kernel.
+- **One version for all.** The kernel, `@duyquangnvx/agentcli-setup` and `@duyquangnvx/agentcli-testkit` are released together under one version; setup and the testkit take the kernel and `zod` as peer dependencies, so the CLI runs on exactly one kernel.
 
 ## The CLI and the bin
 
@@ -40,7 +40,6 @@ import { z } from "zod";
 const status = defineCommand({
   description: "Show whether the tracker answers.",
   input: z.object({}),
-  examples: [{ input: {} }],
   run: () => ({ ok: true }),
 });
 
@@ -136,6 +135,10 @@ test("the README and the Skill hold the Setup Line", async () => {
   }
 });
 ```
+
+## Check the binary
+
+`checkConformance` from `@duyquangnvx/agentcli-testkit`, a devDependency, runs the built `bin` as a real process and judges every example's calls against the contract. Put `setup` and `update` in its `skip`, since even their dry run asks the registry. [Check a CLI from outside](check-conformance.md) covers it.
 
 ## Test setup and update
 

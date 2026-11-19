@@ -1,6 +1,6 @@
 # 05: Jobs, Framework Line and docs
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 04
 
@@ -24,6 +24,6 @@ Blocked by: 04
 
 See `../spec.md` (Checks, Further Notes), the long-jobs spec and output-under-pipes ticket 01.
 
-- [ ] Behaviours: Jobs and Framework Line
-- [ ] Review `checkConformance`'s options against the example and the how-to, and record any change in `../spec.md`
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Jobs and Framework Line
+- [x] Review `checkConformance`'s options against the example and the how-to, and record any change in `../spec.md`
+- [x] An `## Unreleased` line in CHANGELOG

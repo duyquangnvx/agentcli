@@ -14,6 +14,6 @@ Blocked by: 04
 Deferred:
 
 - Setup package: reading and checking `agentcli.skills` (`SKILL.md` present, unique names, shipped in `files`), and a Skill holding its own `docs` folder, as ADR 0014 assigns them.
-- Docs-lint port: the snippets in `docs/how-to/ship-a-cli.md` pass `checkDocs`. Until then they were type-checked and run by hand.
+- Docs-lint port: the snippets in `docs/how-to/ship-a-cli.md` pass `checkDocs`: dropped, since docs-lint is `wontfix` ([testkit-package spec](../../testkit-package/spec.md)). They were type-checked and run by hand.
 
 `examples/todo/package.json` keeps `agentcli.skills` for the setup package; the kernel ignores it. Decisions are recorded under Author API in `../spec.md` (slice 11).

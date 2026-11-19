@@ -93,7 +93,7 @@ test(
   4 * SPAWN_TEST_MS,
 );
 
-const withNext = (next: unknown) => `out("[1]"); err(${JSON.stringify(JSON.stringify({ next }))})`;
+const withNext = (next: unknown) => `err(${JSON.stringify(JSON.stringify({ next }))}); out("[1]");`;
 
 test(
   "a next.command naming no known command fails list-limit",
@@ -126,7 +126,7 @@ test(
   "a Next Line whose next has no string command fails list-limit",
   async ({ at }) => {
     const line = '{"next":{"cursor":"1","command":123}}';
-    const { failures } = await check(at, `out("[1]"); err(${JSON.stringify(line)})`, {
+    const { failures } = await check(at, `err(${JSON.stringify(line)}); out("[1]");`, {
       schema: LIST_SCHEMA,
     });
     expect(failures).toEqual([
@@ -245,7 +245,7 @@ test(
 );
 
 const withDryRun = (dryRun: unknown) =>
-  `out("{}"); if (argv[0] === "wipe") err(${JSON.stringify(JSON.stringify({ dryRun }))})`;
+  `if (argv[0] === "wipe") err(${JSON.stringify(JSON.stringify({ dryRun }))}); out("{}");`;
 
 test(
   "a dry run whose dryRun.command lacks --confirm, or names another command, fails destructive-guard, and that call is never run",

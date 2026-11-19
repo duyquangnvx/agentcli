@@ -74,8 +74,8 @@ A slice is done when every line in its groups has a test.
 
 ## Jobs and Framework Line (05)
 
-- Every Job Command call gets `--wait 0`; write jobs run only with `--dry-run` (long-jobs spec; kernel ticket 10)
-- A job call past `JOB_WAIT_DEADLINE_MS` fails `job-wait` (long-jobs spec)
-- A job's `next` naming no read job in `--schema` fails `job-wait` (long-jobs spec)
-- A fake that writes the Framework Line after the data under `2>&1` fails `framework-line-first` (output-under-pipes 01; kernel ticket 09)
-- The example CLI, with `setup` and `update` in `skip`, passes every check (kernel ticket 09, resources 03)
+- Every Job Command call gets `--wait 0`; write jobs run only with `--dry-run` (long-jobs spec; kernel ticket 10) (jobs-framework-line.test.ts)
+- A job call past `JOB_WAIT_DEADLINE_MS` fails `job-wait` (long-jobs spec) (jobs-framework-line.test.ts)
+- A job's `next` naming no read job in `--schema` fails `job-wait` (long-jobs spec) (jobs-framework-line.test.ts)
+- A fake that writes the Framework Line after the data under `2>&1` fails `framework-line-first` (output-under-pipes 01; kernel ticket 09) (jobs-framework-line.test.ts)
+- The example CLI, with `setup` and `update` in `skip`, passes every check (kernel ticket 09, resources 03) (examples/todo/test/conformance.test.ts)

@@ -13,8 +13,8 @@ Blocked by: 07, 08
 
 Deferred:
 
-- Testkit port: the `framework-line-first` check and "a fake binary that writes `next` after the data fails it" (output-under-pipes 01), and "the testkit's checks still pass on the example CLI" (resources 03), once the testkit package exists.
-- Docs-lint port: "the how-to's commands pass `checkDocs`" (resources 02). Until then the how-to's snippets were type-checked and its test run by hand.
+- Testkit port: the `framework-line-first` check and "a fake binary that writes `next` after the data fails it" (output-under-pipes 01), and "the testkit's checks still pass on the example CLI" (resources 03): done in [testkit-package 05](../../testkit-package/issues/05-jobs-framework-line-docs.md).
+- Docs-lint port: "the how-to's commands pass `checkDocs`" (resources 02): dropped, since docs-lint is `wontfix` ([testkit-package spec](../../testkit-package/spec.md)). The how-to's snippets were type-checked and its test run by hand.
 - 10: a Job Command's cancelled call leading back to the job through `next`, and a write job's scope shared with its `resume`.
 - v1: the cancellation rule in `docs/contract.md`, which does not exist yet; ADR 0011 and ADR 0006 state it meanwhile.
 
