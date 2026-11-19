@@ -243,10 +243,10 @@ function examplesOf(
   const planned = schema.commands
     .filter((command) => !skip.has(command.command))
     .flatMap((command): Planned[] => {
-      const path = command.command.split(" ");
       const errors = { ...schema.errors, ...command.errors };
-      return argvsOrBareCall(command).map(({ argv, line }) =>
-        path.every((word, i) => argv[i] === word)
+      return argvsOrBareCall(command).map(({ argv, line }) => {
+        const runs = commandRunBy(schema, argv);
+        return runs === command.command
           ? {
               kind: "run",
               example: {
@@ -260,16 +260,27 @@ function examplesOf(
               failure: {
                 check: "schema",
                 argv,
-                expected: `an example of ${command.command} whose argv starts with ${command.command}`,
-                actual: line,
+                expected: `an example of ${command.command} whose argv runs ${command.command}`,
+                actual: `${line}, whose argv runs ${runs ?? "no command"}`,
               },
-            },
-      );
+            };
+      });
     });
   return {
     examples: planned.flatMap((p) => (p.kind === "run" ? [p.example] : [])),
     problems: planned.flatMap((p) => (p.kind === "problem" ? [p.failure] : [])),
   };
+}
+
+function commandRunBy(schema: CliSchema, argv: readonly string[]): string | undefined {
+  return schema.commands
+    .map((command) => command.command.split(" "))
+    .filter((path) => path.every((word, i) => argv[i] === word))
+    .reduce<string[] | undefined>(
+      (longest, path) => (path.length > (longest?.length ?? 0) ? path : longest),
+      undefined,
+    )
+    ?.join(" ");
 }
 
 function argvsOrBareCall(command: PublishedCommand): { argv: string[]; line: string }[] {
@@ -307,13 +318,14 @@ const killed = (): Omit<Finding, "check"> => ({
 });
 
 function judgeOwn(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): Judged {
-  if (c.kind === "exited") {
-    return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+  switch (c.kind) {
+    case "exited":
+      return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+    case "killed":
+      return { ran: [check], failures: [{ check, argv: c.argv, ...killed() }] };
+    case "overflowed":
+      return { ran: ["output-limit"], failures: judgeLimits(c).failures };
   }
-  return {
-    ran: [check],
-    failures: judgeLimits(c).failures.map((f) => ({ ...f, check })),
-  };
 }
 
 function judgeExample(c: Call, errors: PublishedErrors): Judged {
@@ -404,6 +416,7 @@ function stdoutJson(c: Exited): Finding[] {
 }
 
 const LINE_END = /\r?\n$/;
+const CR = "\r";
 
 function lastLine(text: string): string {
   return text.replace(LINE_END, "").split("\n").at(-1) ?? "";
@@ -416,7 +429,7 @@ function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
     actual,
   });
   const last = lastLine(c.stderr);
-  const line = ErrorLine.safeParse(parseJson(last));
+  const line = ErrorLine.safeParse(last.includes(CR) ? undefined : parseJson(last));
   const exitCode = line.success ? errors[line.data.error.code]?.exitCode : undefined;
   return [
     ...(c.stdout === "" ? [] : [fail("nothing on stdout after a failure", c.stdout)]),

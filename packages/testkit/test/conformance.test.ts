@@ -60,7 +60,7 @@ test.concurrent(
   "a grandchild that ignores SIGTERM is killed after the grace, even when the child has exited",
   async ({ at }) => {
     const pids = join(at.dir, "grandchildren");
-    const body = `if (argv[0] === "show") {
+    const body = `if (argv[0] === "show" && stdin === "eof") {
   const { spawn } = await import("node:child_process");
   const grandchild = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"], { stdio: ["ignore", "inherit", "ignore"] });
   appendFileSync(${JSON.stringify(pids)}, grandchild.pid + "\\n");
@@ -71,7 +71,7 @@ test.concurrent(
     const { failures } = await check(at, body);
     const grandchildren = await pidsIn(pids);
     try {
-      expect(failures.map((f) => f.check)).toEqual(["deadline", "stdin-closed"]);
+      expect(failures.map((f) => f.check)).toEqual(["deadline"]);
       expect(Date.now() - started).toBeGreaterThanOrEqual(KILL_DEADLINE_MS + KILL_GRACE_MS);
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
@@ -85,7 +85,7 @@ test.concurrent(
   "a killed call is settled once its group is gone, without waiting out the grace",
   async ({ at }) => {
     const pids = join(at.dir, "grandchildren");
-    const body = `if (argv[0] === "show") {
+    const body = `if (argv[0] === "show" && stdin === "eof") {
   const { spawn } = await import("node:child_process");
   const grandchild = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); setInterval(() => {}, 1000);"], { stdio: "ignore" });
   appendFileSync(${JSON.stringify(pids)}, grandchild.pid + "\\n");
@@ -97,7 +97,7 @@ test.concurrent(
     const took = Date.now() - started;
     const grandchildren = await pidsIn(pids);
     try {
-      expect(failures.map((f) => f.check)).toEqual(["deadline", "stdin-closed"]);
+      expect(failures.map((f) => f.check)).toEqual(["deadline"]);
       expect(took).toBeLessThan(KILL_DEADLINE_MS + KILL_GRACE_MS - SETTLE_SLACK_MS);
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
@@ -294,6 +294,31 @@ out("{}");`;
   SPAWN_TEST_MS,
 );
 
+test(
+  "with no ps on PATH, a grandchild left behind by a call that ended is still killed",
+  async ({ at }) => {
+    const pids = join(at.dir, "grandchildren");
+    const body = `if (argv[0] === "show") {
+  const { spawn } = await import("node:child_process");
+  const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: "ignore" });
+  appendFileSync(${JSON.stringify(pids)}, grandchild.pid + "\\n");
+  grandchild.unref();
+}
+out("{}");`;
+    const command = await at.fake(body);
+    await withParentEnv({ PATH: at.dir }, async () => {
+      expect((await checkConformance({ command })).failures).toEqual([]);
+    });
+    const grandchildren = await pidsIn(pids);
+    try {
+      expect(grandchildren.filter(isRunning)).toEqual([]);
+    } finally {
+      killStrays(grandchildren);
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
 const OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
 
 test(
@@ -341,7 +366,7 @@ out("{}");`;
     const ranges = (await readFile(spans, "utf8"))
       .trimEnd()
       .split("\n")
-      .map((line) => JSON.parse(line) as [number, number]);
+      .map((line) => z.tuple([z.number(), z.number()]).parse(JSON.parse(line)));
     expect(ranges).toHaveLength(4 * (cap + 3));
     const overlap = Math.max(
       ...ranges.map(([start]) => ranges.filter(([s, e]) => s <= start && start < e).length),
@@ -370,12 +395,52 @@ test(
       {
         check: "schema",
         argv: ["make"],
-        expected: "an example of show whose argv starts with show",
-        actual: "fake show 'a b'",
+        expected: "an example of show whose argv runs show",
+        actual: "fake show 'a b', whose argv runs make",
       },
     ]);
     expect(ran).toContain("schema");
     expect((await at.calls()).filter((c) => c.argv[0] === "make")).toEqual([]);
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "an example whose argv runs a longer command fails schema and is never run, even when that command is skipped",
+  async ({ at }) => {
+    const schema = {
+      ...SCHEMA,
+      commands: [
+        {
+          command: "item",
+          description: "Show an item.",
+          usage: "fake item <name>",
+          effect: "read",
+          input: { type: "object" },
+          examples: [{ line: "fake item delete", argv: ["item", "delete"] }],
+        },
+        {
+          command: "item delete",
+          description: "Delete an item.",
+          usage: "fake item delete",
+          effect: "write",
+          input: { type: "object" },
+        },
+      ],
+    };
+    const { failures } = await checkConformance({
+      command: await at.fake('out("{}")', { schema }),
+      skip: ["item delete"],
+    });
+    expect(failures).toEqual([
+      {
+        check: "schema",
+        argv: ["item", "delete"],
+        expected: "an example of item whose argv runs item",
+        actual: "fake item delete, whose argv runs item delete",
+      },
+    ]);
+    expect((await at.calls()).filter((c) => c.argv[0] === "item")).toEqual([]);
   },
   SPAWN_TEST_MS,
 );
@@ -442,6 +507,26 @@ test(
   2 * SPAWN_TEST_MS,
 );
 
+test(
+  "a --help past the output limit on a binary that is not agentcli-shaped fails output-limit",
+  async ({ at }) => {
+    const usage = `if (argv[0] === "--help") { process.stdout.write("x".repeat(${OUTPUT_LIMIT_BYTES + 1})); setInterval(() => {}, 1000); }
+else {${CONFORMING_USAGE}
+}`;
+    const { ran, failures } = await check(at, 'out("{}")', { schema: "", usage });
+    expect(failures).toEqual([
+      {
+        check: "output-limit",
+        argv: ["--help"],
+        expected: `at most ${OUTPUT_LIMIT_BYTES} bytes on stdout`,
+        actual: `more than ${OUTPUT_LIMIT_BYTES} bytes on stdout; killed`,
+      },
+    ]);
+    expect(ran).toEqual(["output-limit", "usage-exit"]);
+  },
+  SPAWN_TEST_MS,
+);
+
 const errorLineFailures = async (at: Scratch, body: string) =>
   (await check(at, body)).failures.filter((f) => f.check === "error-line");
 
@@ -477,11 +562,12 @@ test(
 const lineOf = (body: object) => JSON.stringify(JSON.stringify(body));
 
 test(
-  "a blank line after the Error Line, a key beside error, or a mistyped field fails error-line",
+  "a blank line or a lone CR after the Error Line, a key beside error, or a mistyped field fails error-line",
   async ({ at }) => {
     const error = { code: "NOT_FOUND", message: "Failed.", retryable: false };
     for (const body of [
       'fail("NOT_FOUND", 3); err("")',
+      `process.stderr.write(${lineOf({ error })} + "\\r"); process.exitCode = 3`,
       `err(${lineOf({ error, next: { command: "fake show b" } })}); process.exitCode = 3`,
       `err(${lineOf({ error: { ...error, hint: 1 } })}); process.exitCode = 3`,
       `err(${lineOf({ error: { ...error, retryable: "no" } })}); process.exitCode = 3`,
@@ -494,7 +580,7 @@ test(
       );
     }
   },
-  4 * SPAWN_TEST_MS,
+  5 * SPAWN_TEST_MS,
 );
 
 test(

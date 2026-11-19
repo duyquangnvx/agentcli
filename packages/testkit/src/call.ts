@@ -12,6 +12,11 @@ const SETTLE_AFTER_KILL_MS = 2_000;
 const GROUP_POLL_MS = 25;
 const SIGNAL_EXIT_BASE = 128;
 const ZOMBIE_STATE = "Z";
+const SHELL = "/bin/sh";
+const PS = "/bin/ps";
+const ENV = "/usr/bin/env";
+const GATED_EXEC = 'read gate; exec "$@" </dev/null';
+const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
 
 export type Stream = "stdout" | "stderr";
 
@@ -73,8 +78,17 @@ export async function call(
     new Error(`Cannot run ${[...spawner.command, ...argv].join(" ")}: ${String(error)}`, {
       cause: error,
     });
+  const closes = condition === "stdout-closed" || condition === "stderr-closed";
   const start = () => {
     const options = { cwd: spawner.cwd, env: spawner.env, detached: true };
+    if (closes) {
+      const added = SHELL_EXPORTS.filter((name) => !Object.hasOwn(spawner.env, name));
+      const unset = added.flatMap((name) => ["-u", name]);
+      return spawn(SHELL, ["-c", GATED_EXEC, "sh", ENV, ...unset, file, ...args, ...argv], {
+        ...options,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    }
     return condition === "stdin-open"
       ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe"] })
       : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe"] });
@@ -92,6 +106,7 @@ export async function call(
   }
   if (condition === "stdout-closed") child.stdout.destroy();
   if (condition === "stderr-closed") child.stderr.destroy();
+  if (closes) child.stdin?.destroy();
   const stdout = capture(child.stdout, "stdout");
   const stderr = capture(child.stderr, "stderr");
   let closed = false;
@@ -109,47 +124,52 @@ export async function call(
       (stream): Ending => ({ kind: "overflowed", stream }),
     ),
   ]).finally(() => deadline.abort());
-  const gone = async () => closed && !(await groupAlive(group));
-  switch (ending.kind) {
-    case "closed":
-      await stopGroup(group, gone);
-      release(child.stdin);
-      return {
-        kind: "exited",
-        argv,
-        exitCode: ending.code ?? SIGNAL_EXIT_BASE + signalNumber(ending.signal),
-        stdout: stdout.text(),
-        stderr: stderr.text(),
-      };
-    case "deadline":
-      signalGroup(group, "SIGTERM");
-      if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-      release(child.stdin, child.stdout, child.stderr);
-      return { kind: "killed", argv };
-    case "overflowed":
-      await stopGroup(group, gone);
-      release(child.stdin, child.stdout, child.stderr);
-      return { kind: "overflowed", argv, stream: ending.stream };
+  const gone = async (budgetMs: number) => closed && !(await groupAlive(group, budgetMs));
+  try {
+    switch (ending.kind) {
+      case "closed":
+        await stopGroup(group, gone);
+        return {
+          kind: "exited",
+          argv,
+          exitCode: ending.code ?? SIGNAL_EXIT_BASE + signalNumber(ending.signal),
+          stdout: stdout.text(),
+          stderr: stderr.text(),
+        };
+      case "deadline":
+        signalGroup(group, "SIGTERM");
+        if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
+        return { kind: "killed", argv };
+      case "overflowed":
+        await stopGroup(group, gone);
+        return { kind: "overflowed", argv, stream: ending.stream };
+    }
+  } catch (error) {
+    signalGroup(group, "SIGKILL");
+    throw error;
+  } finally {
+    release(child.stdin, child.stdout, child.stderr);
   }
 }
 
-async function stopGroup(group: number, gone: () => Promise<boolean>): Promise<void> {
-  if (await gone()) return;
+async function stopGroup(group: number, gone: Probe): Promise<void> {
   signalGroup(group, "SIGKILL");
   await until(gone, SETTLE_AFTER_KILL_MS);
 }
+
+type Probe = (budgetMs: number) => Promise<boolean>;
 
 function release(...streams: readonly (Readable | Writable | null)[]): void {
   for (const stream of streams) stream?.destroy();
 }
 
-async function until(done: () => Promise<boolean>, ms: number): Promise<boolean> {
+async function until(done: Probe, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
-  while (!(await done())) {
-    if (Date.now() >= end) return false;
-    await sleep(GROUP_POLL_MS);
+  for (let left = ms; left > 0; left = end - Date.now()) {
+    if (await done(left)) return true;
+    await sleep(Math.min(GROUP_POLL_MS, Math.max(end - Date.now(), 0)));
   }
-  return true;
+  return false;
 }
 
 const signalNumber = (signal: NodeJS.Signals | null): number =>
@@ -169,14 +189,20 @@ function signalGroup(group: number, signal: NodeJS.Signals): void {
 const execFileAsync = promisify(execFile);
 
 /** A group of zombies only is gone: they cannot run, and their parent may never reap them. */
-async function groupAlive(group: number): Promise<boolean> {
+async function groupAlive(group: number, budgetMs: number): Promise<boolean> {
   try {
     process.kill(-group, 0);
   } catch (error) {
     if (codeOf(error) === "ESRCH") return false;
     if (codeOf(error) !== "EPERM") throw error;
   }
-  const { stdout } = await execFileAsync("ps", ["-A", "-o", "pgid=,stat="]);
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(PS, ["-A", "-o", "pgid=,stat="], { timeout: budgetMs }));
+  } catch (error) {
+    if (error instanceof Error && "killed" in error && error.killed === true) return true;
+    throw error;
+  }
   return stdout
     .split("\n")
     .map((line) => line.trim().split(/\s+/))

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { expect } from "vitest";
+import { checkConformance } from "../src/index.ts";
 import {
   CONFORMING_USAGE,
   check,
@@ -164,4 +165,30 @@ test(
     ]);
   },
   SPAWN_TEST_MS,
+);
+
+const GATE_RUNS = 5;
+
+test(
+  "a read example that writes at once and dies on a closed stdout fails pipe-closed every time",
+  async ({ at }) => {
+    const [node = "", fake = ""] = await at.fake('out("{}")');
+    const command = [
+      "/bin/sh",
+      "-c",
+      'if [ "$2" = show ]; then printf "{}\\n"; exit 0; fi; exec "$0" "$@"',
+      node,
+      fake,
+    ];
+    for (let run = 0; run < GATE_RUNS; run++) {
+      const { failures } = await checkConformance({ command });
+      expect(failures).toContainEqual({
+        check: "pipe-closed",
+        argv: ["show", "a b"],
+        expected: "with stdout closed, exit code 0, as with both pipes open",
+        actual: "exit code 141",
+      });
+    }
+  },
+  GATE_RUNS * SPAWN_TEST_MS,
 );
