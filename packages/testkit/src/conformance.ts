@@ -19,6 +19,8 @@ const CHECKS = [
   "help",
   "stdout-json",
   "error-line",
+  "internal-error",
+  "undeclared-code",
   "no-ansi",
   "usage-exit",
   "stdin-closed",
@@ -62,6 +64,11 @@ const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
 const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
 const USAGE_EXIT_CODE = 2;
 const STACK_FRAME = /^\s+at \S/m;
+const FAILURE_CLASS_CODES: ReadonlySet<string> = new Set([
+  "INTERNAL",
+  "OUTPUT_INVALID",
+  "UNSAFE_METHOD_IN_PLAN",
+]);
 
 const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
 type PublishedErrors = z.infer<typeof PublishedErrors>;
@@ -330,13 +337,21 @@ function judgeOwn(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): 
 
 function judgeExample(c: Call, errors: PublishedErrors): Judged {
   if (c.kind !== "exited") return judgeLimits(c);
-  const failed = c.exitCode !== 0;
+  if (c.exitCode === 0) {
+    return {
+      ran: ["deadline", "output-limit", "stdout-json", "no-ansi"],
+      failures: [...stdoutJson(c), ...noAnsi(c)].map((f) => ({ ...f, argv: c.argv })),
+    };
+  }
+  const code = errorCodeOf(c);
   return {
-    ran: ["deadline", "output-limit", failed ? "error-line" : "stdout-json", "no-ansi"],
-    failures: [...(failed ? errorLine(c, errors) : stdoutJson(c)), ...noAnsi(c)].map((f) => ({
-      ...f,
-      argv: c.argv,
-    })),
+    ran: ["deadline", "output-limit", "error-line", "internal-error", "undeclared-code", "no-ansi"],
+    failures: [
+      ...errorLine(c, code, errors),
+      ...internalError(code),
+      ...undeclaredCode(code, errors),
+      ...noAnsi(c),
+    ].map((f) => ({ ...f, argv: c.argv })),
   };
 }
 
@@ -422,21 +437,43 @@ function lastLine(text: string): string {
   return text.replace(LINE_END, "").split("\n").at(-1) ?? "";
 }
 
-function errorLine(c: Exited, errors: PublishedErrors): Finding[] {
+function errorCodeOf(c: Exited): string | undefined {
+  const last = lastLine(c.stderr);
+  const line = ErrorLine.safeParse(last.includes(CR) ? undefined : parseJson(last));
+  return line.success ? line.data.error.code : undefined;
+}
+
+function errorLine(c: Exited, code: string | undefined, errors: PublishedErrors): Finding[] {
   const fail = (expected: string, actual: string): Finding => ({
     check: "error-line",
     expected,
     actual,
   });
-  const last = lastLine(c.stderr);
-  const line = ErrorLine.safeParse(last.includes(CR) ? undefined : parseJson(last));
-  const exitCode = line.success ? errors[line.data.error.code]?.exitCode : undefined;
+  const exitCode = code === undefined ? undefined : errors[code]?.exitCode;
   return [
     ...(c.stdout === "" ? [] : [fail("nothing on stdout after a failure", c.stdout)]),
-    ...(line.success ? [] : [fail("an Error Line as the last line of stderr", last)]),
+    ...(code === undefined
+      ? [fail("an Error Line as the last line of stderr", lastLine(c.stderr))]
+      : []),
     ...(exitCode === undefined || exitCode === c.exitCode
       ? []
       : [fail(`exit code ${exitCode}, the Exit Class of its code`, `exit code ${c.exitCode}`)]),
+  ];
+}
+
+function internalError(code: string | undefined): Finding[] {
+  if (code === undefined || !FAILURE_CLASS_CODES.has(code)) return [];
+  return [{ check: "internal-error", expected: "no framework failure-class code", actual: code }];
+}
+
+function undeclaredCode(code: string | undefined, errors: PublishedErrors): Finding[] {
+  if (code === undefined || Object.hasOwn(errors, code)) return [];
+  return [
+    {
+      check: "undeclared-code",
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: code,
+    },
   ];
 }
 

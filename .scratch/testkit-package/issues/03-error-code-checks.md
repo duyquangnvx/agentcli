@@ -1,6 +1,6 @@
 # 03: Error code checks
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 02
 
@@ -11,5 +11,5 @@ Blocked by: 02
 
 See the testkit spec (Checks) and the resources spec.
 
-- [ ] Behaviours: Error codes
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Error codes
+- [x] An `## Unreleased` line in CHANGELOG

@@ -29,6 +29,8 @@ test(
         "help",
         "stdout-json",
         "error-line",
+        "internal-error",
+        "undeclared-code",
         "no-ansi",
         "usage-exit",
         "stdin-closed",
