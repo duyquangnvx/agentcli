@@ -111,6 +111,9 @@ The [setup](../setup/spec.md) and [skills](../skills/spec.md) specs hold, togeth
 Changes and clarifications found while building, each with its reason:
 
 - **`globalSetup` grows with its slices** (slice 01): it returns `{ setup }` and takes `{ registry? }` until slice 02 adds `update` and slice 03 adds `links`. A stub `update` or an option nothing reads would be a shape no test pins.
+- **`update`'s data is `{ package, from, latest, prefix, registry, upToDate, skills }`** (slice 02), setup's data plus two fields, so it carries the same `registry`. Until slice 03, `skills` is always `{ add: [], replace: [], remove: [], kept: [] }`, typed as arrays that hold nothing. It is one shape for `--dry-run` and the run, where v0.1.3's dry run left out `kept`; slice 03 gives each list its element type.
+- **`update` checks for a global install before it asks the registry** (slice 02): from a dev build or `npx` it calls only the prefix step, then fails as `NOT_GLOBAL_INSTALL`. It fails as `WRITE_DENIED` when it may not read `<prefix>/lib/node_modules/<name>`.
+- **A running version that is not SemVer fails `update` as `INTERNAL`** (slice 02): `package.json`'s version is the Author's to get right, so it is not a declared code. `npm view`'s version is checked as SemVer already.
 - **The `npm` Resource's value is the run function itself**, `ctx.npm(args)`, so a fake is a plain `async (args) => ({ code, stdout, stderr })` (slice 01).
 - **`code` is `number | null`, null when a signal ended npm** (slice 01), as Node reports it, rather than a made-up exit code.
 - **`setup` adds the registry flag to each argv before calling the Resource; the adapter adds nothing** (slice 01). The Resource is one module-level value shared by every CLI, while the registry belongs to each `globalSetup` call, and the fake must see the flag for a test to check it.

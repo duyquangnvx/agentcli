@@ -59,9 +59,11 @@ import { globalSetup } from "${SETUP_PACKAGE}";
 
 const packageDir = join(import.meta.dirname, "tool");
 const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
-const help = await cli.run(["setup", "--help"]);
-if (help.exitCode !== 0 || !help.stdout.startsWith("Usage: tool setup")) {
-  throw new Error(\`setup --help failed: \${help.stdout}\${help.stderr}\`);
+for (const command of ["setup", "update"]) {
+  const help = await cli.run([command, "--help"]);
+  if (help.exitCode !== 0 || !help.stdout.startsWith(\`Usage: tool \${command}\`)) {
+    throw new Error(\`\${command} --help failed: \${help.stdout}\${help.stderr}\`);
+  }
 }
 const failed = await cli.run(["setup", "--dry-run"]);
 if (failed.error?.code !== "NPM_FAILED") {

@@ -32,8 +32,12 @@ const realMachine = async (prefixName = "prefix") => {
   const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
   const run = (argv: readonly string[]): Promise<RunResult> => cli.run(argv);
   const dryRun = (): Promise<RunResult> => run(["setup", "--dry-run"]);
-  const installed = join(prefix, "lib", "node_modules", SCOPED.name, "package.json");
-  return { root, prefix, run, dryRun, installed, registry: registry.url };
+  const globalDir =
+    process.platform === "win32"
+      ? join(prefix, "node_modules", SCOPED.name)
+      : join(prefix, "lib", "node_modules", SCOPED.name);
+  const installed = join(globalDir, "package.json");
+  return { root, prefix, run, dryRun, globalDir, installed, registry: registry.url };
 };
 
 const userNpmrc = async (root: string, lines: readonly string[]): Promise<void> => {
@@ -66,6 +70,37 @@ test(
       prefix: m.prefix,
       registry: m.registry,
     });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "update finds a global install whose prefix holds a UUID, which npm redacts in what it prints",
+  async () => {
+    const m = await realMachine("prefix-123e4567-e89b-12d3-a456-426614174000");
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    await writePackage(m.globalDir, { name: SCOPED.name, version: "1.0.0", registry: m.registry });
+    const cli = createCli({
+      name: "tool",
+      packageDir: m.globalDir,
+      commands: { ...globalSetup() },
+    });
+    const r = await cli.run(["update", "--dry-run"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix, latest: "1.1.0", upToDate: false });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "update from a dev build fails as NOT_GLOBAL_INSTALL and installs nothing",
+  async () => {
+    const m = await realMachine();
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const r = await m.run(["update"]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+    expect(existsSync(m.installed)).toBe(false);
   },
   REAL_NPM_TIMEOUT_MS,
 );

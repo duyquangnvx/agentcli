@@ -60,7 +60,11 @@ export const machine = async ({
   const root = await scratch();
   const prefix = join(root, "prefix");
   const home = join(root, "home");
-  const packageDir = join(root, "running");
+  const name = manifest.name ?? SCOPED.name;
+  const packageDir =
+    process.platform === "win32"
+      ? join(prefix, "node_modules", name)
+      : join(prefix, "lib", "node_modules", name);
   await mkdir(home);
   await writePackage(packageDir, { ...SCOPED, version: installed, ...manifest });
   const calls: (readonly string[])[] = [];
@@ -76,15 +80,19 @@ export const machine = async ({
   return { root, prefix, home, packageDir, calls, npm, env };
 };
 
-export const cliOf = (m: Machine, options: GlobalSetupOptions = {}): Cli =>
-  createCli({ name: "tool", packageDir: m.packageDir, commands: { ...globalSetup(options) } });
+export const cliOf = (
+  m: Machine,
+  options: GlobalSetupOptions = {},
+  packageDir: string = m.packageDir,
+): Cli => createCli({ name: "tool", packageDir, commands: { ...globalSetup(options) } });
 
 export const runOn = (
   m: Machine,
   argv: readonly string[],
   options: GlobalSetupOptions = {},
+  packageDir: string = m.packageDir,
 ): Promise<RunResult> =>
-  cliOf(m, options).run(argv, { env: m.env, resources: [replace(npm, m.npm)] });
+  cliOf(m, options, packageDir).run(argv, { env: m.env, resources: [replace(npm, m.npm)] });
 
 export const npmFailure = (stderr: string): NpmOutcome => ({ code: 1, stdout: "", stderr });
 

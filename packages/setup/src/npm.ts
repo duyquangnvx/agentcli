@@ -5,6 +5,7 @@ import { CliError, defineResource, type Resource } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { packageNotFound, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
+import { SEMVER } from "./version.ts";
 
 export interface NpmOutcome {
   /** npm's exit code, or null when a signal ended it. */
@@ -134,9 +135,6 @@ export const npm: Resource<
 > = defineResource({ create: ({ signal, log }) => npmBesideNode(signal, log) });
 
 const STDERR_TAIL_LINES = 20;
-// The regular expression semver.org gives for SemVer 2.0.0; npm reads anything else in a spec as a dist-tag.
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 const Version = z.string().regex(SEMVER);
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
@@ -155,6 +153,11 @@ const LAST_NEWLINE = /\r?\n$/;
 
 const printedPrefix = (stdout: string): string =>
   process.platform === "win32" ? stdout.replace(CMD_QUOTED, "$1") : stdout;
+
+export const globalDirOf = (prefix: string, name: string): string =>
+  process.platform === "win32"
+    ? join(prefix, "node_modules", name)
+    : join(prefix, "lib", "node_modules", name);
 
 export interface PackageNpm {
   latestVersion(): Promise<string>;

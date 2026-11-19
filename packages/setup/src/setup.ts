@@ -1,8 +1,16 @@
+import { lstat, realpath } from "node:fs/promises";
 import { type CliInfo, type Command, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { SETUP_ERRORS } from "./errors.ts";
-import { npm, packageNpm } from "./npm.ts";
-import { type Package, packageOf, readPackage } from "./package.ts";
+import {
+  isDenied,
+  notGlobalInstall,
+  SETUP_ERRORS,
+  UPDATE_ONLY_ERRORS,
+  writeDenied,
+} from "./errors.ts";
+import { globalDirOf, type NpmRun, npm, packageNpm } from "./npm.ts";
+import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
+import { compareVersions } from "./version.ts";
 
 const SetupEnv = z.object({
   HOME: z
@@ -36,13 +44,33 @@ export interface SetupOptions {
   readonly registry?: string | undefined;
 }
 
-const runningPackage = (cli: CliInfo, registry: string | undefined): Package => {
+const runningDir = (cli: CliInfo): string => {
   if (cli.packageDir === null) {
     throw new Error(
       `globalSetup's commands read the installed package: create "${cli.name}" with createCli's packageDir option.`,
     );
   }
-  return readPackage(cli.packageDir, registry);
+  return cli.packageDir;
+};
+
+const runningPackage = (cli: CliInfo, registry: string | undefined): Package =>
+  readPackage(runningDir(cli), registry);
+
+interface InstallContext {
+  readonly npm: NpmRun;
+  readonly signal: AbortSignal;
+  readonly cli: CliInfo;
+  readonly log: (message: string) => void;
+}
+
+const installPlanned = async (
+  plan: z.infer<typeof Installed>,
+  ctx: InstallContext,
+): Promise<void> => {
+  const pkg = packageOf(plan.package, plan.from, plan.registry);
+  ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
+  const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
+  await calls.install(plan.latest);
 };
 
 export function setupCommand({ registry }: SetupOptions): Command {
@@ -63,10 +91,77 @@ export function setupCommand({ registry }: SetupOptions): Command {
       return { package: pkg.name, from: pkg.version, latest, prefix, registry: pkg.registry };
     },
     apply: async (plan, ctx) => {
-      const pkg = packageOf(plan.package, plan.from, plan.registry);
-      ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
+      await installPlanned(plan, ctx);
+      return plan;
+    },
+  });
+}
+
+const SkillChanges = z.object({
+  add: z.array(z.never()),
+  replace: z.array(z.never()),
+  remove: z.array(z.never()),
+  kept: z.array(z.never()),
+});
+
+const Updated = Installed.extend({
+  latest: z.string().describe("The registry's latest version, which update installs when newer"),
+  upToDate: z.boolean().describe("Whether the running version is the latest or newer"),
+  skills: SkillChanges.describe("The Skills update adds, replaces, removes and keeps"),
+});
+
+const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
+
+const isMissing = (error: unknown): boolean =>
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "ENOENT" || error.code === "ENOTDIR");
+
+const isRealDirectory = async (path: string): Promise<boolean> => {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch (error) {
+    if (isMissing(error)) return false;
+    if (isDenied(error)) throw writeDenied(path);
+    throw error;
+  }
+};
+
+const isGlobalInstall = async (packageDir: string, globalDir: string): Promise<boolean> =>
+  (await isRealDirectory(globalDir)) &&
+  (await realpath(globalDir)) === (await realpath(packageDir));
+
+export function updateCommand({ registry }: SetupOptions): Command {
+  return defineCommand({
+    description: "Upgrade this global install to its latest version.",
+    effect: "write",
+    input: z.object({}),
+    output: Updated,
+    env: SetupEnv,
+    errors: { ...SETUP_ERRORS, ...UPDATE_ONLY_ERRORS },
+    uses: { npm },
+    examples: [{ input: {} }],
+    plan: async (_input, ctx) => {
+      const pkg = runningPackage(ctx.cli, registry);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
-      await calls.install(plan.latest);
+      const prefix = await calls.globalPrefix();
+      const packageDir = runningDir(ctx.cli);
+      if (!(await isGlobalInstall(packageDir, globalDirOf(prefix, pkg.name)))) {
+        throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
+      }
+      const latest = await calls.latestVersion();
+      return {
+        package: pkg.name,
+        from: pkg.version,
+        latest,
+        prefix,
+        registry: pkg.registry,
+        upToDate: compareVersions(pkg.version, latest) >= 0,
+        skills: NO_SKILL_CHANGES,
+      };
+    },
+    apply: async (plan, ctx) => {
+      if (!plan.upToDate) await installPlanned(plan, ctx);
       return plan;
     },
   });

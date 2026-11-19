@@ -16,6 +16,21 @@ export const SETUP_ERRORS = {
   },
 } as const;
 
+export const UPDATE_ONLY_ERRORS = {
+  NOT_GLOBAL_INSTALL: {
+    exit: "usage",
+    description:
+      "update was run from something other than an npm global install; the hint is the command that installs one.",
+  },
+} as const;
+
+export const notGlobalInstall = (name: string, dir: string, setupLine: string): CliError =>
+  new CliError(
+    "NOT_GLOBAL_INSTALL",
+    `update upgrades only an npm global install of ${name}, and this one runs from ${dir}.`,
+    { hint: setupLine },
+  );
+
 export const packageNotFound = (name: string, registry: string | null): CliError =>
   new CliError(
     "PACKAGE_NOT_FOUND",
