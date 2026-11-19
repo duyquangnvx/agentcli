@@ -1,7 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { test as base } from "vitest";
 import { z } from "zod";
+import { checkConformance } from "../src/index.ts";
 
 export const SCHEMA = {
   name: "fake",
@@ -134,3 +137,57 @@ ${body}
     remove: () => rm(dir, { recursive: true, force: true }),
   };
 }
+
+export const test = base.extend<{ at: Scratch }>({
+  // biome-ignore lint/correctness/noEmptyPattern: vitest reads a fixture's dependencies from this destructuring.
+  at: async ({}, use) => {
+    const at = await scratch();
+    await use(at);
+    await at.remove();
+  },
+});
+
+export const PASSING = [
+  "deadline",
+  "output-limit",
+  "schema",
+  "help",
+  "stdout-json",
+  "no-ansi",
+  "usage-exit",
+  "stdin-closed",
+  "pipe-closed",
+];
+
+export const check = async (at: Scratch, body: string, options?: FakeOptions) =>
+  checkConformance({ command: await at.fake(body, options) });
+
+export const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
+
+export const exampleCalls = async (at: Scratch): Promise<Logged[]> =>
+  (await at.calls()).filter((c) => EXAMPLE_COMMANDS.has(c.argv[0] ?? ""));
+
+export const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    throw error;
+  }
+  return !isZombie(pid);
+};
+
+const ZOMBIE_STATE = "Z";
+
+// A zombie answers signal 0 until its parent reaps it, which a container's PID 1 may never do.
+const isZombie = (pid: number): boolean =>
+  spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+    .stdout.trim()
+    .startsWith(ZOMBIE_STATE);
+
+export const pidsIn = async (file: string): Promise<number[]> =>
+  (await readFile(file, "utf8")).trimEnd().split("\n").map(Number);
+
+export const killStrays = (pids: readonly number[]): void => {
+  for (const pid of pids.filter(isRunning)) process.kill(pid, "SIGKILL");
+};

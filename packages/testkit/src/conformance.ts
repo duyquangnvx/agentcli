@@ -9,6 +9,7 @@ import {
   type Exited,
   OUTPUT_LIMIT_BYTES,
   type Spawner,
+  type Stream,
 } from "./call.ts";
 
 const CHECKS = [
@@ -19,6 +20,9 @@ const CHECKS = [
   "stdout-json",
   "error-line",
   "no-ansi",
+  "usage-exit",
+  "stdin-closed",
+  "pipe-closed",
 ] as const;
 export type CheckId = (typeof CHECKS)[number];
 
@@ -54,6 +58,10 @@ interface Judged {
 type Finding = Omit<Failure, "argv">;
 
 const MAX_PARALLEL_CALLS = availableParallelism();
+const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
+const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
+const USAGE_EXIT_CODE = 2;
+const STACK_FRAME = /^\s+at \S/m;
 
 const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
 type PublishedErrors = z.infer<typeof PublishedErrors>;
@@ -66,7 +74,11 @@ const PublishedCommand = z.object({
 });
 type PublishedCommand = z.infer<typeof PublishedCommand>;
 
-const CliSchema = z.object({ errors: PublishedErrors, commands: z.array(PublishedCommand) });
+const CliSchema = z.object({
+  globalFlags: z.record(z.string(), z.unknown()).optional(),
+  errors: PublishedErrors,
+  commands: z.array(PublishedCommand),
+});
 type CliSchema = z.infer<typeof CliSchema>;
 
 const ErrorLine = z.strictObject({
@@ -106,18 +118,32 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     const skip = new Set(options.skip);
     if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
     if (schema === undefined) {
-      const helpCall = await call(spawner, ["--help"]);
+      const [helpCall, ...usageCalls] = await settleAll(
+        [["--help"], ...usageArgvs(new Set())].map((argv) => () => call(spawner, argv)),
+        MAX_PARALLEL_CALLS,
+      );
       return summarize([
         ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall)]),
-        judgeOwn("help", helpCall, help),
+        ...(helpCall ? [judgeOwn("help", helpCall, help)] : []),
+        ...usageCalls.map((c) => judgeOwn("usage-exit", c, usageExit)),
       ]);
     }
     const { examples, problems } = examplesOf(schema, skip);
     const judged = await settleAll(
       [
-        async () => judgeHelp(await call(spawner, ["--help"])),
+        async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
+        ...usageArgvs(namesIn(schema)).map(
+          (argv) => async () => judgeWithLimits("usage-exit", await call(spawner, argv), usageExit),
+        ),
+        ...examples.map((example) => async () => {
+          const c = await call(spawner, example.argv);
+          return [
+            judgeExample(c, example.errors),
+            ...(example.read && c.kind === "exited" ? await pipesClosed(spawner, c) : []),
+          ];
+        }),
         ...examples.map((example) => async () => [
-          judgeExample(await call(spawner, example.argv), example.errors),
+          judgeStdinClosed(await call(spawner, example.argv, "stdin-open")),
         ]),
       ],
       MAX_PARALLEL_CALLS,
@@ -158,15 +184,41 @@ async function settleAll<T>(tasks: readonly (() => Promise<T>)[], limit: number)
   return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 }
 
-function judgeHelp(c: Call): Judged[] {
-  return [judgeLimits(c), ...(c.kind === "exited" ? [judgeOwn("help", c, help)] : [])];
+function namesIn(schema: CliSchema): Set<string> {
+  return new Set([
+    ...Object.keys(schema.globalFlags ?? {}),
+    ...schema.commands.map((c) => c.command.split(" ")[0] ?? ""),
+  ]);
+}
+
+function usageArgvs(taken: ReadonlySet<string>): string[][] {
+  const unused = (name: string): string => {
+    let candidate = name;
+    for (let n = 2; taken.has(candidate); n++) candidate = `${name}-${n}`;
+    return candidate;
+  };
+  return [[unused(UNKNOWN_COMMAND)], [unused(UNKNOWN_FLAG)]];
+}
+
+function judgeWithLimits(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): Judged[] {
+  return [judgeLimits(c), ...(c.kind === "exited" ? [judgeOwn(check, c, findings)] : [])];
 }
 
 function summarize(judged: readonly Judged[]): Conformance {
   return {
     ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
-    failures: judged.flatMap((j) => j.failures),
+    failures: distinct(judged.flatMap((j) => j.failures)),
   };
+}
+
+function distinct(failures: readonly Failure[]): Failure[] {
+  const seen = new Set<string>();
+  return failures.filter((failure) => {
+    const key = JSON.stringify(failure);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function cliSchemaOf(text: string): CliSchema | undefined {
@@ -177,6 +229,7 @@ function cliSchemaOf(text: string): CliSchema | undefined {
 interface Example {
   readonly argv: readonly string[];
   readonly errors: PublishedErrors;
+  readonly read: boolean;
 }
 
 type Planned =
@@ -196,7 +249,11 @@ function examplesOf(
         path.every((word, i) => argv[i] === word)
           ? {
               kind: "run",
-              example: { argv: command.effect === "read" ? argv : [...argv, "--dry-run"], errors },
+              example: {
+                argv: command.effect === "read" ? argv : [...argv, "--dry-run"],
+                errors,
+                read: command.effect === "read",
+              },
             }
           : {
               kind: "problem",
@@ -271,6 +328,54 @@ function judgeExample(c: Call, errors: PublishedErrors): Judged {
   };
 }
 
+function judgeStdinClosed(c: Call): Judged {
+  switch (c.kind) {
+    case "exited":
+      return { ran: ["stdin-closed"], failures: [] };
+    case "killed":
+      return {
+        ran: ["stdin-closed"],
+        failures: [
+          {
+            check: "stdin-closed",
+            argv: c.argv,
+            expected: `exits within ${CALL_DEADLINE_MS} ms with stdin an open pipe nobody writes`,
+            actual: killed().actual,
+          },
+        ],
+      };
+    case "overflowed":
+      return judgeLimits(c);
+  }
+}
+
+async function pipesClosed(spawner: Spawner, open: Exited): Promise<Judged[]> {
+  const judged: Judged[] = [];
+  for (const stream of ["stdout", "stderr"] as const) {
+    judged.push(judgePipeClosed(await call(spawner, open.argv, `${stream}-closed`), stream, open));
+  }
+  return judged;
+}
+
+function judgePipeClosed(c: Call, stream: Stream, open: Exited): Judged {
+  if (c.kind !== "exited") return judgeLimits(c);
+  const fail = (expected: string, actual: string): Failure => ({
+    check: "pipe-closed",
+    argv: c.argv,
+    expected: `with ${stream} closed, ${expected}`,
+    actual,
+  });
+  return {
+    ran: ["pipe-closed"],
+    failures: [
+      ...(STACK_FRAME.test(c.stderr) ? [fail("no stack on stderr", c.stderr)] : []),
+      ...(c.exitCode === open.exitCode
+        ? []
+        : [fail(`exit code ${open.exitCode}, as with both pipes open`, `exit code ${c.exitCode}`)]),
+    ],
+  };
+}
+
 function help(c: Exited): Finding[] {
   if (c.exitCode === 0 && c.stdout.trim() !== "") return [];
   return [
@@ -278,6 +383,17 @@ function help(c: Exited): Finding[] {
       check: "help",
       expected: "exit code 0 and text on stdout",
       actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
+    },
+  ];
+}
+
+function usageExit(c: Exited): Finding[] {
+  if (c.exitCode === USAGE_EXIT_CODE) return [];
+  return [
+    {
+      check: "usage-exit",
+      expected: `exit code ${USAGE_EXIT_CODE}`,
+      actual: `exit code ${c.exitCode}`,
     },
   ];
 }

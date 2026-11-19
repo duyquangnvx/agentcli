@@ -30,6 +30,9 @@ test(
         "stdout-json",
         "error-line",
         "no-ansi",
+        "usage-exit",
+        "stdin-closed",
+        "pipe-closed",
       ]);
     } finally {
       await rm(dir, { recursive: true, force: true });

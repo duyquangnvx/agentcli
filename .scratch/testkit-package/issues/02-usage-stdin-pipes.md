@@ -1,6 +1,6 @@
 # 02: Usage, stdin and closed pipes
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 01
 
@@ -12,5 +12,5 @@ Blocked by: 01
 
 See the testkit spec (Running, Checks).
 
-- [ ] Behaviours: Usage and stdin
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Usage and stdin
+- [x] An `## Unreleased` line in CHANGELOG

@@ -1,62 +1,28 @@
-import { spawnSync } from "node:child_process";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir } from "node:os";
 import { basename, join } from "node:path";
-import { test as base, expect } from "vitest";
+import { expect } from "vitest";
+import { z } from "zod";
 import { checkConformance } from "../src/index.ts";
 import {
   CONFORMING_USAGE,
-  type FakeOptions,
+  check,
+  exampleCalls,
+  isRunning,
+  killStrays,
   type Logged,
+  PASSING,
+  pidsIn,
   SCHEMA,
   type Scratch,
   SPAWN_TEST_MS,
-  scratch,
+  test,
 } from "./fake.ts";
 
-const test = base.extend<{ at: Scratch }>({
-  // biome-ignore lint/correctness/noEmptyPattern: vitest reads a fixture's dependencies from this destructuring.
-  at: async ({}, use) => {
-    const at = await scratch();
-    await use(at);
-    await at.remove();
-  },
-});
-
-const PASSING = ["deadline", "output-limit", "schema", "help", "stdout-json", "no-ansi"];
-
-const check = async (at: Scratch, body: string, options?: FakeOptions) =>
-  checkConformance({ command: await at.fake(body, options) });
-
-const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
-
-const exampleCalls = async (at: Scratch): Promise<Logged[]> =>
-  (await at.calls()).filter((c) => EXAMPLE_COMMANDS.has(c.argv[0] ?? ""));
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-    throw error;
-  }
-  return !isZombie(pid);
-};
-
-const ZOMBIE_STATE = "Z";
-
-// A zombie answers signal 0 until its parent reaps it, which a container's PID 1 may never do.
-const isZombie = (pid: number): boolean =>
-  spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
-    .stdout.trim()
-    .startsWith(ZOMBIE_STATE);
-
-const pidsIn = async (file: string): Promise<number[]> =>
-  (await readFile(file, "utf8")).trimEnd().split("\n").map(Number);
-
-const killStrays = (pids: readonly number[]): void => {
-  for (const pid of pids.filter(isRunning)) process.kill(pid, "SIGKILL");
-};
+const distinctArgvs = (calls: readonly Logged[]): string[][] =>
+  [...new Set(calls.map((c) => JSON.stringify(c.argv)))]
+    .sort()
+    .map((argv) => z.array(z.string()).parse(JSON.parse(argv)));
 
 const KILL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
@@ -64,7 +30,7 @@ const SETTLE_SLACK_MS = 2_000;
 
 // These spawn calls that only end at the deadline, so they run side by side.
 test.concurrent(
-  "a call that never exits is killed and fails deadline, and no other check judges it",
+  "a call that never exits fails deadline, and stdin-closed for its stdin call, and no other check judges it",
   async ({ at }) => {
     const { ran, failures } = await check(
       at,
@@ -77,8 +43,15 @@ test.concurrent(
         expected: "exits within 10000 ms",
         actual: "still running; killed",
       },
+      {
+        check: "stdin-closed",
+        argv: ["show", "a b"],
+        expected: "exits within 10000 ms with stdin an open pipe nobody writes",
+        actual: "still running; killed",
+      },
     ]);
-    expect(ran).toEqual(PASSING);
+    expect(ran).toEqual(PASSING.filter((c) => c !== "pipe-closed"));
+    expect((await exampleCalls(at)).filter((c) => c.argv[0] === "show")).toHaveLength(2);
   },
   SPAWN_TEST_MS,
 );
@@ -98,7 +71,7 @@ test.concurrent(
     const { failures } = await check(at, body);
     const grandchildren = await pidsIn(pids);
     try {
-      expect(failures.map((f) => f.check)).toEqual(["deadline"]);
+      expect(failures.map((f) => f.check)).toEqual(["deadline", "stdin-closed"]);
       expect(Date.now() - started).toBeGreaterThanOrEqual(KILL_DEADLINE_MS + KILL_GRACE_MS);
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
@@ -124,7 +97,7 @@ test.concurrent(
     const took = Date.now() - started;
     const grandchildren = await pidsIn(pids);
     try {
-      expect(failures.map((f) => f.check)).toEqual(["deadline"]);
+      expect(failures.map((f) => f.check)).toEqual(["deadline", "stdin-closed"]);
       expect(took).toBeLessThan(KILL_DEADLINE_MS + KILL_GRACE_MS - SETTLE_SLACK_MS);
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
@@ -146,7 +119,7 @@ test.concurrent(
         actual: "still running; killed",
       },
     ]);
-    expect(ran).toEqual(["deadline", "output-limit", "help"]);
+    expect(ran).toEqual(["deadline", "output-limit", "help", "usage-exit"]);
   },
   SPAWN_TEST_MS,
 );
@@ -156,7 +129,7 @@ test.concurrent(
   async ({ at }) => {
     const usage = `if (argv[0] === "--help") setInterval(() => {}, 1000);\nelse {${CONFORMING_USAGE}\n}`;
     const { ran, failures } = await check(at, 'out("{}")', { schema: "", usage });
-    expect(ran).toEqual(["help"]);
+    expect(ran).toEqual(["help", "usage-exit"]);
     expect(failures).toEqual([
       expect.objectContaining({ check: "help", argv: ["--help"], actual: "still running; killed" }),
     ]);
@@ -181,7 +154,7 @@ test(
     const calls = await at.calls();
     expect(calls[0]?.argv).toEqual(["--schema"]);
     expect(calls.filter((c) => c.argv[0] === "--schema")).toHaveLength(1);
-    expect((await exampleCalls(at)).map((c) => c.argv).sort()).toEqual([
+    expect(distinctArgvs(await exampleCalls(at))).toEqual([
       ["make", "--dry-run"],
       ["show", "a b"],
       ["wipe", "x", "--dry-run"],
@@ -281,13 +254,14 @@ test(
 );
 
 test(
-  "each example is spawned once for the output checks and judged by each",
+  "a read example is spawned once for the output checks, once with stdin open and once per closed pipe, and the output checks judge it once",
   async ({ at }) => {
     const { ran, failures } = await check(
       at,
       'if (argv[0] === "show") { out("x"); out("\\u001b[1m"); } else { out("{}") }',
     );
-    expect((await exampleCalls(at)).filter((c) => c.argv[0] === "show")).toHaveLength(1);
+    const shows = (await exampleCalls(at)).filter((c) => c.argv[0] === "show");
+    expect(shows.map((c) => c.stdin).sort()).toEqual(["eof", "eof", "eof", "pipe"]);
     expect(failures.map((f) => [f.check, f.argv])).toEqual([
       ["stdout-json", ["show", "a b"]],
       ["no-ansi", ["show", "a b"]],
@@ -339,7 +313,7 @@ test(
         actual: `more than ${OUTPUT_LIMIT_BYTES} bytes on stdout; killed`,
       },
     ]);
-    expect(ran).toEqual(PASSING);
+    expect(ran).toEqual(PASSING.filter((c) => c !== "pipe-closed"));
     const [show] = (await exampleCalls(at)).filter((c) => c.argv[0] === "show");
     expect(isRunning(show?.pid ?? 0)).toBe(false);
   },
@@ -368,7 +342,7 @@ out("{}");`;
       .trimEnd()
       .split("\n")
       .map((line) => JSON.parse(line) as [number, number]);
-    expect(ranges).toHaveLength(cap + 3);
+    expect(ranges).toHaveLength(4 * (cap + 3));
     const overlap = Math.max(
       ...ranges.map(([start]) => ranges.filter(([s, e]) => s <= start && start < e).length),
     );
@@ -424,7 +398,7 @@ test(
 }
 out("{}");`;
     await expect(check(at, body, { schema })).rejects.toThrow(/Cannot run/);
-    expect(await readFile(ends, "utf8")).toBe("true\n");
+    expect(await readFile(ends, "utf8")).toBe("true\ntrue\n");
   },
   SPAWN_TEST_MS,
 );
@@ -445,18 +419,24 @@ test(
 );
 
 test(
-  "a binary whose --schema is not agentcli-shaped gets only the generic checks",
+  "a binary whose --schema is not agentcli-shaped gets only help and usage-exit",
   async ({ at }) => {
     for (const schema of ["Usage: fake <command>", JSON.stringify({ commands: "none" })]) {
       const { ran, failures } = await check(at, 'out("{}")', { schema });
       expect(failures).toEqual([]);
-      expect(ran).toEqual(["help"]);
+      expect(ran).toEqual(["help", "usage-exit"]);
     }
-    expect((await at.calls()).map((c) => c.argv)).toEqual([
-      ["--schema"],
-      ["--help"],
-      ["--schema"],
-      ["--help"],
+    const calls = (await at.calls()).map((c) => c.argv);
+    expect(calls.filter((argv) => argv[0] === "--schema")).toHaveLength(2);
+    expect(calls.filter((argv) => argv[0] === "--help")).toHaveLength(2);
+    expect(calls).toHaveLength(8);
+    const usage = await check(at, 'out("{}")', {
+      schema: "",
+      usage: `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }\nfail("USAGE", 1);`,
+    });
+    expect(usage.failures.map((f) => [f.check, f.actual])).toEqual([
+      ["usage-exit", "exit code 1"],
+      ["usage-exit", "exit code 1"],
     ]);
   },
   2 * SPAWN_TEST_MS,
@@ -597,7 +577,7 @@ test(
       skip: ["make"],
     });
     expect(failures).toEqual([]);
-    expect((await exampleCalls(at)).map((c) => c.argv[0]).sort()).toEqual(["show", "wipe"]);
+    expect(distinctArgvs(await exampleCalls(at)).map((argv) => argv[0])).toEqual(["show", "wipe"]);
   },
   SPAWN_TEST_MS,
 );
@@ -655,11 +635,8 @@ test(
       'if (argv[0] === "ping") out("pong \\u001b[1m"); else out("{}")',
       { schema: BARE_SCHEMA },
     );
-    const judged = (await at.calls())
-      .map((c) => c.argv)
-      .filter((argv) => argv[0] !== "--help" && argv[0] !== "--schema");
-    expect(judged).toHaveLength(2);
-    expect(judged).toEqual(expect.arrayContaining([["ping"], ["tidy", "--dry-run"]]));
+    const judged = (await at.calls()).filter((c) => ["ping", "tidy"].includes(c.argv[0] ?? ""));
+    expect(distinctArgvs(judged)).toEqual([["ping"], ["tidy", "--dry-run"]]);
     expect(failures.map((f) => [f.check, f.argv])).toEqual([
       ["stdout-json", ["ping"]],
       ["no-ansi", ["ping"]],

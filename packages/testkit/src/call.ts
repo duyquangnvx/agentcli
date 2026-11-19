@@ -1,7 +1,7 @@
-import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:os";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -14,6 +14,8 @@ const SIGNAL_EXIT_BASE = 128;
 const ZOMBIE_STATE = "Z";
 
 export type Stream = "stdout" | "stderr";
+
+export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed";
 
 export type Call =
   | {
@@ -61,20 +63,25 @@ type Ending =
   | { readonly kind: "deadline" }
   | { readonly kind: "overflowed"; readonly stream: Stream };
 
-export async function call(spawner: Spawner, argv: readonly string[]): Promise<Call> {
+export async function call(
+  spawner: Spawner,
+  argv: readonly string[],
+  condition?: Condition,
+): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
     new Error(`Cannot run ${[...spawner.command, ...argv].join(" ")}: ${String(error)}`, {
       cause: error,
     });
-  let child: ChildProcessByStdio<null, Readable, Readable>;
+  const start = () => {
+    const options = { cwd: spawner.cwd, env: spawner.env, detached: true };
+    return condition === "stdin-open"
+      ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe"] })
+      : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe"] });
+  };
+  let child: ReturnType<typeof start>;
   try {
-    child = spawn(file, [...args, ...argv], {
-      cwd: spawner.cwd,
-      env: spawner.env,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    child = start();
   } catch (error) {
     throw cannotRun(error);
   }
@@ -83,6 +90,8 @@ export async function call(spawner: Spawner, argv: readonly string[]): Promise<C
     const [error]: unknown[] = await once(child, "error");
     throw cannotRun(error);
   }
+  if (condition === "stdout-closed") child.stdout.destroy();
+  if (condition === "stderr-closed") child.stderr.destroy();
   const stdout = capture(child.stdout, "stdout");
   const stderr = capture(child.stderr, "stderr");
   let closed = false;
@@ -104,6 +113,7 @@ export async function call(spawner: Spawner, argv: readonly string[]): Promise<C
   switch (ending.kind) {
     case "closed":
       await stopGroup(group, gone);
+      release(child.stdin);
       return {
         kind: "exited",
         argv,
@@ -114,11 +124,11 @@ export async function call(spawner: Spawner, argv: readonly string[]): Promise<C
     case "deadline":
       signalGroup(group, "SIGTERM");
       if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-      release(child.stdout, child.stderr);
+      release(child.stdin, child.stdout, child.stderr);
       return { kind: "killed", argv };
     case "overflowed":
       await stopGroup(group, gone);
-      release(child.stdout, child.stderr);
+      release(child.stdin, child.stdout, child.stderr);
       return { kind: "overflowed", argv, stream: ending.stream };
   }
 }
@@ -129,8 +139,8 @@ async function stopGroup(group: number, gone: () => Promise<boolean>): Promise<v
   await until(gone, SETTLE_AFTER_KILL_MS);
 }
 
-function release(...streams: readonly Readable[]): void {
-  for (const stream of streams) stream.destroy();
+function release(...streams: readonly (Readable | Writable | null)[]): void {
+  for (const stream of streams) stream?.destroy();
 }
 
 async function until(done: () => Promise<boolean>, ms: number): Promise<boolean> {
