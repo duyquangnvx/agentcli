@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { type CliInfo, type Command, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./errors.ts";
 import { globalDirOf, type NpmRun, npm, packageNpm } from "./npm.ts";
 import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
-import { compareVersions } from "./version.ts";
+import { compareVersions, parseVersion } from "./version.ts";
 
 const SetupEnv = z.object({
   HOME: z
@@ -112,24 +112,31 @@ const Updated = Installed.extend({
 
 const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
 
-const isMissing = (error: unknown): boolean =>
+const NO_DIRECTORY_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+
+const isNoDirectoryThere = (error: unknown): boolean =>
   error instanceof Error &&
   "code" in error &&
-  (error.code === "ENOENT" || error.code === "ENOTDIR");
+  typeof error.code === "string" &&
+  NO_DIRECTORY_THERE.has(error.code);
 
 const isRealDirectory = async (path: string): Promise<boolean> => {
   try {
     return (await lstat(path)).isDirectory();
   } catch (error) {
-    if (isMissing(error)) return false;
+    if (isNoDirectoryThere(error)) return false;
     if (isDenied(error)) throw writeDenied(path);
     throw error;
   }
 };
 
+const isSameDirectory = async (a: string, b: string): Promise<boolean> => {
+  const [left, right] = await Promise.all([stat(a, { bigint: true }), stat(b, { bigint: true })]);
+  return left.dev === right.dev && left.ino === right.ino;
+};
+
 const isGlobalInstall = async (packageDir: string, globalDir: string): Promise<boolean> =>
-  (await isRealDirectory(globalDir)) &&
-  (await realpath(globalDir)) === (await realpath(packageDir));
+  (await isRealDirectory(globalDir)) && (await isSameDirectory(globalDir, packageDir));
 
 export function updateCommand({ registry }: SetupOptions): Command {
   return defineCommand({
@@ -143,6 +150,7 @@ export function updateCommand({ registry }: SetupOptions): Command {
     examples: [{ input: {} }],
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, registry);
+      const running = parseVersion(pkg.version);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const prefix = await calls.globalPrefix();
       const packageDir = runningDir(ctx.cli);
@@ -156,7 +164,7 @@ export function updateCommand({ registry }: SetupOptions): Command {
         latest,
         prefix,
         registry: pkg.registry,
-        upToDate: compareVersions(pkg.version, latest) >= 0,
+        upToDate: compareVersions(running, parseVersion(latest)) >= 0,
         skills: NO_SKILL_CHANGES,
       };
     },

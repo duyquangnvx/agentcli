@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -11,6 +13,8 @@ import {
   scratch,
   writePackage,
 } from "./machine.ts";
+
+const isView = (args: readonly string[]): boolean => args[0] === "view";
 
 const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [] };
 
@@ -52,7 +56,7 @@ test("update refuses a package that is not the npm global install, with the Setu
     hint: `npx -y ${REGISTRY_FLAG} @acme/tool@latest setup`,
   });
   expect(r.error?.message).toContain(elsewhere);
-  expect(m.calls.some(isInstall)).toBe(false);
+  expect(m.calls.map(([command]) => command)).toEqual(["exec"]);
 });
 
 test("update refuses a global install that is a symlink, as from npm link", async () => {
@@ -61,8 +65,11 @@ test("update refuses a global install that is a symlink, as from npm link", asyn
   await writePackage(clone, { ...SCOPED, version: "1.0.0" });
   await rm(m.packageDir, { recursive: true });
   await symlink(clone, m.packageDir, "junction");
-  const r = await runOn(m, ["update", "--dry-run"]);
-  expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+  for (const argv of [["update", "--dry-run"], ["update"]]) {
+    const r = await runOn(m, argv);
+    expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+  }
+  expect(m.calls.some(isInstall)).toBe(false);
 });
 
 test.each([
@@ -70,6 +77,11 @@ test.each([
   ["ahead of", "1.10.0", "1.9.0"],
   ["a release ahead of the prerelease", "2.0.0", "2.0.0-beta.3"],
   ["a prerelease ahead of the prerelease", "2.0.0-beta.10", "2.0.0-beta.9"],
+  [
+    "a prerelease whose number is past what a double holds, ahead of the",
+    "1.0.0-beta.9007199254740993.1",
+    "1.0.0-beta.9007199254740992.2",
+  ],
 ])("update %s latest changes nothing and says so", async (_, installed, latest) => {
   const m = await machine({ installed, latest });
   const r = await runOn(m, ["update"]);
@@ -101,4 +113,41 @@ test("update declares setup's variables and Error Codes, and NOT_GLOBAL_INSTALL"
     ...setup?.errors,
     NOT_GLOBAL_INSTALL: { exitCode: 2, description: expect.stringContaining("global install") },
   });
+});
+
+const caseInsensitive = existsSync(tmpdir().toUpperCase()) && existsSync(tmpdir().toLowerCase());
+
+test.skipIf(!caseInsensitive)(
+  "update upgrades a global install whose path npm spells in another case",
+  async () => {
+    const m = await machine();
+    const respelled = m.packageDir.replace(`${m.root}/prefix`, `${m.root}/PREFIX`);
+    expect(respelled).not.toBe(m.packageDir);
+    const r = await runOn(m, ["update"], {}, respelled);
+    expect(r.error).toBeUndefined();
+    expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "update where the global folder's path loops on itself fails as NOT_GLOBAL_INSTALL",
+  async () => {
+    const m = await machine();
+    const elsewhere = join(await scratch(), "clone");
+    await writePackage(elsewhere, { ...SCOPED, version: "1.0.0" });
+    const lib = join(m.prefix, "lib");
+    await rm(lib, { recursive: true });
+    await symlink(lib, lib);
+    const r = await runOn(m, ["update"], {}, elsewhere);
+    expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+  },
+);
+
+test("update from a running version that is not SemVer fails as INTERNAL before asking the registry", async () => {
+  const m = await machine({ installed: "dev" });
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toContain('"dev"');
+  expect(m.calls.some(isView)).toBe(false);
 });
