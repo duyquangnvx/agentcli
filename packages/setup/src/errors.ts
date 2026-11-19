@@ -12,7 +12,7 @@ export const SETUP_ERRORS = {
   },
   WRITE_DENIED: {
     exit: "permission",
-    description: "The filesystem denied access to the npm prefix.",
+    description: "The filesystem denied access to the npm prefix or the package's own files.",
   },
 } as const;
 
@@ -25,6 +25,9 @@ export const packageNotFound = (name: string, registry: string | null): CliError
       details: { package: name, registry },
     },
   );
+
+export const isDenied = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
 
 export const writeDenied = (path: string): CliError =>
   new CliError("WRITE_DENIED", `Access to ${path} was denied.`, {

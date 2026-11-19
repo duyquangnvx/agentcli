@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError, defineResource, type Resource } from "@duyquangnvx/agentcli";
+import { z } from "zod";
 import { packageNotFound, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
 
@@ -16,6 +17,19 @@ export interface NpmOutcome {
 export type NpmRun = (args: readonly string[]) => Promise<NpmOutcome>;
 
 const NPM_NOT_FOUND = 127;
+const NPM_KILL_GRACE_MS = 1000;
+
+// What setup reads from npm's stdout and stderr depends on these, which an Operator's environment or .npmrc may change.
+const PINNED_CONFIG = [
+  "--dry-run=false",
+  "--json=false",
+  "--parseable=false",
+  "--color=false",
+  "--loglevel=notice",
+  "--update-notifier=false",
+  "--audit=false",
+  "--fund=false",
+];
 
 // npm's launcher scripts differ per platform; its CLI module sits beside the Node that ships it.
 const npmCliBesideNode = (): string => {
@@ -27,7 +41,7 @@ const npmCliBesideNode = (): string => {
 
 const notStarted = (stderr: string): NpmOutcome => ({ code: NPM_NOT_FOUND, stdout: "", stderr });
 
-export const npmBesideNode =
+const npmBesideNode =
   (signal: AbortSignal): NpmRun =>
   (args) => {
     if (signal.aborted) return Promise.resolve({ code: null, stdout: "", stderr: "" });
@@ -39,10 +53,20 @@ export const npmBesideNode =
       return Promise.resolve(notStarted(`No npm beside ${process.execPath}: ${reason}`));
     }
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [cli, ...args], {
+      const child = spawn(process.execPath, [cli, ...args, ...PINNED_CONFIG], {
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const stop = () => child.kill("SIGTERM");
+      let killTimer: NodeJS.Timeout | undefined;
+      // npm ignores SIGTERM while it waits on a tarball, so it is killed once the grace runs out.
+      const stop = () => {
+        child.kill("SIGTERM");
+        killTimer = setTimeout(() => child.kill("SIGKILL"), NPM_KILL_GRACE_MS);
+      };
+      const settle = (outcome: NpmOutcome) => {
+        clearTimeout(killTimer);
+        signal.removeEventListener("abort", stop);
+        resolve(outcome);
+      };
       signal.addEventListener("abort", stop, { once: true });
       let stdout = "";
       let stderr = "";
@@ -53,17 +77,13 @@ export const npmBesideNode =
         stderr += chunk;
       });
       child.on("error", (error) => {
-        signal.removeEventListener("abort", stop);
-        resolve({ code: NPM_NOT_FOUND, stdout, stderr: `${stderr}${error.message}` });
+        settle({ code: NPM_NOT_FOUND, stdout, stderr: `${stderr}${error.message}` });
       });
-      child.on("close", (code) => {
-        signal.removeEventListener("abort", stop);
-        resolve({ code, stdout, stderr });
-      });
+      child.on("close", (code) => settle({ code, stdout, stderr }));
     });
   };
 
-/** The npm beside the running Node, which `setup` runs; a cancelled call sends it SIGTERM and waits for it to exit. Replace it in a test with `replace(npm, fake)`. */
+/** The npm beside the running Node, which `setup` runs; a cancelled call sends it SIGTERM, then SIGKILL after 1 s, and waits for it to exit. Replace it in a test with `replace(npm, fake)`. */
 export const npm: Resource<
   NpmRun,
   Readonly<Record<never, never>>,
@@ -71,16 +91,23 @@ export const npm: Resource<
 > = defineResource({ create: ({ signal }) => npmBesideNode(signal) });
 
 const STDERR_TAIL_LINES = 20;
+const Version = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
 const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
 
 // npm redacts UUID-like strings in all it prints, `npm prefix -g` included, but not what a child of `npm exec`
-// prints. Global mode skips a project's .npmrc and workspaces, and the pinned shell matches the echo's syntax.
+// prints. Global mode skips a project's .npmrc and workspaces, and the pinned shell matches the command's syntax:
+// sh's printf prints the value verbatim where echo may read backslashes, and cmd's quotes keep `&` literal.
 const PRINT_GLOBAL_PREFIX =
   process.platform === "win32"
-    ? ["exec", "-g", "--script-shell=cmd.exe", "-c", "echo %npm_config_global_prefix%"]
-    : ["exec", "-g", "--script-shell=/bin/sh", "-c", 'echo "$npm_config_global_prefix"'];
+    ? ["exec", "-g", "--script-shell=cmd.exe", "-c", 'echo "%npm_config_global_prefix%"']
+    : ["exec", "-g", "--script-shell=/bin/sh", "-c", `printf '%s\\n' "$npm_config_global_prefix"`];
+
+const CMD_QUOTED = /^"(.*)"$/;
+
+const printedPrefix = (stdout: string): string =>
+  process.platform === "win32" ? stdout.replace(CMD_QUOTED, "$1") : stdout;
 
 export interface PackageNpm {
   latestVersion(): Promise<string>;
@@ -121,6 +148,11 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       details: { argv: ["npm", ...argv, ...pkg.registryFlags], stderr: tail },
     });
   };
+  const unreadable = (args: readonly string[], expected: string, stdout: string): CliError =>
+    new CliError("NPM_FAILED", `npm did not print ${expected}.`, {
+      hint: "Read what npm printed in details.stdout.",
+      details: { argv: ["npm", ...args, ...pkg.registryFlags], stdout },
+    });
   const stdoutOf = async (args: readonly string[]): Promise<string> => {
     const outcome = await call(args);
     if (outcome.code !== 0) throw failed(args, outcome);
@@ -131,23 +163,21 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
     latestVersion: async () => {
       const args = ["view", `${pkg.name}@latest`, "version"];
       const outcome = await call(args);
-      if (outcome.code === 0) return outcome.stdout.trim();
+      if (outcome.code === 0) {
+        const stdout = outcome.stdout.trim();
+        if (!Version.safeParse(stdout).success) throw unreadable(args, "one version", stdout);
+        return stdout;
+      }
       if (NOT_FOUND.test(outcome.stderr)) throw packageNotFound(pkg.name, pkg.registry);
       throw failed(args, outcome);
     },
     globalPrefix: async () => {
       const stdout = await stdoutOf(PRINT_GLOBAL_PREFIX);
-      if (stdout.includes("\n") || !isAbsolute(stdout)) {
-        throw new CliError(
-          "NPM_FAILED",
-          "npm did not print one absolute path as its global prefix.",
-          {
-            hint: "Read what npm printed in details.stdout.",
-            details: { argv: ["npm", ...PRINT_GLOBAL_PREFIX, ...pkg.registryFlags], stdout },
-          },
-        );
+      const prefix = printedPrefix(stdout);
+      if (prefix.includes("\n") || !isAbsolute(prefix)) {
+        throw unreadable(PRINT_GLOBAL_PREFIX, "one absolute path as its global prefix", stdout);
       }
-      return stdout;
+      return prefix;
     },
     install: async (version) => {
       await stdoutOf(["install", "-g", `${pkg.name}@${version}`]);

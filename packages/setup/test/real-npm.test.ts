@@ -1,12 +1,14 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { createCli, type RunResult } from "@duyquangnvx/agentcli";
 import { afterEach, expect, test, vi } from "vitest";
 import { globalSetup } from "../src/index.ts";
 import { SCOPED, scratch, writePackage } from "./machine.ts";
 import { type Registry, startRegistry } from "./registry.ts";
 
-const REAL_NPM_TIMEOUT_MS = 30_000;
+const REAL_NPM_TIMEOUT_MS = 60_000;
 
 let registry: Registry | undefined;
 
@@ -16,16 +18,30 @@ afterEach(async () => {
   registry = undefined;
 });
 
+/** The tarball npm installs: a package.json under `package/`, as `npm pack` lays it out. */
+const tarballOf = async (name: string, version: string): Promise<Buffer> => {
+  const dir = await scratch();
+  await writePackage(join(dir, "package"), { name, version });
+  execFileSync("tar", ["-czf", "tool.tgz", "package"], { cwd: dir });
+  return readFile(join(dir, "tool.tgz"));
+};
+
 const realMachine = async (prefixName = "prefix") => {
-  registry = await startRegistry({ name: SCOPED.name, latest: "1.1.0" });
+  registry = await startRegistry({
+    name: SCOPED.name,
+    latest: "1.1.0",
+    tarball: await tarballOf(SCOPED.name, "1.1.0"),
+  });
   const root = await scratch();
   const prefix = join(root, prefixName);
   const packageDir = join(root, "running");
   await writePackage(packageDir, { name: SCOPED.name, version: "1.0.0", registry: registry.url });
   vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
   const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
-  const dryRun = (): Promise<RunResult> => cli.run(["setup", "--dry-run"]);
-  return { root, prefix, dryRun };
+  const run = (argv: readonly string[]): Promise<RunResult> => cli.run(argv);
+  const dryRun = (): Promise<RunResult> => run(["setup", "--dry-run"]);
+  const installed = join(prefix, "lib", "node_modules", SCOPED.name, "package.json");
+  return { root, prefix, run, dryRun, installed, registry: registry.url };
 };
 
 const userNpmrc = async (root: string, lines: readonly string[]): Promise<void> => {
@@ -56,6 +72,7 @@ test(
       from: "1.0.0",
       latest: "1.1.0",
       prefix: m.prefix,
+      registry: m.registry,
     });
   },
   REAL_NPM_TIMEOUT_MS,
@@ -96,6 +113,100 @@ test(
     await writeFile(join(project, ".npmrc"), "workspaces=true\n");
 
     const r = await runIn(project, m.dryRun);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup installs even when npm's environment turns on its own dry run",
+  async () => {
+    const m = await realMachine();
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    vi.stubEnv("npm_config_dry_run", "true");
+    const r = await m.run(["setup"]);
+    expect(r.error).toBeUndefined();
+    expect(existsSync(m.installed)).toBe(true);
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "setup reads the latest version when npm's environment asks for JSON output",
+  async () => {
+    const m = await realMachine();
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    vi.stubEnv("npm_config_json", "true");
+    const r = await m.dryRun();
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ latest: "1.1.0", prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "a missing package is PACKAGE_NOT_FOUND even when npm's environment silences its log",
+  async () => {
+    registry = await startRegistry({ name: SCOPED.name, latest: "1.1.0" });
+    const root = await scratch();
+    const packageDir = join(root, "running");
+    await writePackage(packageDir, {
+      name: "@acme/gone",
+      version: "1.0.0",
+      registry: registry.url,
+    });
+    vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
+    vi.stubEnv("npm_config_loglevel", "silent");
+    const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+    const r = await cli.run(["setup", "--dry-run"]);
+    expect(r.error).toMatchObject({
+      code: "PACKAGE_NOT_FOUND",
+      details: { package: "@acme/gone", registry: registry.url },
+    });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup prints a global prefix holding a backslash verbatim",
+  async () => {
+    const m = await realMachine("prefix\\new");
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const r = await m.dryRun();
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ prefix: m.prefix });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup runs the npm beside Node, not the first npm on PATH",
+  async () => {
+    const m = await realMachine();
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const bin = join(m.root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "npm"), "#!/bin/sh\necho 'the npm on PATH ran' >&2\nexit 99\n", {
+      mode: 0o755,
+    });
+    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
+    const r = await m.run(["setup"]);
+    expect(r.error).toBeUndefined();
+    expect(existsSync(m.installed)).toBe(true);
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup finds the global prefix when npm's script-shell is one whose echo prints nothing",
+  async () => {
+    const m = await realMachine();
+    vi.stubEnv("npm_config_prefix", m.prefix);
+    const silentShell = join(m.root, "silent-shell");
+    await writeFile(silentShell, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    vi.stubEnv("npm_config_script_shell", silentShell);
+    const r = await m.dryRun();
     expect(r.error).toBeUndefined();
     expect(r.data).toMatchObject({ prefix: m.prefix });
   },

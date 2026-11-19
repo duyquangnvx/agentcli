@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { isDenied, writeDenied } from "./errors.ts";
 
 const Manifest = z.object({
   name: z.string().min(1),
@@ -20,21 +21,31 @@ const registryFlag = (name: string, registry: string): string => {
   return scope ? `--${scope}:registry=${registry}` : `--registry=${registry}`;
 };
 
+const readDenied = (path: string): string => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (isDenied(error)) throw writeDenied(path);
+    throw error;
+  }
+};
+
 export function readPackage(dir: string, installRegistry?: string): Package {
   const path = join(dir, "package.json");
-  const parsed = Manifest.safeParse(JSON.parse(readFileSync(path, "utf8")));
+  const parsed = Manifest.safeParse(JSON.parse(readDenied(path)));
   if (!parsed.success) {
     throw new Error(`${path} needs a "name" and a "version": ${z.prettifyError(parsed.error)}`);
   }
   const { name, version, publishConfig } = parsed.data;
-  const registry = installRegistry ?? publishConfig?.registry ?? null;
-  return {
-    name,
-    version,
-    registry,
-    registryFlags: registry === null ? [] : [registryFlag(name, registry)],
-  };
+  return packageOf(name, version, installRegistry ?? publishConfig?.registry ?? null);
 }
+
+export const packageOf = (name: string, version: string, registry: string | null): Package => ({
+  name,
+  version,
+  registry,
+  registryFlags: registry === null ? [] : [registryFlag(name, registry)],
+});
 
 export const setupLineFor = ({ name, registryFlags }: Package): string =>
   ["npx", "-y", ...registryFlags, `${name}@latest`, "setup"].join(" ");

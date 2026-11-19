@@ -1,3 +1,5 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createCli, replace } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
@@ -29,6 +31,7 @@ test("setup --dry-run shows the package, both versions and the prefix, and insta
     from: "1.0.0",
     latest: "1.1.0",
     prefix: m.prefix,
+    registry: "https://npm.acme.dev/",
   });
   expect(r.dryRun).toEqual({ command: "tool setup" });
   expect(m.calls.some(isInstall)).toBe(false);
@@ -189,3 +192,57 @@ test("a signal during an npm step fails as NPM_FAILED, naming the signal, with a
   expect(r.error?.hint).toContain("tool setup");
   expect(r.error?.hint).toMatch(/partial/);
 });
+
+test("setup installs the package its plan read, even when package.json changes before apply", async () => {
+  let packageDir = "";
+  const m = await machine({
+    answer: (args) => {
+      if (args[0] === "exec") {
+        writeFileSync(
+          join(packageDir, "package.json"),
+          JSON.stringify({ name: "@other/thing", version: "9.0.0" }),
+        );
+      }
+      return undefined;
+    },
+  });
+  packageDir = m.packageDir;
+  const r = await runOn(m, ["setup"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({ package: "@acme/tool", from: "1.0.0", latest: "1.1.0" });
+  expect(m.calls.filter(isInstall)).toEqual([["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]]);
+});
+
+test.each([
+  ["JSON", '["1.1.0"]\n'],
+  ["nothing", ""],
+  ["two lines", "1.1.0\n1.2.0\n"],
+])(
+  "npm view printing %s as the latest version fails as NPM_FAILED with what it printed",
+  async (_, stdout) => {
+    const m = await machine({
+      answer: (args) => (args[0] === "view" ? { code: 0, stdout, stderr: "" } : undefined),
+    });
+    const r = await runOn(m, ["setup", "--dry-run"]);
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("NPM_FAILED");
+    expect(r.error?.details).toMatchObject({ stdout: stdout.trim() });
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a package.json setup may not read fails as WRITE_DENIED, exit 5, naming the path",
+  async () => {
+    const m = await machine();
+    const cli = cliOf(m);
+    const manifest = join(m.packageDir, "package.json");
+    chmodSync(manifest, 0);
+    const r = await cli.run(["setup", "--dry-run"], {
+      env: m.env,
+      resources: [replace(npm, m.npm)],
+    });
+    expect(r.exitCode).toBe(5);
+    expect(r.error?.code).toBe("WRITE_DENIED");
+    expect(r.error?.hint).toContain(manifest);
+  },
+);
