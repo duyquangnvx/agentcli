@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError, defineResource, type Resource } from "@duyquangnvx/agentcli";
@@ -31,6 +31,15 @@ const PINNED_CONFIG = [
   "--fund=false",
 ];
 
+const END_OF_OPTIONS = "--";
+
+const pinned = (args: readonly string[]): string[] => {
+  const end = args.indexOf(END_OF_OPTIONS);
+  return end === -1
+    ? [...args, ...PINNED_CONFIG]
+    : [...args.slice(0, end), ...PINNED_CONFIG, ...args.slice(end)];
+};
+
 // npm's launcher scripts differ per platform; its CLI module sits beside the Node that ships it.
 const npmCliBesideNode = (): string => {
   const bin = dirname(process.execPath);
@@ -39,10 +48,34 @@ const npmCliBesideNode = (): string => {
     : realpathSync(join(bin, "npm"));
 };
 
+const IS_WINDOWS = process.platform === "win32";
+
+// npm's lifecycle scripts are its children, so a signal goes to npm's process group, or its tree on Windows.
+const signalTree = (
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  log: (message: string) => void,
+) => {
+  const { pid } = child;
+  if (pid === undefined) return;
+  if (IS_WINDOWS) {
+    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on(
+      "error",
+      (error) => log(`Could not stop npm (pid ${pid}): ${error.message}`),
+    );
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+  }
+};
+
 const notStarted = (stderr: string): NpmOutcome => ({ code: NPM_NOT_FOUND, stdout: "", stderr });
 
 const npmBesideNode =
-  (signal: AbortSignal): NpmRun =>
+  (signal: AbortSignal, log: (message: string) => void): NpmRun =>
   (args) => {
     if (signal.aborted) return Promise.resolve({ code: null, stdout: "", stderr: "" });
     let cli: string;
@@ -53,17 +86,20 @@ const npmBesideNode =
       return Promise.resolve(notStarted(`No npm beside ${process.execPath}: ${reason}`));
     }
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [cli, ...args, ...PINNED_CONFIG], {
+      const child = spawn(process.execPath, [cli, ...pinned(args)], {
         stdio: ["ignore", "pipe", "pipe"],
+        detached: !IS_WINDOWS,
+        windowsHide: true,
       });
       let killTimer: NodeJS.Timeout | undefined;
       // npm ignores SIGTERM while it waits on a tarball, so it is killed once the grace runs out.
       const stop = () => {
-        child.kill("SIGTERM");
-        killTimer = setTimeout(() => child.kill("SIGKILL"), NPM_KILL_GRACE_MS);
+        signalTree(child, "SIGTERM", log);
+        killTimer = setTimeout(() => signalTree(child, "SIGKILL", log), NPM_KILL_GRACE_MS);
       };
       const settle = (outcome: NpmOutcome) => {
         clearTimeout(killTimer);
+        if (signal.aborted) signalTree(child, "SIGKILL", log);
         signal.removeEventListener("abort", stop);
         resolve(outcome);
       };
@@ -88,10 +124,13 @@ export const npm: Resource<
   NpmRun,
   Readonly<Record<never, never>>,
   Readonly<Record<never, never>>
-> = defineResource({ create: ({ signal }) => npmBesideNode(signal) });
+> = defineResource({ create: ({ signal, log }) => npmBesideNode(signal, log) });
 
 const STDERR_TAIL_LINES = 20;
-const Version = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
+// The regular expression semver.org gives for SemVer 2.0.0; npm reads anything else in a spec as a dist-tag.
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+const Version = z.string().regex(SEMVER);
 const DENIED = /\bE(?:ACCES|PERM)\b/;
 const NPM_PATH_LINE = /^npm (?:error|ERR!) path (.+)$/m;
 const NOT_FOUND = /^npm (?:error|ERR!) code E404$/m;
@@ -105,6 +144,7 @@ const PRINT_GLOBAL_PREFIX =
     : ["exec", "-g", "--script-shell=/bin/sh", "-c", `printf '%s\\n' "$npm_config_global_prefix"`];
 
 const CMD_QUOTED = /^"(.*)"$/;
+const LAST_NEWLINE = /\r?\n$/;
 
 const printedPrefix = (stdout: string): string =>
   process.platform === "win32" ? stdout.replace(CMD_QUOTED, "$1") : stdout;
@@ -112,7 +152,7 @@ const printedPrefix = (stdout: string): string =>
 export interface PackageNpm {
   latestVersion(): Promise<string>;
   globalPrefix(): Promise<string>;
-  install(version: string): Promise<void>;
+  install(version: string, prefix: string): Promise<void>;
 }
 
 export interface NpmCalls {
@@ -156,12 +196,12 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
   const stdoutOf = async (args: readonly string[]): Promise<string> => {
     const outcome = await call(args);
     if (outcome.code !== 0) throw failed(args, outcome);
-    return outcome.stdout.trim();
+    return outcome.stdout;
   };
 
   return {
     latestVersion: async () => {
-      const args = ["view", `${pkg.name}@latest`, "version"];
+      const args = ["view", "-g", `${pkg.name}@latest`, "version"];
       const outcome = await call(args);
       if (outcome.code === 0) {
         const stdout = outcome.stdout.trim();
@@ -172,15 +212,15 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       throw failed(args, outcome);
     },
     globalPrefix: async () => {
-      const stdout = await stdoutOf(PRINT_GLOBAL_PREFIX);
+      const stdout = (await stdoutOf(PRINT_GLOBAL_PREFIX)).replace(LAST_NEWLINE, "");
       const prefix = printedPrefix(stdout);
       if (prefix.includes("\n") || !isAbsolute(prefix)) {
         throw unreadable(PRINT_GLOBAL_PREFIX, "one absolute path as its global prefix", stdout);
       }
       return prefix;
     },
-    install: async (version) => {
-      await stdoutOf(["install", "-g", `${pkg.name}@${version}`]);
+    install: async (version, prefix) => {
+      await stdoutOf(["install", "-g", `${pkg.name}@${version}`, `--prefix=${prefix}`]);
     },
   };
 };

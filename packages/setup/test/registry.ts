@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export interface Registry {
   readonly url: string;
@@ -15,14 +19,27 @@ export interface RegistryOptions {
   readonly hang?: "packument" | "tarball";
   /** The gzipped tarball of `latest`, served at its tarball URL. */
   readonly tarball?: Buffer;
+  /** The scripts `latest` declares, as its tarball's package.json does. */
+  readonly scripts?: Readonly<Record<string, string>>;
 }
 
-const packument = (name: string, latest: string, url: string): string =>
+const packument = (
+  name: string,
+  latest: string,
+  url: string,
+  scripts: Readonly<Record<string, string>>,
+): string =>
   JSON.stringify({
     name,
     "dist-tags": { latest },
     versions: {
-      [latest]: { name, version: latest, dist: { tarball: `${url}${name}/-/tool-${latest}.tgz` } },
+      [latest]: {
+        name,
+        version: latest,
+        scripts,
+        hasInstallScript: Object.keys(scripts).length > 0,
+        dist: { tarball: `${url}${name}/-/tool-${latest}.tgz` },
+      },
     },
   });
 
@@ -32,6 +49,7 @@ export const startRegistry = async ({
   latest,
   hang,
   tarball,
+  scripts = {},
 }: RegistryOptions): Promise<Registry> => {
   let onHold: () => void = () => undefined;
   const holding = new Promise<void>((resolve) => {
@@ -53,7 +71,9 @@ export const startRegistry = async ({
     }
     const known = path === name;
     response.writeHead(known ? 200 : 404, { "content-type": "application/json" });
-    response.end(known ? packument(name, latest, url) : JSON.stringify({ error: "Not found" }));
+    response.end(
+      known ? packument(name, latest, url, scripts) : JSON.stringify({ error: "Not found" }),
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -67,4 +87,17 @@ export const startRegistry = async ({
         server.close(() => resolve());
       }),
   };
+};
+
+/** The tarball npm installs: a package.json under `package/`, as `npm pack` lays it out. */
+export const tarballOf = async (
+  name: string,
+  version: string,
+  scripts: Readonly<Record<string, string>> = {},
+): Promise<Buffer> => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-tarball-"));
+  await mkdir(join(dir, "package"));
+  await writeFile(join(dir, "package", "package.json"), JSON.stringify({ name, version, scripts }));
+  execFileSync("tar", ["-czf", "tool.tgz", "package"], { cwd: dir });
+  return readFile(join(dir, "tool.tgz"));
 };

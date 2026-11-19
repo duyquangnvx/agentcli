@@ -66,7 +66,7 @@ export function setupCommand({ registry }: SetupOptions): Command {
       const pkg = packageOf(plan.package, plan.from, plan.registry);
       ctx.log(`Installing ${plan.package}@${plan.latest} into ${plan.prefix}`);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
-      await calls.install(plan.latest);
+      await calls.install(plan.latest, plan.prefix);
       return plan;
     },
   });
