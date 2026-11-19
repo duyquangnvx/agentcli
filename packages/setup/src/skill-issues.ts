@@ -1,11 +1,14 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join, posix, sep } from "node:path";
 import { isShipped } from "@duyquangnvx/agentcli";
 import { duplicateIssues, pathIssue, readDeclaration } from "./declared.ts";
 import { deniedSync, isNothingThere, skillInvalid } from "./errors.ts";
 
 const isFile = (path: string): boolean =>
   deniedSync(path, () => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false);
+
+const isFolder = (path: string): boolean =>
+  deniedSync(path, () => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false);
 
 const isThere = (path: string): boolean =>
   deniedSync(path, () => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
@@ -35,6 +38,13 @@ const outsideIssue = (packageDir: string, skill: string): string[] => {
     : [`Skill "${skill}" is not a folder inside the package after following links.`];
 };
 
+const DOCS = "docs";
+
+const holdsDocs = (packageDir: string, skill: string): string[] =>
+  isThere(join(packageDir, skill, DOCS))
+    ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]
+    : [];
+
 const fileIssues = (
   packageDir: string,
   files: readonly string[] | undefined,
@@ -45,9 +55,7 @@ const fileIssues = (
   if (outside.length > 0) return outside;
   return [
     ...(isFile(join(dir, "SKILL.md")) ? [] : [`Skill "${skill}" has no SKILL.md.`]),
-    ...(isThere(join(dir, "docs"))
-      ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]
-      : []),
+    ...holdsDocs(packageDir, skill),
     ...(isShipped(skill, files)
       ? []
       : [`"${skill}" is not in "files", so the published package lacks it.`]),
@@ -68,17 +76,46 @@ export function skillIssues(packageDir: string): string[] {
   ];
 }
 
-/** The Skills the package installed in `packageDir` declares; it fails as SKILL_INVALID on a declaration that cannot install, and leaves a missing SKILL.md to the sync. */
-export function installedSkills(packageDir: string): readonly string[] {
+export interface InstalledDeclaration {
+  readonly skills: readonly string[];
+  /** The docs folder, absolute, or null when none is declared. */
+  readonly docs: string | null;
+}
+
+const docsIssues = (packageDir: string, docs: string): string[] => {
+  const normalized = posix.normalize(docs);
+  if (
+    docs.includes("\\") ||
+    posix.isAbsolute(docs) ||
+    normalized === ".." ||
+    normalized.startsWith("../")
+  ) {
+    return [`Docs folder "${docs}" is not a folder inside the package.`];
+  }
+  const real = realpathOrNull(join(packageDir, docs));
+  if (real === null || !isFolder(real)) return [`Docs folder "${docs}" does not exist.`];
+  return real.startsWith(`${realpathSync(packageDir)}${sep}`)
+    ? []
+    : [`Docs folder "${docs}" is not a folder inside the package after following links.`];
+};
+
+/** The Skills and docs folder the package installed in `packageDir` declares; it fails as SKILL_INVALID on a declaration that cannot install, and leaves a missing SKILL.md to the sync. */
+export function installedDeclaration(packageDir: string): InstalledDeclaration {
   const declaration = readDeclaration(packageDir);
   if (declaration.kind === "invalid") {
     throw skillInvalid(declaration.issues, `The installed ${packageDir}`);
   }
-  const { skills } = declaration;
+  const { skills, docs } = declaration;
+  const skillIssuesOf = (skill: string): string[] => {
+    const issue = pathIssue(skill) ?? outsideIssue(packageDir, skill)[0];
+    if (issue !== undefined) return [issue];
+    return docs === undefined ? [] : holdsDocs(packageDir, skill);
+  };
   const issues = [
-    ...skills.flatMap((skill) => pathIssue(skill) ?? outsideIssue(packageDir, skill)),
+    ...skills.flatMap(skillIssuesOf),
     ...duplicateIssues(skills),
+    ...(docs === undefined ? [] : docsIssues(packageDir, docs)),
   ];
   if (issues.length > 0) throw skillInvalid(issues, `The installed ${packageDir}`);
-  return skills;
+  return { skills, docs: docs === undefined ? null : join(packageDir, docs) };
 }

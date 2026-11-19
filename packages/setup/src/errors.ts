@@ -32,7 +32,7 @@ export const SETUP_ERRORS = {
   SKILL_INVALID: {
     exit: "failure",
     description:
-      "The running package, the registry or the installed package declares Skills that cannot be installed; details.issues lists them.",
+      "The running package, the registry or the installed package declares Skills or a docs folder that cannot be installed; details.issues lists them.",
   },
 } as const;
 

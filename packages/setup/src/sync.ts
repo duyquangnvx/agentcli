@@ -154,12 +154,18 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
+export interface Installed {
+  readonly version: string;
+  /** The installed package's docs folder, absolute, or null when it declares none. */
+  readonly docs: string | null;
+}
+
 /** Applies `changes`, writing the record after each step so it claims exactly the paths written; the first write clears `version`, and the last sets it once every step is done. */
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
   recordPath: string,
-  version: string,
+  { version, docs }: Installed,
   cliName: string,
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.replace];
@@ -187,7 +193,7 @@ export async function applySync(
     await step(withoutPath(current, path));
   }
   for (const skill of declared) {
-    const hash = await placeCopy(skill, claims.get(skill.copy), cliName);
+    const hash = await placeCopy(skill, docs, claims.get(skill.copy), cliName);
     await step(withCopy(current, skill.name, skill.copy, hash));
     for (const link of skill.links) {
       const placed = await placeLink(skill.copy, link, claims.get(link), cliName);

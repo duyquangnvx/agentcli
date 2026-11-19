@@ -16,17 +16,19 @@ export interface Manifest {
   readonly version: string;
   readonly registry?: string | undefined;
   readonly skills?: readonly string[] | undefined;
+  readonly docs?: string | undefined;
 }
 
 export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
 
 export const writePackage = async (
   dir: string,
-  { name, version, registry, skills }: Manifest,
+  { name, version, registry, skills, docs }: Manifest,
 ): Promise<void> => {
   await mkdir(dir, { recursive: true });
   const publishConfig = registry ? { publishConfig: { registry } } : {};
-  const declared = skills ? { files: ["skills"], agentcli: { skills } } : {};
+  const files = docs === undefined ? ["skills"] : ["skills", docs];
+  const declared = skills ? { files, agentcli: { skills, docs } } : {};
   await writeFile(
     join(dir, "package.json"),
     JSON.stringify({ name, version, ...declared, ...publishConfig }),
@@ -75,7 +77,15 @@ export interface MachineOptions {
   readonly skills?: readonly string[];
   /** What the package npm installs holds at the Skill paths it declares. */
   readonly ships?: Shipping;
+  /** Whether each package declares and ships a docs folder, `docs`, holding `deploy.md`. */
+  readonly docs?: boolean;
+  /** Runs after the fake npm installs `version` into `dir`. */
+  readonly afterInstall?: (dir: string, version: string) => Promise<void>;
 }
+
+export const DOCS = "docs";
+
+export const deployDoc = (version: string): string => `# Deploy\n\ndeploy of ${version}`;
 
 const ok = (stdout: string): NpmOutcome => ({ code: 0, stdout, stderr: "" });
 
@@ -86,6 +96,8 @@ export const machine = async ({
   answer = () => undefined,
   skills = [SKILL],
   ships = "skills",
+  docs = false,
+  afterInstall = async () => {},
 }: MachineOptions = {}): Promise<Machine> => {
   const root = await scratch();
   const prefix = join(root, "prefix");
@@ -101,7 +113,16 @@ export const machine = async ({
     shipping: Shipping = "skills",
   ): Promise<void> => {
     await rm(dir, { recursive: true, force: true });
-    await writePackage(dir, { ...SCOPED, ...manifest, ...release });
+    await writePackage(dir, {
+      ...SCOPED,
+      ...manifest,
+      ...release,
+      docs: docs ? DOCS : undefined,
+    });
+    if (docs) {
+      await mkdir(join(dir, DOCS), { recursive: true });
+      await writeFile(join(dir, DOCS, "deploy.md"), deployDoc(release.version));
+    }
     for (const skill of release.skills) {
       if (shipping === "nothing") continue;
       if (shipping === "a file") {
@@ -135,6 +156,7 @@ export const machine = async ({
       { version: registry.latest, skills: registry.skills },
       registry.ships,
     );
+    await afterInstall(packageDir, registry.latest);
     return ok("");
   };
   const env = { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };

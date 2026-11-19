@@ -5,10 +5,12 @@ import { deniedSync } from "./errors.ts";
 
 export interface AgentcliField {
   readonly skills?: readonly string[] | undefined;
+  readonly docs?: string | undefined;
 }
 
 export const AgentcliField: z.ZodType<AgentcliField> = z.object({
   skills: z.array(z.string().min(1)).optional(),
+  docs: z.string().min(1).optional(),
 });
 
 const Declaring = z.object({
@@ -20,6 +22,7 @@ export type Declaration =
   | {
       readonly kind: "read";
       readonly skills: readonly string[];
+      readonly docs: string | undefined;
       readonly files: readonly string[] | undefined;
     }
   | { readonly kind: "invalid"; readonly issues: readonly string[] };
@@ -27,7 +30,7 @@ export type Declaration =
 const issueLine = (path: string, issue: z.core.$ZodIssue): string =>
   `${path}: ${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`;
 
-/** The Skill folders `package.json` in `packageDir` declares in `agentcli.skills`, relative to it, and its `files`. */
+/** The Skill folders and docs folder `package.json` in `packageDir` declares in `agentcli`, relative to it, and its `files`. */
 export function readDeclaration(packageDir: string): Declaration {
   const path = join(packageDir, "package.json");
   const text = deniedSync(path, () => readFileSync(path, "utf8"));
@@ -38,6 +41,7 @@ export function readDeclaration(packageDir: string): Declaration {
   return {
     kind: "read",
     skills: parsed.data.agentcli?.skills ?? [],
+    docs: parsed.data.agentcli?.docs,
     files: parsed.data.files,
   };
 }

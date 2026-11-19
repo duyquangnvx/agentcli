@@ -79,9 +79,9 @@ This is the acceptance list for the [setup package spec](spec.md). It holds ever
 
 ## Docs in each Skill (04)
 
-- `setup` gives each Skill a `docs` link to the installed package's docs folder (skills-sync.test.ts)
-- Where a symlink cannot be made, each Skill's `docs` is a copy, and `update` replaces it with the new version's (setup.test.ts)
-- `update` removes a dropped Skill's link-folder copy, whose `docs` link a copy cannot keep relative (setup.test.ts)
+- `setup` gives each Skill a `docs` link to the installed package's docs folder (skill-docs.test.ts)
+- Where a symlink cannot be made, each Skill's `docs` is a copy, and `update` replaces it with the new version's (skill-docs.test.ts)
+- `update` removes a dropped Skill's link-folder copy, whose `docs` link a copy cannot keep relative (skill-docs.test.ts)
 
 ## Example and docs (05)
 

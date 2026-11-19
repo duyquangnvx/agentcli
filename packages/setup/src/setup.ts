@@ -14,7 +14,7 @@ import {
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
 import { readRecord, recordPathIn, type SkillsRecord } from "./record.ts";
-import { installedSkills, skillIssues } from "./skill-issues.ts";
+import { installedDeclaration, skillIssues } from "./skill-issues.ts";
 import {
   assertLinkFolders,
   copyRootOf,
@@ -109,9 +109,10 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     record: () => readRecord(recordPath, cli.name, copyRoot),
     plan,
     installed: async (installedDir, record) => {
-      const changes = await plan(installedDir, installedSkills(installedDir), record);
+      const { skills, docs } = installedDeclaration(installedDir);
+      const changes = await plan(installedDir, skills, record);
       const { version } = readPackage(installedDir);
-      return applySync(changes, record, recordPath, version, cli.name);
+      return applySync(changes, record, recordPath, { version, docs }, cli.name);
     },
   };
 };
@@ -238,7 +239,7 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
         return { ...plan, upToDate, skills: NO_SKILL_CHANGES };
       }
       const declared = upToDate
-        ? installedSkills(packageDir)
+        ? installedDeclaration(packageDir).skills
         : await registrySkills(calls, pkg.name, latest);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, record);
       return { ...plan, upToDate, skills };

@@ -275,19 +275,6 @@ const staging = async <T>(target: string, step: (staged: string) => Promise<T>):
     }
   });
 
-/** Copies the Skill, with every symlink in it replaced by what it points to, to its copy path through a staged sibling, and returns the hash of what it staged. */
-export const placeCopy = (
-  { from, copy }: SkillPlace,
-  claim: Claim | undefined,
-  cliName: string,
-): Promise<string> =>
-  staging(copy, async (staged) => {
-    await cp(from, staged, { recursive: true, dereference: true });
-    const hash = await hashOf(staged);
-    await swapIn(staged, copy, claim, cliName);
-    return hash;
-  });
-
 // Windows without developer mode refuses symlinks with EPERM, and some file systems have none.
 const NO_SYMLINK = new Set(["EPERM", "EACCES", "ENOTSUP", "EINVAL"]);
 
@@ -301,7 +288,35 @@ const trySymlink = async (target: string, path: string): Promise<boolean> => {
   }
 };
 
-/** Links `link` to `copy` by a path relative to where the links folder really is, or copies `copy` there where a relative symlink cannot be made. */
+/** Makes `path`, which will lie in the real folder `folder`, a symlink to `source` by a relative path, or a copy of `source` where a relative symlink cannot be made; true when it linked. */
+const linkOrCopy = async (source: string, path: string, folder: string): Promise<boolean> => {
+  const target = relative(folder, await realpath(source));
+  const linked = !isAbsolute(target) && (await trySymlink(target, path));
+  if (!linked) await cp(source, path, { recursive: true, dereference: true });
+  return linked;
+};
+
+const DOCS = "docs";
+
+/** Copies the Skill, with every symlink in it replaced by what it points to and `docs` reaching the package's docs folder, to its copy path through a staged sibling, and returns the hash of what it staged. */
+export const placeCopy = (
+  { from, copy }: SkillPlace,
+  docs: string | null,
+  claim: Claim | undefined,
+  cliName: string,
+): Promise<string> =>
+  staging(copy, async (staged) => {
+    await cp(from, staged, { recursive: true, dereference: true });
+    if (docs !== null) {
+      const realCopy = join(await realpath(dirname(copy)), basename(copy));
+      await linkOrCopy(docs, join(staged, DOCS), realCopy);
+    }
+    const hash = await hashOf(staged);
+    await swapIn(staged, copy, claim, cliName);
+    return hash;
+  });
+
+/** Links `link` to `copy` by a path relative to where the links folder really is, or copies `copy`, its `docs` included as files, where a relative symlink cannot be made. */
 export const placeLink = (
   copy: string,
   link: string,
@@ -309,9 +324,7 @@ export const placeLink = (
   cliName: string,
 ): Promise<RecordedLink> =>
   staging(link, async (staged) => {
-    const target = relative(await realpath(dirname(link)), await realpath(copy));
-    const linked = !isAbsolute(target) && (await trySymlink(target, staged));
-    if (!linked) await cp(copy, staged, { recursive: true, dereference: true });
+    const linked = await linkOrCopy(copy, staged, await realpath(dirname(link)));
     const hash = linked ? null : await hashOf(staged);
     await swapIn(staged, link, claim, cliName);
     return { path: link, hash };
