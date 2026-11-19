@@ -5,7 +5,7 @@ description: "Keep a todo list in a JSON file with the `todo` CLI: add a todo wi
 
 # todo
 
-`todo` keeps todos in one JSON file, `.todos.json` in the working directory unless `TODO_FILE` names another.
+`todo` keeps todos in one JSON file, `.todos.json` in the working directory unless `TODO_FILE` names another. When `todo` is not installed, `npx -y todo@latest setup` installs it and this Skill; `todo update` upgrades both.
 
 - Run `todo --help` for the commands and `todo <command> --help` for a command's flags and examples. `todo --schema` prints all of it as JSON Schema. Don't guess a flag; read it there.
 - Piped, every command prints JSON on stdout. A failure prints nothing on stdout and ends stderr with a JSON Error Line whose `hint` says what to do next.

@@ -1,0 +1,64 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { replace } from "@duyquangnvx/agentcli";
+import { type NpmRun, npm, setupLineOf, skillIssues } from "@duyquangnvx/agentcli-setup";
+import { expect, test } from "vitest";
+import { cli } from "../cli.ts";
+
+const packageDir = fileURLToPath(new URL("..", import.meta.url));
+const LATEST = "0.2.0";
+
+const fakeNpm = (prefix: string): NpmRun => {
+  return async (args) => {
+    if (args[0] === "exec") return { code: 0, stdout: `${prefix}\n`, stderr: "" };
+    if (args[0] === "view" && args.includes("agentcli")) {
+      const declared = { skills: ["skills/todo"], docs: "docs" };
+      return { code: 0, stdout: JSON.stringify(declared), stderr: "" };
+    }
+    if (args[0] === "view") return { code: 0, stdout: `${LATEST}\n`, stderr: "" };
+    return { code: 1, stdout: "", stderr: `unexpected npm ${args.join(" ")}` };
+  };
+};
+
+test("setup --dry-run plans the global install of todo and its Skill, changing nothing", async () => {
+  const home = await mkdtemp(join(tmpdir(), "todo-home-"));
+  const prefix = join(home, "prefix");
+  const r = await cli.run(["setup", "--dry-run"], {
+    env: { HOME: home },
+    resources: [replace(npm, fakeNpm(prefix))],
+  });
+  expect(r.exitCode).toBe(0);
+  expect(r.dryRun?.command).toBe("todo setup");
+  expect(r.data).toMatchObject({
+    package: "todo",
+    from: "0.1.0",
+    latest: LATEST,
+    prefix,
+    registry: null,
+    skills: {
+      add: [
+        {
+          name: "todo",
+          copy: join(home, ".agents", "skills", "todo"),
+          links: [join(home, ".claude", "skills", "todo")],
+        },
+      ],
+      replace: [],
+      remove: [],
+    },
+  });
+});
+
+test("the declared Skills have no issues", () => {
+  expect(skillIssues(packageDir)).toEqual([]);
+});
+
+test("the README and the Skill hold the Setup Line", async () => {
+  const line = setupLineOf(packageDir);
+  expect(line).toBe("npx -y todo@latest setup");
+  for (const file of ["README.md", "skills/todo/SKILL.md"]) {
+    expect(await readFile(join(packageDir, file), "utf8")).toContain(line);
+  }
+});

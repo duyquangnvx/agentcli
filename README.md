@@ -1,11 +1,12 @@
 # agentcli
 
-A TypeScript framework for CLIs that coding agents write and agents call. The package and its guides are in [`packages/agentcli`](packages/agentcli/README.md).
+A TypeScript framework for CLIs that coding agents write and agents call. The package and its guides are in [`packages/agentcli`](packages/agentcli/README.md); [Ship a CLI](packages/agentcli/docs/how-to/ship-a-cli.md) covers publishing one with its Skills and `setup`.
 
 ## Layout
 
 - `packages/agentcli`: the kernel, published as `@duyquangnvx/agentcli`.
-- `examples/todo`: the example CLI, a private package that depends on the kernel.
+- `packages/setup`: [`@duyquangnvx/agentcli-setup`](packages/setup/README.md), a CLI's `setup` and `update` commands, which install it globally with its Skills. Released with the kernel under one version.
+- `examples/todo`: the example CLI, a private package that depends on the kernel and on setup.
 - [`.agents/skills/agent-friendly-cli`](.agents/skills/agent-friendly-cli/SKILL.md): the conventions every agentcli feature serves, for designing or reviewing a CLI.
 
 ## Develop

@@ -193,6 +193,9 @@ importers:
       '@duyquangnvx/agentcli':
         specifier: workspace:*
         version: link:../../packages/agentcli
+      '@duyquangnvx/agentcli-setup':
+        specifier: workspace:*
+        version: link:../../packages/setup
       zod:
         specifier: ^4.0.0
         version: 4.6.7

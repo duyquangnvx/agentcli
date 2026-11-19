@@ -1,3 +1,5 @@
 import { release } from "@duyquangnvx/release";
 
-process.exitCode = await release({ packages: [{ path: "packages/agentcli" }] });
+process.exitCode = await release({
+  packages: [{ path: "packages/agentcli" }, { path: "packages/setup" }],
+});

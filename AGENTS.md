@@ -6,7 +6,7 @@ Greenfield with no deployments or users: change code directly. Breaking changes 
 
 ## Commands
 
-- The repo is a pnpm workspace: the kernel in `packages/agentcli`, the example CLI in `examples/todo`. Lint, typecheck and tests run from the root.
+- The repo is a pnpm workspace: the kernel in `packages/agentcli`, its sibling `@duyquangnvx/agentcli-setup` in `packages/setup`, the example CLI in `examples/todo`. Lint, typecheck and tests run from the root.
 - `pnpm check` runs lint, typecheck, tests, then `test:pack`, which installs each publishable package's packed tarball in a scratch project and imports it. The pre-commit hook runs all but `test:pack`.
 - `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test.
 - Relative imports end in `.ts`; `pnpm build` rewrites them to `.js` in each package's `dist/`. Tests and typecheck resolve the kernel through its `source` export condition, so they need no build.
