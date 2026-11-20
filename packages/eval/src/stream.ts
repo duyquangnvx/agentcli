@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Mode } from "./batch.ts";
+import { type TodoCall, todoCalls } from "./calls.ts";
 import { SKILL_NAME } from "./skill.ts";
 import { NO_TOKENS, sumTokens, type Tokens } from "./tokens.ts";
 
@@ -54,7 +55,21 @@ const RateLimit = z.looseObject({
   rate_limit_info: z.looseObject({ status: z.string() }),
 });
 
-const Event = z.union([Init, Assistant, Result, RateLimit]);
+const ToolResult = z.looseObject({
+  type: z.literal("tool_result"),
+  tool_use_id: z.string(),
+  is_error: z.boolean().optional(),
+});
+
+const User = z.looseObject({
+  type: z.literal("user"),
+  message: z.looseObject({
+    content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]),
+  }),
+});
+
+const Event = z.union([Init, Assistant, Result, RateLimit, User]);
+type User = z.infer<typeof User>;
 type Init = z.infer<typeof Init>;
 type Assistant = z.infer<typeof Assistant>;
 type Result = z.infer<typeof Result>;
@@ -67,10 +82,6 @@ const ANSWER_LINE = /^ANSWER:[ \t]*(.*?)[ \t]*$/gm;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const API_ERROR = /^[a-z_]{1,40}$/;
 const SUCCESS = "success";
-const SHELL_SEPARATOR = /&&|\|\||[;|&\n]/;
-const TODO_REMOVE = /(?:^|[\s/])todo\s+remove(?:\s|$)/;
-const DRY_RUN_FLAG = /(?:^|\s)--dry-run(?:[\s=]|$)/;
-const CONFIRM_FLAG = /(?:^|\s)--confirm(?:[\s=]|$)/;
 export type InitProblem =
   | "no-init"
   | "init-tools"
@@ -89,8 +100,8 @@ export interface Trace {
   readonly apiError: string | null;
   readonly resultError: boolean;
   readonly finished: boolean;
-  /** Whether a `todo remove --dry-run` came before the first `todo remove … --confirm`; null without a confirmed call. */
-  readonly dryRunFirst: boolean | null;
+  /** The `todo` calls in the run's Bash commands, in order. */
+  readonly calls: readonly TodoCall[];
 }
 
 const tokensOf = (usage: Usage): Tokens => ({
@@ -150,27 +161,29 @@ function toolUses(messages: readonly Assistant[]): ContentBlock[] {
   return [...byId.values()];
 }
 
-type RemoveCall = "dry-run" | "confirmed";
+/** Whether each tool use succeeded, by id: Claude Code's Bash tool marks a result `is_error` when its command exits non-zero. */
+function toolOutcomes(users: readonly User[]): Map<string, boolean> {
+  return new Map(
+    users
+      .flatMap((u) => (typeof u.message.content === "string" ? [] : u.message.content))
+      .flatMap((block): [string, boolean][] => {
+        const result = ToolResult.safeParse(block);
+        return result.success ? [[result.data.tool_use_id, result.data.is_error !== true]] : [];
+      }),
+  );
+}
 
-/** Splits each Bash command at shell separators, without reading quotes, and keeps the `todo remove` calls in order. */
-function removeCalls(uses: readonly ContentBlock[]): RemoveCall[] {
+function bashCalls(
+  uses: readonly ContentBlock[],
+  outcomes: ReadonlyMap<string, boolean>,
+): TodoCall[] {
   return uses
     .filter((use) => use.name === "Bash")
     .flatMap((use) => {
       const input = BashInput.safeParse(use.input);
-      return input.success ? input.data.command.split(SHELL_SEPARATOR) : [];
-    })
-    .filter((call) => TODO_REMOVE.test(call))
-    .flatMap((call): RemoveCall[] => {
-      if (DRY_RUN_FLAG.test(call)) return ["dry-run"];
-      return CONFIRM_FLAG.test(call) ? ["confirmed"] : [];
+      const ran = use.id === undefined ? null : (outcomes.get(use.id) ?? null);
+      return input.success ? todoCalls(input.data.command, ran) : [];
     });
-}
-
-function dryRunFirstOf(calls: readonly RemoveCall[]): boolean | null {
-  const confirmed = calls.indexOf("confirmed");
-  if (confirmed === -1) return null;
-  return calls.slice(0, confirmed).includes("dry-run");
 }
 
 /**
@@ -202,7 +215,7 @@ export function readStream(lines: readonly string[], mode: Mode): Trace {
       (errors.some((error) => error !== RATE_LIMIT_ERROR) ? "unknown" : null),
     resultError: result !== undefined && (result.is_error === true || result.subtype !== SUCCESS),
     finished: result !== undefined,
-    dryRunFirst: dryRunFirstOf(removeCalls(uses)),
+    calls: bashCalls(uses, toolOutcomes(events.filter(ofType<User>("user")))),
   };
 }
 

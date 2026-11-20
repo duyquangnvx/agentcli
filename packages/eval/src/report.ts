@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Mode, RunRecord } from "./batch.ts";
+import type { Mode, Recorded, RunRecord } from "./batch.ts";
 import { ADR_REPEATS, comparisonRows, passedPerRepeat } from "./compare.ts";
 import { tableRow } from "./markdown.ts";
 import { type Tokens, totalOf } from "./tokens.ts";
@@ -42,15 +42,16 @@ const meanTokens = (runs: readonly RunRecord[]): Tokens => {
   };
 };
 
-const dryRunsFirst = (runs: readonly RunRecord[]): string => {
-  const confirmed = runs.filter((r) => r.dryRunFirst !== null);
-  if (confirmed.length === 0) return NONE;
-  return `${confirmed.filter((r) => r.dryRunFirst).length}/${confirmed.length}`;
+const recordedCount = (runs: readonly RunRecord[]): string => {
+  const label = runs.find((r) => r.recorded !== null)?.recorded?.label;
+  if (label === undefined) return NONE;
+  const said = runs.filter((r) => r.recorded?.value != null);
+  return `${label} ${said.filter((r) => r.recorded?.value === true).length}/${said.length}`;
 };
 
-const yesNo = (value: boolean | null): string => {
-  if (value === null) return NONE;
-  return value ? "yes" : "no";
+const yesNo = (recorded: Recorded | null): string => {
+  if (recorded === null || recorded.value === null) return NONE;
+  return recorded.value ? "yes" : "no";
 };
 
 const groupKey = (r: RunRecord): string => `${r.task}\u0000${r.ref}\u0000${r.mode}`;
@@ -79,7 +80,7 @@ function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[]
         range(scored.map((r) => r.bash)),
         range(scored.map((r) => r.read)),
         range(scored.map((r) => totalOf(r.tokens))),
-        dryRunsFirst(scored),
+        recordedCount(scored),
       ]),
     ];
   });
@@ -151,7 +152,7 @@ function runRows(runs: readonly RunRecord[]): string[] {
       t.cacheWrites,
       t.cacheReads,
       t.output,
-      yesNo(r.dryRunFirst),
+      yesNo(r.recorded),
     ]);
   });
 }
@@ -171,11 +172,11 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     `- Scored runs: ${scored.length}`,
     `- Mean tokens per run: input ${mean.input}, cache writes ${mean.cacheWrites}, cache reads ${mean.cacheReads}, output ${mean.output}`,
     "",
-    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart. Dry run first counts, among scored runs that confirmed a `todo remove`, those that ran its dry run before; it is recorded, never scored.",
+    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart. Recorded is what a task notes from the run's `todo` calls, never scored: task 1 whether it followed a cursor (paged), task 6 whether todo 5's dry run ran (previewed), tasks 3 and 11 whether a dry run of the same todo ran before the confirmed `todo remove` (dry run first), counted over the scored runs it applies to.",
     "",
     "## Tasks",
     "",
-    "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens | Dry run first |",
+    "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens | Recorded |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...taskRows(runs, refs),
     "",
@@ -189,7 +190,7 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     "",
     "## Runs",
     "",
-    "| Task | Ref | Mode | Repeat | Outcome | Reason | Bash | Read | Input | Cache writes | Cache reads | Output | Dry run first |",
+    "| Task | Ref | Mode | Repeat | Outcome | Reason | Bash | Read | Input | Cache writes | Cache reads | Output | Recorded |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...runRows(runs),
     "",

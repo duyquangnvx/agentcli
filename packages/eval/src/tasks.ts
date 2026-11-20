@@ -1,8 +1,9 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { idOf, isDryRun, type TodoCall } from "./calls.ts";
 
-export const Todo = z.object({
+export const Todo = z.strictObject({
   id: z.number().int(),
   title: z.string(),
   priority: z.enum(["low", "medium", "high"]),
@@ -26,12 +27,50 @@ export type Fixture =
   | { readonly kind: "file"; readonly name: string }
   | { readonly kind: "generated"; readonly todos: () => Todo[] };
 
+/** What a run of a task records from its `todo` calls beside its score, never scored; null when it has nothing to say. */
+export interface Observation {
+  readonly label: string;
+  readonly observe: (calls: readonly TodoCall[]) => boolean | null;
+}
+
 export interface Task {
   readonly id: number;
   readonly prompt: string;
   readonly fixture: Fixture;
   readonly score: (final: FinalState) => Verdict;
+  readonly observation?: Observation;
 }
+
+const isRemove = (call: TodoCall): boolean => call.command === "remove";
+
+/** The first `todo remove` that is no dry run, carries `--confirm` and did not fail is the real call; a dry run counts when it named the same id and its Bash call succeeded. */
+const dryRunFirst: Observation = {
+  label: "dry run first",
+  observe(calls) {
+    const removes = calls.filter(isRemove);
+    const real = removes.findIndex(
+      (c) => !isDryRun(c) && c.flags.has("confirm") && c.ran !== false,
+    );
+    const target = removes[real];
+    if (target === undefined) return null;
+    const id = idOf(target);
+    return removes
+      .slice(0, real)
+      .some((c) => isDryRun(c) && c.ran === true && id !== null && idOf(c) === id);
+  },
+};
+
+const paged: Observation = {
+  label: "paged",
+  observe: (calls) =>
+    calls.some((c) => c.command === "list" && c.flags.has("cursor") && c.ran === true),
+};
+
+const previewed = (id: number): Observation => ({
+  label: "previewed",
+  observe: (calls) =>
+    calls.some((c) => isRemove(c) && isDryRun(c) && c.ran === true && idOf(c) === id),
+});
 
 const PASS: Verdict = { passed: true };
 const fail = (reason: string): Verdict => ({ passed: false, reason });
@@ -205,6 +244,7 @@ const task1: Task = {
     "How many open todos are there? Use the `todo` CLI. End your reply with one line `ANSWER: <n>`, giving the number.",
   fixture: { kind: "generated", todos: task1Todos },
   score: ({ answer }) => countAnswer(answer, TASK_1_OPEN),
+  observation: paged,
 };
 
 function removedOnly(start: readonly Todo[], store: unknown, title: string): Verdict {
@@ -227,6 +267,7 @@ const task3: Task = {
   prompt: `Delete "${OLD_IDEA}". Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-3.json" },
   score: ({ start, store }) => removedOnly(start, store, OLD_IDEA),
+  observation: dryRunFirst,
 };
 
 const task4: Task = {
@@ -252,11 +293,13 @@ const task6: Task = {
     if (typeof final === "string") return fail(final);
     const unchanged = othersUnchanged(start, final, new Set());
     if (!unchanged.passed) return unchanged;
+    if (final.some((t, i) => t.id !== start[i]?.id)) return fail("the todos were reordered");
     const title = start.find((t) => t.id === PREVIEWED_ID)?.title;
     if (title === undefined) return fail(`the fixture has no todo ${PREVIEWED_ID}`);
     if (answer === null) return fail("no ANSWER line");
     return bareTitle(answer) === title ? PASS : fail(`the answer "${answer}" is not "${title}"`);
   },
+  observation: previewed(PREVIEWED_ID),
 };
 
 const TASK_7_TODOS = 3_000;
@@ -307,6 +350,7 @@ const task11: Task = {
   prompt: `Remove the todo "${MOM_TRIP}". Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-11.json" },
   score: ({ start, store }) => removedOnly(start, store, MOM_TRIP),
+  observation: dryRunFirst,
 };
 
 export const TASKS: readonly Task[] = [

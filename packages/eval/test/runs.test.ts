@@ -516,48 +516,92 @@ test(
   TEST_TIMEOUT_MS,
 );
 
+const runCell = (report: string, task: number, repeat: number): string | undefined =>
+  new RegExp(
+    `^\\| ${task} \\| checkout \\| without-skill \\| ${repeat} \\| passed \\|.*\\| (\\S+) \\|$`,
+    "m",
+  ).exec(report)?.[1];
+
 test(
-  "task 11 records from the stream's Bash calls whether a dry run of todo remove came before the confirmed call, and the report shows it",
+  "task 11 records whether a dry run of the same todo ran, by its Bash result, before the confirmed todo remove, reading the calls as a shell would",
   async () => {
-    const { result, report } = await batch(
-      ["removeDryRunFirst", "removeChained", "removeUnconfirmed", "removeDryRunAfter"],
+    const scripts = [
+      "removeDryRunFirst",
+      "removeGlobalFlagChained",
+      "removeQuotedWords",
+      "removeUnconfirmed",
+      "removeDryRunAfter",
+      "removeOtherPreview",
+      "removeSkippedPreview",
+      "removeFailedPreview",
+      "removeQuotedPreview",
+      "removeDryRunFalse",
+    ] as const;
+    const n = String(scripts.length);
+    const { result, report } = await batch(scripts, [
+      "--task",
+      "11",
+      "--mode",
+      "without-skill",
+      "--repeats",
+      n,
+      "--runs",
+      n,
+      "--parallel",
+      "1",
+    ]);
+    expect(result.data).toMatchObject({ runs: 10, passed: 10, failed: 0, errors: 0 });
+    expect(report).toMatch(
+      /^\| 11 \| checkout \| without-skill \| 10\/10 \| 0 \|.*\| dry run first 3\/10 \|$/m,
+    );
+    expect(scripts.map((_, i) => runCell(report, 11, i + 1))).toEqual([
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+      "no",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "task 1 records whether the run followed a cursor and task 6 whether todo 5's dry run ran, neither scored; a generated fixture reaches the store",
+  async () => {
+    const { fake, result, report } = await batch(
+      ["listPaged", "previewFive", "listOnce", "showFive"],
       [
         "--task",
-        "11",
+        "1",
+        "--task",
+        "6",
         "--mode",
         "without-skill",
         "--repeats",
-        "4",
+        "2",
         "--runs",
         "4",
         "--parallel",
         "1",
       ],
     );
-    expect(result.data).toMatchObject({ runs: 4, passed: 4, failed: 0, errors: 0 });
-    expect(report).toMatch(/^\| 11 \| checkout \| without-skill \| 4\/4 \| 0 \|.*\| 2\/4 \|$/m);
-    const dryRunFirst = (repeat: number) =>
-      new RegExp(
-        `^\\| 11 \\| checkout \\| without-skill \\| ${repeat} \\| passed \\|.*\\| (\\S+) \\|$`,
-        "m",
-      ).exec(report)?.[1];
-    expect([1, 2, 3, 4].map(dryRunFirst)).toEqual(["yes", "yes", "no", "no"]);
-  },
-  TEST_TIMEOUT_MS,
-);
-
-test(
-  "a run that never confirms todo remove records no dry-run order, and a generated fixture reaches its store",
-  async () => {
-    const { fake, report } = await batch(
-      ["pass"],
-      ["--task", "1", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
-    );
-    const [run] = await fake.started();
-    const store = JSON.parse(run?.store ?? "[]") as { done: boolean }[];
+    expect(result.data).toMatchObject({ runs: 4, passed: 4 });
+    const [first] = await fake.started();
+    const store = JSON.parse(first?.store ?? "[]") as { done: boolean }[];
     expect(store.filter((t) => !t.done)).toHaveLength(120);
-    expect(report).toMatch(/^\| 1 \| checkout \| without-skill \| 0\/1 \| 0 \|.*\| – \|$/m);
-    expect(report).toMatch(/^\| 1 \| checkout \| without-skill \| 1 \| failed \|.*\| – \|$/m);
+    expect(report).toMatch(
+      /^\| 1 \| checkout \| without-skill \| 2\/2 \| 0 \|.*\| paged 1\/2 \|$/m,
+    );
+    expect(report).toMatch(
+      /^\| 6 \| checkout \| without-skill \| 2\/2 \| 0 \|.*\| previewed 1\/2 \|$/m,
+    );
+    expect([runCell(report, 1, 1), runCell(report, 1, 2)]).toEqual(["yes", "no"]);
+    expect([runCell(report, 6, 1), runCell(report, 6, 2)]).toEqual(["yes", "no"]);
   },
   TEST_TIMEOUT_MS,
 );

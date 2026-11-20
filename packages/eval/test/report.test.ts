@@ -47,7 +47,7 @@ const record = (shape: Shape): RunRecord => ({
   read: shape.read ?? 0,
   tokens: { input: 0, cacheWrites: 0, cacheReads: shape.tokens ?? 1000, output: 0 },
   version: "9.9.9",
-  dryRunFirst: null,
+  recorded: null,
 });
 
 const comparison = (report: string): string => report.split("## Comparison")[1] ?? "";

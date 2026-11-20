@@ -47,8 +47,13 @@ export interface RunRecord {
   readonly read: number;
   readonly tokens: Tokens;
   readonly version: string | null;
-  /** Whether a dry run of `todo remove` came before the confirmed call; null when the run confirmed none. */
-  readonly dryRunFirst: boolean | null;
+  /** What the task's observation recorded from the run's `todo` calls; null for a task without one. */
+  readonly recorded: Recorded | null;
+}
+
+export interface Recorded {
+  readonly label: string;
+  readonly value: boolean | null;
 }
 
 export interface RunContext {
@@ -81,6 +86,14 @@ async function readStore(file: string): Promise<unknown> {
   }
 }
 
+function recordedOf(task: Task, trace: Trace | undefined): Recorded | null {
+  if (task.observation === undefined) return null;
+  return {
+    label: task.observation.label,
+    value: trace === undefined ? null : task.observation.observe(trace.calls),
+  };
+}
+
 export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
   const root = await realpath(await mkdtemp(join(context.tempBase, RUN_FOLDER_PREFIX)));
   try {
@@ -102,7 +115,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       read: trace?.read ?? 0,
       tokens: trace?.tokens ?? NO_TOKENS,
       version: trace?.version ?? null,
-      dryRunFirst: trace?.dryRunFirst ?? null,
+      recorded: recordedOf(spec.task, trace),
     });
     if (context.signal.aborted) return record({ kind: "error", reason: "cancelled" });
     const spawned = await spawnClaude({

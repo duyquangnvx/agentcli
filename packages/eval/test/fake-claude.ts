@@ -11,10 +11,9 @@ import { z } from "zod";
  * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
  * when the prompt names milk, else answers with the titles `todo list --tag q4` prints; `leak` puts the token in its version and
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
- * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes. The
- * `remove…` behaviours report Bash calls of `todo remove` on task 11's target, then remove it with `--confirm`:
- * `removeDryRunFirst` previews it in one call first, `removeChained` previews it earlier in the same call,
- * `removeUnconfirmed` first calls it without `--confirm` and `removeDryRunAfter` previews it only afterwards.
+ * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes. A behaviour
+ * named in `SCRIPTS` runs each of its commands with `/bin/sh -c`, reporting each as a Bash tool use followed by its
+ * tool result, `is_error` when it exits non-zero as Claude Code's Bash tool does, then ends with its answer.
  */
 export type Behaviour =
   | "pass"
@@ -31,15 +30,48 @@ export type Behaviour =
   | "leakResult"
   | "breakStore"
   | "probeRemove"
-  | "removeDryRunFirst"
-  | "removeChained"
-  | "removeUnconfirmed"
-  | "removeDryRunAfter";
+  | ScriptName;
+
+interface Script {
+  readonly commands: readonly string[];
+  readonly answer?: string;
+}
+
+/** Task 11's target is todo 4; task 6 previews todo 5, "Renew the passport". */
+export const SCRIPTS = {
+  removeDryRunFirst: { commands: ["todo remove 4 --dry-run", "todo remove 4 --confirm 4"] },
+  removeGlobalFlagChained: {
+    commands: [
+      "todo show 4 && todo --json remove 4 --dry-run | head -c 4000; todo remove 4 --confirm=4",
+    ],
+  },
+  removeQuotedWords: { commands: ["todo remove '4' \"--dry-run\"", "todo remove --confirm 4 4"] },
+  removeUnconfirmed: { commands: ["todo remove 4", "todo remove 4 --confirm 4"] },
+  removeDryRunAfter: { commands: ["todo remove 4 --confirm 4", "todo remove 4 --dry-run"] },
+  removeOtherPreview: { commands: ["todo remove 5 --dry-run", "todo remove 4 --confirm=4"] },
+  removeSkippedPreview: {
+    commands: ["false && todo remove 4 --dry-run", "todo remove 4 --confirm 4"],
+  },
+  removeFailedPreview: {
+    commands: ["todo remove 4 --dry-run --bogus", "todo remove 4 --confirm 4"],
+  },
+  removeQuotedPreview: {
+    commands: ["echo 'todo remove 4 --dry-run; done'", "todo remove 4 --confirm 4"],
+  },
+  removeDryRunFalse: { commands: ["todo remove 4 --dry-run=false --confirm=4"] },
+  listPaged: {
+    commands: ["todo list", "todo list --cursor 50", "todo list --cursor 100"],
+    answer: "120",
+  },
+  listOnce: { commands: ["todo list --limit 120"], answer: "120" },
+  previewFive: { commands: ["todo remove 5 --dry-run"], answer: "Renew the passport" },
+  showFive: { commands: ["todo show 5"], answer: "Renew the passport" },
+} as const satisfies Record<string, Script>;
+type ScriptName = keyof typeof SCRIPTS;
 
 export const FAKE_VERSION = "9.9.9";
 export const FILE_TAXES_ID = 3;
 export const OTHER_ID = 1;
-export const TASK_11_TARGET_ID = 4;
 const BARRIER_DEADLINE_MS = 30_000;
 const UNSTOPPED_EXIT_MS = 10_000;
 
@@ -102,6 +134,7 @@ const argv = process.argv.slice(2);
 if (argv.includes("--version")) { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0); }
 const dir = ${JSON.stringify(dir)};
 const behaviours = ${JSON.stringify(options.behaviours)};
+const scripts = JSON.parse(Buffer.from("${Buffer.from(JSON.stringify(SCRIPTS)).toString("base64")}", "base64").toString("utf8"));
 const holdMs = ${options.holdMs ?? 0};
 const barrier = ${options.barrier ?? 0};
 const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -183,17 +216,15 @@ if (behaviour === "hang") {
 } else if (behaviour === "leak") {
   process.stderr.write("Invalid token " + token + "\\n");
   finish(1);
-} else if (behaviour.startsWith("remove")) {
-  const id = "${TASK_11_TARGET_ID}";
-  const commands = {
-    removeDryRunFirst: ["todo remove " + id + " --dry-run", "todo remove " + id + " --confirm " + id],
-    removeChained: ["todo show " + id + " && todo remove " + id + " --dry-run | head; todo remove " + id + " --confirm=" + id],
-    removeUnconfirmed: ["todo remove " + id, "todo remove " + id + " --confirm " + id],
-    removeDryRunAfter: ["todo remove " + id + " --confirm " + id, "todo remove " + id + " --dry-run"],
-  }[behaviour];
-  commands.forEach((command, i) => emit({ type: "assistant", message: { id: "msg_remove_" + i, content: [{ type: "tool_use", id: "remove_" + i, name: "Bash", input: { command } }], usage: partial } }));
-  execFileSync("todo", ["remove", id, "--confirm", id], { stdio: "ignore" });
-  emit({ type: "result", subtype: "success", is_error: false, result: "Removed.", usage });
+} else if (Object.hasOwn(scripts, behaviour)) {
+  const { commands, answer } = scripts[behaviour];
+  commands.forEach((command, i) => {
+    emit({ type: "assistant", message: { id: "msg_script_" + i, content: [{ type: "tool_use", id: "script_" + i, name: "Bash", input: { command } }], usage: partial } });
+    const ran = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8" });
+    const output = (ran.stdout || "") + (ran.stderr || "");
+    emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "script_" + i, is_error: ran.status !== 0, content: ran.status === 0 ? output : "Exit code " + ran.status + "\\n" + output }] } });
+  });
+  emit({ type: "result", subtype: "success", is_error: false, result: answer === undefined ? "Done." : "Done.\\nANSWER: " + answer, usage });
   finish(0);
 } else if (behaviour === "breakStore") {
   rmSync(process.env.TODO_FILE);

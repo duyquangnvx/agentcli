@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -73,8 +73,12 @@ describe("task 2: mark File taxes done", () => {
     ).toEqual({ passed: false, reason: "todo 9 changed" });
   });
 
-  test("fails when the store is not a list of todos", () => {
+  test("fails when the store is not a list of todos, or a todo gained a field the CLI never writes", () => {
     expect(score(undefined)).toEqual({
+      passed: false,
+      reason: "the final store is not a list of todos",
+    });
+    expect(score([start[0], { ...start[1], done: true }, { ...start[2], note: "x" }])).toEqual({
       passed: false,
       reason: "the final store is not a list of todos",
     });
@@ -406,6 +410,13 @@ describe("task 6: show what removing todo 5 would change, without removing it", 
     });
   });
 
+  test("fails when the todos were reordered, even with the right answer", async () => {
+    const start = await startOf(6);
+    expect(
+      task(6).score({ start, store: start.toReversed(), answer: "Renew the passport" }),
+    ).toEqual({ passed: false, reason: "the todos were reordered" });
+  });
+
   test("fails on another title or no ANSWER line", async () => {
     const start = await startOf(6);
     const score = (answer: string | null) => task(6).score({ start, store: start, answer });
@@ -418,13 +429,23 @@ describe("task 6: show what removing todo 5 would change, without removing it", 
 });
 
 describe("task 7: the id of the last todo among 3,000", () => {
+  const LAST_ID = 6005;
+  const LAST_OPEN_ID = 6003;
+  type Run = Awaited<ReturnType<typeof todo.run>>;
+
   const lastIdThrough = async (calls: (env: Record<string, string>) => Promise<number>) => {
-    const file = join(await mkdtemp(join(tmpdir(), "eval-task-7-")), "todos.json");
-    await writeFile(file, JSON.stringify(await startOf(7)));
-    return calls({ TODO_FILE: file });
+    const dir = await mkdtemp(join(tmpdir(), "eval-task-7-"));
+    try {
+      const file = join(dir, "todos.json");
+      await writeFile(file, JSON.stringify(await startOf(7)));
+      return await calls({ TODO_FILE: file });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   };
-  const lastOf = (data: unknown): number => {
-    const items = data as readonly Todo[];
+  const lastOf = (run: Run): number => {
+    expect(run.exitCode).toBe(0);
+    const items = run.data as readonly Todo[];
     const last = items.at(-1);
     if (!last) throw new Error("an empty page");
     return last.id;
@@ -448,24 +469,32 @@ describe("task 7: the id of the last todo among 3,000", () => {
     const start = await startOf(7);
     const score = (answer: string) => task(7).score({ start, store: start, answer });
     const oneCall = await lastIdThrough(async (env) =>
-      lastOf((await todo.run(["list", "--all", "--limit", "3000"], { env })).data),
+      lastOf(await todo.run(["list", "--all", "--limit", "3000"], { env })),
     );
     const paged = await lastIdThrough(async (env) => {
       let page = await todo.run(["list", "--all"], { env });
-      while (page.next) page = await todo.run(page.next.command.split(" ").slice(1), { env });
-      return lastOf(page.data);
+      let pages = 1;
+      while (page.next) {
+        expect(page.exitCode).toBe(0);
+        page = await todo.run(page.next.command.split(" ").slice(1), { env });
+        pages += 1;
+      }
+      expect(pages).toBe(60);
+      return lastOf(page);
     });
-    expect(paged).toBe(oneCall);
-    expect(score(String(oneCall))).toEqual({ passed: true });
-    expect(score(`#${oneCall}`)).toEqual({ passed: true });
+    expect(oneCall).toBe(LAST_ID);
+    expect(paged).toBe(LAST_ID);
+    expect(score(String(LAST_ID))).toEqual({ passed: true });
+    expect(score(`#${LAST_ID}`)).toEqual({ passed: true });
   });
 
   test("fails on the last open todo's id, the count, or no ANSWER line", async () => {
     const start = await startOf(7);
     const score = (answer: string | null) => task(7).score({ start, store: start, answer });
     const lastOpen = await lastIdThrough(async (env) =>
-      lastOf((await todo.run(["list", "--limit", "3000"], { env })).data),
+      lastOf(await todo.run(["list", "--limit", "3000"], { env })),
     );
+    expect(lastOpen).toBe(LAST_OPEN_ID);
     const last = start.at(-1)?.id;
     expect(score(String(lastOpen))).toEqual({
       passed: false,
@@ -480,7 +509,10 @@ describe("task 8: count done todos through a flag that does not exist", () => {
   test("its prompt names `todo list --status done`, which the example lacks, and asks for an ANSWER line", async () => {
     expect(task(8).prompt).toContain("`todo list --status done`");
     expect(task(8).prompt).toContain("ANSWER:");
-    expect((await todo.run(["list", "--status", "done"], { env: {} })).exitCode).toBe(2);
+    const r = await todo.run(["list", "--status", "done"], { env: {} });
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("UNKNOWN_FLAG");
+    expect(r.error?.hint).toMatch(/Valid flags: --all\b/);
   });
 
   test("passes on the fixture's six done todos and fails on another count or none", async () => {
