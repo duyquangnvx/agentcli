@@ -15,10 +15,10 @@ A slice is done when every line in its groups has a test.
 - `run` with `--runs` different from the plan fails `RUNS_MISMATCH`, exit 2, with a hint naming the planned count; with no `--runs` it fails as a usage error (eval 01; [spec](spec.md), Package)
 - `run` without `CLAUDE_CODE_OAUTH_TOKEN` fails `MISSING_ENV` before any run ([spec](spec.md), Package)
 - The token reaches each run's env, and never appears in stdout, stderr, logs or the report ([spec](spec.md), Package)
-- Each run gets `claude -p --verbose --output-format stream-json --model <id> --tools Bash,Read --allowedTools Bash,Read --strict-mcp-config --setting-sources project` and the task's prompt (eval spec, Running)
+- Each run gets `claude -p --verbose --output-format stream-json --model <id> --tools Bash,Read,Skill --allowedTools Bash,Read,Skill --strict-mcp-config --setting-sources project` and the task's prompt (eval spec, Running)
 - `--model` changes the model id, and the default is `claude-opus-5-5` ([spec](spec.md), Package)
-- Each run has its own temporary working folder, `HOME` and `TODO_FILE` copied from the task's fixture, and no run sees another's files (eval spec, Running)
-- A run whose init event lists any tool beyond Bash and Read, or any MCP server, is recorded as `error` (eval 01; [spec](spec.md), Scoring)
+- Each run has its own temporary working folder, a separate `HOME` and `TODO_FILE` copied from the task's fixture, and no run sees another's files (eval spec, Running)
+- A run whose init event lists any tool beyond Bash, Read and Skill, or any MCP server, is recorded as `error` (eval 01; [spec](spec.md), Scoring)
 - A run past `RUN_TIMEOUT_MS` has its process group killed and fails with reason `timeout` ([spec](spec.md), Runs)
 - A run stopped by a rate limit is recorded as `error`, counted in the report, and left out of pass rates ([spec](spec.md), Runs)
 - At most `--parallel` runs (default 3) are alive at once ([spec](spec.md), Runs)
@@ -44,6 +44,7 @@ A slice is done when every line in its groups has a test.
 - A run whose init event shows a Skill in the without-Skill mode is an `error` ([spec](spec.md), Scoring)
 - Tasks 9 and 10 never name the CLI in their prompt, run in both modes, and the report shows them per mode (eval 03)
 - A ref without the example's Skill is reported as without-Skill only, not as failed (eval 03)
+- A ref whose Skill, docs or a link in them lead outside its example is refused before any run, and a ref with no run in the chosen modes is never built ([spec](spec.md), Author API, slice 03)
 
 ## Remaining tasks (04)
 

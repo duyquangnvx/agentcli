@@ -41,9 +41,21 @@ test("--mode runs one mode alone, and the dry run's command names it", async () 
   });
 });
 
-test("an unknown --mode fails as a usage error", async () => {
+test("an unknown --mode, or an empty mode list in JSON input, fails as a usage error", async () => {
   const r = await cli.run(["run", "--mode", "skill", "--dry-run"], { env });
   expect(r.exitCode).toBe(2);
+  const empty = await cli.run(["run", "--input", "-", "--dry-run"], {
+    env,
+    stdin: JSON.stringify({ mode: [] }),
+  });
+  expect(empty.exitCode).toBe(2);
+});
+
+test("the help example's --runs matches the plan it names", async () => {
+  const r = await cli.run(["run", "--task", "2", "--mode", "without-skill", "--dry-run"], { env });
+  const help = await cli.run(["run", "--help"], { env });
+  expect(help.stdout).toContain("--task 2 --mode without-skill --runs 5");
+  expect(r.data).toMatchObject({ runs: 5 });
 });
 
 test("without a report, the estimate is RUN_TOKENS_GUESS per run, priced at the model's API rates", async () => {

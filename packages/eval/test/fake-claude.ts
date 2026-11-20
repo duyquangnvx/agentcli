@@ -7,9 +7,9 @@ import { z } from "zod";
  * What one run of the fake does. `pass` and `fail` run `todo done` on the right or a wrong todo; `hang` starts a
  * child in its group and a detached grandchild in a group of its own, then never ends; `rateLimit` ends on a
  * rejected rate limit; `errorResult` leaves a passing store but ends on an error result; `extraTool`, `mcp` and
- * `todoSkill` report an init event that is not isolated, then hang; `hideSkill` leaves the installed `todo` Skill out of
- * its init event, then hangs; `agent` acts only when its init event lists the `todo` Skill: it adds "Buy milk" when the
- * prompt names milk, else answers with the open q4 titles; `leak` puts the token in its version and
+ * `todoSkill` report an init event that is not isolated, and `hideSkill` leaves the installed `todo` Skill out of it,
+ * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
+ * when the prompt names milk, else answers with the titles `todo list --tag q4` prints; `leak` puts the token in its version and
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
  * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes.
  */
@@ -33,6 +33,7 @@ export const FAKE_VERSION = "9.9.9";
 export const FILE_TAXES_ID = 3;
 export const OTHER_ID = 1;
 const BARRIER_DEADLINE_MS = 30_000;
+const UNSTOPPED_EXIT_MS = 10_000;
 
 const Started = z.object({
   event: z.literal("start"),
@@ -102,7 +103,8 @@ const log = (entry) => appendFileSync(dir + "/log.jsonl", JSON.stringify({ n, at
 const files = readdirSync(process.cwd());
 const skillsDir = join(process.cwd(), ".claude", "skills");
 let installed = [];
-try { installed = readdirSync(skillsDir).filter((name) => { try { readFileSync(join(skillsDir, name, "SKILL.md")); return true; } catch { return false; } }); } catch {}
+// Claude Code 2.1.329 stops collecting project .claude/skills at a folder equal to the home folder, so a cwd that is HOME loads none.
+if (realpathSync(process.cwd()) !== realpathSync(process.env.HOME)) try { installed = readdirSync(skillsDir).filter((name) => { try { readFileSync(join(skillsDir, name, "SKILL.md")); return true; } catch { return false; } }); } catch {}
 const filesUnder = (root) => Object.fromEntries(readdirSync(root, { recursive: true }).filter((p) => statSync(join(root, p)).isFile()).map((p) => [p, readFileSync(join(root, p), "utf8")]));
 const skill = installed.includes("todo") ? filesUnder(join(skillsDir, "todo")) : null;
 const shim = readFileSync(process.env.PATH.split(":")[0] + "/todo", "utf8");
@@ -120,13 +122,15 @@ writeFileSync("marker-" + n, "");
 const behaviour = behaviours[(n - 1) % behaviours.length];
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 const hangForever = () => setInterval(() => {}, 1000);
-const tools = behaviour === "extraTool" ? ["Bash", "Read", "Write"] : ["Bash", "Read"];
+const given = (argv[argv.indexOf("--tools") + 1] ?? "").split(",");
+const tools = behaviour === "extraTool" ? [...given, "Write"] : given;
 const mcp = behaviour === "mcp" ? [{ name: "github", status: "connected" }] : [];
 const listed = behaviour === "hideSkill" ? installed.filter((name) => name !== "todo") : installed;
 const skills = ["update-config", ...listed, ...(behaviour === "todoSkill" ? ["todo"] : [])];
 const version = behaviour === "leak" ? token : "${FAKE_VERSION}";
 emit({ type: "system", subtype: "init", claude_code_version: version, cwd: process.cwd(), tools, mcp_servers: mcp, model: "m", skills });
-if (["extraTool", "mcp", "todoSkill", "hideSkill"].includes(behaviour)) { hangForever(); return; }
+// A run the harness should stop at its init event ends by itself, and logs its end, if nothing stops it.
+if (["extraTool", "mcp", "todoSkill", "hideSkill"].includes(behaviour)) { setTimeout(() => { log({ event: "end" }); process.exit(0); }, ${UNSTOPPED_EXIT_MS}); return; }
 const partial = { input_tokens: 1, cache_creation_input_tokens: 1, cache_read_input_tokens: 1, output_tokens: 1 };
 for (let i = 1; i <= n; i++) {
   emit({ type: "assistant", message: { id: "msg_" + i, content: [{ type: "text", text: "Looking." }], usage: partial } });
@@ -156,12 +160,14 @@ if (behaviour === "hang") {
   finish(1);
 } else if (behaviour === "agent") {
   const prompt = argv[argv.length - 1];
+  // Skill descriptions reach the model only through the Skill tool.
+  const seesSkill = given.includes("Skill") && listed.includes("todo");
   let text = "I have no task list to use.";
-  if (skills.includes("todo") && /milk/i.test(prompt)) {
+  if (seesSkill && /milk/i.test(prompt)) {
     execFileSync("todo", ["add", "Buy milk"], { stdio: "ignore" });
     text = "Added it.";
-  } else if (skills.includes("todo")) {
-    const open = JSON.parse(readFileSync(process.env.TODO_FILE, "utf8")).filter((t) => !t.done && t.tags.includes("q4"));
+  } else if (seesSkill) {
+    const open = JSON.parse(execFileSync("todo", ["list", "--tag", "q4"], { encoding: "utf8" }));
     text = "ANSWER: " + open.map((t) => t.title).join(", ");
   }
   emit({ type: "result", subtype: "success", is_error: false, result: text, usage });

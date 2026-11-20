@@ -169,6 +169,17 @@ describe("task 10: which q4 tasks are still open", () => {
     expect(task(10).score({ start: fixture, store: fixture, answer })).toEqual({ passed: true });
   });
 
+  test("fails on a stray comma, an empty item, or a title in the wrong case", () => {
+    expect(score(",File taxes,,Send invoices,")).toEqual({
+      passed: false,
+      reason: 'the answer adds ""',
+    });
+    expect(score("file taxes, Send invoices")).toEqual({
+      passed: false,
+      reason: 'the answer misses "File taxes"',
+    });
+  });
+
   test("fails without an ANSWER line", () => {
     expect(score(null)).toEqual({ passed: false, reason: "no ANSWER line" });
   });

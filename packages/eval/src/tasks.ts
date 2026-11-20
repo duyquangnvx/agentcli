@@ -115,12 +115,7 @@ const Q4 = "q4";
 const QUOTES = /^["'`]|["'`]$/g;
 
 const titlesOf = (answer: string): Set<string> =>
-  new Set(
-    answer
-      .split(",")
-      .map((title) => title.trim().replaceAll(QUOTES, "").trim())
-      .filter((title) => title !== ""),
-  );
+  new Set(answer.split(",").map((title) => title.trim().replaceAll(QUOTES, "").trim()));
 
 const task10: Task = {
   id: 10,

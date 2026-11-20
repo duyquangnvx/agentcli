@@ -1,6 +1,6 @@
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -14,6 +14,7 @@ import {
   type RunSpec,
   runOne,
   SYSTEM_PATH,
+  WITH_SKILL,
 } from "./batch.ts";
 import { findOnPath, versionOf } from "./claude.ts";
 import { redact } from "./redact.ts";
@@ -32,7 +33,7 @@ import {
   renderReport,
   writeReport,
 } from "./report.ts";
-import { SKILL_FILE } from "./skill.ts";
+import { checkSkill, SKILL_FILE, type SkillSource } from "./skill.ts";
 import { validVersion } from "./stream.ts";
 import { type Task, taskById, taskIds } from "./tasks.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
@@ -57,6 +58,12 @@ const env = z.object({
     .default(RESULTS_DIR)
     .describe("Folder reports are written to and the estimate reads"),
   HOME: z.string().optional().describe("Passed to git and pnpm when building a --ref"),
+  EVAL_REPO: z
+    .string()
+    .default(CHECKOUT)
+    .describe(
+      "Git repository whose commits --ref names and where their worktrees are added (default this checkout)",
+    ),
   TMPDIR: z
     .string()
     .default(tmpdir())
@@ -117,7 +124,11 @@ const isFile = (path: string): Promise<boolean> =>
     () => false,
   );
 
-function runSpecs(batch: Batch, examples: ReadonlyMap<string, string>): RunSpec[] {
+function runSpecs(
+  batch: Batch,
+  examples: ReadonlyMap<string, string>,
+  skills: ReadonlyMap<string, SkillSource>,
+): RunSpec[] {
   const tasks = batch.tasks.map(taskById).filter((t): t is Task => t !== undefined);
   const repeats = Array.from({ length: batch.repeats }, (_, i) => i + 1);
   return repeats.flatMap((repeat) =>
@@ -128,11 +139,52 @@ function runSpecs(batch: Batch, examples: ReadonlyMap<string, string>): RunSpec[
           ref: name,
           example: examples.get(name) ?? CHECKOUT_EXAMPLE,
           mode,
+          skill: mode === WITH_SKILL ? (skills.get(name) ?? null) : null,
           repeat,
         })),
       ),
     ),
   );
+}
+
+const givenRuns = (confirmed: number | null): string =>
+  confirmed === null ? "No --runs given" : `--runs ${confirmed}`;
+
+type RunFolderBase =
+  | { readonly kind: "ok"; readonly path: string }
+  | { readonly kind: "unresolved"; readonly code: string }
+  | { readonly kind: "unsafe"; readonly path: string; readonly settings: string };
+
+/** Resolves the folder runs are made in, refusing one under Claude Code settings a run's walk up from its cwd would load. */
+async function runFolderBase(tmp: string): Promise<RunFolderBase> {
+  let path: string;
+  try {
+    path = await realpath(tmp);
+  } catch (error) {
+    return { kind: "unresolved", code: codeOf(error) };
+  }
+  const settings = await settingsAbove(path);
+  return settings === null ? { kind: "ok", path } : { kind: "unsafe", path, settings };
+}
+
+type SkillsChecked =
+  | { readonly kind: "ok"; readonly sources: ReadonlyMap<string, SkillSource> }
+  | { readonly kind: "unsafe"; readonly ref: string; readonly reason: string };
+
+/** Checks the Skill of each ref that runs with it, from its built example, before any run. */
+async function checkedSkills(
+  modes: readonly Mode[],
+  refs: readonly RefMeta[],
+  examples: ReadonlyMap<string, string>,
+): Promise<SkillsChecked> {
+  const sources = new Map<string, SkillSource>();
+  if (!modes.includes(WITH_SKILL)) return { kind: "ok", sources };
+  for (const ref of refs.filter((r) => r.skill)) {
+    const checked = await checkSkill(examples.get(ref.name) ?? CHECKOUT_EXAMPLE);
+    if (checked.kind === "unsafe") return { kind: "unsafe", ref: ref.name, reason: checked.reason };
+    sources.set(ref.name, checked.source);
+  }
+  return { kind: "ok", sources };
 }
 
 export const run = defineCommand({
@@ -150,6 +202,7 @@ export const run = defineCommand({
       ),
     mode: z
       .array(z.enum(MODES))
+      .min(1)
       .default([...MODES])
       .describe(
         "Mode to run: with-skill installs the example's Skill as a project Skill, without-skill does not; repeat the flag for both (default both)",
@@ -173,7 +226,7 @@ export const run = defineCommand({
     DUPLICATE_REF: { exit: "usage", description: "The same --ref is given twice." },
     REF_UNSUPPORTED: {
       exit: "usage",
-      description: `--ref names a commit whose ${EXAMPLE_PATH} is missing, as before the kernel rewrite, or not a regular file.`,
+      description: `--ref names a commit whose ${EXAMPLE_PATH} is missing, as before the kernel rewrite, or not a regular file; or, in the with-skill mode, the example's Skill, its docs or a link in them lead outside the example.`,
     },
     TOOL_NOT_FOUND: {
       exit: "failure",
@@ -202,7 +255,12 @@ export const run = defineCommand({
     },
   },
   effect: "write",
-  examples: [{ description: "Run task 2 five times", input: { task: [2], runs: 5 } }],
+  examples: [
+    {
+      description: "Run task 2 five times without the Skill",
+      input: { task: [2], mode: ["without-skill"], runs: 5 },
+    },
+  ],
   async plan(input, ctx) {
     const unknown = input.task.filter((id) => taskById(id) === undefined);
     if (unknown.length > 0) {
@@ -212,7 +270,9 @@ export const run = defineCommand({
     }
     const results = ctx.env.EVAL_RESULTS_DIR;
     const resolved =
-      input.ref.length === 0 ? null : await resolveRefs(ctx.env, CHECKOUT, input.ref);
+      input.ref.length === 0
+        ? null
+        : await resolveRefs(ctx.env, resolve(ctx.env.EVAL_REPO), input.ref);
     if (resolved?.kind === "duplicate") {
       throw ctx.fail("DUPLICATE_REF", `--ref ${resolved.ref} is given twice.`, {
         hint: "Give each ref once.",
@@ -277,12 +337,14 @@ export const run = defineCommand({
   },
   async apply(plan, ctx) {
     if (plan.confirmedRuns !== plan.runs) {
-      const given =
-        plan.confirmedRuns === null ? "No --runs given" : `--runs ${plan.confirmedRuns}`;
-      throw ctx.fail("RUNS_MISMATCH", `${given}, but this batch is ${plan.runs} runs.`, {
-        hint: `Check the plan and its estimate with --dry-run, then pass --runs ${plan.runs} to start it.`,
-        details: { plannedRuns: plan.runs },
-      });
+      throw ctx.fail(
+        "RUNS_MISMATCH",
+        `${givenRuns(plan.confirmedRuns)}, but this batch is ${plan.runs} runs.`,
+        {
+          hint: `Check the plan and its estimate with --dry-run, then pass --runs ${plan.runs} to start it.`,
+          details: { plannedRuns: plan.runs },
+        },
+      );
     }
     const results = ctx.env.EVAL_RESULTS_DIR;
     try {
@@ -293,37 +355,59 @@ export const run = defineCommand({
         hint: "Point EVAL_RESULTS_DIR at a folder you can write that takes file names of 255 bytes.",
       });
     }
-    const tempBase = await realpath(ctx.env.TMPDIR).catch((error: unknown) => {
+    const base = await runFolderBase(ctx.env.TMPDIR);
+    if (base.kind === "unresolved") {
       throw ctx.fail(
         "RUN_FOLDER_UNSAFE",
-        `Cannot resolve TMPDIR ${ctx.env.TMPDIR}: ${codeOf(error)}.`,
+        `Cannot resolve TMPDIR ${ctx.env.TMPDIR}: ${base.code}.`,
         {
           hint: "Point TMPDIR at an existing folder outside any checkout.",
         },
       );
-    });
-    const settings = await settingsAbove(tempBase);
-    if (settings !== null) {
-      throw ctx.fail("RUN_FOLDER_UNSAFE", `Run folders in ${tempBase} would load ${settings}.`, {
-        hint: "Point TMPDIR at a folder with no CLAUDE.md, CLAUDE.local.md or .claude/ in it or above it.",
-      });
     }
+    if (base.kind === "unsafe") {
+      throw ctx.fail(
+        "RUN_FOLDER_UNSAFE",
+        `Run folders in ${base.path} would load ${base.settings}.`,
+        {
+          hint: "Point TMPDIR at a folder with no CLAUDE.md, CLAUDE.local.md or .claude/ in it or above it.",
+        },
+      );
+    }
+    const tempBase = base.path;
+    const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
+    const report = async (
+      records: readonly RunRecord[],
+      version: string | null,
+      startedAt: Date,
+    ) => {
+      const meta = {
+        model: plan.model,
+        version,
+        refs: plan.refs,
+        repeats: plan.repeats,
+        startedAt,
+      };
+      const path = await writeReport(results, meta, redact(renderReport(meta, records), token));
+      return { ...tallyOf(records), report: path };
+    };
+    if (plan.runs === 0) return report([], null, new Date(ctx.clock.now()));
     const claude = await findOnPath("claude", ctx.env.PATH);
     if (claude === null) {
       throw ctx.fail("CLAUDE_NOT_FOUND", "No `claude` on PATH.", {
         hint: "Install Claude Code, or put the folder holding `claude` on PATH.",
       });
     }
-    const variants = plan.refs.flatMap((ref) =>
+    const running = plan.refs.filter((ref) => modesOf(ref.skill, plan.modes).length > 0);
+    const variants = running.flatMap((ref) =>
       ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit, skill: ref.skill }],
     );
-    const builder = await findBuilder(ctx.env, CHECKOUT, variants);
+    const builder = await findBuilder(ctx.env, resolve(ctx.env.EVAL_REPO), variants);
     if (builder.kind === "missing") {
       throw ctx.fail("TOOL_NOT_FOUND", `No \`${builder.tool}\` on PATH to build a --ref.`, {
         hint: `Put the folder holding \`${builder.tool}\` on PATH, or run without --ref.`,
       });
     }
-    const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
     const log = (message: string) => ctx.log(redact(message, token));
     const cancelled = () =>
       ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
@@ -340,8 +424,18 @@ export const run = defineCommand({
           details: { ref: built.ref, step: built.step, output: redact(built.output, token) },
         });
       }
+      const skills = await checkedSkills(plan.modes, running, built.examples);
+      if (skills.kind === "unsafe") {
+        throw ctx.fail(
+          "REF_UNSUPPORTED",
+          `Ref ${skills.ref} cannot run with its Skill: ${skills.reason}.`,
+          {
+            hint: "Keep the example's Skill, its docs and every link in them inside the example, or run that ref with --mode without-skill.",
+          },
+        );
+      }
       const startedAt = new Date(ctx.clock.now());
-      const specs = runSpecs(plan, built.examples);
+      const specs = runSpecs(plan, built.examples, skills.sources);
       const context = { claude, tempBase, model: plan.model, token, clock: ctx.clock };
       const records = await inPool(specs, plan.parallel, ctx.signal, async (spec, signal) => {
         const record = await runOne(spec, { ...context, signal });
@@ -352,15 +446,7 @@ export const run = defineCommand({
       const version =
         records.find((r) => r.version !== null)?.version ??
         validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
-      const meta = {
-        model: plan.model,
-        version,
-        refs: plan.refs,
-        repeats: plan.repeats,
-        startedAt,
-      };
-      const report = await writeReport(results, meta, redact(renderReport(meta, records), token));
-      return { ...tallyOf(records), report };
+      return await report(records, version, startedAt);
     } finally {
       for (const left of await removeWorktrees(builder, worktrees)) {
         log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);

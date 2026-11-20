@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Clock } from "@duyquangnvx/agentcli";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
-import { installSkill } from "./skill.ts";
+import { installSkill, type SkillSource } from "./skill.ts";
 import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
 import { fixturePath, loadFixture, type Task } from "./tasks.ts";
 import { NO_TOKENS, type Tokens } from "./tokens.ts";
@@ -27,6 +27,8 @@ export interface RunSpec {
   readonly ref: string;
   readonly example: string;
   readonly mode: Mode;
+  /** The checked Skill a with-skill run installs; null without it. */
+  readonly skill: SkillSource | null;
   readonly repeat: number;
 }
 
@@ -81,12 +83,13 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
   const root = await realpath(await mkdtemp(join(context.tempBase, RUN_FOLDER_PREFIX)));
   try {
     const work = join(root, "work");
+    const home = join(root, "home");
     const bin = join(root, "bin");
     const store = join(root, "store", "todos.json");
-    await Promise.all([mkdir(work), mkdir(bin), mkdir(join(root, "store"))]);
+    await Promise.all([mkdir(work), mkdir(home), mkdir(bin), mkdir(join(root, "store"))]);
     await copyFile(fixturePath(spec.task), store);
     await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
-    if (spec.mode === WITH_SKILL) await installSkill(spec.example, work);
+    if (spec.skill !== null) await installSkill(spec.skill, work);
     const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
       task: spec.task.id,
       ref: spec.ref,
@@ -105,7 +108,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       cwd: work,
       env: {
         PATH: `${bin}:${SYSTEM_PATH}`,
-        HOME: work,
+        HOME: home,
         TODO_FILE: store,
         CLAUDE_CODE_OAUTH_TOKEN: context.token,
       },

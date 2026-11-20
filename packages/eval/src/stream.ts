@@ -56,7 +56,7 @@ type Assistant = z.infer<typeof Assistant>;
 type Result = z.infer<typeof Result>;
 type RateLimit = z.infer<typeof RateLimit>;
 
-const ALLOWED_TOOLS: ReadonlySet<string> = new Set(["Bash", "Read"]);
+const ALLOWED_TOOLS: ReadonlySet<string> = new Set(["Bash", "Read", "Skill"]);
 const RATE_LIMIT_ERROR = "rate_limit";
 const RATE_LIMIT_REJECTED = "rejected";
 const ANSWER_LINE = /^ANSWER:[ \t]*(.*?)[ \t]*$/gm;

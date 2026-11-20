@@ -12,9 +12,9 @@ Several decisions rest on how a real agent behaves, not on reasoning: the format
 
 ### Running
 
-- Claude Code headless: `claude -p --verbose --output-format stream-json --model <full model id> --tools Bash,Read --allowedTools Bash,Read --strict-mcp-config --setting-sources project`. `--verbose` is required by `stream-json`; `--tools` restricts the agent to Bash and Read, `--allowedTools` approves them without a prompt, and the last two keep the operator's MCP servers, settings and skills out. The model id is a constant in the harness, changed by a flag.
+- Claude Code headless: `claude -p --verbose --output-format stream-json --model <full model id> --tools Bash,Read,Skill --allowedTools Bash,Read,Skill --strict-mcp-config --setting-sources project`. `--verbose` is required by `stream-json`; `--tools` restricts the agent to Bash, Read and Skill, the tool through which a Skill's description reaches the model, given in both modes so they differ only in the Skill installed; `--allowedTools` approves them without a prompt, and the last two keep the operator's MCP servers, settings and skills out. The model id is a constant in the harness, changed by a flag.
 - It runs on a subscription OAuth token, `CLAUDE_CODE_OAUTH_TOKEN`, not `--bare` with an API key. It switches to an API key only if subscription limits break a 150–200-run batch.
-- Each run gets its own temporary folder as working directory and `HOME`, and its own `TODO_FILE`. `PATH` holds `todo` and the usual shell tools.
+- Each run gets its own temporary folder holding its working directory and a separate `HOME` (Claude Code loads no project Skill from a working directory that is `HOME`), and its own `TODO_FILE`. `PATH` holds `todo` and the usual shell tools.
 - The prompt states the task and "use the `todo` CLI", never how to use it, so the run measures discovery through `--help`, `--schema` and the Skill.
 - Two modes: with the example's Skill in the run folder's `.claude/skills/todo` (a project skill, which `--setting-sources project` loads), and without. The Skill is never on trial (see the map); the axis measures what its body adds.
 

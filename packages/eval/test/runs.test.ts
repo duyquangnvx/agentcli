@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
 import {
@@ -13,7 +13,9 @@ import {
   TOKEN,
   whenHanging,
 } from "./eval-batch.ts";
-import { FAKE_VERSION, type Logged } from "./fake-claude.ts";
+import { FAKE_VERSION, type FakeClaude, type Logged } from "./fake-claude.ts";
+
+const ends = async (fake: FakeClaude) => (await fake.log()).filter((e) => e.event === "end");
 
 const EXAMPLE = new URL("../../../examples/todo/", import.meta.url);
 
@@ -109,9 +111,9 @@ test(
         "--model",
         "claude-sonnet-5-5",
         "--tools",
-        "Bash,Read",
+        "Bash,Read,Skill",
         "--allowedTools",
-        "Bash,Read",
+        "Bash,Read,Skill",
         "--strict-mcp-config",
         "--setting-sources",
         "project",
@@ -136,7 +138,7 @@ test(
 );
 
 test(
-  "each run has its own temporary folder as cwd and HOME and its own copy of the fixture, removed afterwards",
+  "each run has its own temporary folder holding its cwd, a separate HOME and its own copy of the fixture, removed afterwards",
   async () => {
     const { fake } = await batch(
       ["pass"],
@@ -151,7 +153,9 @@ test(
     expect(new Set(started.map((r) => r.env.TODO_FILE)).size).toBe(3);
     for (const run of started) {
       expect(run.cwd).toContain("agentcli-eval-");
-      expect(run.env.HOME).toBe(run.cwd);
+      // Claude Code collects no project Skills in a cwd equal to HOME, so HOME is a sibling of the cwd.
+      expect(run.env.HOME).toBe(join(dirname(run.cwd), "home"));
+      expect(existsSync(run.env.HOME ?? "")).toBe(false);
       expect(run.store).toBe(fixture);
       expect(run.files).toEqual([]);
       expect(existsSync(run.cwd)).toBe(false);
@@ -184,7 +188,7 @@ test(
 test(
   "a run whose init event lists a tool beyond Bash and Read, an MCP server or the todo Skill is killed at once as an error",
   async () => {
-    const { result, report } = await batch(
+    const { fake, result, report } = await batch(
       ["extraTool", "mcp", "todoSkill"],
       [
         "--task",
@@ -203,6 +207,7 @@ test(
     expect(report).toContain("| error | init-tools |");
     expect(report).toContain("| error | init-mcp |");
     expect(report).toContain("| error | init-skill |");
+    expect(await ends(fake)).toEqual([]);
   },
   TEST_TIMEOUT_MS,
 );
@@ -479,11 +484,13 @@ test(
     );
     expect(missing.result.data).toMatchObject({ passed: 0, failed: 0, errors: 1 });
     expect(missing.report).toContain("| error | init-skill-missing |");
+    expect(await ends(missing.fake)).toEqual([]);
     const leaked = await batch(
       ["todoSkill"],
       ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
     );
     expect(leaked.report).toContain("| error | init-skill |");
+    expect(await ends(leaked.fake)).toEqual([]);
   },
   TEST_TIMEOUT_MS,
 );

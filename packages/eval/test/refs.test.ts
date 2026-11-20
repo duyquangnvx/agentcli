@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, test } from "vitest";
@@ -23,16 +23,55 @@ const WITHOUT_REMOVE = "8b84b37";
 const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
 
-/** An unreferenced commit holding HEAD's tree without the example's Skill, as no real ref after the rewrite lacks it. */
-async function commitWithoutSkill(): Promise<string> {
-  const index = join(await mkdtemp(join(tmpdir(), "eval-index-")), "index");
-  const env = { ...process.env, GIT_INDEX_FILE: index };
-  const inIndex = (...args: string[]) =>
-    execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname, env }).trim();
-  inIndex("read-tree", "HEAD");
-  inIndex("rm", "--cached", "-r", "--quiet", "--", ":/examples/todo/skills");
-  const tree = inIndex("write-tree");
-  return inIndex("commit-tree", tree, "-p", "HEAD", "-m", "eval test: no Skill");
+const CHECKOUT = git("rev-parse", "--show-toplevel");
+const IDENTITY = ["-c", "user.name=eval-test", "-c", "user.email=eval-test@example.invalid"];
+
+interface Clone {
+  readonly repo: string;
+  /** Commits `edit`'s change to the clone's HEAD on a detached branch of its own and returns the commit. */
+  readonly commit: (edit: (tree: string) => Promise<void>) => Promise<string>;
+  readonly worktrees: () => string[];
+}
+
+/** Runs `use` on a scratch clone of this repo, removed afterwards, so test commits never reach the real `.git`. */
+async function withClone(use: (clone: Clone) => Promise<void>): Promise<void> {
+  const repo = join(await mkdtemp(join(tmpdir(), "eval-clone-")), "repo");
+  const inClone = (...args: string[]) =>
+    execFileSync("git", [...IDENTITY, ...args], { encoding: "utf8", cwd: repo }).trim();
+  execFileSync("git", ["clone", "--quiet", "--no-local", CHECKOUT, repo]);
+  const head = inClone("rev-parse", "HEAD");
+  const clone: Clone = {
+    repo,
+    async commit(edit) {
+      inClone("checkout", "--quiet", "--detach", head);
+      await edit(repo);
+      inClone("add", "--all");
+      inClone("commit", "--quiet", "--no-verify", "--allow-empty", "-m", "eval test ref");
+      return inClone("rev-parse", "HEAD");
+    },
+    worktrees: () =>
+      inClone("worktree", "list", "--porcelain")
+        .split("\n")
+        .filter((line) => line.startsWith("worktree ") && line.includes("agentcli-eval-ref-")),
+  };
+  try {
+    await use(clone);
+  } finally {
+    await rm(dirname(repo), { recursive: true, force: true });
+  }
+}
+
+const withoutSkill = (tree: string) =>
+  rm(join(tree, "examples/todo/skills"), { recursive: true, force: true });
+
+/** A folder holding only a link to `git`, so a PATH of it has git and no pnpm or claude. */
+async function gitOnly(): Promise<string> {
+  const bin = await mkdtemp(join(tmpdir(), "git-only-"));
+  await symlink(
+    execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(),
+    join(bin, "git"),
+  );
+  return bin;
 }
 
 const toolsEnv = async (path: string) => ({
@@ -343,33 +382,147 @@ test(
 test(
   "a ref without the example's Skill plans and runs the without-skill mode only, and the report says so rather than failing it",
   async () => {
-    const before = agentcliWorktrees();
-    const noSkill = await commitWithoutSkill();
-    const env = await toolsEnv(process.env.PATH ?? "");
-    const dry = await cli.run(
-      ["run", "--task", "2", "--repeats", "2", "--ref", "HEAD", "--ref", noSkill, "--dry-run"],
-      { env },
-    );
-    expect(dry.data).toMatchObject({
-      refs: [
-        { name: "HEAD", skill: true },
-        { name: noSkill, skill: false },
-      ],
-      modes: ["with-skill", "without-skill"],
-      runs: 6,
+    await withClone(async (clone) => {
+      const noSkill = await clone.commit(withoutSkill);
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const dry = await cli.run(
+        ["run", "--task", "2", "--repeats", "2", "--ref", "HEAD~1", "--ref", noSkill, "--dry-run"],
+        { env },
+      );
+      expect(dry.data).toMatchObject({
+        refs: [
+          { name: "HEAD~1", skill: true },
+          { name: noSkill, skill: false },
+        ],
+        modes: ["with-skill", "without-skill"],
+        runs: 6,
+      });
+      const { fake, result, report } = await batch(
+        ["pass"],
+        ["--task", "2", "--repeats", "1", "--ref", noSkill, "--runs", "1"],
+        {
+          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.data).toMatchObject({ runs: 1, passed: 1, errors: 0 });
+      expect((await fake.started()).map((run) => run.skill)).toEqual([null]);
+      expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
+      expect(report).toContain(`| 2 | ${noSkill} | without-skill | 1/1 | 0 |`);
+      expect(report).not.toContain("with-skill |");
+      expect(clone.worktrees()).toEqual([]);
     });
-    const { fake, result, report } = await batch(
-      ["pass"],
-      ["--task", "2", "--repeats", "1", "--ref", noSkill, "--runs", "1"],
-      { env: { HOME: process.env.HOME ?? "" }, path: (f) => `${f.bin}:${process.env.PATH ?? ""}` },
-    );
-    expect(result.error).toBeUndefined();
-    expect(result.data).toMatchObject({ runs: 1, passed: 1, errors: 0 });
-    expect((await fake.started()).map((run) => run.skill)).toEqual([null]);
-    expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
-    expect(report).toContain(`| 2 | ${noSkill} | without-skill | 1/1 | 0 |`);
-    expect(report).not.toContain("with-skill |");
-    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a batch of 0 planned runs builds nothing and needs neither pnpm nor claude, and its report names the ref without the Skill",
+  async () => {
+    await withClone(async (clone) => {
+      const noSkill = await clone.commit(withoutSkill);
+      const env = { ...(await toolsEnv(await gitOnly())), EVAL_REPO: clone.repo };
+      const argv = [
+        "run",
+        "--task",
+        "2",
+        "--mode",
+        "with-skill",
+        "--repeats",
+        "1",
+        "--ref",
+        noSkill,
+      ];
+      const dry = await cli.run([...argv, "--dry-run"], { env });
+      expect(dry.data).toMatchObject({ runs: 0 });
+      const r = await cli.run([...argv, "--runs", "0"], { env });
+      expect(r.error).toBeUndefined();
+      expect(r.data).toMatchObject({ runs: 0 });
+      const report = await readFile((r.data as { report: string }).report, "utf8");
+      expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
+      expect(clone.worktrees()).toEqual([]);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a ref with no run in the chosen modes is never built, so its broken lockfile cannot stop the others",
+  async () => {
+    await withClone(async (clone) => {
+      const withSkill = await clone.commit(async () => {});
+      const broken = await clone.commit(async (tree) => {
+        await withoutSkill(tree);
+        await writeFile(join(tree, "pnpm-lock.yaml"), "not: [a lockfile\n");
+      });
+      const pnpm = await fakePnpm(0, ":");
+      const { fake, result, report } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "with-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          withSkill,
+          "--ref",
+          broken,
+          "--runs",
+          "1",
+        ],
+        {
+          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          path: (f) => pathWith(f.bin, pnpm.bin),
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
+      expect(
+        (await fake.started()).map((run) => Object.keys(run.skill ?? {}).includes("SKILL.md")),
+      ).toEqual([true]);
+      expect((await readdir(pnpm.dir)).filter((name) => name.startsWith("install-"))).toEqual([
+        "install-1",
+      ]);
+      expect(report).toContain(`${broken} (${broken}; no Skill: without-skill only)`);
+      expect(report).toContain(`no verdict: ${broken} has no with-skill runs`);
+      expect(clone.worktrees()).toEqual([]);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a ref whose Skill or docs reach outside its example fails REF_UNSUPPORTED before any run, and its worktree is removed",
+  async () => {
+    await withClone(async (clone) => {
+      const outside = await clone.commit(async (tree) => {
+        const manifest = join(tree, "examples/todo/package.json");
+        const json = JSON.parse(await readFile(manifest, "utf8"));
+        await writeFile(
+          manifest,
+          JSON.stringify({ ...json, agentcli: { ...json.agentcli, docs: "../outside" } }),
+        );
+        await mkdir(join(tree, "examples/outside"));
+        await writeFile(join(tree, "examples/outside/secret.md"), "secret\n");
+      });
+      const { fake, result } = await batch(
+        ["pass"],
+        ["--task", "2", "--mode", "with-skill", "--repeats", "1", "--ref", outside, "--runs", "1"],
+        {
+          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
+        },
+      );
+      expect(result.exitCode).toBe(2);
+      expect(result.error?.code).toBe("REF_UNSUPPORTED");
+      expect(result.error?.message).toContain(outside);
+      expect(result.error?.message).toContain('docs folder "../outside"');
+      expect(await fake.started()).toEqual([]);
+      expect(clone.worktrees()).toEqual([]);
+    });
   },
   TEST_TIMEOUT_MS,
 );
