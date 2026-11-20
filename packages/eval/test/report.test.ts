@@ -85,15 +85,15 @@ test("B beats A on completion only where the per-repeat passed counts do not ove
     ]).flat();
   const five = renderReport(meta(["main", "dev"], 5), runs(5, true));
   expect(comparison(five)).toContain(
-    "| all | without-skill | dev vs main | tasks passed per repeat | 2–2 vs 0–1 | dev beats main; 5 repeats: not enough alone for an ADR, which needs 10 |",
+    "| all | without-skill | dev vs main | tasks passed per repeat | 2–2 vs 0–1 over 5 repeats | dev beats main; 5 repeats compared: not enough alone for an ADR, which needs 10 |",
   );
   const ten = renderReport(meta(["main", "dev"], 10), runs(10, true));
   expect(comparison(ten)).toContain(
-    "| all | without-skill | dev vs main | tasks passed per repeat | 2–2 vs 0–1 | dev beats main |",
+    "| all | without-skill | dev vs main | tasks passed per repeat | 2–2 vs 0–1 over 10 repeats | dev beats main |",
   );
   const overlapping = renderReport(meta(["main", "dev"], 5), runs(5, false));
   expect(comparison(overlapping)).toContain(
-    "| all | without-skill | dev vs main | tasks passed per repeat | 1–1 vs 0–1 | no verdict: ranges overlap |",
+    "| all | without-skill | dev vs main | tasks passed per repeat | 1–1 vs 0–1 over 5 repeats | no verdict: ranges overlap |",
   );
 });
 
@@ -158,4 +158,54 @@ test("the report is named by its date and its refs, made safe for a file name", 
   expect(basename(path)).toBe("2026-11-20-main-feature_x_y-v1.0.md");
   const again = await writeReport(dir, meta(["main", "feature/x y", "v1.0"], 1), "# Eval report\n");
   expect(basename(again)).toBe("2026-11-20-main-feature_x_y-v1.0-2.md");
+});
+
+test("completion is compared only over repeats where both refs scored the same tasks", () => {
+  const limited = renderReport(
+    meta(["main", "dev"], 3),
+    [1, 2, 3].flatMap((repeat) => [
+      record({ ref: "main", repeat, outcome: "error" }),
+      record({ ref: "dev", repeat, outcome: "passed" }),
+    ]),
+  );
+  expect(comparison(limited)).toContain(
+    "| all | without-skill | dev vs main | tasks passed per repeat | – vs – over 0 repeats | no verdict: no repeat scored the same tasks on both refs |",
+  );
+  const tenWithOneUneven = renderReport(
+    meta(["main", "dev"], 10),
+    Array.from({ length: 10 }, (_, i) => i + 1).flatMap((repeat) => [
+      record({ ref: "main", repeat, outcome: repeat === 10 ? "error" : "failed" }),
+      record({ ref: "dev", repeat, outcome: "passed" }),
+    ]),
+  );
+  expect(comparison(tenWithOneUneven)).toContain(
+    "| all | without-skill | dev vs main | tasks passed per repeat | 1–1 vs 0–0 over 9 repeats | dev beats main; 9 repeats compared: not enough alone for an ADR, which needs 10 |",
+  );
+});
+
+test("a ref name holding a pipe is escaped in every table, so each row keeps its columns", () => {
+  const report = renderReport(meta(["main", "feat|x"], 1), [
+    record({ ref: "main", repeat: 1, bash: 5 }),
+    record({ ref: "feat|x", repeat: 1, bash: 2 }),
+  ]);
+  expect(report).toContain("| 2 | feat\\|x | without-skill | 1/1 |");
+  expect(report).toContain("| Repeat | main, without-skill | feat\\|x, without-skill |");
+  expect(report).toContain("| 2 | feat\\|x | without-skill | 1 | passed |");
+  expect(comparison(report)).toContain(
+    "| 2 | without-skill | feat\\|x vs main | calls | 2–2 vs 5–5 | feat\\|x beats main |",
+  );
+});
+
+test("a report name from long refs is capped at 255 bytes, keeping a readable prefix and a hash of the ordered refs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-report-"));
+  const long = ["feature/".concat("a".repeat(200)), "feature/".concat("b".repeat(200))];
+  const first = basename(await writeReport(dir, meta(long, 1), "# Eval report\n"));
+  const again = basename(await writeReport(dir, meta(long, 1), "# Eval report\n"));
+  const swapped = basename(await writeReport(dir, meta(long.toReversed(), 1), "# Eval report\n"));
+  for (const name of [first, again, swapped]) {
+    expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+  }
+  expect(first).toMatch(/^2026-11-20-feature_a{200}-feature_b+-[0-9a-f]{8}\.md$/);
+  expect(again).toBe(first.replace(/\.md$/, "-2.md"));
+  expect(swapped.slice(-11)).not.toBe(first.slice(-11));
 });

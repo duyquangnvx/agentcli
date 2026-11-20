@@ -93,7 +93,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * Claude Code's Bash tool starts each command detached, in a group of its own, so killing claude's group misses
  * them: every group in claude's process tree is signalled, read before anything is killed.
  */
-async function killTree(root: number): Promise<void> {
+export async function killTree(root: number): Promise<void> {
   const rows = await processTable();
   const own = rows.find((row) => row.pid === process.pid)?.pgid;
   const tree = descendants(root, rows);

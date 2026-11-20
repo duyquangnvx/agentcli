@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { access, lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +23,13 @@ import {
   resolveRefs,
   type Worktree,
 } from "./refs.ts";
-import { latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
+import {
+  latestTokens,
+  probeReportName,
+  type RefMeta,
+  renderReport,
+  writeReport,
+} from "./report.ts";
 import { validVersion } from "./stream.ts";
 import { type Task, taskById, taskIds } from "./tasks.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
@@ -32,6 +37,7 @@ import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
 export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_PARALLEL = 3;
 export const DEFAULT_REPEATS = 5;
+const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
 const THE_CHECKOUT: RefMeta = { name: "checkout", commit: null };
 const WITHOUT_SKILL: Mode = "without-skill";
 const RESULTS_DIR = fileURLToPath(new URL("../results", import.meta.url));
@@ -154,7 +160,7 @@ export const run = defineCommand({
     DUPLICATE_REF: { exit: "usage", description: "The same --ref is given twice." },
     REF_UNSUPPORTED: {
       exit: "usage",
-      description: `--ref names a commit from before the kernel rewrite, without ${EXAMPLE_PATH}.`,
+      description: `--ref names a commit whose ${EXAMPLE_PATH} is missing, as before the kernel rewrite, or not a regular file.`,
     },
     TOOL_NOT_FOUND: {
       exit: "failure",
@@ -192,7 +198,8 @@ export const run = defineCommand({
       });
     }
     const results = ctx.env.EVAL_RESULTS_DIR;
-    const resolved = input.ref.length === 0 ? null : await resolveRefs(ctx.env, input.ref);
+    const resolved =
+      input.ref.length === 0 ? null : await resolveRefs(ctx.env, CHECKOUT, input.ref);
     if (resolved?.kind === "duplicate") {
       throw ctx.fail("DUPLICATE_REF", `--ref ${resolved.ref} is given twice.`, {
         hint: "Give each ref once.",
@@ -203,12 +210,10 @@ export const run = defineCommand({
         hint: "Put the folder holding `git` on PATH, or run without --ref.",
       });
     }
-    if (resolved?.kind === "pre-rewrite") {
-      throw ctx.fail(
-        "REF_UNSUPPORTED",
-        `Ref ${resolved.ref} predates the kernel rewrite: it has no ${EXAMPLE_PATH}.`,
-        { hint: "Pass a ref from after the example moved to examples/todo." },
-      );
+    if (resolved?.kind === "unsupported") {
+      throw ctx.fail("REF_UNSUPPORTED", `Ref ${resolved.ref} cannot run: ${resolved.reason}.`, {
+        hint: `Pass a ref from after the example moved to ${EXAMPLE_PATH}.`,
+      });
     }
     if (resolved?.kind === "unknown") {
       throw ctx.fail("UNKNOWN_REF", `Ref ${resolved.ref} names no commit of this repo.`, {
@@ -263,10 +268,10 @@ export const run = defineCommand({
     const results = ctx.env.EVAL_RESULTS_DIR;
     try {
       await mkdir(results, { recursive: true });
-      await access(results, constants.W_OK);
+      await probeReportName(results, new Date(ctx.clock.now()), plan.refs);
     } catch (error) {
       throw ctx.fail("RESULTS_DIR_UNUSABLE", `Cannot write to ${results}: ${codeOf(error)}.`, {
-        hint: "Point EVAL_RESULTS_DIR at a folder you can write.",
+        hint: "Point EVAL_RESULTS_DIR at a folder you can write that takes file names of 255 bytes.",
       });
     }
     const tempBase = await realpath(ctx.env.TMPDIR).catch((error: unknown) => {
@@ -293,7 +298,7 @@ export const run = defineCommand({
     const variants = plan.refs.flatMap((ref) =>
       ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit }],
     );
-    const builder = await findBuilder(ctx.env, variants);
+    const builder = await findBuilder(ctx.env, CHECKOUT, variants);
     if (builder.kind === "missing") {
       throw ctx.fail("TOOL_NOT_FOUND", `No \`${builder.tool}\` on PATH to build a --ref.`, {
         hint: `Put the folder holding \`${builder.tool}\` on PATH, or run without --ref.`,
@@ -338,8 +343,8 @@ export const run = defineCommand({
       const report = await writeReport(results, meta, redact(renderReport(meta, records), token));
       return { ...tallyOf(records), report };
     } finally {
-      for (const refused of await removeWorktrees(builder, worktrees)) {
-        log(`git refused to remove a worktree, so its folder was deleted and pruned: ${refused}`);
+      for (const left of await removeWorktrees(builder, worktrees)) {
+        log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
       }
     }
   },

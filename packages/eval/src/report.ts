@@ -1,7 +1,9 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Mode, RunRecord } from "./batch.ts";
 import { ADR_REPEATS, comparisonRows, passedPerRepeat } from "./compare.ts";
+import { tableRow } from "./markdown.ts";
 import { type Tokens, totalOf } from "./tokens.ts";
 
 export interface RefMeta {
@@ -55,7 +57,16 @@ function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[]
     const passed = scored.filter((r) => r.outcome.kind === "passed").length;
     const errors = group.length - scored.length;
     return [
-      `| ${first.task} | ${first.ref} | ${first.mode} | ${passed}/${scored.length} | ${errors} | ${range(scored.map((r) => r.bash))} | ${range(scored.map((r) => r.read))} | ${range(scored.map((r) => totalOf(r.tokens)))} |`,
+      tableRow([
+        first.task,
+        first.ref,
+        first.mode,
+        `${passed}/${scored.length}`,
+        errors,
+        range(scored.map((r) => r.bash)),
+        range(scored.map((r) => r.read)),
+        range(scored.map((r) => totalOf(r.tokens))),
+      ]),
     ];
   });
 }
@@ -74,11 +85,10 @@ function repeatTable(
   const columns: Column[] = refs.flatMap((ref) => modes.map((mode) => ({ ref, mode })));
   const counts = columns.map(({ ref, mode }) => passedPerRepeat(runs, ref, mode, repeats));
   return [
-    `| Repeat | ${columns.map((c) => `${c.ref}, ${c.mode}`).join(" | ")} |`,
+    tableRow(["Repeat", ...columns.map((c) => `${c.ref}, ${c.mode}`)]),
     `| --- |${" --- |".repeat(columns.length)}`,
-    ...Array.from(
-      { length: repeats },
-      (_, i) => `| ${i + 1} | ${counts.map((column) => column[i] ?? 0).join(" | ")} |`,
+    ...Array.from({ length: repeats }, (_, i) =>
+      tableRow([i + 1, ...counts.map((column) => column[i] ?? 0)]),
     ),
   ];
 }
@@ -104,9 +114,22 @@ function comparison(
 
 function runRows(runs: readonly RunRecord[]): string[] {
   return runs.map((r) => {
-    const reason = r.outcome.kind === "passed" ? "" : r.outcome.reason.replaceAll("|", "\\|");
+    const reason = r.outcome.kind === "passed" ? "" : r.outcome.reason;
     const t = r.tokens;
-    return `| ${r.task} | ${r.ref} | ${r.mode} | ${r.repeat} | ${r.outcome.kind} | ${reason} | ${r.bash} | ${r.read} | ${t.input} | ${t.cacheWrites} | ${t.cacheReads} | ${t.output} |`;
+    return tableRow([
+      r.task,
+      r.ref,
+      r.mode,
+      r.repeat,
+      r.outcome.kind,
+      reason,
+      r.bash,
+      r.read,
+      t.input,
+      t.cacheWrites,
+      t.cacheReads,
+      t.output,
+    ]);
   });
 }
 
@@ -152,20 +175,60 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
 
 const COLLISION = "EEXIST";
 const UNSAFE_IN_NAME = /[^A-Za-z0-9._-]+/g;
+const MAX_NAME_BYTES = 255;
+const MAX_COPIES = 9_999;
+const HASH_CHARS = 8;
+const LONGEST_SUFFIX = `-${MAX_COPIES}.md`;
+const MAX_STEM_BYTES = MAX_NAME_BYTES - LONGEST_SUFFIX.length;
 
 const fileWord = (ref: string): string => ref.replaceAll(UNSAFE_IN_NAME, "_");
 
+function reportStem(startedAt: Date, refs: readonly RefMeta[]): string {
+  const full = `${startedAt.toISOString().slice(0, 10)}-${refs.map((ref) => fileWord(ref.name)).join("-")}`;
+  if (full.length <= MAX_STEM_BYTES) return full;
+  const hash = createHash("sha256")
+    .update(JSON.stringify(refs.map((ref) => ref.name)))
+    .digest("hex")
+    .slice(0, HASH_CHARS);
+  return `${full.slice(0, MAX_STEM_BYTES - HASH_CHARS - 1)}-${hash}`;
+}
+
+const nameOf = (stem: string, copy: number): string =>
+  copy === 1 ? `${stem}.md` : `${stem}-${copy}.md`;
+
+const isCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && "code" in error && error.code === code;
+
+/** Creates and removes the longest name a report of these refs may take, so a folder that cannot hold it fails first. */
+export async function probeReportName(
+  dir: string,
+  startedAt: Date,
+  refs: readonly RefMeta[],
+): Promise<void> {
+  const path = join(dir, nameOf(reportStem(startedAt, refs), MAX_COPIES));
+  try {
+    await writeFile(path, "", { flag: "wx" });
+  } catch (error) {
+    if (isCode(error, COLLISION)) return;
+    throw error;
+  }
+  await unlink(path);
+}
+
 export async function writeReport(dir: string, meta: ReportMeta, text: string): Promise<string> {
-  const stem = `${meta.startedAt.toISOString().slice(0, 10)}-${meta.refs.map((ref) => fileWord(ref.name)).join("-")}`;
-  for (let n = 1; ; n += 1) {
-    const path = join(dir, n === 1 ? `${stem}.md` : `${stem}-${n}.md`);
+  const stem = reportStem(meta.startedAt, meta.refs);
+  for (let copy = 1; copy <= MAX_COPIES; copy += 1) {
+    const path = join(dir, nameOf(stem, copy));
     try {
       await writeFile(path, text, { flag: "wx" });
       return path;
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === COLLISION)) throw error;
+      if (!isCode(error, COLLISION)) throw error;
     }
   }
+  throw new Error(
+    `Every report name from ${nameOf(stem, 1)} to ${nameOf(stem, MAX_COPIES)} is taken.`,
+  );
 }
 
 export interface LatestTokens {

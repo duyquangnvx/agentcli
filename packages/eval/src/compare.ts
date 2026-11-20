@@ -1,4 +1,5 @@
 import type { Mode, RunRecord } from "./batch.ts";
+import { tableRow } from "./markdown.ts";
 import { totalOf } from "./tokens.ts";
 
 export const ADR_REPEATS = 10;
@@ -51,20 +52,36 @@ export const passedPerRepeat = (
   ref: string,
   mode: Mode,
   repeats: number,
-): number[] =>
-  Array.from(
-    { length: repeats },
-    (_, i) =>
-      runs.filter(
-        (r) =>
-          r.ref === ref && r.mode === mode && r.repeat === i + 1 && r.outcome.kind === "passed",
-      ).length,
-  );
+): number[] => Array.from({ length: repeats }, (_, i) => passedIn(runs, ref, mode, i + 1).length);
+
+const runsIn = (runs: readonly RunRecord[], ref: string, mode: Mode, repeat: number) =>
+  runs.filter((r) => r.ref === ref && r.mode === mode && r.repeat === repeat);
+
+const passedIn = (runs: readonly RunRecord[], ref: string, mode: Mode, repeat: number) =>
+  runsIn(runs, ref, mode, repeat).filter((r) => r.outcome.kind === "passed");
+
+const scoredTasks = (runs: readonly RunRecord[], ref: string, mode: Mode, repeat: number) =>
+  scored(runsIn(runs, ref, mode, repeat))
+    .map((r) => r.task)
+    .toSorted((x, y) => x - y)
+    .join(",");
+
+function comparableRepeats(
+  runs: readonly RunRecord[],
+  a: string,
+  b: string,
+  mode: Mode,
+  repeats: number,
+): number[] {
+  return Array.from({ length: repeats }, (_, i) => i + 1).filter((repeat) => {
+    const tasks = scoredTasks(runs, a, mode, repeat);
+    return tasks !== "" && tasks === scoredTasks(runs, b, mode, repeat);
+  });
+}
 
 export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] {
   const [a, ...others] = refs;
   if (a === undefined) return [];
-  const row = (cells: readonly (string | number)[]) => `| ${cells.join(" | ")} |`;
   const perTask = taskModes(runs).flatMap(({ task, mode }) =>
     others.flatMap((b) => {
       const of = (ref: string) =>
@@ -76,7 +93,7 @@ export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] 
       return measures.map(({ name, value }) => {
         const bRange = rangeOf(of(b).map(value));
         const aRange = rangeOf(of(a).map(value));
-        return row([
+        return tableRow([
           task,
           mode,
           `${b} vs ${a}`,
@@ -90,20 +107,25 @@ export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] 
   const modes = [...new Set(runs.map((r) => r.mode))];
   const completion = modes.flatMap((mode) =>
     others.map((b) => {
-      const bRange = rangeOf(passedPerRepeat(runs, b, mode, repeats));
-      const aRange = rangeOf(passedPerRepeat(runs, a, mode, repeats));
-      const judged = verdict(b, bRange, a, aRange, "higher");
-      const beaten = judged.includes(" beats ");
+      const compared = comparableRepeats(runs, a, b, mode, repeats);
+      const passedOf = (ref: string) =>
+        compared.map((repeat) => passedIn(runs, ref, mode, repeat).length);
+      const bRange = rangeOf(passedOf(b));
+      const aRange = rangeOf(passedOf(a));
+      const judged =
+        compared.length === 0
+          ? "no verdict: no repeat scored the same tasks on both refs"
+          : verdict(b, bRange, a, aRange, "higher");
       const note =
-        beaten && repeats < ADR_REPEATS
-          ? `${judged}; ${repeats} repeats: not enough alone for an ADR, which needs ${ADR_REPEATS}`
+        judged.includes(" beats ") && compared.length < ADR_REPEATS
+          ? `${judged}; ${compared.length} repeats compared: not enough alone for an ADR, which needs ${ADR_REPEATS}`
           : judged;
-      return row([
+      return tableRow([
         "all",
         mode,
         `${b} vs ${a}`,
         "tasks passed per repeat",
-        `${shown(bRange)} vs ${shown(aRange)}`,
+        `${shown(bRange)} vs ${shown(aRange)} over ${compared.length} repeats`,
         note,
       ]);
     }),

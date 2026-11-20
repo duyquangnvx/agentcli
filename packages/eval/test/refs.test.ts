@@ -170,6 +170,10 @@ test(
     expect(trees[0]).toBe(trees[2]);
     expect(trees[1]).toBe(trees[3]);
     for (const tree of trees) expect(tree).toContain("agentcli-eval-ref-");
+    // Each ref's example runs on the kernel of its own worktree, never the checkout's.
+    expect(started.map((run) => run.kernel)).toEqual(
+      trees.map((tree) => join(tree, "packages/agentcli")),
+    );
     // The example at WITHOUT_REMOVE has no `remove` command; HEAD's has.
     expect((await fake.probed()).map((p) => p.removeExit)).toEqual([2, 0, 2, 0]);
     // The prompt and fixture are the checkout's whatever the ref; WITHOUT_REMOVE has no eval package at all.

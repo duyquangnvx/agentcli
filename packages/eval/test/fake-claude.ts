@@ -40,6 +40,7 @@ const Started = z.object({
   files: z.array(z.string()),
   store: z.string(),
   shim: z.string(),
+  kernel: z.string().nullable(),
 });
 const Ended = z.object({ event: z.literal("end"), n: z.number(), at: z.number() });
 const Hanging = z.object({
@@ -80,7 +81,8 @@ export interface FakeOptions {
 
 // The fake is a Node script with this Node as its interpreter, since a run's PATH holds no node.
 const script = (dir: string, options: FakeOptions) => `#!${process.execPath}
-const { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const argv = process.argv.slice(2);
 if (argv.includes("--version")) { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0); }
@@ -94,7 +96,15 @@ for (;; n++) { try { mkdirSync(dir + "/runs/" + n); break; } catch {} }
 const log = (entry) => appendFileSync(dir + "/log.jsonl", JSON.stringify({ n, at: Date.now(), ...entry }) + "\\n");
 const files = readdirSync(process.cwd());
 const shim = readFileSync(process.env.PATH.split(":")[0] + "/todo", "utf8");
-log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: readFileSync(process.env.TODO_FILE, "utf8"), shim });
+const kernelFrom = (example) => {
+  for (let at = dirname(example); at !== dirname(at); at = dirname(at)) {
+    try { return realpathSync(join(at, "node_modules/@duyquangnvx/agentcli")); } catch {}
+  }
+  return null;
+};
+const example = /'([^']*\\.ts)'/.exec(shim);
+const kernel = example ? kernelFrom(example[1]) : null;
+log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: readFileSync(process.env.TODO_FILE, "utf8"), shim, kernel });
 mkdirSync(dir + "/started/" + n);
 writeFileSync("marker-" + n, "");
 const behaviour = behaviours[(n - 1) % behaviours.length];
