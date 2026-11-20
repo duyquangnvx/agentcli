@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import {
   type Clock,
@@ -11,10 +11,10 @@ import {
 const fixedClock = (at: number): Clock => ({ now: () => at, sleep: async () => undefined });
 
 test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run was given", async () => {
-  const seen: Record<string, number> = {};
+  const seen: Record<string, Clock> = {};
   const stamp = defineResource({
     create: (ctx) => {
-      seen.create = ctx.clock.now();
+      seen.create = ctx.clock;
       return null;
     },
   });
@@ -23,7 +23,7 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
     input: z.object({}),
     uses: { stamp },
     run: (_input, ctx) => {
-      seen.run = ctx.clock.now();
+      seen.run = ctx.clock;
       return null;
     },
   });
@@ -33,11 +33,11 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
     output: z.null(),
     effect: "write",
     plan: (_input, ctx) => {
-      seen.plan = ctx.clock.now();
+      seen.plan = ctx.clock;
       return null;
     },
     apply: (_changes, ctx) => {
-      seen.apply = ctx.clock.now();
+      seen.apply = ctx.clock;
       return null;
     },
   });
@@ -45,12 +45,8 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
   const clock = fixedClock(1_700_000_000_000);
   expect((await cli.run(["show"], { clock })).exitCode).toBe(0);
   expect((await cli.run(["add"], { clock })).exitCode).toBe(0);
-  expect(seen).toEqual({
-    create: 1_700_000_000_000,
-    run: 1_700_000_000_000,
-    plan: 1_700_000_000_000,
-    apply: 1_700_000_000_000,
-  });
+  expect(Object.keys(seen).sort()).toEqual(["apply", "create", "plan", "run"]);
+  for (const each of Object.values(seen)) expect(each).toBe(clock);
 });
 
 test("without a clock, ctx.clock.now() is milliseconds since the Unix epoch", async () => {
@@ -105,4 +101,29 @@ test("createCli rejects a uses key named clock", () => {
 
 test("the kernel exports the default wait of a Job Command, in seconds", () => {
   expect(DEFAULT_WAIT_S).toBe(600);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test("on the system clock, a wall clock set back during a check does not stretch the wait", async () => {
+  let checks = 0;
+  const status = defineCommand({
+    description: "Show.",
+    input: z.object({}),
+    output: z.literal("running"),
+    job: { done: () => false },
+    run: () => {
+      checks += 1;
+      const set = Date.now() - 30_000;
+      vi.spyOn(Date, "now").mockReturnValue(set);
+      return "running" as const;
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { status } });
+  const r = await cli.run(["status", "--wait", "0"]);
+  expect(checks).toBe(1);
+  expect(r.data).toBe("running");
+  expect(r.next).toEqual({ command: "x status" });
 });

@@ -23,7 +23,7 @@ import {
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { invoke, type Runtime } from "./invoke.ts";
-import { type Clock, systemClock } from "./job.ts";
+import { type Clock, monotonicClock, systemClock } from "./job.ts";
 import {
   type DryRun,
   type ErrorBody,
@@ -102,7 +102,7 @@ interface Io {
 interface Host
   extends Pick<
     Runtime,
-    "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock"
+    "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock" | "waitClock"
   > {
   readonly isTTY: boolean;
 }
@@ -213,9 +213,9 @@ export function createCli(config: CliConfig): Cli {
 
   const lineOf = (definition: Command, input: Readonly<Record<string, unknown>>): string => {
     const named = tree.of(definition);
-    if (!named) throw new Error("ctx.fail's run names a command that is not in this CLI.");
+    if (!named) throw new Error("A fail's run names a command that is not in this CLI.");
     const issue = commandLineIssue(named, input, labelOf(named.path));
-    if (issue) throw new Error(`ctx.fail's run input for "${labelOf(named.path)}" ${issue}`);
+    if (issue) throw new Error(`A fail's run input for "${labelOf(named.path)}" ${issue}`);
     return offeredLine(config.name, named, input);
   };
 
@@ -301,6 +301,7 @@ export function createCli(config: CliConfig): Cli {
           replaced: host.replaced,
           cancellation,
           clock: host.clock,
+          waitClock: host.waitClock,
         },
         job,
       ),
@@ -351,6 +352,7 @@ export function createCli(config: CliConfig): Cli {
             (options.resources ?? []).map(({ resource, value }) => [resource, value]),
           ),
           clock: options.clock ?? systemClock,
+          waitClock: options.clock ?? monotonicClock,
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -392,6 +394,7 @@ export function createCli(config: CliConfig): Cli {
             signal: cancel.signal,
             replaced: new Map(),
             clock: systemClock,
+            waitClock: monotonicClock,
           },
         );
         process.exitCode = exitCode;

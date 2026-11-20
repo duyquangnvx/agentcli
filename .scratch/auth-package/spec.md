@@ -180,6 +180,10 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - `next` from `ctx.again` keeps `--fields` and `--json` as the call gave them, as a job's status call does; `--fields` also projects its data, as any result's.
 - `Again<O>` and `AgainContext<O>` are exported as types, as `Resume` and `ResumeContext` are. `ctx.again` takes `z.input<O>`, as `apply`'s return does.
 - A resource's `run` renders against the tree of the call whose command uses the resource; a command that tree does not hold fails the call as `INTERNAL`, as a command's `ctx.fail` does.
+- Only an `Again` made by the call's own `ctx.again` continues it, checked through a set kept for that call. An `Again` saved from another call, or an object with `Again`'s prototype, is plain data checked against `output`, never an `INTERNAL` failure, so a destructive command can never emit a `next` without `--confirm`. The types already limit `Again` to a non-job write's `apply`, except where `output`'s input type accepts any object, such as `z.object({ data: z.unknown() })`, which a class instance fits structurally; the run-time check covers that.
+- When `apply` returned `ctx.again` but the call cannot be rendered as a Command Line, such as a NUL character given through `--input`, the call still prints its data with exit 0, writes no `next`, and logs that it must be repeated with the same input through `--input`. The change already happened, so failing would invite a second one, and a log line, not `details`, fits a success, which has no Error Line.
+- `ctx.clock.now()` is epoch milliseconds, but a Job Command's wait measures its deadline on a monotonic clock when `cli.run` was given no clock and under `main`. A clock passed to `cli.run` is used for both, so tests still control time.
+- A `run` naming a command outside the CLI fails with `A fail's run names a command that is not in this CLI.`, since a Resource's `fail` raises it too.
 - `apply`'s return is not a context that keeps literals: an enum field returned from `apply` needs `as const`, with or without `ctx.again`. This predates slice 01 and is left as is.
 
 ### Slices

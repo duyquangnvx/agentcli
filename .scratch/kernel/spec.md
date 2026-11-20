@@ -166,7 +166,7 @@ Changes and clarifications so far:
 - **`configDir(cli, env)` reads `HOME` from `env` before the user's home folder** (setup-package slice 03 review): `$XDG_CONFIG_HOME/<name>`, else `$HOME/.config/<name>`, else `os.homedir()/.config/<name>`. A test that points `HOME` at a scratch folder through `cli.run`'s `env` then keeps an extension's files there too, and setup needs no fallback of its own.
 - **A read job whose `next` cannot be rendered fails as `INVALID_INPUT`**, as a dry run does (slice 10): the call came from the caller's input, such as a NUL in `--input`. A write job whose `ctx.resume` input fails the status command's schema or round trip fails as `OUTPUT_INVALID`, a bug in the CLI.
 - **`ctx.again(output)` on `apply` of a non-job `write` command, returning the nominal `Again`** ([auth-package spec](../auth-package/spec.md), slice 01): the data is `output`, checked against `output`, and `next` repeats the call from its input. On a TTY the line reads `waiting:`. `AgainContext<O>` and `Again` are exported as types, as `ResumeContext` and `Resume` are.
-- **`ctx.clock` on every Context and the ResourceContext, and `Clock.now()` in epoch milliseconds** (auth-package slice 01): the system clock reads `Date.now()`, so a time written by one process is read by another. `clock` is a reserved `uses` key, and `DEFAULT_WAIT_S` is exported.
+- **`ctx.clock` on every Context and the ResourceContext, and `Clock.now()` in epoch milliseconds** (auth-package slice 01): the system clock reads `Date.now()`, so a time written by one process is read by another; a Job Command's wait still measures on a monotonic clock unless `cli.run` was given one. `clock` is a reserved `uses` key, and `DEFAULT_WAIT_S` is exported.
 
 ### Layout
 

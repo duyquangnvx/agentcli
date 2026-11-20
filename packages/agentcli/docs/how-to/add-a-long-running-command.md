@@ -80,6 +80,8 @@ Both commands gain `--wait <seconds>`, an integer from 0 to 600, default 600. Do
 - **SIGINT or SIGTERM while waiting** ends the same way at once, so an agent's harness that kills a long command still gets the job back. A signal before any status was seen ends as that check fails.
 - **Once `apply` started the job, every failure leads back to it.** A failing check, a status the output cannot print, or a `ctx.resume` input the status command rejects or throws on ends with an Error Line whose `hint` names the status command with its input; when that call cannot be rendered, the hint names the status command and `details.job` holds the input. A failure that would be retryable exits 1 instead, since re-running the write would start a second job. A signal after the job started but before any status was seen, during `apply` or before the first check ends (past the 2 s grace if that check ignores it), exits 130 or 143 and, unlike any other cancelled call, ends stderr with a `CANCELLED` Error Line naming the status command; no check starts after it. Once a status was seen, a signal while waiting ends the call with exit 0, that status and `next`, as the wait ending does.
 
+An agent on a harness that does not move a long command to the background, such as Codex or Gemini CLI, should pass `--wait 60` and follow `next`. A CLI with Job Commands says so in its Skill.
+
 ## A write still waiting, without a job
 
 A write that waits on something outside the CLI, such as a person approving a sign-in in a browser, can end each call at once and ask the caller to repeat it. Its `apply` returns `ctx.again(output)`:
@@ -101,11 +103,9 @@ export const login = defineCommand({
 });
 ```
 
-- **The data is `output`**, checked against `output` like any result, and the call exits 0 with stderr ending in `{"next":{"command":"acme login"}}`: the same call, built from its input, keeping `--fields` and `--json`, without `--dry-run` or a cursor. On a TTY it reads `waiting: acme login`.
-- **Only a `write` command that is not a Job Command gets `ctx.again`**: a destructive repeat would need `--confirm`, and a write job already continues through `ctx.resume`. Like `ctx.resume`, only `ctx.again` makes what `apply` returns.
-- **`ctx.clock`** is on every Context: read the time and sleep with it, not `Date.now()` or `setTimeout`, so a test's fake clock covers the wait. A wait meant to match a Job Command's uses the exported `DEFAULT_WAIT_S`.
-
-An agent on a harness that does not move a long command to the background, such as Codex or Gemini CLI, should pass `--wait 60` and follow `next`. A CLI with Job Commands says so in its Skill.
+- **The data is `output`**, checked against `output` like any result, and the call exits 0 with stderr ending in `{"next":{"command":"acme login"}}`: the same call, built from its input, keeping `--fields` and `--json`, without `--dry-run` or a cursor. On a TTY it reads `waiting: acme login`. When the call cannot be written as a Command Line, such as a NUL character given through `--input`, the data still prints with exit 0, and in place of `next` a log line says to repeat the call with the same input through `--input`.
+- **Only a `write` command that is not a Job Command gets `ctx.again`**: a destructive repeat would need `--confirm`, and a write job already continues through `ctx.resume`. Only what the call's own `ctx.again` returned continues it: an `Again` saved from another call, or an object made to look like one, is plain data, checked against `output`.
+- **`ctx.clock`** is on every Context: read the time and sleep with it, not `Date.now()` or `setTimeout`, so a test's fake clock covers the wait. `ctx.clock.now()` is wall-clock time; a Job Command's own wait runs on a monotonic clock under `main`, so a wall clock set back cannot stretch it. A wait meant to match a Job Command's uses the exported `DEFAULT_WAIT_S`.
 
 ## Testing
 

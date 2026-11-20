@@ -644,3 +644,30 @@ test("a resource's fail with run puts Run: and that command's real path in the h
   expect(r.exitCode).toBe(5);
   expect(r.error?.hint).toBe("Sign in first. Run: x account login --scope 'repo read'");
 });
+
+test("a resource's fail with run naming a command outside the CLI fails as INTERNAL, naming a fail's run", async () => {
+  const login = defineCommand({
+    description: "Sign in.",
+    input: z.object({}),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  const auth = defineResource({
+    errors: { AUTH_REQUIRED: { exit: "permission", description: "Sign in first." } },
+    create: (ctx) => {
+      throw ctx.fail("AUTH_REQUIRED", "Not signed in.", { run: { command: login, input: {} } });
+    },
+  });
+  const show = defineCommand({
+    description: "Show.",
+    input: z.object({}),
+    uses: { auth },
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  const r = await createCli({ name: "x", version: "1.0.0", commands: { show } }).run(["show"]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toMatch(/A fail's run names a command that is not in this CLI/);
+  expect(r.error?.message).not.toMatch(/ctx\.fail/);
+});

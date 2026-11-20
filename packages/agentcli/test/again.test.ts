@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
@@ -43,11 +44,17 @@ test("that next keeps the flags the call was given and its positional, quoted as
   expect(r.data).toEqual({ state: "pending", code: "read write" });
 });
 
+/** The words a POSIX shell gives `line`, after the CLI name. */
+const shellWords = (line: string): string[] =>
+  execFileSync("sh", ["-c", `printf '%s\\0' ${line}`], { encoding: "utf8" })
+    .split("\0")
+    .slice(1, -1);
+
 test("running the next a ctx.again result names repeats the call, which then ends without next", async () => {
   const cli = signIn();
-  await cli.run(["auth", "login", "repo"]);
-  const r = await cli.run(["auth", "login", "repo"]);
-  expect(r.data).toEqual({ state: "done", code: "repo" });
+  const first = await cli.run(["auth", "login", "O'Brien's repo", "--label", "a b"]);
+  const r = await cli.run(shellWords(first.next?.command ?? ""));
+  expect(r.data).toEqual({ state: "done", code: "O'Brien's repo" });
   expect(r.stderr).toBe("");
   expect(r.next).toBeUndefined();
 });
@@ -141,4 +148,122 @@ test("root help's output contract says next may repeat a write still waiting", a
     'A list with more items, a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}',
   );
   expect(help).toContain("or the same write, which the caller repeats to go on.");
+});
+
+const Boxed = z.object({ data: z.unknown() });
+
+test("only an Again the call's own ctx.again made continues the call: others are plain data", async () => {
+  let saved: unknown;
+  const save = defineCommand({
+    description: "Save.",
+    input: z.object({}),
+    output: Boxed,
+    effect: "write",
+    plan: () => null,
+    apply: (_changes, ctx) => {
+      const made = ctx.again({ data: "first" });
+      saved = made;
+      return made;
+    },
+  });
+  const forged = defineCommand({
+    description: "Forge.",
+    input: z.object({}),
+    output: Boxed,
+    effect: "write",
+    plan: () => null,
+    apply: (_changes, ctx) => {
+      const fake: unknown = Object.create(Object.getPrototypeOf(ctx.again({ data: "x" })));
+      return Object.assign(fake as object, { data: "forged" });
+    },
+  });
+  const plain = defineCommand({
+    description: "Plain.",
+    input: z.object({}),
+    output: Boxed,
+    effect: "write",
+    plan: () => null,
+    apply: () => ({ data: "plain" }),
+  });
+  const remove = defineCommand({
+    description: "Remove.",
+    input: z.object({ id: z.string().describe("Id") }),
+    output: Boxed,
+    effect: "destructive",
+    target: "id",
+    plan: () => null,
+    apply: () => saved as z.input<typeof Boxed>,
+  });
+  const reused = defineCommand({
+    description: "Reuse.",
+    input: z.object({}),
+    output: Boxed,
+    effect: "write",
+    plan: () => null,
+    apply: () => saved as z.input<typeof Boxed>,
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { save, forged, plain, remove, reused },
+  });
+  expect((await cli.run(["save"])).next).toEqual({ command: "x save" });
+  for (const argv of [
+    ["forged"],
+    ["plain"],
+    ["remove", "--id", "a", "--confirm", "a"],
+    ["reused"],
+  ]) {
+    const r = await cli.run(argv);
+    expect(r.exitCode, argv.join(" ")).toBe(0);
+    expect(r.next, argv.join(" ")).toBeUndefined();
+    expect(r.stderr, argv.join(" ")).toBe("");
+  }
+});
+
+test("a ctx.again result whose call cannot be rendered still prints its data, exits 0 and logs how to repeat it", async () => {
+  const cli = signIn();
+  const r = await cli.run(["auth", "login", "--input", "-"], {
+    stdin: JSON.stringify({ scope: "a\u0000b" }),
+  });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({ state: "pending", code: "a\u0000b" });
+  expect(r.next).toBeUndefined();
+  expect(r.stderr).toBe(
+    '"x auth login" is still waiting; repeat it with the same input through --input, since its call does not survive its command line: --scope holds a NUL character, which a shell argument cannot carry.',
+  );
+});
+
+test("a ctx.again result keeps --fields in next and projects its data by them", async () => {
+  const r = await signIn().run(["auth", "login", "repo", "--fields", "state"]);
+  expect(r.data).toEqual({ state: "pending" });
+  expect(r.next).toEqual({ command: "x auth login repo --fields state" });
+});
+
+test("a dry run of a write that would return ctx.again calls only plan and hands back the call", async () => {
+  const r = await signIn().run(["auth", "login", "repo", "--dry-run"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({ scope: "repo" });
+  expect(r.dryRun).toEqual({ command: "x auth login repo" });
+  expect(r.next).toBeUndefined();
+});
+
+test("an apply that returns ctx.again within the grace after a signal keeps its outcome, next included", async () => {
+  const cancel = new AbortController();
+  const login = defineCommand({
+    description: "Sign in.",
+    input: z.object({}),
+    output: Sign,
+    effect: "write",
+    plan: () => null,
+    apply: (_changes, ctx) => {
+      cancel.abort("SIGINT");
+      return ctx.again({ state: "pending", code: String(ctx.signal.aborted) });
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { login } });
+  const r = await cli.run(["login"], { signal: cancel.signal });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({ state: "pending", code: "true" });
+  expect(r.next).toEqual({ command: "x login" });
 });

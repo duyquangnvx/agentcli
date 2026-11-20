@@ -37,6 +37,9 @@ export const systemClock: Clock = {
     }),
 };
 
+/** The system clock with `now()` from a monotonic source, so a wall clock set back or forward cannot stretch or cut a wait. */
+export const monotonicClock: Clock = { now: () => performance.now(), sleep: systemClock.sleep };
+
 /** How polling ended: the job finished, or the wait ran out or was cancelled with this latest status. */
 export interface Polled {
   readonly status: unknown;

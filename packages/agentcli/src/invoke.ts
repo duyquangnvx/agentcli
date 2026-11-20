@@ -48,8 +48,10 @@ export interface Runtime {
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
   readonly cancellation: Pick<Cancellation, "adopt">;
-  /** What `ctx.clock` holds and a Job Command's wait is measured and slept with. */
+  /** What `ctx.clock` holds. */
   readonly clock: Clock;
+  /** What a Job Command's wait is measured and slept with: the clock `cli.run` was given, else a monotonic one. */
+  readonly waitClock: Clock;
   /** Told once a write job's `apply` started a job, so every way the call ends points back at it. */
   readonly onStarted: (way: WayBack) => void;
 }
@@ -180,7 +182,7 @@ interface Call {
   readonly command: Compiled;
   readonly label: string;
   readonly runtime: Runtime;
-  /** When the call started, by the runtime's clock: a job's wait counts from here. */
+  /** When the call started, by the runtime's wait clock: a job's wait counts from here. */
   readonly startedAt: number;
   /** The input as the caller gave it, before the schema transformed it. */
   readonly given: Readonly<Record<string, unknown>>;
@@ -236,7 +238,7 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
   const polled = await poll(check, shape.done, {
     startedAt: call.startedAt,
     waitS,
-    clock: runtime.clock,
+    clock: runtime.waitClock,
     signal: runtime.signal,
   });
   const data = projected(polled.status, call.paths);
@@ -251,20 +253,18 @@ async function runReadJob(call: Call): Promise<Outcome> {
     status: call.command,
     input: rest,
     waitS,
-    line: () => sameCall(call, without(call.given, WAIT), "A job still running"),
+    line: () => {
+      const given = without(call.given, WAIT);
+      const issue = commandLineIssue(call.command, given, call.label);
+      if (issue) {
+        throw frameworkError(
+          "INVALID_INPUT",
+          `A job still running hands back its call as a Command Line, but this one ${issue}.`,
+        );
+      }
+      return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
+    },
   });
-}
-
-/** The call again, from `given`, keeping `--fields` and `--json`, checked to parse back. */
-function sameCall(call: Call, given: Readonly<Record<string, unknown>>, who: string): string {
-  const issue = commandLineIssue(call.command, given, call.label);
-  if (issue) {
-    throw frameworkError(
-      "INVALID_INPUT",
-      `${who} hands back its call as a Command Line, but this one ${issue}.`,
-    );
-  }
-  return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
 }
 
 /** `plan`'s changes, or the dry run's outcome when the call only previews them. */
@@ -346,19 +346,31 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   const plan = await planned(call, shape.plan, call.input);
   if (plan.kind === "preview") return plan.outcome;
   call.scope.proceed();
-  const ctx =
-    call.command.effect === "write"
-      ? { ...call.ctx, again: (output: unknown) => new Again(output) }
-      : call.ctx;
+  // Only what this call's ctx.again made continues it: a saved or forged Again is plain data.
+  const made = new WeakSet<Again>();
+  const again = (output: unknown): Again => {
+    const marker = new Again(output);
+    made.add(marker);
+    return marker;
+  };
+  const ctx = call.command.effect === "write" ? { ...call.ctx, again } : call.ctx;
   const returned: unknown = await shape.apply(plan.changes, ctx);
-  const again = returned instanceof Again;
+  const continues = returned instanceof Again && made.has(returned);
   const data = projected(
-    conform(call.command, again ? returned.data : returned, call.label),
+    conform(call.command, continues ? returned.data : returned, call.label),
     call.paths,
   );
-  if (!again) return { kind: "done", data };
-  const next = { command: sameCall(call, call.given, "A write still waiting") };
-  return { kind: "done", data, continued: { by: "again", next } };
+  if (!continues) return { kind: "done", data };
+  // apply already ran, so a call that cannot be rendered still ends with its data.
+  const issue = commandLineIssue(call.command, call.given, call.label);
+  if (issue) {
+    call.runtime.log(
+      `"${call.label}" is still waiting; repeat it with the same input through --input, since its call ${issue}.`,
+    );
+    return { kind: "done", data };
+  }
+  const command = commandLine(call.runtime.cli.name, call.command, call.given, carriedOf(call));
+  return { kind: "done", data, continued: { by: "again", next: { command } } };
 }
 
 async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
@@ -390,7 +402,7 @@ export async function invoke(
   label: string,
   runtime: Runtime,
 ): Promise<Outcome> {
-  const startedAt = runtime.clock.now();
+  const startedAt = runtime.waitClock.now();
   const paths = options.fields === undefined ? undefined : pathsOf(options.fields);
   // A dry run prints the changes, which no schema describes.
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
