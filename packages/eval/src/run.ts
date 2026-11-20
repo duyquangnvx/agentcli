@@ -5,10 +5,26 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { inPool, type Mode, type RunRecord, type RunSpec, runOne, SYSTEM_PATH } from "./batch.ts";
+import {
+  CHECKOUT_EXAMPLE,
+  inPool,
+  type Mode,
+  type RunRecord,
+  type RunSpec,
+  runOne,
+  SYSTEM_PATH,
+} from "./batch.ts";
 import { findOnPath, versionOf } from "./claude.ts";
 import { redact } from "./redact.ts";
-import { latestTokens, renderReport, writeReport } from "./report.ts";
+import {
+  buildRefs,
+  EXAMPLE_PATH,
+  findBuilder,
+  removeWorktrees,
+  resolveRefs,
+  type Worktree,
+} from "./refs.ts";
+import { latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
 import { validVersion } from "./stream.ts";
 import { type Task, taskById, taskIds } from "./tasks.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
@@ -16,7 +32,7 @@ import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
 export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_PARALLEL = 3;
 export const DEFAULT_REPEATS = 5;
-const CHECKOUT_REF = "checkout";
+const THE_CHECKOUT: RefMeta = { name: "checkout", commit: null };
 const WITHOUT_SKILL: Mode = "without-skill";
 const RESULTS_DIR = fileURLToPath(new URL("../results", import.meta.url));
 const ESTIMATE_GUESS = "guess";
@@ -33,6 +49,7 @@ const env = z.object({
     .string()
     .default(RESULTS_DIR)
     .describe("Folder reports are written to and the estimate reads"),
+  HOME: z.string().optional().describe("Passed to git and pnpm when building a --ref"),
   TMPDIR: z
     .string()
     .default(tmpdir())
@@ -80,6 +97,31 @@ async function settingsAbove(base: string): Promise<string | null> {
   }
 }
 
+interface Batch {
+  readonly tasks: readonly number[];
+  readonly refs: readonly RefMeta[];
+  readonly modes: readonly Mode[];
+  readonly repeats: number;
+}
+
+function runSpecs(batch: Batch, examples: ReadonlyMap<string, string>): RunSpec[] {
+  const tasks = batch.tasks.map(taskById).filter((t): t is Task => t !== undefined);
+  const repeats = Array.from({ length: batch.repeats }, (_, i) => i + 1);
+  return repeats.flatMap((repeat) =>
+    batch.refs.flatMap(({ name }) =>
+      batch.modes.flatMap((mode) =>
+        tasks.map((task) => ({
+          task,
+          ref: name,
+          example: examples.get(name) ?? CHECKOUT_EXAMPLE,
+          mode,
+          repeat,
+        })),
+      ),
+    ),
+  );
+}
+
 export const run = defineCommand({
   description: "Run Claude Code headless on the eval tasks and write a report.",
   input: z.object({
@@ -87,6 +129,12 @@ export const run = defineCommand({
       .array(z.number().int())
       .default(taskIds)
       .describe("Task number to run; repeat the flag for several (default all)"),
+    ref: z
+      .array(z.string().min(1))
+      .default([])
+      .describe(
+        "Git ref to build in a worktree and run; repeat the flag to compare refs, each against the first (default the checkout as it is)",
+      ),
     model: z.string().default(DEFAULT_MODEL).describe("Full model id each run uses"),
     parallel: z.number().int().min(1).default(DEFAULT_PARALLEL).describe("Runs alive at once"),
     repeats: z.number().int().min(1).default(DEFAULT_REPEATS).describe("Runs per task and mode"),
@@ -102,6 +150,20 @@ export const run = defineCommand({
   env,
   errors: {
     UNKNOWN_TASK: { exit: "usage", description: "--task names no eval task." },
+    UNKNOWN_REF: { exit: "usage", description: "--ref names no commit of this repo." },
+    DUPLICATE_REF: { exit: "usage", description: "The same --ref is given twice." },
+    REF_UNSUPPORTED: {
+      exit: "usage",
+      description: `--ref names a commit from before the kernel rewrite, without ${EXAMPLE_PATH}.`,
+    },
+    TOOL_NOT_FOUND: {
+      exit: "failure",
+      description: "--ref is given but `git` or `pnpm` is not on PATH.",
+    },
+    REF_BUILD_FAILED: {
+      exit: "failure",
+      description: "A --ref's worktree could not be added or installed; no run started.",
+    },
     RUNS_MISMATCH: {
       exit: "usage",
       description: "--runs is missing or differs from the planned count.",
@@ -130,7 +192,30 @@ export const run = defineCommand({
       });
     }
     const results = ctx.env.EVAL_RESULTS_DIR;
-    const refs = [CHECKOUT_REF];
+    const resolved = input.ref.length === 0 ? null : await resolveRefs(ctx.env, input.ref);
+    if (resolved?.kind === "duplicate") {
+      throw ctx.fail("DUPLICATE_REF", `--ref ${resolved.ref} is given twice.`, {
+        hint: "Give each ref once.",
+      });
+    }
+    if (resolved?.kind === "no-git") {
+      throw ctx.fail("TOOL_NOT_FOUND", "No `git` on PATH to resolve --ref.", {
+        hint: "Put the folder holding `git` on PATH, or run without --ref.",
+      });
+    }
+    if (resolved?.kind === "pre-rewrite") {
+      throw ctx.fail(
+        "REF_UNSUPPORTED",
+        `Ref ${resolved.ref} predates the kernel rewrite: it has no ${EXAMPLE_PATH}.`,
+        { hint: "Pass a ref from after the example moved to examples/todo." },
+      );
+    }
+    if (resolved?.kind === "unknown") {
+      throw ctx.fail("UNKNOWN_REF", `Ref ${resolved.ref} names no commit of this repo.`, {
+        hint: "Pass a branch, tag or commit that `git rev-parse` reads in this checkout.",
+      });
+    }
+    const refs: readonly RefMeta[] = resolved?.variants ?? [THE_CHECKOUT];
     const modes = [WITHOUT_SKILL];
     const runs = input.task.length * refs.length * modes.length * input.repeats;
     const latest = await latestTokens(results).catch((error: unknown) => {
@@ -142,6 +227,7 @@ export const run = defineCommand({
     const price = priceOf(input.model, perRun);
     const flags = [
       ...input.task.map((id) => `--task ${id}`),
+      ...input.ref.map((ref) => `--ref ${shellWord(ref)}`),
       `--model ${shellWord(input.model)}`,
       `--parallel ${input.parallel}`,
       `--repeats ${input.repeats}`,
@@ -204,32 +290,57 @@ export const run = defineCommand({
         hint: "Install Claude Code, or put the folder holding `claude` on PATH.",
       });
     }
-    const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
-    const log = (message: string) => ctx.log(redact(message, token));
-    const startedAt = new Date(ctx.clock.now());
-    const tasks = plan.tasks.map(taskById).filter((t): t is Task => t !== undefined);
-    const specs: RunSpec[] = Array.from({ length: plan.repeats }, (_, i) => i + 1).flatMap(
-      (repeat) =>
-        plan.refs.flatMap((ref) =>
-          plan.modes.flatMap((mode) => tasks.map((task) => ({ task, ref, mode, repeat }))),
-        ),
+    const variants = plan.refs.flatMap((ref) =>
+      ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit }],
     );
-    const context = { claude, tempBase, model: plan.model, token, clock: ctx.clock };
-    const records = await inPool(specs, plan.parallel, ctx.signal, async (spec, signal) => {
-      const record = await runOne(spec, { ...context, signal });
-      log(summaryOf(record));
-      return record;
-    });
-    if (ctx.signal.aborted) {
-      throw ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
-        hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
+    const builder = await findBuilder(ctx.env, variants);
+    if (builder.kind === "missing") {
+      throw ctx.fail("TOOL_NOT_FOUND", `No \`${builder.tool}\` on PATH to build a --ref.`, {
+        hint: `Put the folder holding \`${builder.tool}\` on PATH, or run without --ref.`,
       });
     }
-    const version =
-      records.find((r) => r.version !== null)?.version ??
-      validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
-    const meta = { model: plan.model, version, refs: plan.refs, repeats: plan.repeats, startedAt };
-    const report = await writeReport(results, meta, redact(renderReport(meta, records), token));
-    return { ...tallyOf(records), report };
+    const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
+    const log = (message: string) => ctx.log(redact(message, token));
+    const cancelled = () =>
+      ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
+        hint: `Its runs were stopped, its worktrees removed and no report was written; start it again with ${plan.command}.`,
+      });
+    const worktrees: Worktree[] = [];
+    try {
+      const keep = (worktree: Worktree) => worktrees.push(worktree);
+      const built = await buildRefs(builder, variants, tempBase, ctx.signal, keep, log);
+      if (built.kind === "cancelled") throw cancelled();
+      if (built.kind === "failed") {
+        throw ctx.fail("REF_BUILD_FAILED", `Cannot build ref ${built.ref}: ${built.step} failed.`, {
+          hint: "Check that the ref's lockfile installs with this pnpm; no run was started.",
+          details: { ref: built.ref, step: built.step, output: redact(built.output, token) },
+        });
+      }
+      const startedAt = new Date(ctx.clock.now());
+      const specs = runSpecs(plan, built.examples);
+      const context = { claude, tempBase, model: plan.model, token, clock: ctx.clock };
+      const records = await inPool(specs, plan.parallel, ctx.signal, async (spec, signal) => {
+        const record = await runOne(spec, { ...context, signal });
+        log(summaryOf(record));
+        return record;
+      });
+      if (ctx.signal.aborted) throw cancelled();
+      const version =
+        records.find((r) => r.version !== null)?.version ??
+        validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
+      const meta = {
+        model: plan.model,
+        version,
+        refs: plan.refs,
+        repeats: plan.repeats,
+        startedAt,
+      };
+      const report = await writeReport(results, meta, redact(renderReport(meta, records), token));
+      return { ...tallyOf(records), report };
+    } finally {
+      for (const refused of await removeWorktrees(builder, worktrees)) {
+        log(`git refused to remove a worktree, so its folder was deleted and pruned: ${refused}`);
+      }
+    }
   },
 });

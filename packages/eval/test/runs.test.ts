@@ -1,89 +1,19 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
-import type { Clock } from "@duyquangnvx/agentcli";
+import { readdir, readFile } from "node:fs/promises";
+import { relative } from "node:path";
 import { expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
 import {
-  type Behaviour,
-  FAKE_VERSION,
-  type FakeClaude,
-  fakeClaude,
-  type Logged,
-} from "./fake-claude.ts";
-
-const TOKEN = "sk-ant-oat-secret-token";
-const TEST_TIMEOUT_MS = 180_000;
-const POLL_MS = 20;
-const EVENTUALLY_MS = 30_000;
-const FIXTURE = new URL("../fixtures/task-2.json", import.meta.url);
-const PROMPT = 'Mark "File taxes" done. Use the `todo` CLI.';
-
-interface Batch {
-  readonly fake: FakeClaude;
-  readonly result: Awaited<ReturnType<typeof cli.run>>;
-  readonly report: string;
-  readonly results: string;
-}
-
-interface BatchOptions {
-  readonly holdMs?: number;
-  readonly barrier?: number;
-  readonly clock?: (fake: FakeClaude) => Clock;
-  readonly path?: (fake: FakeClaude) => string;
-  readonly signal?: (fake: FakeClaude) => AbortSignal;
-}
-
-async function batch(
-  behaviours: readonly Behaviour[],
-  argv: readonly string[],
-  options: BatchOptions = {},
-): Promise<Batch> {
-  const fake = await fakeClaude({ behaviours, holdMs: options.holdMs, barrier: options.barrier });
-  const results = await mkdtemp(join(tmpdir(), "eval-results-"));
-  const env = {
-    CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
-    EVAL_RESULTS_DIR: results,
-    PATH: options.path?.(fake) ?? fake.bin,
-  };
-  const clock = options.clock?.(fake);
-  const signal = options.signal?.(fake);
-  const result = await cli.run(["run", ...argv], {
-    env,
-    ...(clock ? { clock } : {}),
-    ...(signal ? { signal } : {}),
-  });
-  const path = (result.data as { report?: string } | undefined)?.report;
-  const report = path ? await readFile(path, "utf8") : "";
-  return { fake, result, report, results };
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function eventually(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-  const deadline = Date.now() + EVENTUALLY_MS;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`Still not true after ${EVENTUALLY_MS} ms: ${what}`);
-    await sleep(POLL_MS);
-  }
-}
-
-const whenHanging = (fake: FakeClaude, count: number, signal?: AbortSignal) =>
-  eventually(
-    async () => signal?.aborted === true || (await fake.hanging()).length >= count,
-    "runs hanging",
-  );
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-    throw error;
-  }
-};
+  batch,
+  eventually,
+  FIXTURE,
+  isRunning,
+  PROMPT,
+  TEST_TIMEOUT_MS,
+  TOKEN,
+  whenHanging,
+} from "./eval-batch.ts";
+import { FAKE_VERSION, type Logged } from "./fake-claude.ts";
 
 const mostAlive = (log: readonly Logged[]): number => {
   let alive = 0;
@@ -115,7 +45,7 @@ test(
       "| 2 | checkout | without-skill | 4/5 | 0 | 1–5 | 1–1 | 11150–55750 |",
     );
     expect(report).toMatch(
-      /\| Repeat \| Tasks passed \|\n.*\n\| 1 \| 1 \|\n\| 2 \| 1 \|\n\| 3 \| 0 \|\n\| 4 \| 1 \|\n\| 5 \| 1 \|/,
+      /\| Repeat \| checkout, without-skill \|\n.*\n\| 1 \| 1 \|\n\| 2 \| 1 \|\n\| 3 \| 0 \|\n\| 4 \| 1 \|\n\| 5 \| 1 \|/,
     );
   },
   TEST_TIMEOUT_MS,

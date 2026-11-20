@@ -1,0 +1,308 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { expect, test } from "vitest";
+import { cli } from "../src/cli.ts";
+import {
+  batch,
+  eventually,
+  FIXTURE,
+  PROMPT,
+  TEST_TIMEOUT_MS,
+  TOKEN,
+  whenHanging,
+} from "./eval-batch.ts";
+import { type FakeClaude, fakeClaude } from "./fake-claude.ts";
+
+// The last commit before the example moved to examples/todo, and one after it whose example has no `remove`.
+const PRE_REWRITE = "34bc5a1";
+const WITHOUT_REMOVE = "8b84b37";
+
+const git = (...args: string[]): string =>
+  execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
+
+const toolsEnv = async (path: string) => ({
+  CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
+  EVAL_RESULTS_DIR: await mkdtemp(join(tmpdir(), "eval-results-")),
+  PATH: path,
+  HOME: process.env.HOME ?? "",
+});
+
+test(
+  "--ref given twice plans each task on both refs, resolved to their commits, and the command repeats them",
+  async () => {
+    const env = await toolsEnv(process.env.PATH ?? "");
+    const r = await cli.run(
+      [
+        "run",
+        "--task",
+        "2",
+        "--repeats",
+        "3",
+        "--ref",
+        "HEAD",
+        "--ref",
+        WITHOUT_REMOVE,
+        "--dry-run",
+      ],
+      { env },
+    );
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({
+      refs: [
+        { name: "HEAD", commit: git("rev-parse", "HEAD") },
+        { name: WITHOUT_REMOVE, commit: git("rev-parse", WITHOUT_REMOVE) },
+      ],
+      runs: 6,
+      command: `pnpm eval run --task 2 --ref HEAD --ref ${WITHOUT_REMOVE} --model claude-opus-5-5 --parallel 3 --repeats 3 --runs 6`,
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const agentcliWorktrees = (): string[] =>
+  git("worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree ") && line.includes("agentcli-eval-ref-"));
+
+test(
+  "a ref from before the kernel rewrite is refused before any run, naming the ref, dry run included",
+  async () => {
+    const before = agentcliWorktrees();
+    const fake = await fakeClaude({ behaviours: ["pass"] });
+    const env = await toolsEnv(`${fake.bin}:${process.env.PATH ?? ""}`);
+    for (const extra of [["--dry-run"], ["--runs", "2"]]) {
+      const r = await cli.run(
+        ["run", "--task", "2", "--repeats", "1", "--ref", "HEAD", "--ref", PRE_REWRITE, ...extra],
+        { env },
+      );
+      expect(r.exitCode).toBe(2);
+      expect(r.error?.code).toBe("REF_UNSUPPORTED");
+      expect(r.error?.message).toContain(PRE_REWRITE);
+      expect(r.error?.message).toContain("examples/todo/todo.ts");
+    }
+    expect(await fake.started()).toEqual([]);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a ref naming no commit fails UNKNOWN_REF, and a ref given twice DUPLICATE_REF, before any run",
+  async () => {
+    const fake = await fakeClaude({ behaviours: ["pass"] });
+    const env = await toolsEnv(`${fake.bin}:${process.env.PATH ?? ""}`);
+    const unknown = await cli.run(
+      ["run", "--task", "2", "--repeats", "1", "--ref", "no-such-ref-x", "--runs", "1"],
+      { env },
+    );
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.error?.code).toBe("UNKNOWN_REF");
+    expect(unknown.error?.message).toContain("no-such-ref-x");
+    const twice = await cli.run(
+      ["run", "--task", "2", "--repeats", "1", "--ref", "HEAD", "--ref", "HEAD", "--runs", "2"],
+      { env },
+    );
+    expect(twice.error?.code).toBe("DUPLICATE_REF");
+    expect(await fake.started()).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "--ref without git or pnpm on PATH fails TOOL_NOT_FOUND naming the tool, before any run",
+  async () => {
+    const fake = await fakeClaude({ behaviours: ["pass"] });
+    const noGit = await cli.run(["run", "--task", "2", "--ref", "HEAD", "--dry-run"], {
+      env: await toolsEnv(fake.bin),
+    });
+    expect(noGit.error?.code).toBe("TOOL_NOT_FOUND");
+    expect(noGit.error?.message).toContain("`git`");
+    const noPnpm = await cli.run(
+      ["run", "--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      { env: await toolsEnv(`${fake.bin}:/usr/bin:/bin`) },
+    );
+    expect(noPnpm.error?.code).toBe("TOOL_NOT_FOUND");
+    expect(noPnpm.error?.message).toContain("`pnpm`");
+    expect(await fake.started()).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const worktreeOf = (shim: string): string => {
+  const example = /'([^']*\/examples\/todo\/todo\.ts)'/.exec(shim)?.[1] ?? "";
+  return example.slice(0, -"/examples/todo/todo.ts".length);
+};
+
+test(
+  "each ref runs the same tasks on its own worktree's todo, side by side in the report, and the worktrees are removed after",
+  async () => {
+    const before = agentcliWorktrees();
+    const { fake, result, report } = await batch(
+      ["probeRemove"],
+      [
+        "--task",
+        "2",
+        "--repeats",
+        "2",
+        "--ref",
+        WITHOUT_REMOVE,
+        "--ref",
+        "HEAD",
+        "--runs",
+        "4",
+        "--parallel",
+        "1",
+      ],
+      {
+        env: { HOME: process.env.HOME ?? "" },
+        path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.data).toMatchObject({ runs: 4, passed: 4 });
+    const started = await fake.started();
+    const trees = started.map((run) => worktreeOf(run.shim));
+    // Runs go repeat by repeat, each ref in the order given.
+    expect(new Set(trees).size).toBe(2);
+    expect(trees[0]).toBe(trees[2]);
+    expect(trees[1]).toBe(trees[3]);
+    for (const tree of trees) expect(tree).toContain("agentcli-eval-ref-");
+    // The example at WITHOUT_REMOVE has no `remove` command; HEAD's has.
+    expect((await fake.probed()).map((p) => p.removeExit)).toEqual([2, 0, 2, 0]);
+    // The prompt and fixture are the checkout's whatever the ref; WITHOUT_REMOVE has no eval package at all.
+    const fixture = await readFile(FIXTURE, "utf8");
+    for (const run of started) {
+      expect(run.argv.at(-1)).toBe(PROMPT);
+      expect(run.store).toBe(fixture);
+    }
+    expect(report).toContain(
+      `- Refs: ${WITHOUT_REMOVE} (${git("rev-parse", WITHOUT_REMOVE)}), HEAD (${git("rev-parse", "HEAD")})`,
+    );
+    expect(report).toMatch(
+      new RegExp(
+        `\\| 2 \\| ${WITHOUT_REMOVE} \\| without-skill \\| 2/2 \\|.*\\n\\| 2 \\| HEAD \\| without-skill \\| 2/2 \\|`,
+      ),
+    );
+    expect(report).toContain(`| 2 | without-skill | HEAD vs ${WITHOUT_REMOVE} | calls |`);
+    expect(basename((result.data as { report: string }).report)).toMatch(
+      new RegExp(`^\\d{4}-\\d{2}-\\d{2}-${WITHOUT_REMOVE}-HEAD\\.md$`),
+    );
+    for (const tree of trees) expect(existsSync(dirname(tree))).toBe(false);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const realPnpm = execFileSync("/usr/bin/which", ["pnpm"], { encoding: "utf8" }).trim();
+
+/** A `pnpm` first on PATH that runs `script` for the nth install, after writing `<dir>/install-<n>`; the others go to the real one. */
+async function fakePnpm(nth: number, script: string): Promise<{ bin: string; dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "fake-pnpm-"));
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "pnpm"),
+    `#!/bin/sh
+n=$(ls ${dir} | grep -c install-)
+n=$((n + 1))
+touch ${dir}/install-$n
+if [ "$n" = "${nth}" ]; then ${script}; fi
+exec ${realPnpm} "$@"
+`,
+    { mode: 0o755 },
+  );
+  return { bin, dir };
+}
+
+const pathWith = (...bins: string[]) => [...bins, process.env.PATH ?? ""].join(":");
+
+test(
+  "a ref whose install fails stops the batch with REF_BUILD_FAILED naming it, before any run, and every worktree is removed",
+  async () => {
+    const before = agentcliWorktrees();
+    const pnpm = await fakePnpm(2, 'echo "lockfile does not match" >&2; exit 1');
+    const { fake, result } = await batch(
+      ["pass"],
+      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--ref", WITHOUT_REMOVE, "--runs", "2"],
+      { env: { HOME: process.env.HOME ?? "" }, path: (f) => pathWith(f.bin, pnpm.bin) },
+    );
+    expect(result.error?.code).toBe("REF_BUILD_FAILED");
+    expect(result.error?.message).toContain(WITHOUT_REMOVE);
+    expect(result.error?.details).toMatchObject({
+      ref: WITHOUT_REMOVE,
+      output: expect.stringContaining("lockfile does not match"),
+    });
+    expect(await fake.started()).toEqual([]);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a batch cancelled while a ref installs fails BATCH_CANCELLED, starts no run, and removes the worktrees",
+  async () => {
+    const before = agentcliWorktrees();
+    const pnpm = await fakePnpm(1, "exec sleep 1000");
+    const abort = new AbortController();
+    let watched: Promise<void> = Promise.resolve();
+    const { fake, result } = await batch(
+      ["pass"],
+      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      {
+        env: { HOME: process.env.HOME ?? "" },
+        path: (f) => pathWith(f.bin, pnpm.bin),
+        signal: () => {
+          watched = eventually(
+            () => existsSync(join(pnpm.dir, "install-1")),
+            "the install starts",
+          ).then(() => abort.abort("SIGINT"));
+          return abort.signal;
+        },
+      },
+    );
+    await watched;
+    expect(result.error?.code).toBe("BATCH_CANCELLED");
+    expect(await fake.started()).toEqual([]);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a batch cancelled during its runs, or stopped by a run the harness cannot score, removes the worktrees",
+  async () => {
+    const before = agentcliWorktrees();
+    const abort = new AbortController();
+    let watched: Promise<void> = Promise.resolve();
+    const env = { HOME: process.env.HOME ?? "" };
+    const path = (f: FakeClaude) => pathWith(f.bin);
+    const cancelled = await batch(
+      ["hang"],
+      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      {
+        env,
+        path,
+        signal: (fake) => {
+          watched = whenHanging(fake, 1).then(() => abort.abort("SIGINT"));
+          return abort.signal;
+        },
+      },
+    );
+    await watched;
+    expect(cancelled.result.error?.code).toBe("BATCH_CANCELLED");
+    expect(agentcliWorktrees()).toEqual(before);
+    const broken = await batch(
+      ["breakStore"],
+      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      { env, path },
+    );
+    expect(broken.result.error?.code).toBe("INTERNAL");
+    const [run] = await broken.fake.started();
+    expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);

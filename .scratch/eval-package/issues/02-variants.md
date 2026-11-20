@@ -1,6 +1,6 @@
 # 02: Variants as git refs
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -14,5 +14,5 @@ See `../spec.md` (Variants, Scoring and reports).
 
 **Blocked by:** 01
 
-- [ ] Behaviours: Variants
-- [ ] `pnpm check` passes
+- [x] Behaviours: Variants
+- [x] `pnpm check` passes

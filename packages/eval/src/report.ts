@@ -1,12 +1,18 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RunRecord } from "./batch.ts";
+import type { Mode, RunRecord } from "./batch.ts";
+import { ADR_REPEATS, comparisonRows, passedPerRepeat } from "./compare.ts";
 import { type Tokens, totalOf } from "./tokens.ts";
+
+export interface RefMeta {
+  readonly name: string;
+  readonly commit: string | null;
+}
 
 export interface ReportMeta {
   readonly model: string;
   readonly version: string | null;
-  readonly refs: readonly string[];
+  readonly refs: readonly RefMeta[];
   readonly repeats: number;
   readonly startedAt: Date;
 }
@@ -34,10 +40,15 @@ const meanTokens = (runs: readonly RunRecord[]): Tokens => {
 
 const groupKey = (r: RunRecord): string => `${r.task}\u0000${r.ref}\u0000${r.mode}`;
 
-function taskRows(runs: readonly RunRecord[]): string[] {
+function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[] {
   const groups = new Map<string, RunRecord[]>();
   for (const r of runs) groups.set(groupKey(r), [...(groups.get(groupKey(r)) ?? []), r]);
-  return [...groups.values()].flatMap((group) => {
+  const sideBySide = (x: RunRecord, y: RunRecord) =>
+    x.task - y.task || x.mode.localeCompare(y.mode) || refs.indexOf(x.ref) - refs.indexOf(y.ref);
+  const ordered = [...groups.values()].toSorted((x, y) =>
+    x[0] !== undefined && y[0] !== undefined ? sideBySide(x[0], y[0]) : 0,
+  );
+  return ordered.flatMap((group) => {
     const first = group[0];
     if (first === undefined) return [];
     const scored = group.filter((r) => r.outcome.kind !== "error");
@@ -49,11 +60,46 @@ function taskRows(runs: readonly RunRecord[]): string[] {
   });
 }
 
-function repeatRows(runs: readonly RunRecord[], repeats: number): string[] {
-  return Array.from({ length: repeats }, (_, i) => i + 1).map((repeat) => {
-    const passed = runs.filter((r) => r.repeat === repeat && r.outcome.kind === "passed").length;
-    return `| ${repeat} | ${passed} |`;
-  });
+interface Column {
+  readonly ref: string;
+  readonly mode: Mode;
+}
+
+function repeatTable(
+  runs: readonly RunRecord[],
+  refs: readonly string[],
+  repeats: number,
+): string[] {
+  const modes = [...new Set(runs.map((r) => r.mode))];
+  const columns: Column[] = refs.flatMap((ref) => modes.map((mode) => ({ ref, mode })));
+  const counts = columns.map(({ ref, mode }) => passedPerRepeat(runs, ref, mode, repeats));
+  return [
+    `| Repeat | ${columns.map((c) => `${c.ref}, ${c.mode}`).join(" | ")} |`,
+    `| --- |${" --- |".repeat(columns.length)}`,
+    ...Array.from(
+      { length: repeats },
+      (_, i) => `| ${i + 1} | ${counts.map((column) => column[i] ?? 0).join(" | ")} |`,
+    ),
+  ];
+}
+
+const refLine = (ref: RefMeta): string =>
+  ref.commit === null ? ref.name : `${ref.name} (${ref.commit})`;
+
+function comparison(
+  runs: readonly RunRecord[],
+  refs: readonly string[],
+  repeats: number,
+): string[] {
+  const [first] = refs;
+  if (refs.length < 2 || first === undefined) return ["One ref: nothing to compare."];
+  return [
+    `Each ref is judged against the first, ${first}. One beats the other only where their ranges do not overlap: fewer Bash and Read calls or tokens on a task's scored runs, or more tasks passed per repeat. A completion difference alone backs an ADR only with ${ADR_REPEATS} repeats.`,
+    "",
+    "| Task | Mode | Refs | Measure | Ranges | Verdict |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...comparisonRows({ refs, repeats, runs }),
+  ];
 }
 
 function runRows(runs: readonly RunRecord[]): string[] {
@@ -67,12 +113,13 @@ function runRows(runs: readonly RunRecord[]): string[] {
 export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): string {
   const scored = runs.filter((r) => r.outcome.kind !== "error");
   const mean = meanTokens(scored);
+  const refs = meta.refs.map((ref) => ref.name);
   return [
     "# Eval report",
     "",
     `- Model: ${meta.model}`,
     `- Claude Code: ${meta.version ?? "unknown"}`,
-    `- Refs: ${meta.refs.join(", ")}`,
+    `- Refs: ${meta.refs.map(refLine).join(", ")}`,
     `- Repeats: ${meta.repeats}`,
     `- Started: ${meta.startedAt.toISOString()}`,
     `- Scored runs: ${scored.length}`,
@@ -84,13 +131,15 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     "",
     "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...taskRows(runs),
+    ...taskRows(runs, refs),
     "",
     "## Tasks passed per repeat",
     "",
-    "| Repeat | Tasks passed |",
-    "| --- | --- |",
-    ...repeatRows(runs, meta.repeats),
+    ...repeatTable(runs, refs, meta.repeats),
+    "",
+    "## Comparison",
+    "",
+    ...comparison(runs, refs, meta.repeats),
     "",
     "## Runs",
     "",
@@ -102,9 +151,12 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
 }
 
 const COLLISION = "EEXIST";
+const UNSAFE_IN_NAME = /[^A-Za-z0-9._-]+/g;
+
+const fileWord = (ref: string): string => ref.replaceAll(UNSAFE_IN_NAME, "_");
 
 export async function writeReport(dir: string, meta: ReportMeta, text: string): Promise<string> {
-  const stem = `${meta.startedAt.toISOString().slice(0, 10)}-${meta.refs.join("-")}`;
+  const stem = `${meta.startedAt.toISOString().slice(0, 10)}-${meta.refs.map((ref) => fileWord(ref.name)).join("-")}`;
   for (let n = 1; ; n += 1) {
     const path = join(dir, n === 1 ? `${stem}.md` : `${stem}-${n}.md`);
     try {

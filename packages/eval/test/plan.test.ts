@@ -18,7 +18,7 @@ test("--dry-run prints tasks × refs × modes × repeats, the run count and an e
   expect(r.exitCode).toBe(0);
   expect(r.data).toMatchObject({
     tasks: [2],
-    refs: ["checkout"],
+    refs: [{ name: "checkout", commit: null }],
     modes: ["without-skill"],
     repeats: 4,
     runs: 4,

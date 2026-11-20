@@ -9,7 +9,7 @@ import { z } from "zod";
  * rejected rate limit; `errorResult` leaves a passing store but ends on an error result; `extraTool`, `mcp` and
  * `todoSkill` report an init event that is not isolated, then hang; `leak` puts the token in its version and
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
- * folder where the store was.
+ * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes.
  */
 export type Behaviour =
   | "pass"
@@ -22,7 +22,8 @@ export type Behaviour =
   | "todoSkill"
   | "leak"
   | "leakResult"
-  | "breakStore";
+  | "breakStore"
+  | "probeRemove";
 
 export const FAKE_VERSION = "9.9.9";
 export const FILE_TAXES_ID = 3;
@@ -38,6 +39,7 @@ const Started = z.object({
   env: z.record(z.string(), z.string()),
   files: z.array(z.string()),
   store: z.string(),
+  shim: z.string(),
 });
 const Ended = z.object({ event: z.literal("end"), n: z.number(), at: z.number() });
 const Hanging = z.object({
@@ -47,16 +49,24 @@ const Hanging = z.object({
   child: z.number(),
   grandchild: z.number(),
 });
-const Logged = z.discriminatedUnion("event", [Started, Ended, Hanging]);
+const Probed = z.object({
+  event: z.literal("probe"),
+  n: z.number(),
+  at: z.number(),
+  removeExit: z.number(),
+});
+const Logged = z.discriminatedUnion("event", [Started, Ended, Hanging, Probed]);
 export type Logged = z.infer<typeof Logged>;
 export type Started = z.infer<typeof Started>;
 export type Hanging = z.infer<typeof Hanging>;
+export type Probed = z.infer<typeof Probed>;
 
 export interface FakeClaude {
   readonly bin: string;
   readonly log: () => Promise<Logged[]>;
   readonly started: () => Promise<Started[]>;
   readonly hanging: () => Promise<Hanging[]>;
+  readonly probed: () => Promise<Probed[]>;
 }
 
 export interface FakeOptions {
@@ -71,7 +81,7 @@ export interface FakeOptions {
 // The fake is a Node script with this Node as its interpreter, since a run's PATH holds no node.
 const script = (dir: string, options: FakeOptions) => `#!${process.execPath}
 const { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
-const { execFileSync, spawn } = require("node:child_process");
+const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const argv = process.argv.slice(2);
 if (argv.includes("--version")) { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0); }
 const dir = ${JSON.stringify(dir)};
@@ -83,7 +93,8 @@ let n = 1;
 for (;; n++) { try { mkdirSync(dir + "/runs/" + n); break; } catch {} }
 const log = (entry) => appendFileSync(dir + "/log.jsonl", JSON.stringify({ n, at: Date.now(), ...entry }) + "\\n");
 const files = readdirSync(process.cwd());
-log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: readFileSync(process.env.TODO_FILE, "utf8") });
+const shim = readFileSync(process.env.PATH.split(":")[0] + "/todo", "utf8");
+log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: readFileSync(process.env.TODO_FILE, "utf8"), shim });
 mkdirSync(dir + "/started/" + n);
 writeFileSync("marker-" + n, "");
 const behaviour = behaviours[(n - 1) % behaviours.length];
@@ -131,6 +142,7 @@ if (behaviour === "hang") {
   emit({ type: "result", subtype: "success", is_error: false, result: "Done.", usage });
   finish(0);
 } else {
+  if (behaviour === "probeRemove") log({ event: "probe", removeExit: spawnSync("todo", ["remove", "--help"], { stdio: "ignore" }).status });
   const id = behaviour === "fail" ? ${OTHER_ID} : ${FILE_TAXES_ID};
   execFileSync("todo", ["done", String(id)], { stdio: "ignore" });
   if (behaviour === "errorResult") {
@@ -160,5 +172,7 @@ export async function fakeClaude(options: FakeOptions): Promise<FakeClaude> {
     (await log()).filter((entry): entry is Started => entry.event === "start");
   const hanging = async () =>
     (await log()).filter((entry): entry is Hanging => entry.event === "hanging");
-  return { bin, log, started, hanging };
+  const probed = async () =>
+    (await log()).filter((entry): entry is Probed => entry.event === "probe");
+  return { bin, log, started, hanging, probed };
 }

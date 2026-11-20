@@ -11,7 +11,7 @@ const SPAWNED_SUITES = [
   "packages/agentcli/test/process.test.ts",
 ];
 // The eval's runs each start the example CLI from source, so they run after the spawned suites rather than beside them.
-const EVAL_RUNS = ["packages/eval/test/runs.test.ts"];
+const EVAL_RUNS = ["packages/eval/test/runs.test.ts", "packages/eval/test/refs.test.ts"];
 const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
 const EVAL_RUNS_GROUP = 2;

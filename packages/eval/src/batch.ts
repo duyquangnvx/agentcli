@@ -9,13 +9,16 @@ import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
-const EXAMPLE_CLI = fileURLToPath(new URL("../../../examples/todo/todo.ts", import.meta.url));
+export const CHECKOUT_EXAMPLE = fileURLToPath(
+  new URL("../../../examples/todo/todo.ts", import.meta.url),
+);
 
 export type Mode = "without-skill";
 
 export interface RunSpec {
   readonly task: Task;
   readonly ref: string;
+  readonly example: string;
   readonly mode: Mode;
   readonly repeat: number;
 }
@@ -49,8 +52,8 @@ export interface RunContext {
 
 const shellQuoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const todoShim = (): string =>
-  `#!/bin/sh\nexec ${shellQuoted(process.execPath)} --conditions=source ${shellQuoted(EXAMPLE_CLI)} "$@"\n`;
+const todoShim = (example: string): string =>
+  `#!/bin/sh\nexec ${shellQuoted(process.execPath)} --conditions=source ${shellQuoted(example)} "$@"\n`;
 
 async function readStore(file: string): Promise<unknown> {
   let text: string;
@@ -75,7 +78,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
     const store = join(root, "store", "todos.json");
     await Promise.all([mkdir(work), mkdir(bin), mkdir(join(root, "store"))]);
     await copyFile(fixturePath(spec.task), store);
-    await writeFile(join(bin, "todo"), todoShim(), { mode: 0o755 });
+    await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
     const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
       task: spec.task.id,
       ref: spec.ref,
