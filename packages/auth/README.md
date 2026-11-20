@@ -2,7 +2,7 @@
 
 Sign-in for a CLI built on [`@duyquangnvx/agentcli`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/README.md) that calls an API on the Operator's behalf. `oauth()` gives the CLI `login`, `logout` and `status` commands and an `auth` Resource that hands API commands the Operator's token. The Token Set lives in the CLI's config folder, at mode 0600, behind a lock.
 
-Work in progress: `status` and `auth` work, with the token from the environment or from a stored Token Set; `login`, refresh and `logout` are not built yet.
+Work in progress: `login`, `status` and `auth` work, with the token from the environment or from the Token Set `login` stored; refresh and `logout` are not built yet.
 
 ```sh
 npm install @duyquangnvx/agentcli @duyquangnvx/agentcli-auth zod

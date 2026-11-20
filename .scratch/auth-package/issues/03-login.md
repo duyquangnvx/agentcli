@@ -1,6 +1,6 @@
 # 03: `login`: the two-call device flow
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** `login` as in the sign-in spec's `login` section, continuing through `ctx.again`:
 
@@ -15,6 +15,6 @@ See `../spec.md` (`login`, Provider answers).
 
 **Blocked by:** 02
 
-- [ ] Behaviours: `login`
-- [ ] `pnpm check` passes
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: `login`
+- [x] `pnpm check` passes
+- [x] An `## Unreleased` line in CHANGELOG

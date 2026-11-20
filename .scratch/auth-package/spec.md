@@ -204,6 +204,20 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - A `tokenEnv` set to the empty string counts as unset: the kernel falls through to the env file, and with both empty `auth` uses the store.
 - `login` and `logout` are write commands whose `plan` returns `{}` and whose `apply` throws, failing `INTERNAL`, until 03 and 05. `rejected()` against the stored set throws likewise until 04, rather than guess at an answer without refresh.
 
+**Slice 03 (`login`):**
+
+- **5xx.** Provider requests go through `ctx.fetch`, which raises its failure before `login` sees the answer: a 429 or 503 fails `UNAVAILABLE` (retryable), any other 5xx to a POST fails `UNANSWERED` (exit 1), and the flow is kept either way. No package code stands in, since `login` cannot see which 5xx it was. The slice 02 note that 5xx fails `UNAVAILABLE` holds only for 429 and 503; slice 04's refresh meets the same rule, where `UNANSWERED` is the honest answer for a rotating refresh token.
+- **Pacing.** Each call sleeps `interval` before its first poll as well as between polls, so polls stay `interval` apart across calls without storing when the last one was sent. A cancel during the sleep or a poll returns `pending`; a poll's failure after a cancel counts as cancelled.
+- **The wait ends at the flow's expiry** by the rule for a flow past `expiresAt`: `pending` for a different flow already in `device.json`, else a new flow, so that call returns new codes.
+- **The device code request runs under the lock**, after reading both files again; that is how two first calls share one flow. A set already stored wins over every final answer, a denial included. `access_denied` clears `device.json` only while it still holds the denied flow.
+- **Storing an approved set ignores the call's cancel** (still bounded by `LOCK_WAIT_MS`): the device code is spent, and dropping the set would cost the Operator a second approval.
+- **Provider answers.** A 200 is parsed as the grant's answer; any other status must be JSON `{ error }`, else `AUTH_PROVIDER_INVALID` without details. A device answer needs `expires_in` (RFC 8628 §3.2) and a token answer `token_type` (RFC 6749 §5.1). `details.error` is set only for an error code made of RFC 6749's characters. `expiresAt` in `pending` is ISO 8601; `device.json` keeps epoch milliseconds and `interval` in seconds.
+- **Errors.** `login` declares `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `AUTH_PROVIDER_INVALID` and `LOGIN_DENIED`; it does not declare `tokenEnv`, which it ignores.
+- **Known limit:** when two calls poll one flow, the loser's `invalid_grant` can be acted on before the winner takes the lock to store its set. The loser then starts a new flow and returns `pending`; the winner stores its set and clears that flow, so the loser's `next` returns `signed-in`. The concurrency test orders the answers so the later one arrives after the set is stored, as the behaviour line describes.
+- The `signed-in` literal returned from `apply` is written `as const`; the kernel is unchanged.
+- Store lines now also run through `login` and `cli.run`: 0700 over an existing 0755 folder, 0600 files, a dead pid's lock, `TOKEN_STORE_BUSY` after `LOCK_WAIT_MS` and on cancel, and concurrent writers leaving one `tokens.json` and no temporary file. Two takers of one stale lock stay tested at the store module, which orders them with `pause`.
+- The fake provider is `packages/auth/test/provider.ts` (`fakeProvider(clock, options)`), for 04 and 05 to extend with refresh, the API and revocation.
+
 ### Slices
 
 One ticket each under [issues/](issues/), in this order, with no release between them:

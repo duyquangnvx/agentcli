@@ -1,0 +1,503 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { type Clock, DEFAULT_WAIT_S } from "@duyquangnvx/agentcli";
+import { expect, test } from "vitest";
+import {
+  authDir,
+  cli,
+  EPOCH_MS,
+  fakeClock,
+  noServer,
+  scratch,
+  storeTokens,
+  TOKEN_ENV,
+} from "./fixture.ts";
+import {
+  accessTokenOf,
+  DEVICE_ENDPOINT,
+  DEVICE_GRANT,
+  deviceCodeOf,
+  fakeProvider,
+  type ProviderOptions,
+  refreshTokenOf,
+  userCodeOf,
+  VERIFICATION_URI,
+} from "./provider.ts";
+
+const LOGIN = ["auth", "login"];
+const MODE_BITS = 0o777;
+
+const modeOf = async (path: string): Promise<number> => (await stat(path)).mode & MODE_BITS;
+
+/** A scratch store, a fake clock and a fake provider on that clock. */
+const setUp = async (options: ProviderOptions = {}) => {
+  const home = await scratch();
+  const time = fakeClock();
+  const provider = fakeProvider(time.clock, options);
+  const run = (extra: { signal?: AbortSignal; env?: Record<string, string> } = {}) =>
+    cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home, ...extra.env },
+      fetch: provider.fetch,
+      clock: time.clock,
+      ...(extra.signal ? { signal: extra.signal } : {}),
+    });
+  return { home, time, provider, run };
+};
+
+test("the first login returns pending with the codes and next naming the same call, and no device code anywhere", async () => {
+  const { provider, run } = await setUp();
+  const r = await run();
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({
+    state: "pending",
+    userCode: userCodeOf(1),
+    verificationUri: VERIFICATION_URI,
+    expiresAt: new Date(EPOCH_MS + 900_000).toISOString(),
+  });
+  expect(r.next).toEqual({ command: "acme auth login" });
+  expect(r.stdout + r.stderr).not.toContain(deviceCodeOf(1));
+  expect(provider.requests).toEqual([
+    {
+      url: DEVICE_ENDPOINT,
+      method: "POST",
+      body: { client_id: "acme-cli", scope: "read write" },
+      at: EPOCH_MS,
+    },
+  ]);
+});
+
+test("verificationUriComplete appears when the server sends it, and is absent otherwise", async () => {
+  const withIt = await (await setUp({ complete: true })).run();
+  expect(withIt.data).toMatchObject({ verificationUriComplete: `${VERIFICATION_URI}?code=1` });
+  const without = await (await setUp()).run();
+  expect(without.data).not.toHaveProperty("verificationUriComplete");
+});
+
+test("a second login after the Operator approves returns signed-in and stores the Token Set at 0600 in a 0700 folder", async () => {
+  const { home, provider, run } = await setUp();
+  await run();
+  provider.approve();
+  const r = await run();
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({ state: "signed-in" });
+  expect(r.next).toBeUndefined();
+  expect(provider.polls().map((p) => p.body)).toEqual([
+    { grant_type: DEVICE_GRANT, device_code: deviceCodeOf(1), client_id: "acme-cli" },
+  ]);
+  expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toEqual({
+    accessToken: accessTokenOf(1),
+    refreshToken: refreshTokenOf(1),
+    expiresAt: EPOCH_MS + 5000 + 3_600_000,
+    afterRejection: false,
+  });
+  expect(await modeOf(join(authDir(home), "tokens.json"))).toBe(0o600);
+  expect(await modeOf(authDir(home))).toBe(0o700);
+  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+    token: accessTokenOf(1),
+  });
+});
+
+const deltas = (times: readonly number[], from: number): number[] =>
+  times.map((at, i) => at - (i === 0 ? from : (times[i - 1] ?? from)));
+
+test("a second login before approval returns pending with the same codes once DEFAULT_WAIT_S ends, exit 0", async () => {
+  const { time, provider, run } = await setUp();
+  const first = await run();
+  const started = time.clock.now();
+  const r = await run();
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual(first.data);
+  expect(r.next).toEqual({ command: "acme auth login" });
+  expect(time.clock.now() - started).toBe(DEFAULT_WAIT_S * 1000);
+  expect(provider.polls()).toHaveLength(DEFAULT_WAIT_S / 5 - 1);
+  expect(provider.deviceRequests()).toHaveLength(1);
+});
+
+test.each([
+  ["between polls", false],
+  ["during a poll", true],
+])(
+  "a second login cancelled %s returns pending with the same codes, exit 0",
+  async (_when, midPoll) => {
+    const { home, time, provider, run } = await setUp();
+    const first = await run();
+    const cancel = new AbortController();
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (provider.polls().length < 2) return provider.fetch(input, init);
+      cancel.abort("SIGINT");
+      if (midPoll) throw init?.signal?.reason;
+      return provider.fetch(input, init);
+    };
+    const r = await cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch,
+      clock: time.clock,
+      signal: cancel.signal,
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.data).toEqual(first.data);
+    expect(r.next).toEqual({ command: "acme auth login" });
+  },
+);
+
+test("the wait ends at the flow's expiresAt when that comes first, starting a new flow", async () => {
+  const { time, provider, run } = await setUp({ expiresIn: 30 });
+  await run();
+  const r = await run();
+  expect(time.clock.now()).toBe(EPOCH_MS + 30_000);
+  expect(provider.polls().map((p) => p.at - EPOCH_MS)).toEqual([
+    5000, 10_000, 15_000, 20_000, 25_000,
+  ]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({
+    state: "pending",
+    userCode: userCodeOf(2),
+    verificationUri: VERIFICATION_URI,
+    expiresAt: new Date(EPOCH_MS + 60_000).toISOString(),
+  });
+  expect(provider.deviceRequests()).toHaveLength(2);
+});
+
+test("polls are interval apart when the server sends one", async () => {
+  const { provider, run } = await setUp({ interval: 7, expiresIn: 70 });
+  await run();
+  await run();
+  expect(
+    new Set(
+      deltas(
+        provider.polls().map((p) => p.at),
+        EPOCH_MS,
+      ),
+    ),
+  ).toEqual(new Set([7000]));
+});
+
+test("polls are 5 s apart without interval, and 5 s further apart after each slow_down, also in the next call", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.answerPolls("authorization_pending", "slow_down", "authorization_pending", "slow_down");
+  await run();
+  const second = deltas(
+    provider.polls().map((p) => p.at),
+    EPOCH_MS,
+  );
+  expect(second.slice(0, 5)).toEqual([5000, 5000, 10_000, 10_000, 15_000]);
+  expect(new Set(second.slice(4))).toEqual(new Set([15_000]));
+  expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toMatchObject({
+    interval: 15,
+  });
+
+  const before = provider.polls().length;
+  const started = time.clock.now();
+  await run();
+  const third = provider
+    .polls()
+    .slice(before)
+    .map((p) => p.at);
+  expect(new Set(deltas(third, started))).toEqual(new Set([15_000]));
+});
+
+test("two concurrent first logins request one device code and return the same codes", async () => {
+  const { provider, run } = await setUp();
+  const [a, b] = await Promise.all([run(), run()]);
+  expect(provider.deviceRequests()).toHaveLength(1);
+  expect(a.data).toEqual(b.data);
+});
+
+/** Waits, in real time, until `path` exists. */
+const until = async (path: string): Promise<void> => {
+  for (let tries = 0; tries < 400; tries += 1) {
+    if (existsSync(path)) return;
+    await delay(5);
+  }
+  throw new Error(`${path} never appeared.`);
+};
+
+test("two concurrent second logins on one flow both return signed-in and store one set, though the later poll gets invalid_grant", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.approve();
+  const answers: number[] = [];
+  // The later answer arrives once the first call has stored its set, as a poll answered second does.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    answers.push(response.status);
+    if (response.status !== 200) await until(join(authDir(home), "tokens.json"));
+    return response;
+  };
+  const both = await Promise.all(
+    [0, 1].map(() => cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock })),
+  );
+  expect(both.map((r) => [r.exitCode, r.data])).toEqual([
+    [0, { state: "signed-in" }],
+    [0, { state: "signed-in" }],
+  ]);
+  expect(answers).toEqual([200, 400]);
+  expect(provider.deviceRequests()).toHaveLength(1);
+  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+  expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toMatchObject({
+    accessToken: accessTokenOf(1),
+  });
+});
+
+test("access_denied fails LOGIN_DENIED and clears the flow, so the next login starts a new one", async () => {
+  const { home, provider, run } = await setUp();
+  await run();
+  provider.answerPolls("access_denied");
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "LOGIN_DENIED"]);
+  expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+  expect((await run()).data).toMatchObject({ state: "pending", userCode: userCodeOf(2) });
+  expect(provider.deviceRequests()).toHaveLength(2);
+});
+
+test.each(["expired_token", "invalid_grant"] as const)(
+  "%s starts a new flow and returns pending for it",
+  async (answer) => {
+    const { provider, run } = await setUp();
+    await run();
+    provider.answerPolls(answer);
+    const r = await run();
+    expect(r.exitCode).toBe(0);
+    expect(r.data).toMatchObject({ state: "pending", userCode: userCodeOf(2) });
+    expect(r.next).toEqual({ command: "acme auth login" });
+  },
+);
+
+test("expired_token when device.json already holds a different flow returns pending for that flow", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.answerPolls("expired_token");
+  const other = {
+    deviceCode: "secret-other-device-code",
+    userCode: "OTHER-1",
+    verificationUri: VERIFICATION_URI,
+    expiresAt: EPOCH_MS + 900_000,
+    interval: 5,
+  };
+  // Another login started a new flow while this one's poll was on its way.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    await writeFile(join(authDir(home), "device.json"), JSON.stringify(other));
+    return response;
+  };
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
+  expect(r.data).toMatchObject({ state: "pending", userCode: "OTHER-1" });
+  expect(provider.deviceRequests()).toHaveLength(1);
+});
+
+test("with a Token Set stored, login and login --dry-run return signed-in and send no request", async () => {
+  const home = await scratch();
+  await storeTokens(home, { accessToken: "secret-stored", afterRejection: false });
+  const { fetch, requests } = noServer();
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch });
+  expect([r.exitCode, r.data, r.next]).toEqual([0, { state: "signed-in" }, undefined]);
+  const dry = await cli.run([...LOGIN, "--dry-run"], { env: { XDG_CONFIG_HOME: home }, fetch });
+  expect(dry.data).toEqual({ step: "signed-in" });
+  expect(requests).toEqual([]);
+});
+
+test("with tokenEnv set, login still signs in to the store", async () => {
+  const { home, provider, run } = await setUp();
+  const env = { [TOKEN_ENV]: "pat-1" };
+  expect((await run({ env })).data).toMatchObject({ state: "pending" });
+  provider.approve();
+  expect((await run({ env })).data).toEqual({ state: "signed-in" });
+  expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
+});
+
+test("a token answer without expires_in or refresh_token is stored, and auth uses it", async () => {
+  const { home, provider, run } = await setUp({ tokenExpiresIn: null, refreshToken: false });
+  await run();
+  provider.approve();
+  await run();
+  expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toEqual({
+    accessToken: accessTokenOf(1),
+    afterRejection: false,
+  });
+  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+    token: accessTokenOf(1),
+  });
+});
+
+test("login --dry-run returns its plan, start, poll or start again once the flow expired, and sends no request", async () => {
+  const { home, time, provider, run } = await setUp();
+  const dry = () =>
+    cli.run([...LOGIN, "--dry-run"], {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: provider.fetch,
+      clock: time.clock,
+    });
+  expect((await dry()).data).toEqual({ step: "start" });
+  await run();
+  const before = provider.requests.length;
+  expect((await dry()).data).toEqual({ step: "poll" });
+  time.pass(900_000);
+  expect((await dry()).data).toEqual({ step: "start" });
+  expect(provider.requests.length).toBe(before);
+});
+
+test.each([
+  ["a non-JSON token answer", { status: 200, body: "<html>secret-body</html>" }],
+  ["a token answer of the wrong shape", { status: 200, body: '{"access_token":"secret-body"}' }],
+  ["a non-JSON error", { status: 400, body: "secret-body" }],
+])("%s fails AUTH_PROVIDER_INVALID without any of its content on stderr", async (_kind, raw) => {
+  const { home, provider, run } = await setUp();
+  await run();
+  provider.answerPolls(raw);
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(r.error?.details).toBeUndefined();
+  expect(r.stderr).not.toContain("secret-body");
+  expect(existsSync(join(authDir(home), "tokens.json"))).toBe(false);
+});
+
+const errorBody = (error: string) =>
+  JSON.stringify({ error, error_description: "secret-description" });
+
+test("invalid_client from the device authorization endpoint fails AUTH_PROVIDER_INVALID with details.error", async () => {
+  const { home, provider, run } = await setUp();
+  provider.answerDevice({ status: 401, body: errorBody("invalid_client") });
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(r.error?.details).toEqual({ error: "invalid_client" });
+  expect(r.stderr).not.toContain("secret-description");
+  expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+});
+
+test("an OAuth error with no rule from the token endpoint fails AUTH_PROVIDER_INVALID with details.error, and one with characters RFC 6749 does not allow carries none", async () => {
+  const { provider, run } = await setUp();
+  await run();
+  provider.answerPolls({ status: 400, body: errorBody("invalid_scope") });
+  expect((await run()).error).toMatchObject({
+    code: "AUTH_PROVIDER_INVALID",
+    details: { error: "invalid_scope" },
+  });
+  provider.answerPolls({ status: 400, body: errorBody('secret"quote') });
+  const r = await run();
+  expect(r.error?.code).toBe("AUTH_PROVIDER_INVALID");
+  expect(r.error?.details).toBeUndefined();
+  expect(r.stderr).not.toContain("secret");
+});
+
+test.each([
+  [503, "UNAVAILABLE", 4],
+  [500, "UNANSWERED", 1],
+])(
+  "a %i from the token endpoint fails %s, as ctx.fetch fails a POST, and keeps the flow",
+  async (status, code, exit) => {
+    const { home, provider, run } = await setUp();
+    await run();
+    provider.answerPolls({ status, body: "secret-body" });
+    const r = await run();
+    expect([r.exitCode, r.error?.code]).toEqual([exit, code]);
+    expect(r.stderr).not.toContain("secret-body");
+    expect(existsSync(join(authDir(home), "device.json"))).toBe(true);
+    provider.approve();
+    expect((await run()).data).toEqual({ state: "signed-in" });
+  },
+);
+
+test("an approval that finds a Token Set already stored returns signed-in and keeps that set", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.approve();
+  const first = { accessToken: "secret-first", afterRejection: false };
+  // Another login stored its set while this one's approving poll was on its way.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    await storeTokens(home, first);
+    return response;
+  };
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
+  expect(r.data).toEqual({ state: "signed-in" });
+  expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toEqual(first);
+  expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+});
+
+test("login sets an auth/ folder that already existed as 0755 to 0700, and a lock left by a dead pid does not block it", async () => {
+  const { home, run } = await setUp();
+  await mkdir(authDir(home), { recursive: true, mode: 0o755 });
+  await chmod(authDir(home), 0o755);
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  await writeFile(
+    join(authDir(home), "lock"),
+    JSON.stringify({ pid, takenAt: EPOCH_MS, id: "dead-holder" }),
+  );
+  const r = await run();
+  expect(r.data).toMatchObject({ state: "pending" });
+  expect(await modeOf(authDir(home))).toBe(0o700);
+  expect(await modeOf(join(authDir(home), "device.json"))).toBe(0o600);
+  expect(await readdir(authDir(home))).toEqual(["device.json"]);
+});
+
+test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS, and the wait stops on cancel", async () => {
+  const { home, time, provider, run } = await setUp();
+  await mkdir(authDir(home), { recursive: true });
+  await writeFile(
+    join(authDir(home), "lock"),
+    JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "live-holder" }),
+  );
+  const started = time.clock.now();
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([4, "TOKEN_STORE_BUSY"]);
+  expect(time.clock.now() - started).toBeGreaterThanOrEqual(45_000);
+  expect(provider.requests).toEqual([]);
+
+  const cancel = new AbortController();
+  let sleeps = 0;
+  const clock: Clock = {
+    now: time.clock.now,
+    sleep: async (ms, signal) => {
+      sleeps += 1;
+      cancel.abort("SIGINT");
+      await time.clock.sleep(ms, signal);
+    },
+  };
+  const cancelled = await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch: provider.fetch,
+    clock,
+    signal: cancel.signal,
+  });
+  expect(cancelled.error?.code).toBe("TOKEN_STORE_BUSY");
+  expect(sleeps).toBe(1);
+});
+
+test("an approval that arrives as the call is cancelled is still stored", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.approve();
+  const cancel = new AbortController();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    cancel.abort("SIGINT");
+    return response;
+  };
+  const r = await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch,
+    clock: time.clock,
+    signal: cancel.signal,
+  });
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
+});
+
+test("on a TTY, a pending login shows the code and URL and ends with waiting: <command>", async () => {
+  const { home, time, provider } = await setUp();
+  const r = await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch: provider.fetch,
+    clock: time.clock,
+    isTTY: true,
+  });
+  expect(r.stdout).toContain(userCodeOf(1));
+  expect(r.stdout).toContain(VERIFICATION_URI);
+  expect(r.stdout + r.stderr).not.toContain(deviceCodeOf(1));
+  expect(r.stderr.trimEnd().split("\n").at(-1)).toBe("waiting: acme auth login");
+});

@@ -48,6 +48,7 @@ export function noServer() {
 
 export const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
+  scope: "read write",
   metadata: {
     tokenEndpoint: "https://id.example.com/token",
     deviceAuthorizationEndpoint: "https://id.example.com/device",

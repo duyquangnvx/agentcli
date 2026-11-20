@@ -27,3 +27,9 @@ export const AUTH_ERRORS = {
 } as const;
 
 export type AuthErrors = typeof AUTH_ERRORS;
+
+export const LOGIN_DENIED = {
+  exit: "failure",
+  description:
+    "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
+} as const;

@@ -1,16 +1,15 @@
-import { join } from "node:path";
 import {
   type CliError,
-  type CliInfo,
   type Command,
-  configDir,
   defineCommand,
   defineResource,
   type Resource,
 } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { AUTH_ERRORS, type AuthErrors } from "./errors.ts";
+import { loginCommand } from "./login.ts";
 import { readTokenSet } from "./store.ts";
+import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
 export interface OAuthMetadata {
@@ -35,12 +34,6 @@ export interface Auth {
   rejected(): Promise<CliError>;
 }
 
-/** The variables `auth`, `login`, `logout` and `status` read besides `tokenEnv`. */
-export interface StoreEnv {
-  readonly HOME?: string | undefined;
-  readonly XDG_CONFIG_HOME?: string | undefined;
-}
-
 export interface OAuth {
   readonly login: Command;
   readonly logout: Command;
@@ -48,26 +41,10 @@ export interface OAuth {
   readonly auth: Resource<Auth, StoreEnv, AuthErrors>;
 }
 
-const StoreEnvSchema = z.object({
-  HOME: z
-    .string()
-    .optional()
-    .describe("The home folder the token store is under (default: the user's)"),
-  XDG_CONFIG_HOME: z
-    .string()
-    .optional()
-    .describe(
-      "Where the CLI's config folder, which holds the token store, is (default: ~/.config)",
-    ),
-});
-
 const variableIn = (env: object, name: string): string | undefined => {
   const value: unknown = Reflect.get(env, name);
   return typeof value === "string" && value !== "" ? value : undefined;
 };
-
-const STORE_UNREADABLE =
-  "The token store cannot be read: its folder or a file in it is damaged, not readable, or not a plain folder and file.";
 
 const Status = z.discriminatedUnion("signedIn", [
   z.object({ signedIn: z.literal(false) }),
@@ -95,19 +72,25 @@ const notBuilt = (name: string, description: string): Command =>
     },
   });
 
-export function oauth({ tokenEnv }: OAuthOptions): OAuth {
-  const login = notBuilt("login", "Sign in to the API through the provider's device flow.");
+export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OAuth {
   const logout = notBuilt("logout", "Sign out: revoke the stored token and clear it.");
-  const signIn = { run: { command: login, input: {} } };
   const signOut = { run: { command: logout, input: {} } };
+  const login = loginCommand({
+    client: {
+      clientId,
+      scope,
+      tokenEndpoint: metadata.tokenEndpoint,
+      deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
+    },
+    logout,
+  });
+  const signIn = { run: { command: login, input: {} } };
   const Env = StoreEnvSchema.extend({
     [tokenEnv]: z
       .string()
       .optional()
       .describe("A token to send instead of signing in, such as a personal access token"),
   });
-  const storeDir = (cli: CliInfo, env: StoreEnv): string =>
-    join(configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME }), "auth");
 
   const auth = defineResource({
     env: Env,

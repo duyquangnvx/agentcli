@@ -1,0 +1,247 @@
+import {
+  type CliError,
+  type Command,
+  type Context,
+  DEFAULT_WAIT_S,
+  defineCommand,
+} from "@duyquangnvx/agentcli";
+import { z } from "zod";
+import {
+  type Client,
+  type PollAnswer,
+  type ProviderCall,
+  pollDeviceFlow,
+  SLOW_DOWN_S,
+  startDeviceFlow,
+} from "./device-flow.ts";
+import { AUTH_ERRORS, LOGIN_DENIED } from "./errors.ts";
+import {
+  clearDeviceFlow,
+  type DeviceFlow,
+  type LockContext,
+  readDeviceFlow,
+  readTokenSet,
+  type TokenSet,
+  withLock,
+  writeDeviceFlow,
+  writeTokenSet,
+} from "./store.ts";
+import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
+
+const MS_PER_S = 1000;
+
+const LOGIN_ERRORS = {
+  TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+  TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+  AUTH_PROVIDER_INVALID: AUTH_ERRORS.AUTH_PROVIDER_INVALID,
+  LOGIN_DENIED,
+} as const;
+type LoginErrors = typeof LOGIN_ERRORS;
+
+const STORE_BUSY = "Another call held the token store's lock too long, or the wait was cancelled.";
+const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
+
+interface Plan {
+  readonly step: "start" | "poll" | "signed-in";
+}
+
+const Login = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("pending"),
+    userCode: z.string().describe("The code the Operator enters at verificationUri"),
+    verificationUri: z.string().describe("Where the Operator signs in and enters userCode"),
+    verificationUriComplete: z
+      .string()
+      .optional()
+      .describe("verificationUri with userCode in it, when the provider sends one"),
+    expiresAt: z.string().describe("When the code expires, as ISO 8601"),
+  }),
+  z.object({ state: z.literal("signed-in") }),
+]);
+type Login = z.input<typeof Login>;
+
+const SIGNED_IN = { state: "signed-in" } as const;
+
+const pendingOf = (flow: DeviceFlow): Login => ({
+  state: "pending",
+  userCode: flow.userCode,
+  verificationUri: flow.verificationUri,
+  ...(flow.verificationUriComplete === undefined
+    ? {}
+    : { verificationUriComplete: flow.verificationUriComplete }),
+  expiresAt: new Date(flow.expiresAt).toISOString(),
+});
+
+/** Where a call stands after acting under the lock: signed in, or waiting on this flow. */
+type Settled =
+  | { readonly kind: "signed-in" }
+  | { readonly kind: "pending"; readonly flow: DeviceFlow };
+
+const signedIn: Settled = { kind: "signed-in" };
+
+/** Where a poll leaves a call: settled, or still polling this flow. */
+type Step = Settled | { readonly kind: "polling"; readonly flow: DeviceFlow };
+
+export interface LoginOptions {
+  readonly client: Client;
+  /** Named in the hint of a store that cannot be read. */
+  readonly logout: Command;
+}
+
+export function loginCommand({ client, logout }: LoginOptions): Command {
+  type Ctx = Context<LoginErrors, StoreEnv>;
+  const signOut = { run: { command: logout, input: {} } };
+
+  const store = (ctx: Ctx) => {
+    const dir = storeDir(ctx.cli, ctx.env);
+    const unreadable = (): CliError =>
+      ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut);
+    const lock = (signal: AbortSignal): LockContext => ({
+      clock: ctx.clock,
+      signal,
+      busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+      unreadable,
+    });
+    const provider: ProviderCall = {
+      fetch: ctx.fetch,
+      clock: ctx.clock,
+      invalid: (error) =>
+        ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
+          ...(error === undefined ? {} : { details: { error } }),
+        }),
+    };
+    const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;
+    return {
+      provider,
+      expired,
+      tokens: () => readTokenSet(dir, unreadable),
+      device: () => readDeviceFlow(dir, unreadable),
+      locked: <T>(work: () => Promise<T>, signal: AbortSignal = ctx.signal): Promise<T> =>
+        withLock(dir, lock(signal), work),
+      writeTokens: (set: TokenSet) => writeTokenSet(dir, set, unreadable),
+      writeDevice: (flow: DeviceFlow) => writeDeviceFlow(dir, flow, unreadable),
+      clearDevice: () => clearDeviceFlow(dir, unreadable),
+    };
+  };
+  type Store = ReturnType<typeof store>;
+
+  /** Under the lock: the flow in device.json, unless it is `stale` or expired; else a new one, requested and stored. */
+  const flowAfter = async (s: Store, stale: string | undefined): Promise<Settled> =>
+    s.locked(async () => {
+      if ((await s.tokens()) !== null) return signedIn;
+      const current = await s.device();
+      if (current !== null && current.deviceCode !== stale && !s.expired(current)) {
+        return { kind: "pending", flow: current };
+      }
+      const flow = await startDeviceFlow(s.provider, client);
+      await s.writeDevice(flow);
+      return { kind: "pending", flow };
+    });
+
+  /** Under the lock, keeping a set another call stored first. */
+  const keep = async (s: Store, set: TokenSet): Promise<Settled> =>
+    s.locked(
+      async () => {
+        if ((await s.tokens()) === null) await s.writeTokens(set);
+        await s.clearDevice();
+        return signedIn;
+      },
+      // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
+      new AbortController().signal,
+    );
+
+  const deny = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> => {
+    const settled = await s.locked(async (): Promise<Settled | null> => {
+      if ((await s.tokens()) !== null) return signedIn;
+      if ((await s.device())?.deviceCode === flow.deviceCode) await s.clearDevice();
+      return null;
+    });
+    if (settled !== null) return settled;
+    throw ctx.fail("LOGIN_DENIED", "The Operator denied the sign-in at the provider.", {
+      hint: "Tell the Operator; run login again only if they want to sign in.",
+    });
+  };
+
+  /** Keeps a slower interval in device.json, so the next call polls at it too. */
+  const slowDown = async (s: Store, flow: DeviceFlow): Promise<DeviceFlow> => {
+    const slower = { ...flow, interval: flow.interval + SLOW_DOWN_S };
+    await s.locked(async () => {
+      if ((await s.device())?.deviceCode === flow.deviceCode) await s.writeDevice(slower);
+    });
+    return slower;
+  };
+
+  /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
+  const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {
+    switch (answer.kind) {
+      case "pending":
+        return { kind: "polling", flow };
+      case "slow-down":
+        return { kind: "polling", flow: await slowDown(s, flow) };
+      case "approved":
+        return keep(s, answer.set);
+      case "denied":
+        return deny(s, ctx, flow);
+      case "expired":
+        return flowAfter(s, flow.deviceCode);
+    }
+  };
+
+  /** One poll's answer, or null when a cancel cut it short, which changed nothing the next call cannot pick up. */
+  const pollOnce = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<PollAnswer | null> => {
+    try {
+      return await pollDeviceFlow(s.provider, client, flow);
+    } catch (error) {
+      if (ctx.signal.aborted) return null;
+      throw error;
+    }
+  };
+
+  /** Waits one interval and polls once, unless the wait ends first. */
+  const step = async (s: Store, ctx: Ctx, flow: DeviceFlow, end: number): Promise<Step> => {
+    await ctx.clock.sleep(Math.min(flow.interval * MS_PER_S, end - ctx.clock.now()), ctx.signal);
+    if (ctx.signal.aborted || ctx.clock.now() >= end) return { kind: "polling", flow };
+    const answer = await pollOnce(s, ctx, flow);
+    return answer === null ? { kind: "polling", flow } : actOn(s, ctx, flow, answer);
+  };
+
+  /** Polls `flow` until a final answer, its expiry, the wait or a cancel, whichever comes first. */
+  const poll = async (s: Store, ctx: Ctx, start: DeviceFlow): Promise<Settled> => {
+    const waitEnd = ctx.clock.now() + DEFAULT_WAIT_S * MS_PER_S;
+    let flow = start;
+    for (;;) {
+      const end = Math.min(waitEnd, flow.expiresAt);
+      if (ctx.signal.aborted) return { kind: "pending", flow };
+      if (ctx.clock.now() >= end) {
+        return s.expired(flow) ? flowAfter(s, flow.deviceCode) : { kind: "pending", flow };
+      }
+      const next = await step(s, ctx, flow, end);
+      if (next.kind !== "polling") return next;
+      flow = next.flow;
+    }
+  };
+
+  return defineCommand({
+    description:
+      "Sign in through the provider's device flow: the first call returns a code for the Operator to enter, and the call its next names waits for their approval.",
+    effect: "write",
+    input: z.object({}),
+    output: Login,
+    env: StoreEnvSchema,
+    errors: LOGIN_ERRORS,
+    plan: async (_input, ctx): Promise<Plan> => {
+      const s = store(ctx);
+      if ((await s.tokens()) !== null) return { step: "signed-in" };
+      const flow = await s.device();
+      return { step: flow === null || s.expired(flow) ? "start" : "poll" };
+    },
+    apply: async (_changes, ctx) => {
+      const s = store(ctx);
+      if ((await s.tokens()) !== null) return SIGNED_IN;
+      const flow = await s.device();
+      const settled =
+        flow === null || s.expired(flow) ? await flowAfter(s, undefined) : await poll(s, ctx, flow);
+      return settled.kind === "signed-in" ? SIGNED_IN : ctx.again(pendingOf(settled.flow));
+    },
+  });
+}

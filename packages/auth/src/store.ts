@@ -3,6 +3,7 @@ import { chmod, link, lstat, mkdir, open, readFile, rename, rm, stat } from "nod
 import { join } from "node:path";
 import type { CliError, Clock } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+import { parseJson } from "./json.ts";
 
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
@@ -12,6 +13,7 @@ export const GUARD_STALE_MS = 10_000;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const TOKENS_FILE = "tokens.json";
+const DEVICE_FILE = "device.json";
 const LOCK_FILE = "lock";
 const GUARD_FILE = "lock.takeover";
 // The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
@@ -30,6 +32,25 @@ const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS).optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
+});
+
+/** A device flow in progress (RFC 8628 §3.2): its codes, when it expires and how many seconds apart to poll. */
+export interface DeviceFlow {
+  readonly deviceCode: string;
+  readonly userCode: string;
+  readonly verificationUri: string;
+  readonly verificationUriComplete?: string | undefined;
+  readonly expiresAt: number;
+  readonly interval: number;
+}
+
+const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
+  deviceCode: z.string().min(1),
+  userCode: z.string().min(1),
+  verificationUri: z.string().min(1),
+  verificationUriComplete: z.string().min(1).optional(),
+  expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
+  interval: z.number().positive(),
 });
 
 const HolderRecord = z.object({
@@ -54,15 +75,6 @@ const errnoOf = (error: unknown): string | undefined =>
   error instanceof Error && "code" in error && typeof error.code === "string"
     ? error.code
     : undefined;
-
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
-};
 
 /** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
 const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
@@ -168,22 +180,35 @@ const look = async (path: string): Promise<Held | null> => {
 const sameFile = (a: Held, b: Held): boolean =>
   a.ino === b.ino && a.text === b.text && a.modifiedAt === b.modifiedAt;
 
-export async function readTokenSet(
+const readStoreFile = async <T>(
   dir: string,
+  name: string,
+  schema: z.ZodType<T>,
   unreadable: () => CliError,
-): Promise<TokenSet | null> {
+): Promise<T | null> => {
   if (!(await isStoreDir(dir, unreadable))) return null;
   let text: string;
   try {
-    text = await readFile(join(dir, TOKENS_FILE), "utf8");
+    text = await readFile(join(dir, name), "utf8");
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return null;
     throw unreadable();
   }
-  const parsed = TokenSetSchema.safeParse(parseJson(text));
+  const parsed = schema.safeParse(parseJson(text));
   if (!parsed.success) throw unreadable();
   return parsed.data;
-}
+};
+
+const removeStoreFile = async (
+  dir: string,
+  name: string,
+  unreadable: () => CliError,
+): Promise<void> => {
+  if (await isStoreDir(dir, unreadable)) await rm(join(dir, name), { force: true });
+};
+
+export const readTokenSet = (dir: string, unreadable: () => CliError): Promise<TokenSet | null> =>
+  readStoreFile(dir, TOKENS_FILE, TokenSetSchema, unreadable);
 
 /** Call it while holding the lock. */
 export async function writeTokenSet(
@@ -194,6 +219,25 @@ export async function writeTokenSet(
   await ensureDir(dir, unreadable);
   await replaceWith(dir, TOKENS_FILE, JSON.stringify(set));
 }
+
+export const readDeviceFlow = (
+  dir: string,
+  unreadable: () => CliError,
+): Promise<DeviceFlow | null> => readStoreFile(dir, DEVICE_FILE, DeviceFlowSchema, unreadable);
+
+/** Call it while holding the lock. */
+export async function writeDeviceFlow(
+  dir: string,
+  flow: DeviceFlow,
+  unreadable: () => CliError,
+): Promise<void> {
+  await ensureDir(dir, unreadable);
+  await replaceWith(dir, DEVICE_FILE, JSON.stringify(flow));
+}
+
+/** Call it while holding the lock. */
+export const clearDeviceFlow = (dir: string, unreadable: () => CliError): Promise<void> =>
+  removeStoreFile(dir, DEVICE_FILE, unreadable);
 
 const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockContext) => {
   const stop = async (step: LockStep): Promise<void> => {
