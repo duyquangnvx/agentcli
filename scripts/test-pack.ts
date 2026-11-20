@@ -16,9 +16,10 @@ const repo = resolve(import.meta.dirname, "..");
 const tsc = join(repo, "node_modules/.bin/tsc");
 const PACKAGES_DIR = "packages";
 
+const Visibility = z.object({ private: z.boolean().optional() });
+
 const Manifest = z.object({
   name: z.string(),
-  private: z.boolean().optional(),
   files: z.array(z.string()),
   peerDependencies: z.record(z.string(), z.string()).optional(),
 });
@@ -29,9 +30,14 @@ interface Publishable {
   readonly manifest: Manifest;
 }
 
+const readJson = (dir: string): unknown =>
+  JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+
+const isPrivate = (dir: string): boolean => Visibility.parse(readJson(dir)).private === true;
+
 const readManifest = (dir: string): Manifest => {
   const path = join(dir, "package.json");
-  const parsed = Manifest.safeParse(JSON.parse(readFileSync(path, "utf8")));
+  const parsed = Manifest.safeParse(readJson(dir));
   if (!parsed.success) throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 };
@@ -39,8 +45,8 @@ const readManifest = (dir: string): Manifest => {
 const publishables = (): Publishable[] =>
   readdirSync(join(repo, PACKAGES_DIR))
     .map((name) => join(repo, PACKAGES_DIR, name))
-    .map((dir) => ({ dir, manifest: readManifest(dir) }))
-    .filter(({ manifest }) => manifest.private !== true);
+    .filter((dir) => !isPrivate(dir))
+    .map((dir) => ({ dir, manifest: readManifest(dir) }));
 
 const consumerOf = (names: readonly string[]): string =>
   names

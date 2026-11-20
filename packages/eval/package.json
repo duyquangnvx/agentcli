@@ -1,0 +1,15 @@
+{
+  "name": "@duyquangnvx/agentcli-eval",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The eval: runs Claude Code headless on fixed tasks against the example todo CLI and reports how it did",
+  "type": "module",
+  "dependencies": {
+    "@duyquangnvx/agentcli": "workspace:*",
+    "zod": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

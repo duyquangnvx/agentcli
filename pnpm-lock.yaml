@@ -223,6 +223,15 @@ importers:
         specifier: workspace:*
         version: link:../testkit
 
+  packages/eval:
+    dependencies:
+      '@duyquangnvx/agentcli':
+        specifier: workspace:*
+        version: link:../agentcli
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+
   packages/setup:
     dependencies:
       zod:

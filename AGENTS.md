@@ -6,8 +6,8 @@ Greenfield with no deployments or users: change code directly. Breaking changes 
 
 ## Commands
 
-- The repo is a pnpm workspace: the kernel in `packages/agentcli`, its siblings `@duyquangnvx/agentcli-setup` in `packages/setup`, `@duyquangnvx/agentcli-auth` in `packages/auth` and `@duyquangnvx/agentcli-testkit` (`checkConformance`) in `packages/testkit`, the example CLI in `examples/todo`. Lint, typecheck and tests run from the root.
-- `pnpm check` runs lint, typecheck, tests, then `test:pack`, which installs each publishable package's packed tarball in a scratch project and imports it. The pre-commit hook runs all but `test:pack` and the suites that spawn real processes for the testkit: `packages/testkit/test/`, `examples/todo/test/conformance.test.ts` and `packages/auth/test/conformance.test.ts`.
+- The repo is a pnpm workspace: the kernel in `packages/agentcli`, its siblings `@duyquangnvx/agentcli-setup` in `packages/setup`, `@duyquangnvx/agentcli-auth` in `packages/auth` and `@duyquangnvx/agentcli-testkit` (`checkConformance`) in `packages/testkit`, the example CLI in `examples/todo`, and the private eval in `packages/eval`, which `pnpm eval run --dry-run` plans without spending quota. Lint, typecheck and tests run from the root.
+- `pnpm check` runs lint, typecheck, tests, then `test:pack`, which installs each publishable package's packed tarball in a scratch project and imports it. The pre-commit hook runs all but `test:pack` and the suites that spawn real processes: the testkit's `packages/testkit/test/`, `examples/todo/test/conformance.test.ts` and `packages/auth/test/conformance.test.ts`, and the eval's fake-`claude` runs, `packages/eval/test/runs.test.ts`. Nothing in `pnpm check` runs the real eval.
 - `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test.
 - Relative imports end in `.ts`; `pnpm build` rewrites them to `.js` in each package's `dist/`. Tests and typecheck resolve the kernel through its `source` export condition, so they need no build.
 - A change a caller or author notices gets a line under `## Unreleased` in `CHANGELOG.md`, following the rules at its top.

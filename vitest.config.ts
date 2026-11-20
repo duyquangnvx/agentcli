@@ -10,8 +10,11 @@ const SPAWNED_SUITES = [
   "packages/setup/test/cancel.test.ts",
   "packages/agentcli/test/process.test.ts",
 ];
+// The eval's runs each start the example CLI from source, so they run after the spawned suites rather than beside them.
+const EVAL_RUNS = ["packages/eval/test/runs.test.ts"];
 const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
+const EVAL_RUNS_GROUP = 2;
 const EXCLUDED = [...configDefaults.exclude, "externals/**"];
 
 export default defineConfig({
@@ -23,7 +26,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          exclude: [...EXCLUDED, ...SPAWNED_SUITES],
+          exclude: [...EXCLUDED, ...SPAWNED_SUITES, ...EVAL_RUNS],
           sequence: { groupOrder: UNIT_GROUP },
         },
       },
@@ -34,6 +37,14 @@ export default defineConfig({
           include: SPAWNED_SUITES,
           maxWorkers: SPAWNED_SUITE_WORKERS,
           sequence: { groupOrder: SPAWNED_GROUP },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "eval-runs",
+          include: EVAL_RUNS,
+          sequence: { groupOrder: EVAL_RUNS_GROUP },
         },
       },
     ],

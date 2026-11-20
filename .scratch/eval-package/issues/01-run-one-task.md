@@ -1,6 +1,6 @@
 # 01: The eval CLI runs task 2 on the checkout
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -23,5 +23,5 @@ See `../spec.md` (Package, Runs, Tasks, Scoring and reports) and the eval spec (
 
 **Blocked by:** none
 
-- [ ] Behaviours: Running
-- [ ] `pnpm check` passes and does not run the eval
+- [x] Behaviours: Running
+- [x] `pnpm check` passes and does not run the eval

@@ -9,6 +9,7 @@
     "test": "vitest run",
     "test:pack": "node scripts/test-pack.ts",
     "example": "node --conditions=source examples/todo/todo.ts",
+    "eval": "node --conditions=source packages/eval/src/main.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:pack",
     "build": "pnpm -r build",
     "release": "node scripts/release.ts",

@@ -1,0 +1,97 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, expect, test } from "vitest";
+import { cli } from "../src/cli.ts";
+
+const TOKEN = "sk-ant-oat-secret-token";
+
+let env: Readonly<Record<string, string>> = {};
+
+beforeEach(async () => {
+  const results = await mkdtemp(join(tmpdir(), "eval-results-"));
+  env = { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, EVAL_RESULTS_DIR: results, PATH: "" };
+});
+
+test("--dry-run prints tasks × refs × modes × repeats, the run count and an estimate, and runs nothing", async () => {
+  const r = await cli.run(["run", "--task", "2", "--repeats", "4", "--dry-run"], { env });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({
+    tasks: [2],
+    refs: ["checkout"],
+    modes: ["without-skill"],
+    repeats: 4,
+    runs: 4,
+    model: "claude-opus-5-5",
+    estimate: { source: "guess" },
+  });
+});
+
+test("without a report, the estimate is RUN_TOKENS_GUESS per run, priced at the model's API rates", async () => {
+  const r = await cli.run(["run", "--task", "2", "--repeats", "4", "--dry-run"], { env });
+  // 1,000 input, 30,000 cache writes, 200,000 cache reads and 3,000 output tokens a run, at $4, $5, $0.20 and $20 per million.
+  expect(r.data).toMatchObject({ estimate: { tokens: 936_000 } });
+  expect((r.data as { estimate: { usd: number } }).estimate.usd).toBeCloseTo(1.016);
+});
+
+test("a model without a price gets a token estimate and no price", async () => {
+  const r = await cli.run(["run", "--model", "claude-unknown-1", "--dry-run"], { env });
+  expect(r.data).toMatchObject({ model: "claude-unknown-1", estimate: { usd: null } });
+});
+
+test("run with --runs different from the plan fails RUNS_MISMATCH, exit 2, naming the planned count", async () => {
+  const r = await cli.run(["run", "--task", "2", "--repeats", "3", "--runs", "5"], { env });
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("RUNS_MISMATCH");
+  expect(r.error?.hint).toMatch(/--runs 3\b/);
+  expect(r.error?.hint).toMatch(/--dry-run/);
+});
+
+test("run without --runs fails as a usage error naming the planned count", async () => {
+  const r = await cli.run(["run", "--task", "2"], { env });
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("RUNS_MISMATCH");
+  expect(r.error?.hint).toMatch(/--runs 5\b/);
+});
+
+test("run without CLAUDE_CODE_OAUTH_TOKEN fails MISSING_ENV before any run", async () => {
+  const { CLAUDE_CODE_OAUTH_TOKEN: _, ...rest } = env;
+  const r = await cli.run(["run", "--task", "2", "--runs", "5"], { env: rest });
+  expect(r.error?.code).toBe("MISSING_ENV");
+  expect(r.exitCode).toBe(2);
+});
+
+test("an unknown --task fails UNKNOWN_TASK, exit 2, listing the tasks", async () => {
+  const r = await cli.run(["run", "--task", "99", "--dry-run"], { env });
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("UNKNOWN_TASK");
+  expect(r.error?.hint).toMatch(/\b2\b/);
+});
+
+const reportStarted = (started: string, input: number) =>
+  `# Eval report\n\n- Model: claude-opus-5-5\n- Started: ${started}\n- Mean tokens per run: input ${input}, cache writes 0, cache reads 0, output 0\n`;
+
+test("the estimate uses the mean tokens per run of the report that started last", async () => {
+  const results = env.EVAL_RESULTS_DIR ?? "";
+  await writeFile(
+    join(results, "2026-11-21-checkout.md"),
+    reportStarted("2026-11-21T08:00:00.000Z", 700),
+  );
+  await writeFile(
+    join(results, "2026-11-21-checkout-2.md"),
+    reportStarted("2026-11-21T09:00:00.000Z", 900),
+  );
+  await writeFile(
+    join(results, "2026-11-19-checkout.md"),
+    reportStarted("2026-11-19T09:00:00.000Z", 500),
+  );
+  await writeFile(join(results, "notes.md"), "# Not a report\n");
+  const r = await cli.run(["run", "--task", "2", "--repeats", "2", "--dry-run"], { env });
+  expect(r.data).toMatchObject({
+    estimate: {
+      source: "2026-11-21-checkout-2.md",
+      perRun: { input: 900, cacheWrites: 0, cacheReads: 0, output: 0 },
+      tokens: 1_800,
+    },
+  });
+});
