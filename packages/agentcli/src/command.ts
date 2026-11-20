@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import type { Clock } from "./job.ts";
 import type { CliInfo } from "./package.ts";
 import type {
   EnvOf,
@@ -32,6 +33,8 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   readonly signal: AbortSignal;
   /** The CLI's name, version, package folder and docs folder. */
   readonly cli: CliInfo;
+  /** What to read the time and sleep with: the clock `cli.run` was given, else the system clock. */
+  readonly clock: Clock;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
   fail<I extends z.ZodObject>(
     code: keyof R & string,
@@ -131,6 +134,25 @@ export interface ResumeContext<SI extends z.ZodObject> {
 }
 
 type MaybePage<O extends z.ZodType> = z.input<O> | Page<z.input<O>>;
+
+/** What a write command's `apply` returns when the change is still waiting: data checked against `output`, and the same call as `next`. Only `ctx.again` makes one. */
+export class Again<O extends z.ZodType = z.ZodType> {
+  // A private member makes the class nominal: a look-alike object is not an Again.
+  declare private readonly output: O;
+  readonly data: unknown;
+
+  constructor(data: unknown) {
+    this.data = data;
+  }
+}
+
+/** What only `apply` of a write command that is not a job gets: `again`, which ends the call asking the caller to repeat it. */
+export interface AgainContext<O extends z.ZodType> {
+  /** Return this from `apply` when the change is still waiting: `output` is the data, and `next` repeats the call. */
+  again(output: NoInfer<z.input<O>>): Again<O>;
+}
+
+type MaybeAgain<O extends z.ZodType> = z.input<O> | Again<O>;
 
 interface BaseDef<
   I extends z.ZodObject,
@@ -248,7 +270,14 @@ type ChangeResult<O extends z.ZodType, S extends z.ZodObject> =
         render?(data: z.output<O>): string;
       };
 
-/** `apply` of a change: makes the changes `plan` returned; a write job's starts the job and returns `ctx.resume` for it. */
+/** Whether a change's `apply` gets `ctx.again`: a write command that is not a job. */
+type CanAgain<F extends ChangeEffect, S extends z.ZodObject> =
+  IsJob<S> extends true ? false : [F] extends ["write"] ? true : false;
+
+/**
+ * `apply` of a change: makes the changes `plan` returned; a write job's starts the job and returns `ctx.resume` for
+ * it, and a write command's may return `ctx.again` while the change is still waiting.
+ */
 interface Apply<
   O extends z.ZodType,
   R extends ErrorCodes,
@@ -256,12 +285,22 @@ interface Apply<
   C,
   U extends Uses,
   S extends z.ZodObject,
+  F extends ChangeEffect,
 > {
   /** A property, not a method, so its parameter is checked strictly against `plan`'s changes. */
   readonly apply: (
     changes: NoInfer<C>,
-    ctx: ContextOf<R, E, U> & (IsJob<S> extends true ? ResumeContext<S> : unknown),
-  ) => IsJob<S> extends true ? Resume<S> | Promise<Resume<S>> : Result<O>;
+    ctx: ContextOf<R, E, U> &
+      (IsJob<S> extends true
+        ? ResumeContext<S>
+        : CanAgain<F, S> extends true
+          ? AgainContext<O>
+          : unknown),
+  ) => IsJob<S> extends true
+    ? Resume<S> | Promise<Resume<S>>
+    : CanAgain<F, S> extends true
+      ? MaybeAgain<O> | Promise<MaybeAgain<O>>
+      : Result<O>;
 }
 
 export type ChangeEffect = "write" | "destructive";
@@ -280,7 +319,7 @@ export type WriteDef<
   F extends ChangeEffect = ChangeEffect,
   U extends Uses = NoUses,
   S extends z.ZodObject = never,
-> = ChangeBase<I, R, E, C, U> & Apply<O, R, E, C, U, S> & ChangeResult<O, S> & EffectOf<I, F>;
+> = ChangeBase<I, R, E, C, U> & Apply<O, R, E, C, U, S, F> & ChangeResult<O, S> & EffectOf<I, F>;
 
 /** Distributes over `F`, so an effect that may be destructive must name its target. */
 type EffectOf<I extends z.ZodObject, F extends ChangeEffect> = F extends "destructive"
@@ -301,7 +340,7 @@ interface ChangeCommand<
   readonly job?: never;
   readonly output: O;
   render?(data: z.output<O>): string;
-  apply(changes: unknown, ctx: ContextOf<R, E, U>): Result<O>;
+  apply(changes: unknown, ctx: ContextOf<R, E, U>): MaybeAgain<O> | Promise<MaybeAgain<O>>;
 }
 
 /** A write job as a tree holds it, whatever its changes and status command. */

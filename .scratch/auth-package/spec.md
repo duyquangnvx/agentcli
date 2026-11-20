@@ -175,6 +175,13 @@ Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running
 
 Where the build departs from or settles what the inputs left open, slice by slice: (filled in as slices land.)
 
+**Slice 01 (kernel):**
+
+- `next` from `ctx.again` keeps `--fields` and `--json` as the call gave them, as a job's status call does; `--fields` also projects its data, as any result's.
+- `Again<O>` and `AgainContext<O>` are exported as types, as `Resume` and `ResumeContext` are. `ctx.again` takes `z.input<O>`, as `apply`'s return does.
+- A resource's `run` renders against the tree of the call whose command uses the resource; a command that tree does not hold fails the call as `INTERNAL`, as a command's `ctx.fail` does.
+- `apply`'s return is not a context that keeps literals: an enum field returned from `apply` needs `as const`, with or without `ctx.again`. This predates slice 01 and is left as is.
+
 ### Slices
 
 One ticket each under [issues/](issues/), in this order, with no release between them:

@@ -1,6 +1,8 @@
 export type { Cli, CliConfig, RunOptions, RunResult } from "./cli.ts";
 export { createCli } from "./cli.ts";
 export type {
+  Again,
+  AgainContext,
   ChangeEffect,
   Command,
   CommandTree,
@@ -25,6 +27,7 @@ export { CliError } from "./errors.ts";
 export type { CtxFetch, FetchInit } from "./fetch.ts";
 export type { CliDescription, CommandDescription } from "./help.ts";
 export type { Clock } from "./job.ts";
+export { DEFAULT_WAIT_S } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
 export type { CliInfo } from "./package.ts";
 export { isShipped } from "./package.ts";

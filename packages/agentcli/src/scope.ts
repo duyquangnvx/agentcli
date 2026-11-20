@@ -7,10 +7,11 @@ import {
   envOf,
   type Used,
 } from "./compile.ts";
-import { CliError } from "./errors.ts";
+import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
+import type { Clock } from "./job.ts";
 import type { Outcome, SignalName } from "./output.ts";
-import type { Resource } from "./resource.ts";
+import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
 export const ABORT_GRACE_MS = 2000;
@@ -52,6 +53,8 @@ export interface ScopeOptions {
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
   readonly fetch: CtxFetch;
   readonly signal: AbortSignal;
+  readonly clock: Clock;
+  readonly fail: ResourceContext<ErrorCodes, EnvValues>["fail"];
   readonly log: (message: string) => void;
   readonly cancellation: Pick<Cancellation, "adopt">;
 }
@@ -208,7 +211,8 @@ export async function inScope(
         log,
         fetch,
         signal,
-        fail: (code, message, failOptions) => new CliError(code, message, failOptions),
+        clock: options.clock,
+        fail: options.fail,
       });
       if (closing) {
         // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.

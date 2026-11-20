@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  AgainContext,
   ChangeEffect,
   Command,
   CommandTree,
@@ -92,7 +93,11 @@ interface ListRunShape {
 interface WriteShape {
   readonly kind: "write";
   readonly plan: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes, EnvValues>) => unknown;
-  readonly apply: (changes: unknown, ctx: Context<ErrorCodes, EnvValues>) => unknown;
+  /** Gets `again` only on a write command; a destructive one's Context has no such field. */
+  readonly apply: (
+    changes: unknown,
+    ctx: Context<ErrorCodes, EnvValues> & Partial<AgainContext<z.ZodType>>,
+  ) => unknown;
 }
 
 interface ReadJobShape {

@@ -1,6 +1,8 @@
 import type { z } from "zod";
-import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
+import type { FailOptions } from "./command.ts";
+import type { CliError, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import type { Clock } from "./job.ts";
 
 export type NoErrors = Readonly<Record<never, never>>;
 
@@ -23,6 +25,7 @@ export const RESERVED_KEYS = [
   "page",
   "resume",
   "again",
+  "clock",
 ] as const;
 
 type ReservedKey = (typeof RESERVED_KEYS)[number];
@@ -42,8 +45,14 @@ export interface ResourceContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEn
   readonly fetch: CtxFetch;
   /** Aborted when the call is cancelled, by SIGINT or SIGTERM. */
   readonly signal: AbortSignal;
-  /** The error to throw for a failure the resource declares in `errors`. */
-  fail(code: keyof R & string, message: string, options?: CliErrorOptions): CliError;
+  /** What to read the time and sleep with: the clock `cli.run` was given, else the system clock. */
+  readonly clock: Clock;
+  /** The error to throw for a failure the resource declares in `errors`; `run` renders a command into the hint as `ctx.fail` does. */
+  fail<I extends z.ZodObject>(
+    code: keyof R & string,
+    message: string,
+    options?: FailOptions<I>,
+  ): CliError;
 }
 
 export interface DisposeContext {

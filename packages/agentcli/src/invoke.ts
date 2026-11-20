@@ -1,6 +1,6 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
-import { type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
+import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
 import {
   type Carried,
   commandLine,
@@ -48,7 +48,7 @@ export interface Runtime {
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
   readonly cancellation: Pick<Cancellation, "adopt">;
-  /** What a Job Command's wait is measured and slept with. */
+  /** What `ctx.clock` holds and a Job Command's wait is measured and slept with. */
   readonly clock: Clock;
   /** Told once a write job's `apply` started a job, so every way the call ends points back at it. */
   readonly onStarted: (way: WayBack) => void;
@@ -242,7 +242,7 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
   const data = projected(polled.status, call.paths);
   return polled.finished
     ? { kind: "done", data }
-    : { kind: "done", data, next: { command: line() } };
+    : { kind: "done", data, continued: { by: "job", next: { command: line() } } };
 }
 
 async function runReadJob(call: Call): Promise<Outcome> {
@@ -251,18 +251,20 @@ async function runReadJob(call: Call): Promise<Outcome> {
     status: call.command,
     input: rest,
     waitS,
-    line: () => {
-      const given = without(call.given, WAIT);
-      const issue = commandLineIssue(call.command, given, call.label);
-      if (issue) {
-        throw frameworkError(
-          "INVALID_INPUT",
-          `A job still running hands back its call as a Command Line, but this one ${issue}.`,
-        );
-      }
-      return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
-    },
+    line: () => sameCall(call, without(call.given, WAIT), "A job still running"),
   });
+}
+
+/** The call again, from `given`, keeping `--fields` and `--json`, checked to parse back. */
+function sameCall(call: Call, given: Readonly<Record<string, unknown>>, who: string): string {
+  const issue = commandLineIssue(call.command, given, call.label);
+  if (issue) {
+    throw frameworkError(
+      "INVALID_INPUT",
+      `${who} hands back its call as a Command Line, but this one ${issue}.`,
+    );
+  }
+  return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
 }
 
 /** `plan`'s changes, or the dry run's outcome when the call only previews them. */
@@ -344,8 +346,19 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   const plan = await planned(call, shape.plan, call.input);
   if (plan.kind === "preview") return plan.outcome;
   call.scope.proceed();
-  const data: unknown = await shape.apply(plan.changes, call.ctx);
-  return { kind: "done", data: projected(conform(call.command, data, call.label), call.paths) };
+  const ctx =
+    call.command.effect === "write"
+      ? { ...call.ctx, again: (output: unknown) => new Again(output) }
+      : call.ctx;
+  const returned: unknown = await shape.apply(plan.changes, ctx);
+  const again = returned instanceof Again;
+  const data = projected(
+    conform(call.command, again ? returned.data : returned, call.label),
+    call.paths,
+  );
+  if (!again) return { kind: "done", data };
+  const next = { command: sameCall(call, call.given, "A write still waiting") };
+  return { kind: "done", data, continued: { by: "again", next } };
 }
 
 async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
@@ -363,9 +376,10 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
   return {
     kind: "done",
     data: projected(conformed, paths),
-    next:
-      page &&
-      nextOf(command, call.given, page.cursor, label, call.runtime.cli.name, carriedOf(call)),
+    continued: page && {
+      by: "page",
+      next: nextOf(command, call.given, page.cursor, label, call.runtime.cli.name, carriedOf(call)),
+    },
   };
 }
 
@@ -394,6 +408,18 @@ export async function invoke(
     runtime.signal,
   );
   const fetch = createFetch(runtime.fetch, runtime.signal);
+  const fail: Context<ErrorCodes, EnvValues>["fail"] = (
+    code,
+    message,
+    { run, ...failOptions } = {},
+  ) => {
+    if (!run) return new CliError(code, message, failOptions);
+    const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
+    return new CliError(code, message, {
+      ...failOptions,
+      hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,
+    });
+  };
   return inScope(
     {
       resources,
@@ -401,6 +427,8 @@ export async function invoke(
       env,
       fetch,
       signal: runtime.signal,
+      clock: runtime.clock,
+      fail,
       log: runtime.log,
       cancellation: runtime.cancellation,
     },
@@ -412,14 +440,8 @@ export async function invoke(
         openFile,
         cli: runtime.cli,
         signal: runtime.signal,
-        fail: (code, message, { run, ...failOptions } = {}) => {
-          if (!run) return new CliError(code, message, failOptions);
-          const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
-          return new CliError(code, message, {
-            ...failOptions,
-            hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,
-          });
-        },
+        clock: runtime.clock,
+        fail,
       };
       const ctxFor = (uses: readonly Used[]): Context<ErrorCodes, EnvValues> => ({
         ...scope.values(uses),

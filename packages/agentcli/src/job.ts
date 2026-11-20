@@ -11,16 +11,16 @@ export const POLL_MAX_MS = 10_000;
 
 const MS_PER_S = 1000;
 
-/** Time as a job's wait reads it; `cli.run` takes a fake one so a long wait runs instantly in a test. */
+/** Time as `ctx.clock` and a job's wait read it; `cli.run` takes a fake one so a long wait runs instantly in a test. */
 export interface Clock {
-  /** Milliseconds from any fixed point. */
+  /** Milliseconds since the Unix epoch. */
   now(): number;
   /** Settles after `ms`, or as soon as `signal` aborts. */
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 export const systemClock: Clock = {
-  now: () => performance.now(),
+  now: () => Date.now(),
   sleep: (ms, signal) =>
     new Promise<void>((resolve) => {
       if (signal.aborted) {

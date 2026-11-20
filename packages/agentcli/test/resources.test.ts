@@ -608,3 +608,39 @@ test("a POST from create still goes out on a dry run, as a token refresh does", 
   expect((await cli.run(["put", "--dry-run"], { fetch: server })).exitCode).toBe(0);
   expect(sent).toEqual([`POST ${API}/token`]);
 });
+
+test("a resource's fail with run puts Run: and that command's real path in the hint", async () => {
+  const login = defineCommand({
+    description: "Sign in.",
+    input: z.object({ scope: z.string().optional().describe("What to ask for") }),
+    output: z.null(),
+    effect: "write",
+    examples: [{ input: {} }],
+    plan: () => null,
+    apply: () => null,
+  });
+  const auth = defineResource({
+    errors: { AUTH_REQUIRED: { exit: "permission", description: "Sign in first." } },
+    create: (ctx) => {
+      throw ctx.fail("AUTH_REQUIRED", "Not signed in.", {
+        hint: "Sign in first.",
+        run: { command: login, input: { scope: "repo read" } },
+      });
+    },
+  });
+  const show = defineCommand({
+    description: "Show.",
+    input: z.object({}),
+    uses: { auth },
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { account: { login }, show },
+  });
+  const r = await cli.run(["show"]);
+  expect(r.exitCode).toBe(5);
+  expect(r.error?.hint).toBe("Sign in first. Run: x account login --scope 'repo read'");
+});

@@ -1,6 +1,6 @@
 # 01: Kernel: `ctx.again`, `ctx.clock` and `run` on a Resource's `fail`
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -14,6 +14,6 @@ See `../spec.md` (Kernel change: `ctx.again`, `ctx.clock`, `run` on a Resource's
 
 **Blocked by:** none
 
-- [ ] Behaviours: Kernel
-- [ ] `pnpm check` passes
-- [ ] An `## Unreleased` line in CHANGELOG for each change
+- [x] Behaviours: Kernel
+- [x] `pnpm check` passes
+- [x] An `## Unreleased` line in CHANGELOG for each change

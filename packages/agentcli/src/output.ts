@@ -15,8 +15,9 @@ import { kebab } from "./schema.ts";
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
-  'A list with more items, or a job still running when its wait ends, also writes {"next":{"command","cursor"?}}, ' +
-  "the call that continues the result, as the last line of stderr: the next page, with its cursor, or a check on the job, which waits again. " +
+  'A list with more items, a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}, ' +
+  "the call that continues the result, as the last line of stderr: the next page, with its cursor, a check on the job, which waits again, " +
+  "or the same write, which the caller repeats to go on. " +
   'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
@@ -38,6 +39,18 @@ export interface DryRun {
   readonly command: string;
 }
 
+/** Why a result continues: a list with more items, a job still running, or a write still waiting. */
+export interface Continued {
+  readonly by: "page" | "job" | "again";
+  readonly next: Next;
+}
+
+const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
+  page: "more",
+  job: "still running",
+  again: "waiting",
+};
+
 /** The signals that cancel a call. */
 export type SignalName = "SIGINT" | "SIGTERM";
 
@@ -46,7 +59,7 @@ export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, 
 
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =
-  | { readonly kind: "done"; readonly data: unknown; readonly next?: Next | undefined }
+  | { readonly kind: "done"; readonly data: unknown; readonly continued?: Continued | undefined }
   | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure }
@@ -166,15 +179,13 @@ function printData(data: unknown, mode: Mode): Printed {
 }
 
 /** The data, with the Framework Line `next` on stderr when the result continues. */
-function printDone(data: unknown, next: Next | undefined, mode: Mode): Printed {
+function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Printed {
   const printed = printData(data, mode);
-  if (!next || printed.exitCode !== ExitCode.ok) return printed;
+  if (!continued || printed.exitCode !== ExitCode.ok) return printed;
+  const { next } = continued;
   return mode.json
     ? { ...printed, stderr: [JSON.stringify({ next })], next }
-    : {
-        ...printed,
-        stderr: [`${next.cursor === undefined ? "still running" : "more"}: ${next.command}`],
-      };
+    : { ...printed, stderr: [`${CONTINUED_TEXT[continued.by]}: ${next.command}`] };
 }
 
 /** The changes, with the Framework Line `dryRun` naming the call that makes them. */
@@ -204,7 +215,7 @@ function printCancelled(signal: SignalName, started: WayBack | undefined, mode: 
 export function print(outcome: Outcome, mode: Mode): Printed {
   switch (outcome.kind) {
     case "done":
-      return printDone(outcome.data, outcome.next, mode);
+      return printDone(outcome.data, outcome.continued, mode);
     case "dryRun":
       return printDryRun(outcome.changes, outcome.dryRun, mode);
     case "help":

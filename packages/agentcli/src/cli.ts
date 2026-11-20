@@ -64,7 +64,7 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   /** Resources to swap for fakes: `[replace(db, fakeDb)]`. */
   readonly resources?: readonly Replacement[];
-  /** What a Job Command's wait is measured and slept with, to run a long wait instantly. Default the system clock. */
+  /** What `ctx.clock` and a Job Command's wait read the time and sleep with, to run a long wait instantly. Default the system clock. */
   readonly clock?: Clock;
 }
 

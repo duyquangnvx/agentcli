@@ -265,7 +265,7 @@ test("on a TTY a job still running prints its rendered status and still running:
 test("root help's output contract names the job form of next", async () => {
   const help = (await deploys().cli.run(["--help"])).stdout;
   expect(help).toContain(
-    'A list with more items, or a job still running when its wait ends, also writes {"next":{"command","cursor"?}}',
+    'a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}',
   );
 });
 

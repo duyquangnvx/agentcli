@@ -36,7 +36,9 @@ export const db = defineResource({
 });
 ```
 
-- **`create(ctx)`** returns the value, or a promise of it. Its `ctx` has the resource's own `env`, parsed, `log`, `fetch`, `signal`, and `fail` typed by the resource's own `errors`.
+- **`create(ctx)`** returns the value, or a promise of it. Its `ctx` has the resource's own `env`, parsed, `log`, `fetch`, `signal`, `clock`, and `fail` typed by the resource's own `errors`.
+- **`ctx.fail`'s `run`** names a command that helps, by its definition, as a command's `ctx.fail` does: `ctx.fail("AUTH_REQUIRED", "Not signed in.", { run: { command: login, input: {} } })` puts `Run: acme auth login` in the hint, with the path the command has in the tree that uses the resource. A command the tree does not hold fails the call as `INTERNAL`.
+- **`ctx.clock`** is `{ now(), sleep(ms, signal) }`, `now()` in milliseconds since the Unix epoch: the clock `cli.run` was given, else the system clock. Read expiry and time waits with it, so a test passing a fake clock runs them at once.
 - **`env` and `errors` join every command that uses the resource**, directly or through another resource. A command using `db` fails as `MISSING_ENV` naming `DB_URL` before anything is created, and its help and `--schema` list `DB_URL` and `DB_UNREACHABLE`. A command that does not use it never needs `DB_URL`.
 - **`dispose(value, { log, signal })`** runs after the command ends: after its data, its failure or its cancellation, and after a dry run. Each `dispose` gets 2 s; one that throws or runs longer is logged to stderr and never changes the outcome, since failing a write that already applied would lead the caller to run it twice.
 - **One variable, one schema.** Two resources, or a resource and a command, that declare `DB_URL` must declare it with the same JSON Schema, best by exporting one schema; `createCli` rejects two different ones. One Error Code declared with two Exit Classes is rejected too.
@@ -89,7 +91,7 @@ export const show = defineCommand({
 ```
 
 - **A command sees only what it lists.** Reading `ctx.db` here is a type error, since `show` lists only `bookmarks`.
-- **A `uses` key cannot name a field the Context already has**: `env`, `log`, `fetch`, `openFile`, `signal`, `fail`, `cli`, `page`, `resume` or `again`. It is a type error and a `createCli` issue.
+- **A `uses` key cannot name a field the Context already has**: `env`, `log`, `fetch`, `openFile`, `signal`, `fail`, `cli`, `clock`, `page`, `resume` or `again`. It is a type error and a `createCli` issue.
 - **`fetch` in `create` follows the command's phase.** It sends any method while `create` runs and in `run` or `apply`, and only reads while `plan` runs, as `ctx.fetch` does: a client that POSTs from `plan` fails as `UNSAFE_METHOD_IN_PLAN`, so a dry run never writes through a resource. A token refresh inside `create` still goes out on a dry run.
 - **SIGINT or SIGTERM aborts `ctx.signal`** in `create`, `run`, `plan` and `apply`, and cancels every request in flight. No further `create` starts, and no later phase: a `plan` that returns after the signal never reaches `apply`. A call whose running phase ends within 2 s keeps its own outcome; past that, the resources are disposed and the call exits 130 or 143 with no Error Line.
 

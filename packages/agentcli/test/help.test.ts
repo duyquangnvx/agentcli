@@ -282,7 +282,7 @@ test("root help lists the global flags and states the output contract and exit c
   );
   expect(root).toMatch(/A failure prints nothing on stdout; the last line of stderr is \{"error"/);
   expect(root).toMatch(
-    /A list with more items, or a job still running when its wait ends, also writes \{"next":\{"command","cursor"\?\}\}, the call that continues the result, as the last line of stderr/,
+    /A list with more items, a job still running when its wait ends, or a write still waiting also writes \{"next":\{"command","cursor"\?\}\}, the call that continues the result, as the last line of stderr/,
   );
   expect(root).toMatch(/0 ok, 1 failure, 2 usage, 3 not found, 4 retryable, 5 permission/);
   expect(root).not.toMatch(/"ok"/);
