@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Mode } from "./batch.ts";
+import { SKILL_NAME } from "./skill.ts";
 import { NO_TOKENS, sumTokens, type Tokens } from "./tokens.ts";
 
 // Claude Code's stream-json events, read only for the fields the eval needs; every other field passes.
@@ -61,10 +63,12 @@ const ANSWER_LINE = /^ANSWER:[ \t]*(.*?)[ \t]*$/gm;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const API_ERROR = /^[a-z_]{1,40}$/;
 const SUCCESS = "success";
-// The example's Skill; Claude Code lists its bundled Skills in `skills` too, so only this one marks a leaked setup.
-const EXAMPLE_SKILL = "todo";
-
-export type InitProblem = "no-init" | "init-tools" | "init-mcp" | "init-skill";
+export type InitProblem =
+  | "no-init"
+  | "init-tools"
+  | "init-mcp"
+  | "init-skill"
+  | "init-skill-missing";
 
 export interface Trace {
   readonly version: string | null;
@@ -86,18 +90,23 @@ const tokensOf = (usage: Usage): Tokens => ({
   output: usage.output_tokens,
 });
 
-function initProblemOf(init: Init): InitProblem | null {
+// Claude Code lists its bundled Skills in `skills` too, so only the example's Skill tells the modes apart.
+function initProblemOf(init: Init, mode: Mode): InitProblem | null {
   if (init.tools.some((tool) => !ALLOWED_TOOLS.has(tool))) return "init-tools";
   if (init.mcp_servers.length > 0) return "init-mcp";
-  if (init.skills.includes(EXAMPLE_SKILL)) return "init-skill";
+  const listed = init.skills.includes(SKILL_NAME);
+  if (mode === "with-skill" && !listed) return "init-skill-missing";
+  if (mode === "without-skill" && listed) return "init-skill";
   return null;
 }
 
-/** The problem an init event on this line shows, as soon as it arrives; null for any other line. */
-export function initProblemOfLine(line: string): InitProblem | null {
-  const event = parseEvent(line);
-  return event?.type === "system" ? initProblemOf(event) : null;
-}
+/** Reads each line for an init event of a run in `mode`, returning its problem as soon as it arrives; null for any other line. */
+export const initProblemOfLine =
+  (mode: Mode) =>
+  (line: string): InitProblem | null => {
+    const event = parseEvent(line);
+    return event?.type === "system" ? initProblemOf(event, mode) : null;
+  };
 
 export const validVersion = (version: string | null | undefined): string | null =>
   version !== null && version !== undefined && VERSION.test(version) ? version : null;
@@ -135,7 +144,7 @@ function toolNames(messages: readonly Assistant[]): string[] {
  * Reads a run's stream-json lines. Tokens are the result event's `usage`, which Claude Code sums over the main
  * loop's turns; a run cut off before its result is summed from its assistant messages instead.
  */
-export function readStream(lines: readonly string[]): Trace {
+export function readStream(lines: readonly string[], mode: Mode): Trace {
   const events = lines.map(parseEvent).filter((event) => event !== null);
   const init = events.find(ofType<Init>("system")) ?? null;
   const messages = events.filter(ofType<Assistant>("assistant"));
@@ -148,7 +157,7 @@ export function readStream(lines: readonly string[]): Trace {
   const names = toolNames(messages);
   return {
     version: validVersion(init?.claude_code_version),
-    initProblem: init === null ? "no-init" : initProblemOf(init),
+    initProblem: init === null ? "no-init" : initProblemOf(init, mode),
     bash: names.filter((name) => name === "Bash").length,
     read: names.filter((name) => name === "Read").length,
     tokens: result?.usage ? tokensOf(result.usage) : assistantTokens(messages),

@@ -1,6 +1,6 @@
 # 03: The with-Skill mode and the trigger tasks
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -14,5 +14,5 @@ See `../spec.md` (Tasks, Scoring) and the eval spec (Running, Tasks).
 
 **Blocked by:** 01, 02
 
-- [ ] Behaviours: Skill mode
-- [ ] `pnpm check` passes
+- [x] Behaviours: Skill mode
+- [x] `pnpm check` passes

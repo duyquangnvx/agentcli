@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
 import {
@@ -14,6 +14,8 @@ import {
   whenHanging,
 } from "./eval-batch.ts";
 import { FAKE_VERSION, type Logged } from "./fake-claude.ts";
+
+const EXAMPLE = new URL("../../../examples/todo/", import.meta.url);
 
 const mostAlive = (log: readonly Logged[]): number => {
   let alive = 0;
@@ -31,7 +33,7 @@ test(
   async () => {
     const { fake, result, report } = await batch(
       ["pass", "pass", "fail", "pass", "pass"],
-      ["--task", "2", "--runs", "5", "--parallel", "1"],
+      ["--task", "2", "--mode", "without-skill", "--runs", "5", "--parallel", "1"],
     );
     expect(result.exitCode).toBe(0);
     expect(result.data).toMatchObject({ runs: 5, passed: 4, failed: 1, errors: 0 });
@@ -54,7 +56,10 @@ test(
 test(
   "a run's tokens are its result's usage, never the assistant messages' usage added on top",
   async () => {
-    const { report } = await batch(["pass"], ["--task", "2", "--repeats", "1", "--runs", "1"]);
+    const { report } = await batch(
+      ["pass"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+    );
     expect(report).toContain(
       "| 2 | checkout | without-skill | 1 | passed |  | 1 | 1 | 100 | 1000 | 10000 | 50 |",
     );
@@ -67,7 +72,7 @@ test(
   async () => {
     const { result, report } = await batch(
       ["fail"],
-      ["--task", "2", "--repeats", "1", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
     );
     expect(result.data).toMatchObject({ passed: 0, failed: 1, errors: 0 });
     expect(report).toContain('| failed | "File taxes" is not done |');
@@ -80,7 +85,18 @@ test(
   async () => {
     const { fake } = await batch(
       ["pass"],
-      ["--task", "2", "--repeats", "2", "--runs", "2", "--model", "claude-sonnet-5-5"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "2",
+        "--runs",
+        "2",
+        "--model",
+        "claude-sonnet-5-5",
+      ],
     );
     const started = await fake.started();
     expect(started).toHaveLength(2);
@@ -109,7 +125,10 @@ test(
 test(
   "the model defaults to claude-opus-5-5",
   async () => {
-    const { fake } = await batch(["pass"], ["--task", "2", "--repeats", "1", "--runs", "1"]);
+    const { fake } = await batch(
+      ["pass"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+    );
     const [run] = await fake.started();
     expect(run?.argv.slice(4, 6)).toEqual(["--model", "claude-opus-5-5"]);
   },
@@ -119,9 +138,13 @@ test(
 test(
   "each run has its own temporary folder as cwd and HOME and its own copy of the fixture, removed afterwards",
   async () => {
-    const { fake } = await batch(["pass"], ["--task", "2", "--repeats", "3", "--runs", "3"], {
-      holdMs: 200,
-    });
+    const { fake } = await batch(
+      ["pass"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "3", "--runs", "3"],
+      {
+        holdMs: 200,
+      },
+    );
     const started = await fake.started();
     const fixture = await readFile(FIXTURE, "utf8");
     expect(new Set(started.map((r) => r.cwd)).size).toBe(3);
@@ -143,7 +166,7 @@ test(
   async () => {
     const { fake, result, report } = await batch(
       ["pass", "rateLimit"],
-      ["--task", "2", "--repeats", "2", "--runs", "2"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "2", "--runs", "2"],
     );
     for (const run of await fake.started()) {
       expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
@@ -163,7 +186,18 @@ test(
   async () => {
     const { result, report } = await batch(
       ["extraTool", "mcp", "todoSkill"],
-      ["--task", "2", "--repeats", "3", "--runs", "3", "--parallel", "1"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "3",
+        "--runs",
+        "3",
+        "--parallel",
+        "1",
+      ],
     );
     expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 3 });
     expect(report).toContain("| error | init-tools |");
@@ -178,7 +212,7 @@ test(
   async () => {
     const { result, report } = await batch(
       ["errorResult"],
-      ["--task", "2", "--repeats", "1", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
     );
     expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 1 });
     expect(report).toContain("| error | result-error |");
@@ -191,7 +225,18 @@ test(
   async () => {
     const { result, report } = await batch(
       ["leak", "leakResult"],
-      ["--task", "2", "--repeats", "2", "--runs", "2", "--parallel", "1"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "2",
+        "--runs",
+        "2",
+        "--parallel",
+        "1",
+      ],
     );
     expect(result.data).toMatchObject({ passed: 1, errors: 1 });
     expect(report).toContain("| error | no-result |");
@@ -209,7 +254,18 @@ test(
   async () => {
     const { result, report } = await batch(
       ["pass", "rateLimit", "pass"],
-      ["--task", "2", "--repeats", "3", "--runs", "3", "--parallel", "1"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "3",
+        "--runs",
+        "3",
+        "--parallel",
+        "1",
+      ],
     );
     expect(result.data).toMatchObject({ passed: 2, failed: 0, errors: 1 });
     expect(report).toContain("| 2 | checkout | without-skill | 2/2 | 1 |");
@@ -223,7 +279,7 @@ test(
   async () => {
     const { fake, result, report } = await batch(
       ["hang"],
-      ["--task", "2", "--repeats", "1", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
       {
         clock: (fake) => ({
           now: () => Date.now(),
@@ -246,7 +302,18 @@ test(
     let watched: Promise<void> = Promise.resolve();
     const { fake, result, results } = await batch(
       ["hang"],
-      ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "4",
+        "--runs",
+        "4",
+        "--parallel",
+        "2",
+      ],
       {
         signal: (fake) => {
           watched = whenHanging(fake, 2).then(() => abort.abort("SIGINT"));
@@ -274,7 +341,18 @@ test(
   async () => {
     const { fake, result, results } = await batch(
       ["breakStore", "hang"],
-      ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "4",
+        "--runs",
+        "4",
+        "--parallel",
+        "2",
+      ],
     );
     expect(result.error?.code).toBe("INTERNAL");
     const started = await fake.started();
@@ -291,9 +369,13 @@ test(
 test(
   "claude found through a relative PATH entry still runs from each run's folder",
   async () => {
-    const { result } = await batch(["pass"], ["--task", "2", "--repeats", "1", "--runs", "1"], {
-      path: (fake) => relative(process.cwd(), fake.bin),
-    });
+    const { result } = await batch(
+      ["pass"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+      {
+        path: (fake) => relative(process.cwd(), fake.bin),
+      },
+    );
     expect(result.data).toMatchObject({ passed: 1 });
   },
   TEST_TIMEOUT_MS,
@@ -304,13 +386,28 @@ test(
   async () => {
     const two = await batch(
       ["pass"],
-      ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "4",
+        "--runs",
+        "4",
+        "--parallel",
+        "2",
+      ],
       { barrier: 2 },
     );
     expect(mostAlive(await two.fake.log())).toBe(2);
-    const three = await batch(["pass"], ["--task", "2", "--repeats", "4", "--runs", "4"], {
-      barrier: 3,
-    });
+    const three = await batch(
+      ["pass"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "4", "--runs", "4"],
+      {
+        barrier: 3,
+      },
+    );
     expect(mostAlive(await three.fake.log())).toBe(3);
   },
   2 * TEST_TIMEOUT_MS,
@@ -321,10 +418,24 @@ test(
   async () => {
     const { results, result } = await batch(
       ["pass"],
-      ["--task", "2", "--repeats", "2", "--runs", "2", "--parallel", "1"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "2",
+        "--runs",
+        "2",
+        "--parallel",
+        "1",
+      ],
     );
     const env = { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, EVAL_RESULTS_DIR: results, PATH: "" };
-    const dry = await cli.run(["run", "--task", "2", "--repeats", "2", "--dry-run"], { env });
+    const dry = await cli.run(
+      ["run", "--task", "2", "--mode", "without-skill", "--repeats", "2", "--dry-run"],
+      { env },
+    );
     const report = (result.data as { report: string }).report;
     // Runs 1 and 2 used 11,150 and 22,300 tokens: means of 150 input, 1,500 cache writes, 15,000 cache reads, 75 output.
     expect(dry.data).toMatchObject({
@@ -334,6 +445,66 @@ test(
         tokens: 33_450,
       },
     });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "with-skill installs the example's Skill and its docs in the run folder's .claude/skills/todo, and the init event lists it; without-skill installs none",
+  async () => {
+    const { fake, result } = await batch(
+      ["pass"],
+      ["--task", "2", "--repeats", "1", "--runs", "2", "--parallel", "1"],
+    );
+    expect(result.data).toMatchObject({ runs: 2, passed: 2, errors: 0 });
+    const [withSkill, withoutSkill] = await fake.started();
+    expect(withSkill?.skill).toEqual({
+      "SKILL.md": await readFile(new URL("skills/todo/SKILL.md", EXAMPLE), "utf8"),
+      [join("docs", "store.md")]: await readFile(new URL("docs/store.md", EXAMPLE), "utf8"),
+    });
+    expect(withSkill?.files).toEqual([".claude"]);
+    expect(withoutSkill?.skill).toBeNull();
+    expect(withoutSkill?.files).toEqual([]);
+    for (const run of [withSkill, withoutSkill]) expect(existsSync(run?.cwd ?? "")).toBe(false);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a with-skill run whose init event leaves out the todo Skill is stopped at once as an error, and a without-skill run listing it too",
+  async () => {
+    const missing = await batch(
+      ["hideSkill"],
+      ["--task", "2", "--mode", "with-skill", "--repeats", "1", "--runs", "1"],
+    );
+    expect(missing.result.data).toMatchObject({ passed: 0, failed: 0, errors: 1 });
+    expect(missing.report).toContain("| error | init-skill-missing |");
+    const leaked = await batch(
+      ["todoSkill"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+    );
+    expect(leaked.report).toContain("| error | init-skill |");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "tasks 9 and 10 run in both modes with prompts that never name the CLI, and the report shows each per mode",
+  async () => {
+    const { fake, result, report } = await batch(
+      ["agent"],
+      ["--task", "9", "--task", "10", "--repeats", "1", "--runs", "4"],
+    );
+    expect(result.data).toMatchObject({ runs: 4, passed: 2, failed: 2, errors: 0 });
+    for (const run of await fake.started()) expect(run.argv.at(-1)).not.toMatch(/\btodo\b|CLI/i);
+    expect(report).toContain("| 9 | checkout | with-skill | 1/1 | 0 |");
+    expect(report).toContain("| 9 | checkout | without-skill | 0/1 | 0 |");
+    expect(report).toContain("| 10 | checkout | with-skill | 1/1 | 0 |");
+    expect(report).toContain("| 10 | checkout | without-skill | 0/1 | 0 |");
+    expect(report).toContain(
+      "| 9 | checkout | without-skill | 1 | failed | 0 todos were added, not 1 |",
+    );
+    expect(report).toContain("| 10 | checkout | without-skill | 1 | failed | no ANSWER line |");
   },
   TEST_TIMEOUT_MS,
 );

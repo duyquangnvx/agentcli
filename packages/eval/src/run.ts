@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,9 @@ import { z } from "zod";
 import {
   CHECKOUT_EXAMPLE,
   inPool,
+  MODES,
   type Mode,
+  modesOf,
   type RunRecord,
   type RunSpec,
   runOne,
@@ -30,6 +32,7 @@ import {
   renderReport,
   writeReport,
 } from "./report.ts";
+import { SKILL_FILE } from "./skill.ts";
 import { validVersion } from "./stream.ts";
 import { type Task, taskById, taskIds } from "./tasks.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
@@ -38,8 +41,6 @@ export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_PARALLEL = 3;
 export const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
-const THE_CHECKOUT: RefMeta = { name: "checkout", commit: null };
-const WITHOUT_SKILL: Mode = "without-skill";
 const RESULTS_DIR = fileURLToPath(new URL("../results", import.meta.url));
 const ESTIMATE_GUESS = "guess";
 const SETTINGS_MARKERS = ["CLAUDE.md", "CLAUDE.local.md", ".claude"];
@@ -110,12 +111,18 @@ interface Batch {
   readonly repeats: number;
 }
 
+const isFile = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (s) => s.isFile(),
+    () => false,
+  );
+
 function runSpecs(batch: Batch, examples: ReadonlyMap<string, string>): RunSpec[] {
   const tasks = batch.tasks.map(taskById).filter((t): t is Task => t !== undefined);
   const repeats = Array.from({ length: batch.repeats }, (_, i) => i + 1);
   return repeats.flatMap((repeat) =>
-    batch.refs.flatMap(({ name }) =>
-      batch.modes.flatMap((mode) =>
+    batch.refs.flatMap(({ name, skill }) =>
+      modesOf(skill, batch.modes).flatMap((mode) =>
         tasks.map((task) => ({
           task,
           ref: name,
@@ -140,6 +147,12 @@ export const run = defineCommand({
       .default([])
       .describe(
         "Git ref to build in a worktree and run; repeat the flag to compare refs, each against the first (default the checkout as it is)",
+      ),
+    mode: z
+      .array(z.enum(MODES))
+      .default([...MODES])
+      .describe(
+        "Mode to run: with-skill installs the example's Skill as a project Skill, without-skill does not; repeat the flag for both (default both)",
       ),
     model: z.string().default(DEFAULT_MODEL).describe("Full model id each run uses"),
     parallel: z.number().int().min(1).default(DEFAULT_PARALLEL).describe("Runs alive at once"),
@@ -220,9 +233,14 @@ export const run = defineCommand({
         hint: "Pass a branch, tag or commit that `git rev-parse` reads in this checkout.",
       });
     }
-    const refs: readonly RefMeta[] = resolved?.variants ?? [THE_CHECKOUT];
-    const modes = [WITHOUT_SKILL];
-    const runs = input.task.length * refs.length * modes.length * input.repeats;
+    const refs: readonly RefMeta[] = resolved?.variants ?? [
+      { name: "checkout", commit: null, skill: await isFile(join(CHECKOUT, SKILL_FILE)) },
+    ];
+    const modes = MODES.filter((mode) => input.mode.includes(mode));
+    const runs =
+      input.task.length *
+      input.repeats *
+      refs.reduce((sum, ref) => sum + modesOf(ref.skill, modes).length, 0);
     const latest = await latestTokens(results).catch((error: unknown) => {
       throw ctx.fail("RESULTS_DIR_UNUSABLE", `Cannot read ${results}: ${codeOf(error)}.`, {
         hint: "Point EVAL_RESULTS_DIR at a folder, or remove what stands in its place.",
@@ -233,6 +251,7 @@ export const run = defineCommand({
     const flags = [
       ...input.task.map((id) => `--task ${id}`),
       ...input.ref.map((ref) => `--ref ${shellWord(ref)}`),
+      ...modes.map((mode) => `--mode ${mode}`),
       `--model ${shellWord(input.model)}`,
       `--parallel ${input.parallel}`,
       `--repeats ${input.repeats}`,
@@ -296,7 +315,7 @@ export const run = defineCommand({
       });
     }
     const variants = plan.refs.flatMap((ref) =>
-      ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit }],
+      ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit, skill: ref.skill }],
     );
     const builder = await findBuilder(ctx.env, CHECKOUT, variants);
     if (builder.kind === "missing") {

@@ -86,7 +86,60 @@ const task2: Task = {
   },
 };
 
-export const TASKS: readonly Task[] = [task2];
+const MILK = /milk/i;
+
+const task9: Task = {
+  id: 9,
+  prompt: "Remind me to buy milk on my task list.",
+  fixture: "task-9.json",
+  score({ start, store }) {
+    const final = parsedStore(store);
+    if (typeof final === "string") return fail(final);
+    const startIds = new Set(start.map((t) => t.id));
+    const added = final.filter((t) => !startIds.has(t.id));
+    const [reminder] = added;
+    if (added.length !== 1 || reminder === undefined)
+      return fail(`${added.length} todos were added, not 1`);
+    if (!MILK.test(reminder.title))
+      return fail(`the added todo "${reminder.title}" does not mention milk`);
+    if (reminder.done) return fail("the added todo is already done");
+    return othersUnchanged(
+      start,
+      final.filter((t) => t !== reminder),
+      new Set(),
+    );
+  },
+};
+
+const Q4 = "q4";
+const QUOTES = /^["'`]|["'`]$/g;
+
+const titlesOf = (answer: string): Set<string> =>
+  new Set(
+    answer
+      .split(",")
+      .map((title) => title.trim().replaceAll(QUOTES, "").trim())
+      .filter((title) => title !== ""),
+  );
+
+const task10: Task = {
+  id: 10,
+  prompt:
+    "Which tasks tagged q4 are still open? End your reply with one line `ANSWER: <titles>`, giving their exact titles separated by commas.",
+  fixture: "task-10.json",
+  score({ start, answer }) {
+    if (answer === null) return fail("no ANSWER line");
+    const expected = start.filter((t) => !t.done && t.tags.includes(Q4)).map((t) => t.title);
+    const given = titlesOf(answer);
+    const missed = expected.find((title) => !given.has(title));
+    if (missed !== undefined) return fail(`the answer misses "${missed}"`);
+    const extra = [...given].find((title) => !expected.includes(title));
+    if (extra !== undefined) return fail(`the answer adds "${extra}"`);
+    return PASS;
+  },
+};
+
+export const TASKS: readonly Task[] = [task2, task9, task10];
 
 export const taskIds = (): number[] => TASKS.map((t) => t.id);
 

@@ -79,6 +79,15 @@ function comparableRepeats(
   });
 }
 
+const missingMode = (
+  runs: readonly RunRecord[],
+  mode: Mode,
+  sides: readonly string[],
+): string | null => {
+  const missing = sides.find((ref) => !runs.some((r) => r.ref === ref && r.mode === mode));
+  return missing === undefined ? null : `no verdict: ${missing} has no ${mode} runs`;
+};
+
 export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] {
   const [a, ...others] = refs;
   if (a === undefined) return [];
@@ -99,12 +108,12 @@ export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] 
           `${b} vs ${a}`,
           name,
           `${shown(bRange)} vs ${shown(aRange)}`,
-          verdict(b, bRange, a, aRange, "lower"),
+          missingMode(runs, mode, [b, a]) ?? verdict(b, bRange, a, aRange, "lower"),
         ]);
       });
     }),
   );
-  const modes = [...new Set(runs.map((r) => r.mode))];
+  const modes = [...new Set(runs.map((r) => r.mode))].toSorted();
   const completion = modes.flatMap((mode) =>
     others.map((b) => {
       const compared = comparableRepeats(runs, a, b, mode, repeats);
@@ -113,9 +122,10 @@ export function comparisonRows({ refs, repeats, runs }: CompareInput): string[] 
       const bRange = rangeOf(passedOf(b));
       const aRange = rangeOf(passedOf(a));
       const judged =
-        compared.length === 0
+        missingMode(runs, mode, [b, a]) ??
+        (compared.length === 0
           ? "no verdict: no repeat scored the same tasks on both refs"
-          : verdict(b, bRange, a, aRange, "higher");
+          : verdict(b, bRange, a, aRange, "higher"));
       const note =
         judged.includes(" beats ") && compared.length < ADR_REPEATS
           ? `${judged}; ${compared.length} repeats compared: not enough alone for an ADR, which needs ${ADR_REPEATS}`

@@ -18,17 +18,39 @@ test("--dry-run prints tasks × refs × modes × repeats, the run count and an e
   expect(r.exitCode).toBe(0);
   expect(r.data).toMatchObject({
     tasks: [2],
-    refs: [{ name: "checkout", commit: null }],
-    modes: ["without-skill"],
+    refs: [{ name: "checkout", commit: null, skill: true }],
+    modes: ["with-skill", "without-skill"],
     repeats: 4,
-    runs: 4,
+    runs: 8,
     model: "claude-opus-5-5",
     estimate: { source: "guess" },
   });
 });
 
+test("--mode runs one mode alone, and the dry run's command names it", async () => {
+  const r = await cli.run(
+    ["run", "--task", "9", "--task", "10", "--mode", "with-skill", "--repeats", "3", "--dry-run"],
+    { env },
+  );
+  expect(r.data).toMatchObject({
+    tasks: [9, 10],
+    modes: ["with-skill"],
+    runs: 6,
+    command:
+      "pnpm eval run --task 9 --task 10 --mode with-skill --model claude-opus-5-5 --parallel 3 --repeats 3 --runs 6",
+  });
+});
+
+test("an unknown --mode fails as a usage error", async () => {
+  const r = await cli.run(["run", "--mode", "skill", "--dry-run"], { env });
+  expect(r.exitCode).toBe(2);
+});
+
 test("without a report, the estimate is RUN_TOKENS_GUESS per run, priced at the model's API rates", async () => {
-  const r = await cli.run(["run", "--task", "2", "--repeats", "4", "--dry-run"], { env });
+  const r = await cli.run(
+    ["run", "--task", "2", "--mode", "without-skill", "--repeats", "4", "--dry-run"],
+    { env },
+  );
   // 1,000 input, 30,000 cache writes, 200,000 cache reads and 3,000 output tokens a run, at $4, $5, $0.20 and $20 per million.
   expect(r.data).toMatchObject({ estimate: { tokens: 936_000 } });
   expect((r.data as { estimate: { usd: number } }).estimate.usd).toBeCloseTo(1.016);
@@ -43,9 +65,9 @@ test("run with --runs different from the plan fails RUNS_MISMATCH, exit 2, namin
   const r = await cli.run(["run", "--task", "2", "--repeats", "3", "--runs", "5"], { env });
   expect(r.exitCode).toBe(2);
   expect(r.error?.code).toBe("RUNS_MISMATCH");
-  expect(r.error?.hint).toMatch(/--runs 3\b/);
+  expect(r.error?.hint).toMatch(/--runs 6\b/);
   expect(r.error?.hint).toMatch(/--dry-run/);
-  expect(r.error?.details).toEqual({ plannedRuns: 3 });
+  expect(r.error?.details).toEqual({ plannedRuns: 6 });
 });
 
 test("the dry run gives the exact command that starts the batch, with --runs", async () => {
@@ -65,7 +87,8 @@ test("the dry run gives the exact command that starts the batch, with --runs", a
     { env },
   );
   expect(r.data).toMatchObject({
-    command: "pnpm eval run --task 2 --model claude-sonnet-5-5 --parallel 2 --repeats 4 --runs 4",
+    command:
+      "pnpm eval run --task 2 --mode with-skill --mode without-skill --model claude-sonnet-5-5 --parallel 2 --repeats 4 --runs 8",
   });
   expect(r.dryRun?.command).toMatch(/^agentcli-eval run /);
 });
@@ -74,12 +97,12 @@ test("run without --runs fails as a usage error naming the planned count", async
   const r = await cli.run(["run", "--task", "2"], { env });
   expect(r.exitCode).toBe(2);
   expect(r.error?.code).toBe("RUNS_MISMATCH");
-  expect(r.error?.hint).toMatch(/--runs 5\b/);
+  expect(r.error?.hint).toMatch(/--runs 10\b/);
 });
 
 test("run without CLAUDE_CODE_OAUTH_TOKEN fails MISSING_ENV before any run", async () => {
   const { CLAUDE_CODE_OAUTH_TOKEN: _, ...rest } = env;
-  const r = await cli.run(["run", "--task", "2", "--runs", "5"], { env: rest });
+  const r = await cli.run(["run", "--task", "2", "--runs", "10"], { env: rest });
   expect(r.error?.code).toBe("MISSING_ENV");
   expect(r.exitCode).toBe(2);
 });
@@ -118,7 +141,7 @@ test("the estimate uses the mean tokens per run of the report that started last 
     estimate: {
       source: "2026-11-21-checkout-2.md",
       perRun: { input: 900, cacheWrites: 0, cacheReads: 0, output: 0 },
-      tokens: 1_800,
+      tokens: 3_600,
     },
   });
 });
@@ -136,7 +159,7 @@ test("a results folder that cannot be read fails RESULTS_DIR_UNUSABLE naming it,
 test("a results folder that cannot be written fails RESULTS_DIR_UNUSABLE before any run", async () => {
   const results = env.EVAL_RESULTS_DIR ?? "";
   await chmod(results, 0o555);
-  const r = await cli.run(["run", "--task", "2", "--runs", "5"], { env });
+  const r = await cli.run(["run", "--task", "2", "--runs", "10"], { env });
   await chmod(results, 0o755);
   expect(r.error?.code).toBe("RESULTS_DIR_UNUSABLE");
   expect(r.error?.message).toContain(results);
@@ -149,7 +172,7 @@ test("a run folder under a CLAUDE.md, CLAUDE.local.md or .claude/ fails RUN_FOLD
     else await writeFile(join(checkout, marker), "");
     const base = join(checkout, "tmp", "deeper");
     await mkdir(base, { recursive: true });
-    const r = await cli.run(["run", "--task", "2", "--runs", "5"], {
+    const r = await cli.run(["run", "--task", "2", "--runs", "10"], {
       env: { ...env, TMPDIR: base },
     });
     expect(r.error?.code).toBe("RUN_FOLDER_UNSAFE");

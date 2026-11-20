@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Clock } from "@duyquangnvx/agentcli";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
+import { installSkill } from "./skill.ts";
 import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
 import { fixturePath, loadFixture, type Task } from "./tasks.ts";
 import { NO_TOKENS, type Tokens } from "./tokens.ts";
@@ -13,7 +14,13 @@ export const CHECKOUT_EXAMPLE = fileURLToPath(
   new URL("../../../examples/todo/todo.ts", import.meta.url),
 );
 
-export type Mode = "without-skill";
+export const MODES = ["with-skill", "without-skill"] as const;
+export type Mode = (typeof MODES)[number];
+export const WITH_SKILL: Mode = "with-skill";
+export const WITHOUT_SKILL: Mode = "without-skill";
+
+export const modesOf = (skill: boolean, modes: readonly Mode[]): Mode[] =>
+  modes.filter((mode) => mode === WITHOUT_SKILL || skill);
 
 export interface RunSpec {
   readonly task: Task;
@@ -79,6 +86,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
     await Promise.all([mkdir(work), mkdir(bin), mkdir(join(root, "store"))]);
     await copyFile(fixturePath(spec.task), store);
     await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
+    if (spec.mode === WITH_SKILL) await installSkill(spec.example, work);
     const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
       task: spec.task.id,
       ref: spec.ref,
@@ -103,9 +111,9 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       },
       clock: context.clock,
       signal: context.signal,
-      watch: initProblemOfLine,
+      watch: initProblemOfLine(spec.mode),
     });
-    const trace = readStream(spawned.lines);
+    const trace = readStream(spawned.lines, spec.mode);
     return record(await outcomeOf(spec.task, spawned, trace, store), trace);
   } finally {
     await rm(root, { recursive: true, force: true });

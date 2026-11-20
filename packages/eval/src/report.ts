@@ -9,6 +9,7 @@ import { type Tokens, totalOf } from "./tokens.ts";
 export interface RefMeta {
   readonly name: string;
   readonly commit: string | null;
+  readonly skill: boolean;
 }
 
 export interface ReportMeta {
@@ -81,8 +82,12 @@ function repeatTable(
   refs: readonly string[],
   repeats: number,
 ): string[] {
-  const modes = [...new Set(runs.map((r) => r.mode))];
-  const columns: Column[] = refs.flatMap((ref) => modes.map((mode) => ({ ref, mode })));
+  const modes = [...new Set(runs.map((r) => r.mode))].toSorted();
+  const columns: Column[] = refs.flatMap((ref) =>
+    modes.flatMap((mode) =>
+      runs.some((r) => r.ref === ref && r.mode === mode) ? [{ ref, mode }] : [],
+    ),
+  );
   const counts = columns.map(({ ref, mode }) => passedPerRepeat(runs, ref, mode, repeats));
   return [
     tableRow(["Repeat", ...columns.map((c) => `${c.ref}, ${c.mode}`)]),
@@ -93,8 +98,12 @@ function repeatTable(
   ];
 }
 
-const refLine = (ref: RefMeta): string =>
-  ref.commit === null ? ref.name : `${ref.name} (${ref.commit})`;
+const NO_SKILL = "no Skill: without-skill only";
+
+const refLine = (ref: RefMeta): string => {
+  const notes = [...(ref.commit === null ? [] : [ref.commit]), ...(ref.skill ? [] : [NO_SKILL])];
+  return notes.length === 0 ? ref.name : `${ref.name} (${notes.join("; ")})`;
+};
 
 function comparison(
   runs: readonly RunRecord[],

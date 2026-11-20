@@ -2,15 +2,23 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test } from "vitest";
-import type { Outcome, RunRecord } from "../src/batch.ts";
+import type { Mode, Outcome, RunRecord } from "../src/batch.ts";
 import { type ReportMeta, renderReport, writeReport } from "../src/report.ts";
 
 const STARTED = new Date("2026-11-20T09:00:00.000Z");
 
-const meta = (refs: readonly string[], repeats: number): ReportMeta => ({
+const meta = (
+  refs: readonly string[],
+  repeats: number,
+  withoutSkill: readonly string[] = [],
+): ReportMeta => ({
   model: "claude-opus-5-5",
   version: "9.9.9",
-  refs: refs.map((name) => ({ name, commit: `${name}0000000000` })),
+  refs: refs.map((name) => ({
+    name,
+    commit: `${name}0000000000`,
+    skill: !withoutSkill.includes(name),
+  })),
   repeats,
   startedAt: STARTED,
 });
@@ -19,6 +27,7 @@ interface Shape {
   readonly ref: string;
   readonly repeat: number;
   readonly task?: number;
+  readonly mode?: Mode;
   readonly outcome?: Outcome["kind"];
   readonly bash?: number;
   readonly read?: number;
@@ -31,7 +40,7 @@ const outcomeOf = (kind: Outcome["kind"]): Outcome =>
 const record = (shape: Shape): RunRecord => ({
   task: shape.task ?? 2,
   ref: shape.ref,
-  mode: "without-skill",
+  mode: shape.mode ?? "without-skill",
   repeat: shape.repeat,
   outcome: outcomeOf(shape.outcome ?? "passed"),
   bash: shape.bash ?? 1,
@@ -208,4 +217,57 @@ test("a report name from long refs is capped at 255 bytes, keeping a readable pr
   expect(first).toMatch(/^2026-11-20-feature_a{200}-feature_b+-[0-9a-f]{8}\.md$/);
   expect(again).toBe(first.replace(/\.md$/, "-2.md"));
   expect(swapped.slice(-11)).not.toBe(first.slice(-11));
+});
+
+test("the report shows each task per mode, and compares refs only on the same task and mode", () => {
+  const report = renderReport(meta(["main", "dev"], 1), [
+    record({ ref: "main", repeat: 1, task: 9, mode: "with-skill", bash: 2 }),
+    record({ ref: "main", repeat: 1, task: 9, mode: "without-skill", bash: 9, outcome: "failed" }),
+    record({ ref: "dev", repeat: 1, task: 9, mode: "with-skill", bash: 1 }),
+    record({ ref: "dev", repeat: 1, task: 9, mode: "without-skill", bash: 8, outcome: "failed" }),
+  ]);
+  expect(report).toContain(
+    [
+      "| 9 | main | with-skill | 1/1 | 0 | 2–2 | 0–0 | 1000–1000 |",
+      "| 9 | dev | with-skill | 1/1 | 0 | 1–1 | 0–0 | 1000–1000 |",
+      "| 9 | main | without-skill | 0/1 | 0 | 9–9 | 0–0 | 1000–1000 |",
+      "| 9 | dev | without-skill | 0/1 | 0 | 8–8 | 0–0 | 1000–1000 |",
+    ].join("\n"),
+  );
+  expect(report).toContain(
+    "| Repeat | main, with-skill | main, without-skill | dev, with-skill | dev, without-skill |",
+  );
+  expect(comparison(report)).toContain(
+    "| 9 | with-skill | dev vs main | calls | 1–1 vs 2–2 | dev beats main |",
+  );
+  expect(comparison(report)).toContain(
+    "| 9 | without-skill | dev vs main | calls | 8–8 vs 9–9 | dev beats main |",
+  );
+  expect(comparison(report)).toContain(
+    "| all | with-skill | dev vs main | tasks passed per repeat | 1–1 vs 1–1 over 1 repeats |",
+  );
+  expect(comparison(report)).toContain(
+    "| all | without-skill | dev vs main | tasks passed per repeat | 0–0 vs 0–0 over 1 repeats |",
+  );
+});
+
+test("a ref without the Skill is reported as without-skill only, with no with-skill column and no verdict in that mode", () => {
+  const report = renderReport(meta(["main", "old"], 1, ["old"]), [
+    record({ ref: "main", repeat: 1, task: 9, mode: "with-skill" }),
+    record({ ref: "main", repeat: 1, task: 9, mode: "without-skill", outcome: "failed" }),
+    record({ ref: "old", repeat: 1, task: 9, mode: "without-skill", outcome: "failed" }),
+  ]);
+  expect(report).toContain(
+    "- Refs: main (main0000000000), old (old0000000000; no Skill: without-skill only)",
+  );
+  expect(report).toContain(
+    "| Repeat | main, with-skill | main, without-skill | old, without-skill |",
+  );
+  expect(report).not.toContain("| 9 | old | with-skill |");
+  expect(comparison(report)).toContain(
+    "| 9 | with-skill | old vs main | calls | – vs 1–1 | no verdict: old has no with-skill runs |",
+  );
+  expect(comparison(report)).toContain(
+    "| all | with-skill | old vs main | tasks passed per repeat | – vs – over 0 repeats | no verdict: old has no with-skill runs |",
+  );
 });

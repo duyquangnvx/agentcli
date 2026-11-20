@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { findOnPath, killTree } from "./claude.ts";
+import { SKILL_FILE } from "./skill.ts";
 
 export const EXAMPLE_PATH = "examples/todo/todo.ts";
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
@@ -108,10 +109,11 @@ async function findGit(env: ToolEnv, repo: string): Promise<Tools | null> {
 export interface Variant {
   readonly name: string;
   readonly commit: string;
+  readonly skill: boolean;
 }
 
 type Resolved =
-  | { readonly kind: "ok"; readonly commit: string }
+  | { readonly kind: "ok"; readonly commit: string; readonly skill: boolean }
   | { readonly kind: "unknown" }
   | { readonly kind: "unsupported"; readonly reason: string };
 
@@ -125,21 +127,34 @@ async function resolveRef(tools: Tools, ref: string): Promise<Resolved> {
   ]);
   const commit = parsed.output.trim();
   if (parsed.code !== 0 || !/^[0-9a-f]+$/.test(commit)) return { kind: "unknown" };
-  const entry = await git(tools, ["ls-tree", commit, "--", EXAMPLE_PATH]);
-  const [mode, type] = entry.output.trim().split(/\s+/);
-  if (entry.code !== 0 || mode === undefined || mode === "") {
+  const entry = await regularFile(tools, commit, EXAMPLE_PATH);
+  const { mode } = entry;
+  if (entry.kind === "missing") {
     return {
       kind: "unsupported",
       reason: `it has no ${EXAMPLE_PATH}, so it predates the kernel rewrite`,
     };
   }
-  if (type !== "blob" || !REGULAR_FILE_MODES.has(mode)) {
+  if (entry.kind === "other") {
     return {
       kind: "unsupported",
       reason: `its ${EXAMPLE_PATH} is not a regular file (mode ${mode})`,
     };
   }
-  return { kind: "ok", commit };
+  const skill = await regularFile(tools, commit, SKILL_FILE);
+  return { kind: "ok", commit, skill: skill.kind === "file" };
+}
+
+type Entry = Readonly<{ kind: "file" | "other" | "missing"; mode: string }>;
+
+async function regularFile(tools: Tools, commit: string, path: string): Promise<Entry> {
+  const entry = await git(tools, ["ls-tree", commit, "--", path]);
+  const [mode = "", type] = entry.output.trim().split(/\s+/);
+  if (entry.code !== 0 || mode === "") return { kind: "missing", mode };
+  return {
+    kind: type === "blob" && REGULAR_FILE_MODES.has(mode) ? "file" : "other",
+    mode,
+  };
 }
 
 export type RefsResolved =
@@ -164,7 +179,7 @@ export async function resolveRefs(
     const found = resolved[i];
     if (found?.kind === "unsupported") return { kind: "unsupported", ref, reason: found.reason };
     if (found?.kind !== "ok") return { kind: "unknown", ref };
-    variants.push({ name: ref, commit: found.commit });
+    variants.push({ name: ref, commit: found.commit, skill: found.skill });
   }
   return { kind: "ok", variants };
 }

@@ -23,6 +23,18 @@ const WITHOUT_REMOVE = "8b84b37";
 const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
 
+/** An unreferenced commit holding HEAD's tree without the example's Skill, as no real ref after the rewrite lacks it. */
+async function commitWithoutSkill(): Promise<string> {
+  const index = join(await mkdtemp(join(tmpdir(), "eval-index-")), "index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const inIndex = (...args: string[]) =>
+    execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname, env }).trim();
+  inIndex("read-tree", "HEAD");
+  inIndex("rm", "--cached", "-r", "--quiet", "--", ":/examples/todo/skills");
+  const tree = inIndex("write-tree");
+  return inIndex("commit-tree", tree, "-p", "HEAD", "-m", "eval test: no Skill");
+}
+
 const toolsEnv = async (path: string) => ({
   CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
   EVAL_RESULTS_DIR: await mkdtemp(join(tmpdir(), "eval-results-")),
@@ -39,6 +51,8 @@ test(
         "run",
         "--task",
         "2",
+        "--mode",
+        "without-skill",
         "--repeats",
         "3",
         "--ref",
@@ -56,7 +70,7 @@ test(
         { name: WITHOUT_REMOVE, commit: git("rev-parse", WITHOUT_REMOVE) },
       ],
       runs: 6,
-      command: `pnpm eval run --task 2 --ref HEAD --ref ${WITHOUT_REMOVE} --model claude-opus-5-5 --parallel 3 --repeats 3 --runs 6`,
+      command: `pnpm eval run --task 2 --ref HEAD --ref ${WITHOUT_REMOVE} --mode without-skill --model claude-opus-5-5 --parallel 3 --repeats 3 --runs 6`,
     });
   },
   TEST_TIMEOUT_MS,
@@ -121,7 +135,7 @@ test(
     expect(noGit.error?.code).toBe("TOOL_NOT_FOUND");
     expect(noGit.error?.message).toContain("`git`");
     const noPnpm = await cli.run(
-      ["run", "--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      ["run", "--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "2"],
       { env: await toolsEnv(`${fake.bin}:/usr/bin:/bin`) },
     );
     expect(noPnpm.error?.code).toBe("TOOL_NOT_FOUND");
@@ -145,6 +159,8 @@ test(
       [
         "--task",
         "2",
+        "--mode",
+        "without-skill",
         "--repeats",
         "2",
         "--ref",
@@ -230,7 +246,20 @@ test(
     const pnpm = await fakePnpm(2, 'echo "lockfile does not match" >&2; exit 1');
     const { fake, result } = await batch(
       ["pass"],
-      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--ref", WITHOUT_REMOVE, "--runs", "2"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "1",
+        "--ref",
+        "HEAD",
+        "--ref",
+        WITHOUT_REMOVE,
+        "--runs",
+        "2",
+      ],
       { env: { HOME: process.env.HOME ?? "" }, path: (f) => pathWith(f.bin, pnpm.bin) },
     );
     expect(result.error?.code).toBe("REF_BUILD_FAILED");
@@ -254,7 +283,7 @@ test(
     let watched: Promise<void> = Promise.resolve();
     const { fake, result } = await batch(
       ["pass"],
-      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
       {
         env: { HOME: process.env.HOME ?? "" },
         path: (f) => pathWith(f.bin, pnpm.bin),
@@ -285,7 +314,7 @@ test(
     const path = (f: FakeClaude) => pathWith(f.bin);
     const cancelled = await batch(
       ["hang"],
-      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
       {
         env,
         path,
@@ -300,12 +329,46 @@ test(
     expect(agentcliWorktrees()).toEqual(before);
     const broken = await batch(
       ["breakStore"],
-      ["--task", "2", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
       { env, path },
     );
     expect(broken.result.error?.code).toBe("INTERNAL");
     const [run] = await broken.fake.started();
     expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
+    expect(agentcliWorktrees()).toEqual(before);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a ref without the example's Skill plans and runs the without-skill mode only, and the report says so rather than failing it",
+  async () => {
+    const before = agentcliWorktrees();
+    const noSkill = await commitWithoutSkill();
+    const env = await toolsEnv(process.env.PATH ?? "");
+    const dry = await cli.run(
+      ["run", "--task", "2", "--repeats", "2", "--ref", "HEAD", "--ref", noSkill, "--dry-run"],
+      { env },
+    );
+    expect(dry.data).toMatchObject({
+      refs: [
+        { name: "HEAD", skill: true },
+        { name: noSkill, skill: false },
+      ],
+      modes: ["with-skill", "without-skill"],
+      runs: 6,
+    });
+    const { fake, result, report } = await batch(
+      ["pass"],
+      ["--task", "2", "--repeats", "1", "--ref", noSkill, "--runs", "1"],
+      { env: { HOME: process.env.HOME ?? "" }, path: (f) => `${f.bin}:${process.env.PATH ?? ""}` },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.data).toMatchObject({ runs: 1, passed: 1, errors: 0 });
+    expect((await fake.started()).map((run) => run.skill)).toEqual([null]);
+    expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
+    expect(report).toContain(`| 2 | ${noSkill} | without-skill | 1/1 | 0 |`);
+    expect(report).not.toContain("with-skill |");
     expect(agentcliWorktrees()).toEqual(before);
   },
   TEST_TIMEOUT_MS,
