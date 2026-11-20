@@ -16,6 +16,7 @@ const Init = z.looseObject({
   claude_code_version: z.string().optional(),
   tools: z.array(z.string()),
   mcp_servers: z.array(z.looseObject({ name: z.string() })).default([]),
+  skills: z.array(z.string()).default([]),
 });
 
 const ContentBlock = z.looseObject({
@@ -57,16 +58,24 @@ const ALLOWED_TOOLS: ReadonlySet<string> = new Set(["Bash", "Read"]);
 const RATE_LIMIT_ERROR = "rate_limit";
 const RATE_LIMIT_REJECTED = "rejected";
 const ANSWER_LINE = /^ANSWER:[ \t]*(.*?)[ \t]*$/gm;
+const VERSION = /^\d+\.\d+\.\d+$/;
+const API_ERROR = /^[a-z_]{1,40}$/;
+const SUCCESS = "success";
+// The example's Skill; Claude Code lists its bundled Skills in `skills` too, so only this one marks a leaked setup.
+const EXAMPLE_SKILL = "todo";
+
+export type InitProblem = "no-init" | "init-tools" | "init-mcp" | "init-skill";
 
 export interface Trace {
   readonly version: string | null;
-  readonly initProblem: string | null;
+  readonly initProblem: InitProblem | null;
   readonly bash: number;
   readonly read: number;
   readonly tokens: Tokens;
   readonly answer: string | null;
   readonly rateLimited: boolean;
   readonly apiError: string | null;
+  readonly resultError: boolean;
   readonly finished: boolean;
 }
 
@@ -77,15 +86,21 @@ const tokensOf = (usage: Usage): Tokens => ({
   output: usage.output_tokens,
 });
 
-function initProblemOf(init: Init): string | null {
-  const extra = init.tools.filter((tool) => !ALLOWED_TOOLS.has(tool));
-  if (extra.length > 0)
-    return `the init event lists tools beyond Bash and Read: ${extra.join(", ")}`;
-  if (init.mcp_servers.length > 0) {
-    return `the init event lists MCP servers: ${init.mcp_servers.map((s) => s.name).join(", ")}`;
-  }
+function initProblemOf(init: Init): InitProblem | null {
+  if (init.tools.some((tool) => !ALLOWED_TOOLS.has(tool))) return "init-tools";
+  if (init.mcp_servers.length > 0) return "init-mcp";
+  if (init.skills.includes(EXAMPLE_SKILL)) return "init-skill";
   return null;
 }
+
+/** The problem an init event on this line shows, as soon as it arrives; null for any other line. */
+export function initProblemOfLine(line: string): InitProblem | null {
+  const event = parseEvent(line);
+  return event?.type === "system" ? initProblemOf(event) : null;
+}
+
+export const validVersion = (version: string | null | undefined): string | null =>
+  version !== null && version !== undefined && VERSION.test(version) ? version : null;
 
 const lastAnswer = (text: string): string | null =>
   [...text.matchAll(ANSWER_LINE)].at(-1)?.[1] ?? null;
@@ -132,14 +147,17 @@ export function readStream(lines: readonly string[]): Trace {
     .some((e) => e.rate_limit_info.status === RATE_LIMIT_REJECTED);
   const names = toolNames(messages);
   return {
-    version: init?.claude_code_version ?? null,
-    initProblem: init === null ? "the stream has no init event" : initProblemOf(init),
+    version: validVersion(init?.claude_code_version),
+    initProblem: init === null ? "no-init" : initProblemOf(init),
     bash: names.filter((name) => name === "Bash").length,
     read: names.filter((name) => name === "Read").length,
     tokens: result?.usage ? tokensOf(result.usage) : assistantTokens(messages),
     answer: result?.result === undefined ? null : lastAnswer(result.result),
     rateLimited: rejected || errors.includes(RATE_LIMIT_ERROR),
-    apiError: errors.find((error) => error !== RATE_LIMIT_ERROR) ?? null,
+    apiError:
+      errors.find((error) => error !== RATE_LIMIT_ERROR && API_ERROR.test(error)) ??
+      (errors.some((error) => error !== RATE_LIMIT_ERROR) ? "unknown" : null),
+    resultError: result !== undefined && (result.is_error === true || result.subtype !== SUCCESS),
     finished: result !== undefined,
   };
 }

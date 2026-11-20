@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -45,6 +45,29 @@ test("run with --runs different from the plan fails RUNS_MISMATCH, exit 2, namin
   expect(r.error?.code).toBe("RUNS_MISMATCH");
   expect(r.error?.hint).toMatch(/--runs 3\b/);
   expect(r.error?.hint).toMatch(/--dry-run/);
+  expect(r.error?.details).toEqual({ plannedRuns: 3 });
+});
+
+test("the dry run gives the exact command that starts the batch, with --runs", async () => {
+  const r = await cli.run(
+    [
+      "run",
+      "--task",
+      "2",
+      "--repeats",
+      "4",
+      "--parallel",
+      "2",
+      "--model",
+      "claude-sonnet-5-5",
+      "--dry-run",
+    ],
+    { env },
+  );
+  expect(r.data).toMatchObject({
+    command: "pnpm eval run --task 2 --model claude-sonnet-5-5 --parallel 2 --repeats 4 --runs 4",
+  });
+  expect(r.dryRun?.command).toMatch(/^agentcli-eval run /);
 });
 
 test("run without --runs fails as a usage error naming the planned count", async () => {
@@ -68,10 +91,10 @@ test("an unknown --task fails UNKNOWN_TASK, exit 2, listing the tasks", async ()
   expect(r.error?.hint).toMatch(/\b2\b/);
 });
 
-const reportStarted = (started: string, input: number) =>
-  `# Eval report\n\n- Model: claude-opus-5-5\n- Started: ${started}\n- Mean tokens per run: input ${input}, cache writes 0, cache reads 0, output 0\n`;
+const reportStarted = (started: string, input: number, scored = 1) =>
+  `# Eval report\n\n- Model: claude-opus-5-5\n- Started: ${started}\n- Scored runs: ${scored}\n- Mean tokens per run: input ${input}, cache writes 0, cache reads 0, output 0\n`;
 
-test("the estimate uses the mean tokens per run of the report that started last", async () => {
+test("the estimate uses the mean tokens per run of the report that started last with a scored run", async () => {
   const results = env.EVAL_RESULTS_DIR ?? "";
   await writeFile(
     join(results, "2026-11-21-checkout.md"),
@@ -86,6 +109,10 @@ test("the estimate uses the mean tokens per run of the report that started last"
     reportStarted("2026-11-19T09:00:00.000Z", 500),
   );
   await writeFile(join(results, "notes.md"), "# Not a report\n");
+  await writeFile(
+    join(results, "2026-11-22-checkout.md"),
+    reportStarted("2026-11-22T09:00:00.000Z", 1, 0),
+  );
   const r = await cli.run(["run", "--task", "2", "--repeats", "2", "--dry-run"], { env });
   expect(r.data).toMatchObject({
     estimate: {
@@ -94,4 +121,38 @@ test("the estimate uses the mean tokens per run of the report that started last"
       tokens: 1_800,
     },
   });
+});
+
+test("a results folder that cannot be read fails RESULTS_DIR_UNUSABLE naming it, even on a dry run", async () => {
+  const file = join(env.EVAL_RESULTS_DIR ?? "", "not-a-folder");
+  await writeFile(file, "");
+  const r = await cli.run(["run", "--task", "2", "--dry-run"], {
+    env: { ...env, EVAL_RESULTS_DIR: file },
+  });
+  expect(r.error?.code).toBe("RESULTS_DIR_UNUSABLE");
+  expect(r.error?.message).toContain(file);
+});
+
+test("a results folder that cannot be written fails RESULTS_DIR_UNUSABLE before any run", async () => {
+  const results = env.EVAL_RESULTS_DIR ?? "";
+  await chmod(results, 0o555);
+  const r = await cli.run(["run", "--task", "2", "--runs", "5"], { env });
+  await chmod(results, 0o755);
+  expect(r.error?.code).toBe("RESULTS_DIR_UNUSABLE");
+  expect(r.error?.message).toContain(results);
+});
+
+test("a run folder under a CLAUDE.md, CLAUDE.local.md or .claude/ fails RUN_FOLDER_UNSAFE before any run", async () => {
+  for (const marker of ["CLAUDE.md", "CLAUDE.local.md", ".claude"]) {
+    const checkout = await mkdtemp(join(tmpdir(), "eval-checkout-"));
+    if (marker === ".claude") await mkdir(join(checkout, marker));
+    else await writeFile(join(checkout, marker), "");
+    const base = join(checkout, "tmp", "deeper");
+    await mkdir(base, { recursive: true });
+    const r = await cli.run(["run", "--task", "2", "--runs", "5"], {
+      env: { ...env, TMPDIR: base },
+    });
+    expect(r.error?.code).toBe("RUN_FOLDER_UNSAFE");
+    expect(r.error?.message).toContain(marker);
+  }
 });

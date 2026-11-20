@@ -12,6 +12,7 @@ export interface ReportMeta {
 }
 
 const STARTED = /^- Started: (\S+)$/m;
+const SCORED = /^- Scored runs: (\d+)$/m;
 const MEAN_TOKENS =
   /^- Mean tokens per run: input (\d+), cache writes (\d+), cache reads (\d+), output (\d+)$/m;
 
@@ -64,7 +65,8 @@ function runRows(runs: readonly RunRecord[]): string[] {
 }
 
 export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): string {
-  const mean = meanTokens(runs.filter((r) => r.outcome.kind !== "error"));
+  const scored = runs.filter((r) => r.outcome.kind !== "error");
+  const mean = meanTokens(scored);
   return [
     "# Eval report",
     "",
@@ -73,6 +75,7 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     `- Refs: ${meta.refs.join(", ")}`,
     `- Repeats: ${meta.repeats}`,
     `- Started: ${meta.startedAt.toISOString()}`,
+    `- Scored runs: ${scored.length}`,
     `- Mean tokens per run: input ${mean.input}, cache writes ${mean.cacheWrites}, cache reads ${mean.cacheReads}, output ${mean.output}`,
     "",
     "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart.",
@@ -131,7 +134,8 @@ export async function latestTokens(dir: string): Promise<LatestTokens | null> {
       const text = await readFile(join(dir, file), "utf8");
       const started = STARTED.exec(text)?.[1];
       const mean = MEAN_TOKENS.exec(text);
-      if (started === undefined || mean === null) return null;
+      const scored = Number(SCORED.exec(text)?.[1] ?? 0);
+      if (started === undefined || mean === null || scored === 0) return null;
       const [, input, cacheWrites, cacheReads, output] = mean.map(Number);
       return {
         file,

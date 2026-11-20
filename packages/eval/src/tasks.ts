@@ -32,19 +32,22 @@ export interface Task {
 const PASS: Verdict = { passed: true };
 const fail = (reason: string): Verdict => ({ passed: false, reason });
 
+const sortedTags = (todo: Todo): string => JSON.stringify(todo.tags.toSorted());
+
 const sameTodo = (a: Todo, b: Todo): boolean =>
   a.id === b.id &&
   a.title === b.title &&
   a.priority === b.priority &&
   a.done === b.done &&
-  a.tags.length === b.tags.length &&
-  new Set([...a.tags, ...b.tags]).size === new Set(a.tags).size;
+  sortedTags(a) === sortedTags(b);
 
 function othersUnchanged(
   start: readonly Todo[],
   final: readonly Todo[],
   changed: ReadonlySet<number>,
 ): Verdict {
+  const repeated = final.find((t, i) => final.findIndex((u) => u.id === t.id) !== i);
+  if (repeated) return fail(`todo ${repeated.id} appears twice`);
   const finalIds = new Set(final.map((t) => t.id));
   const startIds = new Set(start.map((t) => t.id));
   const added = final.find((t) => !startIds.has(t.id));

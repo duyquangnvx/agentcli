@@ -1,13 +1,21 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import type { Clock } from "@duyquangnvx/agentcli";
+import type { InitProblem } from "./stream.ts";
 
 export const RUN_TIMEOUT_MS = 600_000;
+const KILL_GRACE_MS = 1_000;
 const VERSION_TIMEOUT_MS = 10_000;
-const STDERR_TAIL_CHARS = 2_000;
+const PS_TIMEOUT_MS = 10_000;
+// By absolute path, so a run's PATH or the caller's cannot swap it.
+const PS = "/bin/ps";
+const FIRST_USER_PID = 2;
+
+const execFileAsync = promisify(execFile);
 
 export const claudeArgs = (model: string, prompt: string): string[] => [
   "-p",
@@ -28,7 +36,7 @@ export const claudeArgs = (model: string, prompt: string): string[] => [
 
 export async function findOnPath(name: string, path: string): Promise<string | null> {
   for (const dir of path.split(delimiter).filter((d) => d !== "")) {
-    const candidate = join(dir, name);
+    const candidate = resolve(dir, name);
     const isFile = await stat(candidate).then(
       (s) => s.isFile(),
       () => false,
@@ -43,11 +51,72 @@ export async function findOnPath(name: string, path: string): Promise<string | n
   return null;
 }
 
+interface ProcessRow {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly pgid: number;
+}
+
+async function processTable(): Promise<ProcessRow[]> {
+  const { stdout } = await execFileAsync(PS, ["-A", "-o", "pid=,ppid=,pgid="], {
+    timeout: PS_TIMEOUT_MS,
+  });
+  return stdout
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .flatMap(([pid, ppid, pgid]) =>
+      pid !== undefined && ppid !== undefined && pgid !== undefined && !Number.isNaN(pgid)
+        ? [{ pid, ppid, pgid }]
+        : [],
+    );
+}
+
+function descendants(root: number, rows: readonly ProcessRow[]): ProcessRow[] {
+  const children = rows.filter((row) => row.ppid === root);
+  return children.flatMap((child) => [child, ...descendants(child.pid, rows)]);
+}
+
+const isGone = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "ESRCH";
+
+function signal(target: number, name: NodeJS.Signals): void {
+  try {
+    process.kill(target, name);
+  } catch (error) {
+    if (!isGone(error)) throw error;
+  }
+}
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Claude Code's Bash tool starts each command detached, in a group of its own, so killing claude's group misses
+ * them: every group in claude's process tree is signalled, read before anything is killed.
+ */
+async function killTree(root: number): Promise<void> {
+  const rows = await processTable();
+  const own = rows.find((row) => row.pid === process.pid)?.pgid;
+  const tree = descendants(root, rows);
+  const groups = [...new Set([root, ...tree.map((row) => row.pgid)])].filter(
+    (group) => group !== own && group >= FIRST_USER_PID,
+  );
+  const pids = tree.map((row) => row.pid);
+  const send = (name: NodeJS.Signals) => {
+    for (const group of groups) signal(-group, name);
+    for (const pid of pids) signal(pid, name);
+  };
+  send("SIGTERM");
+  await sleep(KILL_GRACE_MS);
+  send("SIGKILL");
+}
+
+export type StopReason = "timeout" | "cancelled" | InitProblem;
+
 export interface Spawned {
   readonly lines: readonly string[];
   readonly exitCode: number | null;
-  readonly timedOut: boolean;
-  readonly stderr: string;
+  /** Why the harness stopped the run, or null when it ended by itself. */
+  readonly stopped: StopReason | null;
 }
 
 export interface SpawnOptions {
@@ -57,19 +126,8 @@ export interface SpawnOptions {
   readonly env: Readonly<Record<string, string>>;
   readonly clock: Clock;
   readonly signal: AbortSignal;
-}
-
-const isGone = (error: unknown): boolean =>
-  error instanceof Error && "code" in error && error.code === "ESRCH";
-
-// Claude Code's tool calls are its children, so the whole process group is killed, not only claude.
-function killGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch (error) {
-    if (!isGone(error)) throw error;
-  }
+  /** Read for each stdout line as it arrives; a reason it returns stops the run at once. */
+  readonly watch: (line: string) => InitProblem | null;
 }
 
 export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
@@ -80,35 +138,41 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
     detached: true,
   });
   const lines: string[] = [];
-  let stderr = "";
-  let timedOut = false;
+  let stopped: StopReason | null = null;
+  let killing: Promise<void> | null = null;
   const timer = new AbortController();
-  createInterface({ input: child.stdout }).on("line", (line) => lines.push(line));
-  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr = `${stderr}${chunk}`.slice(-STDERR_TAIL_CHARS);
+  const stop = (reason: StopReason) => {
+    if (stopped !== null || child.pid === undefined) return;
+    stopped = reason;
+    killing = killTree(child.pid);
+  };
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    lines.push(line);
+    const reason = options.watch(line);
+    if (reason !== null) stop(reason);
   });
-  const stop = () => killGroup(child);
-  options.signal.addEventListener("abort", stop, { once: true });
-  if (options.signal.aborted) stop();
+  child.stderr.resume();
+  const cancel = () => stop("cancelled");
+  options.signal.addEventListener("abort", cancel, { once: true });
+  if (options.signal.aborted) cancel();
   void options.clock.sleep(RUN_TIMEOUT_MS, timer.signal).then(() => {
-    if (timer.signal.aborted) return;
-    timedOut = true;
-    stop();
+    if (!timer.signal.aborted) stop("timeout");
   });
-  return new Promise((resolve) => {
+  return new Promise((resolvePromise, reject) => {
     let settled = false;
     const settle = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
       timer.abort();
-      options.signal.removeEventListener("abort", stop);
-      killGroup(child);
-      resolve({ lines, exitCode, timedOut, stderr });
+      options.signal.removeEventListener("abort", cancel);
+      const pid = child.pid;
+      if (killing === null && pid !== undefined) signal(-pid, "SIGKILL");
+      (killing ?? Promise.resolve()).then(
+        () => resolvePromise({ lines, exitCode, stopped }),
+        reject,
+      );
     };
-    child.on("error", (error) => {
-      stderr = `${stderr}${error.message}`;
-      settle(null);
-    });
+    child.on("error", () => settle(null));
     child.on("close", settle);
   });
 }
@@ -117,9 +181,9 @@ export function versionOf(
   claude: string,
   env: Readonly<Record<string, string>>,
 ): Promise<string | null> {
-  return new Promise((resolve) => {
+  return new Promise((done) => {
     execFile(claude, ["--version"], { env, timeout: VERSION_TIMEOUT_MS }, (error, stdout) => {
-      resolve(error ? null : (stdout.trim().split(/\s+/)[0] ?? null));
+      done(error ? null : (stdout.trim().split(/\s+/)[0] ?? null));
     });
   });
 }

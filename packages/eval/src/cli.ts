@@ -3,7 +3,7 @@ import { createCli } from "@duyquangnvx/agentcli";
 import { run } from "./run.ts";
 
 export const cli = createCli({
-  name: "eval",
+  name: "agentcli-eval",
   packageDir: fileURLToPath(new URL("..", import.meta.url)),
   commands: { run },
 });

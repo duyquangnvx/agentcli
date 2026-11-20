@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Clock } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
@@ -16,6 +16,7 @@ import {
 const TOKEN = "sk-ant-oat-secret-token";
 const TEST_TIMEOUT_MS = 180_000;
 const POLL_MS = 20;
+const EVENTUALLY_MS = 30_000;
 const FIXTURE = new URL("../fixtures/task-2.json", import.meta.url);
 const PROMPT = 'Mark "File taxes" done. Use the `todo` CLI.';
 
@@ -26,28 +27,53 @@ interface Batch {
   readonly results: string;
 }
 
+interface BatchOptions {
+  readonly holdMs?: number;
+  readonly barrier?: number;
+  readonly clock?: (fake: FakeClaude) => Clock;
+  readonly path?: (fake: FakeClaude) => string;
+  readonly signal?: (fake: FakeClaude) => AbortSignal;
+}
+
 async function batch(
   behaviours: readonly Behaviour[],
   argv: readonly string[],
-  options: {
-    readonly holdMs?: number;
-    readonly holdUntilStarted?: number;
-    readonly clock?: (fake: FakeClaude) => Clock;
-  } = {},
+  options: BatchOptions = {},
 ): Promise<Batch> {
-  const fake = await fakeClaude({
-    behaviours,
-    holdMs: options.holdMs,
-    holdUntilStarted: options.holdUntilStarted,
-  });
+  const fake = await fakeClaude({ behaviours, holdMs: options.holdMs, barrier: options.barrier });
   const results = await mkdtemp(join(tmpdir(), "eval-results-"));
-  const env = { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, EVAL_RESULTS_DIR: results, PATH: fake.bin };
+  const env = {
+    CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
+    EVAL_RESULTS_DIR: results,
+    PATH: options.path?.(fake) ?? fake.bin,
+  };
   const clock = options.clock?.(fake);
-  const result = await cli.run(["run", ...argv], { env, ...(clock ? { clock } : {}) });
+  const signal = options.signal?.(fake);
+  const result = await cli.run(["run", ...argv], {
+    env,
+    ...(clock ? { clock } : {}),
+    ...(signal ? { signal } : {}),
+  });
   const path = (result.data as { report?: string } | undefined)?.report;
   const report = path ? await readFile(path, "utf8") : "";
   return { fake, result, report, results };
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function eventually(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
+  const deadline = Date.now() + EVENTUALLY_MS;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`Still not true after ${EVENTUALLY_MS} ms: ${what}`);
+    await sleep(POLL_MS);
+  }
+}
+
+const whenHanging = (fake: FakeClaude, count: number, signal?: AbortSignal) =>
+  eventually(
+    async () => signal?.aborted === true || (await fake.hanging()).length >= count,
+    "runs hanging",
+  );
 
 const isRunning = (pid: number): boolean => {
   try {
@@ -203,15 +229,47 @@ test(
 );
 
 test(
-  "a run whose init event lists a tool beyond Bash and Read, or an MCP server, is an error",
+  "a run whose init event lists a tool beyond Bash and Read, an MCP server or the todo Skill is killed at once as an error",
   async () => {
     const { result, report } = await batch(
-      ["extraTool", "mcp"],
+      ["extraTool", "mcp", "todoSkill"],
+      ["--task", "2", "--repeats", "3", "--runs", "3", "--parallel", "1"],
+    );
+    expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 3 });
+    expect(report).toContain("| error | init-tools |");
+    expect(report).toContain("| error | init-mcp |");
+    expect(report).toContain("| error | init-skill |");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a run whose result is an error is an error, never scored, though its store passes",
+  async () => {
+    const { result, report } = await batch(
+      ["errorResult"],
+      ["--task", "2", "--repeats", "1", "--runs", "1"],
+    );
+    expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 1 });
+    expect(report).toContain("| error | result-error |");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a token a run echoes in its version, stderr or result text appears in no output, log or report",
+  async () => {
+    const { result, report } = await batch(
+      ["leak", "leakResult"],
       ["--task", "2", "--repeats", "2", "--runs", "2", "--parallel", "1"],
     );
-    expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 2 });
-    expect(report).toContain("| error | the init event lists tools beyond Bash and Read: Write |");
-    expect(report).toContain("| error | the init event lists MCP servers: github |");
+    expect(result.data).toMatchObject({ passed: 1, errors: 1 });
+    expect(report).toContain("| error | no-result |");
+    expect(report).toContain(`- Claude Code: ${FAKE_VERSION}`);
+    for (const text of [result.stdout, result.stderr, report]) {
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain("sk-ant-");
+    }
   },
   TEST_TIMEOUT_MS,
 );
@@ -225,30 +283,88 @@ test(
     );
     expect(result.data).toMatchObject({ passed: 2, failed: 0, errors: 1 });
     expect(report).toContain("| 2 | checkout | without-skill | 2/2 | 1 |");
-    expect(report).toContain("| error | rate limit |");
+    expect(report).toContain("| error | rate-limit |");
   },
   TEST_TIMEOUT_MS,
 );
 
 test(
-  "a run past RUN_TIMEOUT_MS has its process group killed and fails with reason timeout",
+  "a run past RUN_TIMEOUT_MS has its whole process tree killed, detached groups too, and fails with reason timeout",
   async () => {
-    const hanging = async (fake: FakeClaude, signal: AbortSignal) => {
-      while (!signal.aborted && !(await fake.log()).some((e) => e.event === "hanging")) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      }
-    };
     const { fake, result, report } = await batch(
       ["hang"],
       ["--task", "2", "--repeats", "1", "--runs", "1"],
       {
-        clock: (fake) => ({ now: () => Date.now(), sleep: (_ms, signal) => hanging(fake, signal) }),
+        clock: (fake) => ({
+          now: () => Date.now(),
+          sleep: (_ms, signal) => whenHanging(fake, 1, signal),
+        }),
       },
     );
     expect(result.data).toMatchObject({ passed: 0, failed: 1, errors: 0 });
     expect(report).toContain("| failed | timeout |");
-    const child = (await fake.log()).find((e) => e.event === "hanging");
-    expect(child?.event === "hanging" && isRunning(child.child)).toBe(false);
+    const [run] = await fake.hanging();
+    expect(run && [isRunning(run.child), isRunning(run.grandchild)]).toEqual([false, false]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a cancelled batch starts no queued run, kills and removes the runs in flight, and writes no report",
+  async () => {
+    const abort = new AbortController();
+    let watched: Promise<void> = Promise.resolve();
+    const { fake, result, results } = await batch(
+      ["hang"],
+      ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
+      {
+        signal: (fake) => {
+          watched = whenHanging(fake, 2).then(() => abort.abort("SIGINT"));
+          return abort.signal;
+        },
+      },
+    );
+    await watched;
+    expect(result.exitCode).not.toBe(0);
+    const started = await fake.started();
+    expect(started).toHaveLength(2);
+    await eventually(
+      async () =>
+        (await fake.hanging()).every((r) => !isRunning(r.child) && !isRunning(r.grandchild)) &&
+        started.every((r) => !existsSync(r.cwd)),
+      "the runs in flight are killed and removed",
+    );
+    expect(await readdir(results)).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a run the harness cannot score stops the batch: the runs in flight are killed and removed, and no report is written",
+  async () => {
+    const { fake, result, results } = await batch(
+      ["breakStore", "hang"],
+      ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
+    );
+    expect(result.error?.code).toBe("INTERNAL");
+    const started = await fake.started();
+    expect(started.length).toBeLessThanOrEqual(2);
+    for (const run of await fake.hanging()) {
+      expect([isRunning(run.child), isRunning(run.grandchild)]).toEqual([false, false]);
+    }
+    for (const run of started) expect(existsSync(run.cwd)).toBe(false);
+    expect(await readdir(results)).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "claude found through a relative PATH entry still runs from each run's folder",
+  async () => {
+    const { result } = await batch(["pass"], ["--task", "2", "--repeats", "1", "--runs", "1"], {
+      path: (fake) => relative(process.cwd(), fake.bin),
+    });
+    expect(result.data).toMatchObject({ passed: 1 });
   },
   TEST_TIMEOUT_MS,
 );
@@ -259,15 +375,11 @@ test(
     const two = await batch(
       ["pass"],
       ["--task", "2", "--repeats", "4", "--runs", "4", "--parallel", "2"],
-      {
-        holdMs: 2_000,
-        holdUntilStarted: 2,
-      },
+      { barrier: 2 },
     );
     expect(mostAlive(await two.fake.log())).toBe(2);
     const three = await batch(["pass"], ["--task", "2", "--repeats", "4", "--runs", "4"], {
-      holdMs: 2_000,
-      holdUntilStarted: 3,
+      barrier: 3,
     });
     expect(mostAlive(await three.fake.log())).toBe(3);
   },

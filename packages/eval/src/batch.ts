@@ -1,12 +1,11 @@
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Clock } from "@duyquangnvx/agentcli";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
-import { readStream, type Trace } from "./stream.ts";
+import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
 import { fixturePath, loadFixture, type Task } from "./tasks.ts";
-import type { Tokens } from "./tokens.ts";
+import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
@@ -40,6 +39,8 @@ export interface RunRecord {
 
 export interface RunContext {
   readonly claude: string;
+  /** The folder each run's folder is made in, already checked to have no Claude Code settings above it. */
+  readonly tempBase: string;
   readonly model: string;
   readonly token: string;
   readonly clock: Clock;
@@ -67,7 +68,7 @@ async function readStore(file: string): Promise<unknown> {
 }
 
 export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), RUN_FOLDER_PREFIX)));
+  const root = await realpath(await mkdtemp(join(context.tempBase, RUN_FOLDER_PREFIX)));
   try {
     const work = join(root, "work");
     const bin = join(root, "bin");
@@ -75,6 +76,18 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
     await Promise.all([mkdir(work), mkdir(bin), mkdir(join(root, "store"))]);
     await copyFile(fixturePath(spec.task), store);
     await writeFile(join(bin, "todo"), todoShim(), { mode: 0o755 });
+    const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
+      task: spec.task.id,
+      ref: spec.ref,
+      mode: spec.mode,
+      repeat: spec.repeat,
+      outcome,
+      bash: trace?.bash ?? 0,
+      read: trace?.read ?? 0,
+      tokens: trace?.tokens ?? NO_TOKENS,
+      version: trace?.version ?? null,
+    });
+    if (context.signal.aborted) return record({ kind: "error", reason: "cancelled" });
     const spawned = await spawnClaude({
       claude: context.claude,
       args: claudeArgs(context.model, spec.task.prompt),
@@ -87,20 +100,10 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       },
       clock: context.clock,
       signal: context.signal,
+      watch: initProblemOfLine,
     });
     const trace = readStream(spawned.lines);
-    const outcome = await outcomeOf(spec.task, spawned, trace, store);
-    return {
-      task: spec.task.id,
-      ref: spec.ref,
-      mode: spec.mode,
-      repeat: spec.repeat,
-      outcome,
-      bash: trace.bash,
-      read: trace.read,
-      tokens: trace.tokens,
-      version: trace.version,
-    };
+    return record(await outcomeOf(spec.task, spawned, trace, store), trace);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -112,14 +115,13 @@ async function outcomeOf(
   trace: Trace,
   store: string,
 ): Promise<Outcome> {
-  if (spawned.timedOut) return { kind: "failed", reason: "timeout" };
-  if (trace.rateLimited) return { kind: "error", reason: "rate limit" };
-  if (trace.apiError !== null) return { kind: "error", reason: `API error: ${trace.apiError}` };
+  if (spawned.stopped === "timeout") return { kind: "failed", reason: "timeout" };
+  if (spawned.stopped !== null) return { kind: "error", reason: spawned.stopped };
+  if (trace.rateLimited) return { kind: "error", reason: "rate-limit" };
+  if (trace.apiError !== null) return { kind: "error", reason: `api-error:${trace.apiError}` };
   if (trace.initProblem !== null) return { kind: "error", reason: trace.initProblem };
-  if (!trace.finished) {
-    const tail = spawned.stderr.trim().split("\n").at(-1) ?? "";
-    return { kind: "error", reason: `claude exited ${spawned.exitCode} without a result: ${tail}` };
-  }
+  if (!trace.finished) return { kind: "error", reason: "no-result" };
+  if (trace.resultError) return { kind: "error", reason: "result-error" };
   const verdict = task.score({
     start: await loadFixture(task),
     store: await readStore(store),
@@ -128,19 +130,33 @@ async function outcomeOf(
   return verdict.passed ? { kind: "passed" } : { kind: "failed", reason: verdict.reason };
 }
 
+/**
+ * Runs `work` on every item, at most `limit` at once, keeping the items' order. Once `signal` aborts no item
+ * starts; when one `work` throws, the others are aborted and awaited, then the error is rethrown.
+ */
 export async function inPool<T, R>(
   items: readonly T[],
   limit: number,
-  work: (item: T) => Promise<R>,
+  signal: AbortSignal,
+  work: (item: T, signal: AbortSignal) => Promise<R>,
 ): Promise<R[]> {
+  const failed = new AbortController();
+  const stop = AbortSignal.any([signal, failed.signal]);
   const results: R[] = new Array(items.length);
   const queue = [...items.entries()];
+  const errors: unknown[] = [];
   const worker = async () => {
-    for (let entry = queue.shift(); entry !== undefined; entry = queue.shift()) {
+    for (let entry = queue.shift(); entry !== undefined && !stop.aborted; entry = queue.shift()) {
       const [index, item] = entry;
-      results[index] = await work(item);
+      try {
+        results[index] = await work(item, stop);
+      } catch (error) {
+        errors.push(error);
+        failed.abort();
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (errors.length > 0) throw errors[0];
   return results;
 }

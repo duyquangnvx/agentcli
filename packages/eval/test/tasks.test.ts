@@ -52,6 +52,23 @@ describe("task 2: mark File taxes done", () => {
     ).toEqual({ passed: false, reason: "todo 10 was added" });
   });
 
+  test("fails when an id appears twice", () => {
+    expect(score([start[0], { ...start[1], done: true }, start[2], { ...start[1] }])).toEqual({
+      passed: false,
+      reason: "todo 7 appears twice",
+    });
+  });
+
+  test("fails when a todo's tags keep their count but not their members, one dropped and one doubled", () => {
+    expect(score([start[0], { ...start[1], tags: ["q4", "q4"], done: true }, start[2]])).toEqual({
+      passed: false,
+      reason: '"File taxes" changed beyond done',
+    });
+    expect(
+      score([start[0], { ...start[1], done: true }, { ...start[2], tags: ["money", "money"] }]),
+    ).toEqual({ passed: false, reason: "todo 9 changed" });
+  });
+
   test("fails when the store is not a list of todos", () => {
     expect(score(undefined)).toEqual({
       passed: false,
