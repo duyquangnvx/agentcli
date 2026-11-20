@@ -80,6 +80,14 @@ _Avoid_: failed request, lost request
 The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
 _Avoid_: admin, user
 
+**Eval Task**:
+A prompt given to a real agent, the store it starts from, and the rule that says whether the agent's result passed, so that a design choice is settled by how agents behave.
+_Avoid_: test case, benchmark, scenario
+
+**Variant**:
+One version of agentcli, named by a git ref, whose Eval Task results are compared with another's.
+_Avoid_: flag, experiment, arm
+
 **Token Set**:
 What signing in leaves on the machine for one CLI: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state

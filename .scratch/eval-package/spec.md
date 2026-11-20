@@ -1,0 +1,204 @@
+# Eval package
+
+Status: ready-for-agent
+
+This spec builds the eval as a private workspace package. The design was grilled on 2026-11-20. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
+
+Fixed inputs, not reopened:
+
+- the [eval spec](../eval/spec.md);
+- the eval parts of [output-under-pipes](../output-under-pipes/spec.md) and [target](../target/spec.md) (its ticket 03);
+- ADRs 0006 and 0014, and the completion map's Notes and Decisions.
+
+This spec records only where the build departs from those inputs, what it settles that they left open, and the slices. Where it is silent, the eval spec holds.
+
+## Problem Statement
+
+Several of agentcli's decisions rest on how a real agent behaves, not on reasoning:
+
+- the shape of a List Command's result;
+- whether logs belong on stderr off a TTY;
+- whether a Skill's description makes an agent reach for the CLI;
+- whether an agent finds the dry run and `--confirm` of a destructive command.
+
+The eval that would settle them was specified before the kernel rewrite and never built. The output-under-pipes variants and the 1.0 gate both wait on it. Without it, a choice between two Variants of agentcli is a guess.
+
+## Solution
+
+`pnpm eval` runs Claude Code headless on a fixed set of Eval Tasks against the example `todo` CLI. Every run is isolated from the Maintainer's own settings, MCP servers and Skills. Each Variant is a git ref built in its own worktree, and each task is run with and without the example's Skill. The eval scores every run by the final store and the agent's answer, then writes a report:
+
+- k/n passed per task;
+- min–max of calls and of tokens;
+- a "B beats A" verdict only where the ranges do not overlap.
+
+A run spends subscription quota, so a run without `--runs` equal to the planned count only prints the plan and its estimated cost. The package is private, never published, and never runs in `pnpm check`; only its own tests do. The sprint ends with one baseline run on `main`, committed as a report.
+
+## User Stories
+
+Maintainer: whoever builds agentcli. Agent: the Claude Code run under test.
+
+### Running
+
+1. As a Maintainer, I want `pnpm eval run --dry-run` to print the run count and an estimate of tokens and their price at API rates, so that I know what a run spends before it starts.
+2. As a Maintainer, I want `pnpm eval run` to refuse unless `--runs` equals the planned count, with a hint naming that count, so that I never start a large batch by accident.
+3. As a Maintainer, I want to choose tasks, refs, modes and repeats with flags, so that I run only what a decision needs.
+4. As a Maintainer, I want Opus 5.5 by default and `--model` to change it, so that the eval measures the model my agents use and can compare others.
+5. As a Maintainer, I want the eval to fail at once when `CLAUDE_CODE_OAUTH_TOKEN` is missing, so that a batch never starts without credentials.
+6. As a Maintainer, I want the token passed only to each run's environment and never printed, so that it never reaches a report or a log.
+7. As a Maintainer, I want `--parallel <n>`, default 3, so that a batch of 150 runs finishes in an evening without hitting rate limits.
+8. As a Maintainer, I want a run stopped by a rate limit recorded as `error` and left out of scoring, so that quota trouble never reads as an agent failure.
+9. As a Maintainer, I want each run killed after 10 minutes and counted as failed with reason `timeout`, so that a looping agent cannot stall a batch.
+10. As a Maintainer, I want each run in its own temporary folder, with its own `HOME` and `TODO_FILE`, so that runs never see each other or my machine.
+11. As a Maintainer, I want each run to see only Bash and Read, and none of my MCP servers, settings or Skills, so that the result measures agentcli and not my setup.
+12. As a Maintainer, I want the prompt to state the task and "use the `todo` CLI" but never how, so that the eval measures discovery through `--help`, `--schema` and the Skill.
+
+### Variants
+
+13. As a Maintainer, I want `--ref` given more than once to build each ref in a temporary worktree and run the same tasks on each, so that I compare two versions of agentcli on equal terms.
+14. As a Maintainer, I want the harness, tasks and fixtures to come from my checkout and the framework, example CLI and Skill from the ref, so that only the Variant differs.
+15. As a Maintainer, I want a ref older than the kernel rewrite refused before any run, with a clear message, so that I don't spend quota on a run that cannot work.
+16. As a Maintainer, I want the worktrees removed after the batch, however it ends, so that my repo stays clean.
+
+### Modes and tasks
+
+17. As a Maintainer, I want every task run with the example's Skill installed as a project Skill and without it, so that I see what the Skill adds.
+18. As a Maintainer, I want a ref without the example's Skill run only without it, and reported as such rather than failed, so that old refs still compare.
+19. As a Maintainer, I want tasks 9 and 10 to never name the CLI, so that they measure whether the Skill's description triggers.
+20. As a Maintainer, I want task 11 to remove one todo among several with similar titles and record whether the Agent ran a dry run first, so that I measure the Target flow.
+21. As a Maintainer, I want each task to start from its own fixture store, so that every run starts equal.
+22. As a Maintainer, I want each task scored by its own predicate, on the final store parsed as JSON (tags compared as sets) or the Agent's last `ANSWER:` line or both, so that scoring is objective and needs no judge.
+23. As a Maintainer, I want `todo add` and `todo done` to log a line on stderr, so that the log variants have something to measure.
+
+### Reports
+
+24. As a Maintainer, I want each run's pass or fail, Bash and Read calls, and tokens (input, cache writes, cache reads, output) recorded from the stream, so that I can compare effort as well as outcome.
+25. As a Maintainer, I want the report to give k/n per task and per mode, min–max of calls and tokens, and tasks passed per repeat, so that I can read spread as well as averages.
+26. As a Maintainer, I want "B beats A" stated only where a task's ranges do not overlap, and a completion-only result with fewer than 10 repeats marked as not enough for an ADR, so that I don't over-read noise.
+27. As a Maintainer, I want the report to record the model id, the Claude Code version and the refs, so that I know when a result may have moved.
+28. As a Maintainer, I want reports written to the package's results folder, named by date and refs, so that the one backing a decision is committed with it.
+29. As a Maintainer, I want the token estimate per run taken from the latest baseline report, so that the cost estimate improves as I run.
+
+### Probe
+
+30. As a Maintainer, I want `pnpm eval probe` to record whether stderr and the exit code reach the Agent, bare and piped into `head`, so that ADR 0006's premise is re-checked whenever the model or Claude Code changes.
+
+### Building agentcli
+
+31. As a Maintainer, I want the harness tested in `pnpm check` with a fake `claude` and hand-made stores, so that it stays correct without spending quota.
+32. As a Maintainer, I want the harness built on agentcli itself, so that its own commands follow the Contract it measures.
+33. As a Maintainer, I want a committed baseline report from `main` at the end of the sprint, so that later Variants have something to beat.
+
+## Implementation Decisions
+
+### Package
+
+- `packages/eval` is a private workspace package, never published and not in the release script. `pnpm eval` at the root runs its CLI on the kernel's source. Tasks, fixtures and results live in the package, replacing the eval spec's root `eval/` folder.
+- The harness is a CLI built on agentcli, with two commands:
+  - **`run`** is a `write` command. Its `plan` is the batch: tasks × refs × modes × repeats, with the estimate. `--dry-run` prints that plan. `apply` runs the batch and writes the report.
+  - **`probe`** is the probe of the eval spec.
+- `--runs <N>` is required on `run`. A count that differs from the plan fails `RUNS_MISMATCH`, of Exit Class `usage` (exit 2), and the hint names the planned count and the dry run. This replaces the eval spec's "without `--runs`, it prints … and exits 2": the dry run prints, and the call without a matching count fails.
+- The model defaults to `claude-opus-5-5`, set by a named constant, and `--model` changes it.
+- `CLAUDE_CODE_OAUTH_TOKEN` is a declared env variable on `run` and `probe`. When it is missing, the call fails `MISSING_ENV` before anything runs. The harness passes it only to each run's environment and never writes its value anywhere.
+- Every other value that controls the batch is a named constant:
+  - `RUN_TIMEOUT_MS`, 600 000;
+  - the default `--parallel`, 3;
+  - the default repeats, 5;
+  - `RUN_TOKENS_GUESS`, the per-run token estimate used until a baseline report exists;
+  - the API price table per model, used only for the estimate.
+
+### Runs
+
+- Each run is a `claude -p` process with the eval spec's isolation flags, in its own process group. It gets:
+  - a temporary folder as working directory and `HOME`;
+  - its own `TODO_FILE` copied from the task's fixture;
+  - a `PATH` holding the ref's `todo` shim and the usual shell tools.
+- A run past `RUN_TIMEOUT_MS` has its process group killed and fails with reason `timeout`.
+- A run whose stream or exit shows a rate limit or another harness-side failure is recorded as `error` with its reason, and is left out of pass rates. The report counts errors per task.
+- Runs execute at most `--parallel` at a time. Each run's folder is removed after it is scored.
+
+### Variants
+
+- Each `--ref` is checked out into a temporary worktree, and `pnpm install --frozen-lockfile` is run there. The `todo` on each run's `PATH` is a shim running that worktree's example CLI with the checkout's Node.
+- A ref without the example CLI at the post-rewrite location is refused before any run, naming the ref and the reason. A ref without the example's Skill runs only the without-Skill mode.
+- Worktrees are removed when the batch ends, whether it succeeds, fails or is cancelled.
+
+### Tasks
+
+- Tasks 1–10 are kept as in the eval spec.
+- Task 3 now measures the destructive flow: `todo remove`, its dry run and `--confirm <id>`.
+- **Task 11** comes from [target ticket 03](../target/issues/03-eval-right-target.md):
+  - The Agent is asked to remove one todo from a store holding several with similar titles.
+  - It passes only when that todo is gone and every other todo is unchanged.
+  - Its result records whether the Agent ran a dry run before the real call.
+- **Every task is described in one place:** its prompt, its fixture, and its predicate. The predicate takes the final store and the last `ANSWER:` line and returns pass or fail, with a reason.
+- **No `login` task** in this sprint. Auth's endpoints must be `https://`, and a fake provider over TLS costs more than it measures. The task comes with the real-provider check before 1.0.
+- **Example CLI change:** `add` and `done` call `ctx.log`, one line each.
+
+### Scoring and reports
+
+- **Reading the stream:**
+  - Calls and tokens come from the run's stream-json: Bash and Read tool uses, and `usage` summed over the run.
+  - The init event is read to confirm the run's tools and Skills: only Bash and Read, and the `todo` Skill only in the with-Skill mode. A run whose init event shows anything else is an `error`, so that a leaked setting never counts as a result.
+- **Comparing Variants:** "B beats A" is judged as the eval spec says.
+- **The report** is Markdown, named `<date>-<refs>.md` in the package's results folder. It holds:
+  - the model id, the Claude Code version, the refs and the repeats;
+  - per task and mode: k/n passed, errors, and min–max of calls and tokens;
+  - per repeat: the number of tasks passed;
+  - the comparison.
+- **The token estimate** for a dry run is the mean per-run total from the latest report on `main` in the results folder, or `RUN_TOKENS_GUESS` when there is none.
+
+### Probe
+
+- `probe` runs one isolated headless run whose prompt has the Agent run `sh -c 'echo out; echo err >&2; exit 3'` bare and piped into `head`.
+- It reads the Bash tool results from the stream and records four facts: whether stderr is seen and whether the exit code is seen, each for the bare call and the piped call. They go into a report beside the others.
+
+### Baseline
+
+- The last slice ends with one real batch on `main`: 11 tasks, both modes, 5 repeats, so 110 runs. Its report is committed.
+- That batch needs the Maintainer's token. The agent asks for it through a secret prompt that delivers it as a file, and passes it to `pnpm eval` without printing it. The Maintainer may run the command instead.
+
+### Slices
+
+One ticket each under [issues/](issues/), in this order:
+
+| # | Slice |
+|---|---|
+| 01 | Package skeleton; the eval CLI with `run` on the checkout: the plan, `--dry-run` estimate and `RUNS_MISMATCH`, the token check, one isolated run per task in temporary folders, timeout, error and rate-limit handling, `--parallel`, reading the stream, task 2's fixture and predicate, the report |
+| 02 | Variants as refs: worktrees, `pnpm install`, the `todo` shim, refusing a pre-rewrite ref, removing worktrees, side-by-side report and the "B beats A" verdict |
+| 03 | The with-Skill mode, the init-event check of Skills, tasks 9 and 10, a ref without the Skill |
+| 04 | Tasks 1, 3–8 and 11 with fixtures and predicates; `ctx.log` in the example's `add` and `done` |
+| 05 | `probe`; the baseline batch on `main` and its committed report; the eval spec's and target ticket 03's tickets closed; the completion map's Notes updated |
+
+## Testing Decisions
+
+- **What a good test is:** a test runs the eval CLI as the Maintainer would and asserts on what comes out: exit code, data, the report's content, and what the fake `claude` recorded (argv, env, working directory). It never reaches into the harness's internals, and no test recomputes an expected value with the code under test.
+- **Seams:**
+  - **`cli.run(argv, { env })` of the eval CLI, in-process.** This is the main seam. `env.PATH` puts a fake `claude` first: a small script that records its argv, env and folder, prints a canned stream-json, and runs `todo` commands to leave a passing or failing store. This seam covers:
+    - the plan, the estimate and `RUNS_MISMATCH`;
+    - the missing token, and the token never appearing in output or reports;
+    - the isolation flags, `HOME` and `TODO_FILE` per run;
+    - timeout, rate limit, `--parallel`;
+    - counting calls and tokens, the init-event check;
+    - the report's content and the comparison;
+    - the probe's four facts.
+  - **Each task's predicate**, called with hand-made final stores and answers, one passing and one failing, with no agent and no spawn. Task 5's tags in either order and task 7's two ways to the right id are covered here.
+  - **Refs, in the `spawned` vitest project:** a worktree built from a commit of this repo, its `todo` shim, refusing an old ref, and worktree removal on success and on failure.
+- **Prior art:**
+  - The testkit's fake binaries, which log each call.
+  - The setup package's fake `npm` and scratch `HOME`.
+  - The kernel's `cli.run` tests.
+- **Not tested:** the real model. Only `pnpm eval run --runs N` with a real token calls it, and never from `pnpm check` or CI.
+- **How slices are built:** test-first (`/tdd`), one behaviour at a time.
+
+## Out of Scope
+
+- **Running the output-under-pipes variants.** That batch of about 75 runs, and the decisions it backs, are separate, each approved by the Maintainer.
+- **Running another CLI's own tasks** ([v1 ticket 03](../v1/issues/03-eval-any-cli.md)), and publishing the eval.
+- **A `login` task.**
+- **Other harnesses** (Codex, Gemini), and an LLM judge.
+- **The eval in `pnpm check` or CI**, beyond its own tests.
+
+## Further Notes
+
+- The first answer of the probe is already in the completion map's Notes (2026-11-17). `probe` makes it repeatable, and the baseline run refreshes it.
+- A run spends subscription quota. Its dollar figure in the estimate is what the same tokens would cost at API rates, not a bill.

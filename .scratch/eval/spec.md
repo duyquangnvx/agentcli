@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the eval package spec](../eval-package/spec.md), which builds it as a private workspace package and records where the build departs from it.
+
 ## Why
 
 Several decisions rest on how a real agent behaves, not on reasoning: the format of a List Command's result, whether logs belong on stderr off a TTY, whether a Skill triggers. The eval measures them with a real agent on a fixed task set, so a choice between two versions of agentcli is settled by numbers. Sprint 3 of [the completion map](../completion/map.md).
