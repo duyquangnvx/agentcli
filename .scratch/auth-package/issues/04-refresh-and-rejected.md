@@ -1,6 +1,6 @@
 # 04: Refresh and a token the API rejects
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -15,6 +15,6 @@ See `../spec.md` (Token store and lock, Provider answers) and the sign-in spec (
 
 **Blocked by:** 03
 
-- [ ] Behaviours: Refresh and rejection
-- [ ] `pnpm check` passes
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Refresh and rejection
+- [x] `pnpm check` passes
+- [x] An `## Unreleased` line in CHANGELOG

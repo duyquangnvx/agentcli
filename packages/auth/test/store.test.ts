@@ -13,7 +13,7 @@ test("a stored Token Set is read by auth, and ctx.auth.token() returns its acces
     expiresAt: 4_000_000_000_000,
     afterRejection: false,
   });
-  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+  expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: SECRET,
   });
 });
@@ -21,7 +21,7 @@ test("a stored Token Set is read by auth, and ctx.auth.token() returns its acces
 test("a Token Set without expiresAt is used", async () => {
   const home = await scratch();
   await storeTokens(home, { accessToken: SECRET, afterRejection: false });
-  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+  expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: SECRET,
   });
 });
@@ -34,7 +34,7 @@ test.each([
   async (_kind, contents) => {
     const home = await scratch();
     await storeTokens(home, contents);
-    const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } });
+    const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } });
     expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
     expect(r.error?.hint).toContain("Run: acme auth logout");
     expect(r.stderr).not.toContain(SECRET);
@@ -42,7 +42,7 @@ test.each([
   },
 );
 
-test.each(["api", "auth status"])(
+test.each(["token", "auth status"])(
   "a stored expiresAt outside the range of a Date fails %s with TOKEN_STORE_UNREADABLE and a hint running logout",
   async (command) => {
     const home = await scratch();
@@ -57,7 +57,7 @@ test.each(["api", "auth status"])(
   },
 );
 
-test.each(["api", "auth status"])(
+test.each(["token", "auth status"])(
   "an auth/ that is a symlink fails %s with TOKEN_STORE_UNREADABLE, without reading through it",
   async (command) => {
     const home = await scratch();

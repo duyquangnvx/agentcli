@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type Cli, type Clock, createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { oauth } from "../src/index.ts";
+import { API_URL } from "./provider.ts";
 
 export const TOKEN_ENV = "ACME_TOKEN";
 export const CLI_NAME = "acme";
@@ -56,15 +57,69 @@ export const { login, logout, status, auth } = oauth({
   tokenEnv: TOKEN_ENV,
 });
 
-const api = defineCommand({
-  description: "Call the API with the Operator's token.",
+const MS_PER_S = 1000;
+const waitS = z.number().default(0).describe("Fake-clock seconds to wait first");
+
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+const wait = async (seconds: number, ctx: { clock: Clock; signal: AbortSignal }) => {
+  if (seconds > 0) await ctx.clock.sleep(seconds * MS_PER_S, ctx.signal);
+};
+
+const token = defineCommand({
+  description: "Return the token the command would send.",
   input: z.object({
     reject: z.boolean().default(false).describe("Act as if the API answered 401"),
+    waitS,
   }),
   uses: { auth },
-  run: async ({ reject }, ctx) => {
+  run: async ({ reject, waitS }, ctx) => {
+    await wait(waitS, ctx);
     if (reject) throw await ctx.auth.rejected();
     return { token: await ctx.auth.token() };
+  },
+});
+
+const UNAUTHORIZED = 401;
+
+const api = defineCommand({
+  description: "Read from the fake API with the Operator's token.",
+  input: z.object({ waitS }),
+  output: z.object({ ok: z.boolean() }),
+  uses: { auth },
+  run: async ({ waitS }, ctx) => {
+    await wait(waitS, ctx);
+    const response = await ctx.fetch(API_URL, { headers: bearer(await ctx.auth.token()) });
+    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
+    return { ok: response.ok };
+  },
+});
+
+const update = defineCommand({
+  description: "Write to the fake API with the Operator's token; plan reads it first.",
+  input: z.object({
+    planWaitS: z.number().default(0).describe("Fake-clock seconds plan waits first"),
+    waitS,
+    postInPlan: z.boolean().default(false).describe("Have plan send a POST, which it may not"),
+  }),
+  output: z.object({ ok: z.boolean() }),
+  effect: "write",
+  uses: { auth },
+  plan: async ({ planWaitS, waitS, postInPlan }, ctx) => {
+    await wait(planWaitS, ctx);
+    const method = postInPlan ? "POST" : "GET";
+    const response = await ctx.fetch(API_URL, { method, headers: bearer(await ctx.auth.token()) });
+    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
+    return { waitS };
+  },
+  apply: async ({ waitS }, ctx) => {
+    await wait(waitS, ctx);
+    const response = await ctx.fetch(API_URL, {
+      method: "POST",
+      headers: bearer(await ctx.auth.token()),
+    });
+    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
+    return { ok: response.ok };
   },
 });
 
@@ -87,5 +142,5 @@ const change = defineCommand({
 export const cli: Cli = createCli({
   name: CLI_NAME,
   version: "1.0.0",
-  commands: { auth: { login, logout, status }, api, change },
+  commands: { auth: { login, logout, status }, token, api, update, change },
 });

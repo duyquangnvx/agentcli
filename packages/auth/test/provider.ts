@@ -4,6 +4,8 @@ export const DEVICE_ENDPOINT = "https://id.example.com/device";
 export const TOKEN_ENDPOINT = "https://id.example.com/token";
 export const VERIFICATION_URI = "https://id.example.com/activate";
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+export const REFRESH_GRANT = "refresh_token";
+export const API_URL = "https://api.example.com/me";
 
 /** What the fake server sends verbatim: for a non-JSON body, a 5xx or an error it has no rule for. */
 export interface RawAnswer {
@@ -20,6 +22,9 @@ export type PollAnswer =
   | "invalid_grant"
   | RawAnswer;
 
+/** One scripted answer of the token endpoint to a refresh: an OAuth error, a raw answer, or the connection failing before it is sent or after the provider rotated the token. */
+export type RefreshAnswer = "invalid_grant" | RawAnswer | "unreachable" | "lost";
+
 export interface ProviderOptions {
   /** `interval` in the device answer; absent when undefined. */
   readonly interval?: number | undefined;
@@ -30,12 +35,16 @@ export interface ProviderOptions {
   readonly tokenExpiresIn?: number | null;
   /** Whether a token answer carries `refresh_token`. */
   readonly refreshToken?: boolean;
+  /** Whether a refresh answer carries a new `refresh_token`, spending the one sent. */
+  readonly rotate?: boolean;
 }
 
 export interface SentRequest {
   readonly url: string;
   readonly method: string;
   readonly body: Readonly<Record<string, string>>;
+  /** The bearer token in `Authorization`, if any. */
+  readonly bearer?: string;
   /** The fake clock's time when it was sent. */
   readonly at: number;
 }
@@ -44,14 +53,24 @@ export const deviceCodeOf = (n: number): string => `secret-device-code-${n}`;
 export const userCodeOf = (n: number): string => `USER-${n}`;
 export const accessTokenOf = (n: number): string => `secret-access-${n}`;
 export const refreshTokenOf = (n: number): string => `secret-refresh-${n}`;
+/** The tokens the kth refresh answers with. */
+export const refreshedAccessOf = (k: number): string => `secret-access-r${k}`;
+export const refreshedRefreshOf = (k: number): string => `secret-refresh-r${k}`;
 
 const FORM = "application/x-www-form-urlencoded";
 
-/** The form fields each endpoint requires (RFC 8628 §3.1 and §3.4). */
+/** The form fields each request requires (RFC 8628 §3.1 and §3.4, RFC 6749 §6), by endpoint and, at the token endpoint, grant. */
 const REQUIRED: Readonly<Record<string, readonly string[]>> = {
   [DEVICE_ENDPOINT]: ["client_id"],
-  [TOKEN_ENDPOINT]: ["grant_type", "device_code", "client_id"],
+  [DEVICE_GRANT]: ["grant_type", "device_code", "client_id"],
+  [REFRESH_GRANT]: ["grant_type", "refresh_token", "client_id"],
 };
+
+const UNAUTHORIZED = 401;
+
+/** What undici rejects with when the connection fails with `code`. */
+const networkError = (code: string): TypeError =>
+  new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -75,10 +94,15 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     complete = false,
     tokenExpiresIn = 3600,
     refreshToken = true,
+    rotate = true,
   } = options;
   const requests: SentRequest[] = [];
   const script: PollAnswer[] = [];
   const deviceScript: RawAnswer[] = [];
+  const refreshScript: RefreshAnswer[] = [];
+  const spentRefresh = new Set<string>();
+  const revokedAccess = new Set<string>();
+  let refreshes = 0;
   const approved = new Set<string>();
   const used = new Set<string>();
   let flows = 0;
@@ -115,28 +139,80 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     });
   };
 
+  const issueRefresh = (sent: string): Response => {
+    refreshes += 1;
+    if (rotate) spentRefresh.add(sent);
+    return json(200, {
+      access_token: refreshedAccessOf(refreshes),
+      token_type: "Bearer",
+      ...(tokenExpiresIn === null ? {} : { expires_in: tokenExpiresIn }),
+      ...(rotate ? { refresh_token: refreshedRefreshOf(refreshes) } : {}),
+    });
+  };
+
+  /** Any refresh token not spent by rotation is valid, as one a past sign-in stored. */
+  const refresh = (body: Readonly<Record<string, string>>): Response => {
+    const sent = body.refresh_token ?? "";
+    const scripted = refreshScript.shift();
+    if (scripted === "unreachable") throw networkError("ECONNREFUSED");
+    if (scripted === "lost") {
+      issueRefresh(sent);
+      throw networkError("ECONNRESET");
+    }
+    if (scripted !== undefined) return answerOf(scripted);
+    return spentRefresh.has(sent) ? oauthError("invalid_grant") : issueRefresh(sent);
+  };
+
+  const apiAnswer = (bearer: string | undefined): Response =>
+    bearer === undefined || revokedAccess.has(bearer)
+      ? new Response(JSON.stringify({ error: "invalid_token" }), { status: UNAUTHORIZED })
+      : json(200, { ok: true });
+
+  const oauthAnswer = (
+    url: string,
+    method: string,
+    headers: Headers,
+    body: Readonly<Record<string, string>>,
+  ): Response => {
+    if (method !== "POST") return new Response("method not allowed", { status: 405 });
+    const grant = url === TOKEN_ENDPOINT ? (body.grant_type ?? "") : url;
+    const required = REQUIRED[grant];
+    if (required === undefined) return oauthError("unsupported_grant_type");
+    if (headers.get("content-type") !== FORM || required.some((field) => !body[field])) {
+      return oauthError("invalid_request");
+    }
+    if (url === DEVICE_ENDPOINT) return device();
+    return grant === REFRESH_GRANT ? refresh(body) : token(body);
+  };
+
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
-    requests.push({ url, method, body, at: clock.now() });
-    const required = REQUIRED[url];
-    if (required === undefined) return new Response("not found", { status: 404 });
-    if (method !== "POST") return new Response("method not allowed", { status: 405 });
-    const type = new Headers(init?.headers).get("content-type");
-    if (type !== FORM || required.some((field) => !body[field])) {
-      return oauthError("invalid_request");
+    const headers = new Headers(init?.headers);
+    const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
+    requests.push({
+      url,
+      method,
+      body,
+      ...(bearer === undefined ? {} : { bearer }),
+      at: clock.now(),
+    });
+    if (url === API_URL) return apiAnswer(bearer);
+    if (url !== DEVICE_ENDPOINT && url !== TOKEN_ENDPOINT) {
+      return new Response("not found", { status: 404 });
     }
-    if (url === TOKEN_ENDPOINT && body.grant_type !== DEVICE_GRANT) {
-      return oauthError("unsupported_grant_type");
-    }
-    return url === DEVICE_ENDPOINT ? device() : token(body);
+    return oauthAnswer(url, method, headers, body);
   };
 
   return {
     fetch,
     requests,
-    polls: () => requests.filter((r) => r.url === TOKEN_ENDPOINT),
+    polls: () =>
+      requests.filter((r) => r.url === TOKEN_ENDPOINT && r.body.grant_type === DEVICE_GRANT),
+    refreshes: () =>
+      requests.filter((r) => r.url === TOKEN_ENDPOINT && r.body.grant_type === REFRESH_GRANT),
+    apiCalls: () => requests.filter((r) => r.url === API_URL),
     deviceRequests: () => requests.filter((r) => r.url === DEVICE_ENDPOINT),
     /** The Operator approves flow n (default the latest). */
     approve: (n: number = flows) => approved.add(deviceCodeOf(n)),
@@ -144,5 +220,9 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     answerPolls: (...answers: PollAnswer[]) => script.push(...answers),
     /** Answers the next device requests with these, in order. */
     answerDevice: (...answers: RawAnswer[]) => deviceScript.push(...answers),
+    /** Answers the next refreshes with these, in order. */
+    answerRefreshes: (...answers: RefreshAnswer[]) => refreshScript.push(...answers),
+    /** The API answers 401 to this access token from now on. */
+    revoke: (accessToken: string) => revokedAccess.add(accessToken),
   };
 }

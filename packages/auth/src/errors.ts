@@ -33,3 +33,7 @@ export const LOGIN_DENIED = {
   description:
     "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
 } as const;
+
+export const STORE_BUSY =
+  "Another call held the token store's lock too long, or the wait was cancelled.";
+export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";

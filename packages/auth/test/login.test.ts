@@ -96,7 +96,7 @@ test("a second login after the Operator approves returns signed-in and stores th
   expect(await modeOf(join(authDir(home), "tokens.json"))).toBe(0o600);
   expect(await modeOf(authDir(home))).toBe(0o700);
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
-  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+  expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: accessTokenOf(1),
   });
 });
@@ -428,7 +428,7 @@ test("a token answer without expires_in or refresh_token is stored, and auth use
     accessToken: accessTokenOf(1),
     afterRejection: false,
   });
-  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+  expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: accessTokenOf(1),
   });
 });

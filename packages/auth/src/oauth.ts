@@ -1,12 +1,7 @@
-import {
-  type CliError,
-  type Command,
-  defineCommand,
-  defineResource,
-  type Resource,
-} from "@duyquangnvx/agentcli";
+import { type Command, defineCommand, defineResource, type Resource } from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { AUTH_ERRORS, type AuthErrors } from "./errors.ts";
+import { type Auth, storedAuth } from "./auth.ts";
+import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { readTokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
@@ -26,13 +21,7 @@ export interface OAuthOptions {
   readonly tokenEnv: string;
 }
 
-/** What `ctx.auth` holds on a command that uses `auth`. */
-export interface Auth {
-  /** A fresh access token to send. */
-  token(): Promise<string>;
-  /** The error to throw when the API answered 401 to that token. */
-  rejected(): Promise<CliError>;
-}
+export type { Auth } from "./auth.ts";
 
 export interface OAuth {
   readonly login: Command;
@@ -119,16 +108,32 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
             }),
         };
       }
-      const stored = await readTokenSet(storeDir(ctx.cli, ctx.env), () =>
-        ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
-      );
-      if (stored === null) throw ctx.fail("AUTH_REQUIRED", "Not signed in.", signIn);
-      return {
-        token: async () => stored.accessToken,
-        rejected: async () => {
-          throw new Error("rejected() against the stored Token Set is not built yet.");
+      return storedAuth({
+        dir: storeDir(ctx.cli, ctx.env),
+        client: { clientId, tokenEndpoint: metadata.tokenEndpoint },
+        fetch: ctx.fetch,
+        clock: ctx.clock,
+        signal: ctx.signal,
+        fail: {
+          signedOut: () => ctx.fail("AUTH_REQUIRED", "Not signed in.", signIn),
+          signInAgain: () =>
+            ctx.fail("AUTH_REQUIRED", "The stored sign-in can no longer be used.", signIn),
+          rejected: () =>
+            ctx.fail(
+              "TOKEN_REJECTED",
+              "The API rejected the access token; a fresh one is stored.",
+              {
+                hint: "Re-run the same call.",
+              },
+            ),
+          unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
+          busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+          invalid: (error) =>
+            ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
+              ...(error === undefined ? {} : { details: { error } }),
+            }),
         },
-      };
+      });
     },
   });
 

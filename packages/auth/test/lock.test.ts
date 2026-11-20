@@ -119,7 +119,7 @@ test("auth/ is made 0700, also when it already existed as 0755, and tokens.json 
   await chmod(authDir(loose), 0o755);
   await writeTokenSet(authDir(loose), { accessToken: "a-1", afterRejection: false }, unreadable);
   expect(await modeOf(authDir(loose))).toBe(0o700);
-  expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
+  expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
     token: "a-1",
   });
 });
@@ -169,7 +169,7 @@ test("concurrent writes each use a temporary name of their own: one whole file i
   }));
   await Promise.all(sets.map((set) => writeTokenSet(authDir(home), set, unreadable)));
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
-  const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } });
+  const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } });
   expect(sets.map((set) => set.accessToken)).toContain(
     (r.data as { token: string } | undefined)?.token,
   );

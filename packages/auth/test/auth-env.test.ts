@@ -5,12 +5,14 @@ import { authDir, cli, plans, scratch, storeTokens, TOKEN_ENV } from "./fixture.
 
 test("with tokenEnv set, ctx.auth.token() returns it, also when it is set only in the env file", async () => {
   const home = await scratch();
-  const fromEnv = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" } });
+  const fromEnv = await cli.run(["token"], {
+    env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" },
+  });
   expect(fromEnv.data).toEqual({ token: "pat-1" });
 
   const envFile = join(home, "env");
   await writeFile(envFile, `${TOKEN_ENV}=pat-2\n`);
-  const fromFile = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home }, envFile });
+  const fromFile = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home }, envFile });
   expect(fromFile.data).toEqual({ token: "pat-2" });
 });
 
@@ -27,7 +29,7 @@ test("ctx.auth.rejected() with tokenEnv set gives AUTH_REQUIRED naming the varia
   await mkdir(authDir(home), { recursive: true });
   const stored = JSON.stringify({ accessToken: "stored-1", afterRejection: false });
   await writeFile(join(authDir(home), "tokens.json"), stored);
-  const r = await cli.run(["api", "--reject"], {
+  const r = await cli.run(["token", "--reject"], {
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" },
   });
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
@@ -54,7 +56,7 @@ test("--schema lists tokenEnv and auth's Error Codes, each with its Exit Class, 
 });
 
 test("login, logout, status and each command using auth declare HOME and XDG_CONFIG_HOME as optional variables", async () => {
-  for (const command of [["auth", "login"], ["auth", "logout"], ["auth", "status"], ["api"]]) {
+  for (const command of [["auth", "login"], ["auth", "logout"], ["auth", "status"], ["token"]]) {
     const schema = (await cli.run([...command, "--schema"])).data;
     expect(schema).toMatchObject({
       env: {
@@ -68,16 +70,16 @@ test("login, logout, status and each command using auth declare HOME and XDG_CON
 test("with tokenEnv set, auth ignores the store, also a damaged one", async () => {
   const home = await scratch();
   await storeTokens(home, "{ not json");
-  const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" } });
+  const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" } });
   expect(r.data).toEqual({ token: "pat-1" });
 });
 
 test("the store follows HOME when XDG_CONFIG_HOME is unset", async () => {
   const home = await scratch();
   await storeTokens(join(home, ".config"), { accessToken: "stored-1", afterRejection: false });
-  expect((await cli.run(["api"], { env: { HOME: home } })).data).toEqual({ token: "stored-1" });
+  expect((await cli.run(["token"], { env: { HOME: home } })).data).toEqual({ token: "stored-1" });
   expect(
-    (await cli.run(["api"], { env: { HOME: home, XDG_CONFIG_HOME: join(home, "elsewhere") } }))
+    (await cli.run(["token"], { env: { HOME: home, XDG_CONFIG_HOME: join(home, "elsewhere") } }))
       .error?.code,
   ).toBe("AUTH_REQUIRED");
 });
@@ -86,7 +88,7 @@ test("an empty tokenEnv in the environment falls through to the env file, and wi
   const home = await scratch();
   const envFile = join(home, "env");
   await writeFile(envFile, `${TOKEN_ENV}=pat-file\n`);
-  const fromFile = await cli.run(["api"], {
+  const fromFile = await cli.run(["token"], {
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "" },
     envFile,
   });
@@ -94,7 +96,7 @@ test("an empty tokenEnv in the environment falls through to the env file, and wi
 
   await writeFile(envFile, `${TOKEN_ENV}=\n`);
   await storeTokens(home, { accessToken: "stored-1", afterRejection: false });
-  const fromStore = await cli.run(["api"], {
+  const fromStore = await cli.run(["token"], {
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "" },
     envFile,
   });

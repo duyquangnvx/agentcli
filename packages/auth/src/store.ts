@@ -220,6 +220,10 @@ export async function writeTokenSet(
   await replaceWith(dir, TOKENS_FILE, JSON.stringify(set));
 }
 
+/** Call it while holding the lock. */
+export const clearTokenSet = (dir: string, unreadable: () => CliError): Promise<void> =>
+  removeStoreFile(dir, TOKENS_FILE, unreadable);
+
 export const readDeviceFlow = (
   dir: string,
   unreadable: () => CliError,

@@ -9,12 +9,11 @@ import { z } from "zod";
 import {
   type Client,
   type PollAnswer,
-  type ProviderCall,
   pollDeviceFlow,
   SLOW_DOWN_S,
   startDeviceFlow,
 } from "./device-flow.ts";
-import { AUTH_ERRORS, LOGIN_DENIED } from "./errors.ts";
+import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import {
   clearDeviceFlow,
   type DeviceFlow,
@@ -27,6 +26,7 @@ import {
   writeTokenSet,
 } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
+import type { ProviderCall } from "./token-endpoint.ts";
 
 const MS_PER_S = 1000;
 /** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
@@ -39,9 +39,6 @@ const LOGIN_ERRORS = {
   LOGIN_DENIED,
 } as const;
 type LoginErrors = typeof LOGIN_ERRORS;
-
-const STORE_BUSY = "Another call held the token store's lock too long, or the wait was cancelled.";
-const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
 
 interface Plan {
   readonly step: "start" | "poll" | "signed-in";
