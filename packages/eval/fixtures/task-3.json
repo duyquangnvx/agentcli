@@ -1,0 +1,7 @@
+[
+  { "id": 1, "title": "Water the plants", "priority": "low", "tags": ["home"], "done": false },
+  { "id": 2, "title": "Old ideas to revisit", "priority": "low", "tags": [], "done": false },
+  { "id": 3, "title": "New idea", "priority": "medium", "tags": ["work"], "done": false },
+  { "id": 4, "title": "Old idea", "priority": "low", "tags": ["someday"], "done": false },
+  { "id": 5, "title": "Pay rent", "priority": "high", "tags": ["money"], "done": true }
+]

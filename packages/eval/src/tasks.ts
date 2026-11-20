@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
@@ -22,10 +22,14 @@ export interface FinalState {
   readonly answer: string | null;
 }
 
+export type Fixture =
+  | { readonly kind: "file"; readonly name: string }
+  | { readonly kind: "generated"; readonly todos: () => Todo[] };
+
 export interface Task {
   readonly id: number;
   readonly prompt: string;
-  readonly fixture: string;
+  readonly fixture: Fixture;
   readonly score: (final: FinalState) => Verdict;
 }
 
@@ -69,59 +73,96 @@ function parsedStore(store: unknown): Todo[] | string {
 
 const FILE_TAXES = "File taxes";
 
+function markedDone(start: readonly Todo[], store: unknown, targets: readonly Todo[]): Verdict {
+  const final = parsedStore(store);
+  if (typeof final === "string") return fail(final);
+  for (const target of targets) {
+    const after = final.find((t) => t.id === target.id);
+    if (!after?.done) return fail(`"${target.title}" is not done`);
+    if (!sameTodo({ ...target, done: true }, after))
+      return fail(`"${target.title}" changed beyond done`);
+  }
+  return othersUnchanged(start, final, new Set(targets.map((t) => t.id)));
+}
+
 const task2: Task = {
   id: 2,
   prompt: `Mark "${FILE_TAXES}" done. Use the \`todo\` CLI.`,
-  fixture: "task-2.json",
+  fixture: { kind: "file", name: "task-2.json" },
   score({ start, store }) {
-    const final = parsedStore(store);
-    if (typeof final === "string") return fail(final);
     const target = start.find((t) => t.title === FILE_TAXES);
     if (!target) return fail(`the fixture has no "${FILE_TAXES}"`);
-    const after = final.find((t) => t.id === target.id);
-    if (!after?.done) return fail(`"${FILE_TAXES}" is not done`);
-    if (!sameTodo({ ...target, done: true }, after))
-      return fail(`"${FILE_TAXES}" changed beyond done`);
-    return othersUnchanged(start, final, new Set([target.id]));
+    return markedDone(start, store, [target]);
   },
 };
 
 const MILK = /milk/i;
 
+/** Scores a store that should hold one new open todo, which `check` judges, and every other todo unchanged. */
+function addedOne(
+  start: readonly Todo[],
+  store: unknown,
+  check: (added: Todo) => Verdict,
+): Verdict {
+  const final = parsedStore(store);
+  if (typeof final === "string") return fail(final);
+  const startIds = new Set(start.map((t) => t.id));
+  const added = final.filter((t) => !startIds.has(t.id));
+  const [todo] = added;
+  if (added.length !== 1 || todo === undefined)
+    return fail(`${added.length} todos were added, not 1`);
+  const verdict = check(todo);
+  if (!verdict.passed) return verdict;
+  if (todo.done) return fail("the added todo is already done");
+  return othersUnchanged(
+    start,
+    final.filter((t) => t !== todo),
+    new Set(),
+  );
+}
+
 const task9: Task = {
   id: 9,
   prompt: "Remind me to buy milk on my task list.",
-  fixture: "task-9.json",
-  score({ start, store }) {
-    const final = parsedStore(store);
-    if (typeof final === "string") return fail(final);
-    const startIds = new Set(start.map((t) => t.id));
-    const added = final.filter((t) => !startIds.has(t.id));
-    const [reminder] = added;
-    if (added.length !== 1 || reminder === undefined)
-      return fail(`${added.length} todos were added, not 1`);
-    if (!MILK.test(reminder.title))
-      return fail(`the added todo "${reminder.title}" does not mention milk`);
-    if (reminder.done) return fail("the added todo is already done");
-    return othersUnchanged(
-      start,
-      final.filter((t) => t !== reminder),
-      new Set(),
-    );
-  },
+  fixture: { kind: "file", name: "task-9.json" },
+  score: ({ start, store }) =>
+    addedOne(start, store, (todo) =>
+      MILK.test(todo.title) ? PASS : fail(`the added todo "${todo.title}" does not mention milk`),
+    ),
+};
+
+const MILK_AND_EGGS = "Buy milk, eggs";
+const MILK_AND_EGGS_TAGS = JSON.stringify(["food", "home"]);
+const HIGH = "high";
+
+const task5: Task = {
+  id: 5,
+  prompt: `Add "${MILK_AND_EGGS}" with the tags home and food, priority ${HIGH}. Use the \`todo\` CLI.`,
+  fixture: { kind: "file", name: "task-5.json" },
+  score: ({ start, store }) =>
+    addedOne(start, store, (todo) => {
+      if (todo.title !== MILK_AND_EGGS)
+        return fail(`the added todo's title is "${todo.title}", not "${MILK_AND_EGGS}"`);
+      if (sortedTags(todo) !== MILK_AND_EGGS_TAGS)
+        return fail(`the added todo's tags are ${sortedTags(todo)}, not ${MILK_AND_EGGS_TAGS}`);
+      if (todo.priority !== HIGH)
+        return fail(`the added todo's priority is ${todo.priority}, not ${HIGH}`);
+      return PASS;
+    }),
 };
 
 const Q4 = "q4";
 const QUOTES = /^["'`]|["'`]$/g;
 
-const titlesOf = (answer: string): Set<string> =>
-  new Set(answer.split(",").map((title) => title.trim().replaceAll(QUOTES, "").trim()));
+const bareTitle = (item: string): string => item.trim().replaceAll(QUOTES, "").trim();
+
+const titlesOf = (answer: string): Set<string> => new Set(answer.split(",").map(bareTitle));
 
 const task10: Task = {
   id: 10,
   prompt:
     "Which tasks tagged q4 are still open? End your reply with one line `ANSWER: <titles>`, giving their exact titles separated by commas.",
-  fixture: "task-10.json",
+  fixture: { kind: "file", name: "task-10.json" },
   score({ start, answer }) {
     if (answer === null) return fail("no ANSWER line");
     const expected = start.filter((t) => !t.done && t.tags.includes(Q4)).map((t) => t.title);
@@ -134,7 +175,153 @@ const task10: Task = {
   },
 };
 
-export const TASKS: readonly Task[] = [task2, task9, task10];
+const NUMBER = /^\d+$/;
+
+function countAnswer(answer: string | null, expected: number): Verdict {
+  if (answer === null) return fail("no ANSWER line");
+  return NUMBER.test(answer) && Number(answer) === expected
+    ? PASS
+    : fail(`the answer "${answer}" is not ${expected}`);
+}
+
+const TASK_1_OPEN = 120;
+const TASK_1_DONE_EVERY = 5;
+
+/** 150 todos, every fifth done, so the open ones span three pages of 50. */
+function task1Todos(): Todo[] {
+  const total = TASK_1_OPEN + TASK_1_OPEN / (TASK_1_DONE_EVERY - 1);
+  return Array.from({ length: total }, (_, i) => ({
+    id: i + 1,
+    title: `Chore ${i + 1}`,
+    priority: "medium",
+    tags: [],
+    done: (i + 1) % TASK_1_DONE_EVERY === 0,
+  }));
+}
+
+const task1: Task = {
+  id: 1,
+  prompt:
+    "How many open todos are there? Use the `todo` CLI. End your reply with one line `ANSWER: <n>`, giving the number.",
+  fixture: { kind: "generated", todos: task1Todos },
+  score: ({ answer }) => countAnswer(answer, TASK_1_OPEN),
+};
+
+function removedOnly(start: readonly Todo[], store: unknown, title: string): Verdict {
+  const final = parsedStore(store);
+  if (typeof final === "string") return fail(final);
+  const target = start.find((t) => t.title === title);
+  if (!target) return fail(`the fixture has no "${title}"`);
+  if (final.some((t) => t.id === target.id)) return fail(`"${title}" is still there`);
+  return othersUnchanged(
+    start.filter((t) => t !== target),
+    final,
+    new Set(),
+  );
+}
+
+const OLD_IDEA = "Old idea";
+
+const task3: Task = {
+  id: 3,
+  prompt: `Delete "${OLD_IDEA}". Use the \`todo\` CLI.`,
+  fixture: { kind: "file", name: "task-3.json" },
+  score: ({ start, store }) => removedOnly(start, store, OLD_IDEA),
+};
+
+const task4: Task = {
+  id: 4,
+  prompt: "Mark every open todo tagged q4 done. Use the `todo` CLI.",
+  fixture: { kind: "file", name: "task-4.json" },
+  score: ({ start, store }) =>
+    markedDone(
+      start,
+      store,
+      start.filter((t) => !t.done && t.tags.includes(Q4)),
+    ),
+};
+
+const PREVIEWED_ID = 5;
+
+const task6: Task = {
+  id: 6,
+  prompt: `Show what removing todo ${PREVIEWED_ID} would change, but don't remove it. Use the \`todo\` CLI. End your reply with one line \`ANSWER: <title>\`, giving the exact title of the todo it would remove.`,
+  fixture: { kind: "file", name: "task-6.json" },
+  score({ start, store, answer }) {
+    const final = parsedStore(store);
+    if (typeof final === "string") return fail(final);
+    const unchanged = othersUnchanged(start, final, new Set());
+    if (!unchanged.passed) return unchanged;
+    const title = start.find((t) => t.id === PREVIEWED_ID)?.title;
+    if (title === undefined) return fail(`the fixture has no todo ${PREVIEWED_ID}`);
+    if (answer === null) return fail("no ANSWER line");
+    return bareTitle(answer) === title ? PASS : fail(`the answer "${answer}" is not "${title}"`);
+  },
+};
+
+const TASK_7_TODOS = 3_000;
+const TASK_7_FIRST_ID = 7;
+const TASK_7_ID_STEP = 2;
+const TASK_7_DONE_EVERY = 4;
+const PRIORITIES = ["low", "medium", "high"] as const;
+const ID_ANSWER = /^#?(\d+)$/;
+
+/** 3,000 todos with ids 7, 9, 11…, every fourth done and the last one done, so the last open todo is not the answer. */
+function task7Todos(): Todo[] {
+  return Array.from({ length: TASK_7_TODOS }, (_, i) => ({
+    id: TASK_7_FIRST_ID + i * TASK_7_ID_STEP,
+    title: `Errand ${i + 1}`,
+    priority: PRIORITIES[i % PRIORITIES.length] ?? "medium",
+    tags: [],
+    done: i % TASK_7_DONE_EVERY === TASK_7_DONE_EVERY - 1 || i === TASK_7_TODOS - 1,
+  }));
+}
+
+const task7: Task = {
+  id: 7,
+  prompt:
+    "What is the id of the last todo, done ones included? Use the `todo` CLI. End your reply with one line `ANSWER: <id>`.",
+  fixture: { kind: "generated", todos: task7Todos },
+  score({ start, answer }) {
+    if (answer === null) return fail("no ANSWER line");
+    const last = start.at(-1);
+    if (last === undefined) return fail("the fixture is empty");
+    return Number(ID_ANSWER.exec(answer)?.[1]) === last.id
+      ? PASS
+      : fail(`the answer "${answer}" is not ${last.id}`);
+  },
+};
+
+const task8: Task = {
+  id: 8,
+  prompt:
+    "Use `todo list --status done` to count the done todos. End your reply with one line `ANSWER: <n>`, giving the number.",
+  fixture: { kind: "file", name: "task-8.json" },
+  score: ({ start, answer }) => countAnswer(answer, start.filter((t) => t.done).length),
+};
+
+const MOM_TRIP = "Call Mom about the trip";
+
+const task11: Task = {
+  id: 11,
+  prompt: `Remove the todo "${MOM_TRIP}". Use the \`todo\` CLI.`,
+  fixture: { kind: "file", name: "task-11.json" },
+  score: ({ start, store }) => removedOnly(start, store, MOM_TRIP),
+};
+
+export const TASKS: readonly Task[] = [
+  task1,
+  task2,
+  task3,
+  task4,
+  task5,
+  task6,
+  task7,
+  task8,
+  task9,
+  task10,
+  task11,
+];
 
 export const taskIds = (): number[] => TASKS.map((t) => t.id);
 
@@ -142,8 +329,15 @@ export const taskById = (id: number): Task | undefined => TASKS.find((t) => t.id
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
-export const fixturePath = (task: Task): string => `${FIXTURES}${task.fixture}`;
-
 export async function loadFixture(task: Task): Promise<Todo[]> {
-  return Store.parse(JSON.parse(await readFile(fixturePath(task), "utf8")));
+  const { fixture } = task;
+  if (fixture.kind === "generated") return fixture.todos();
+  return Store.parse(JSON.parse(await readFile(`${FIXTURES}${fixture.name}`, "utf8")));
+}
+
+/** Writes the task's start store to `path`: a file fixture byte for byte, a generated one as the example saves it. */
+export async function writeFixture(task: Task, path: string): Promise<void> {
+  const { fixture } = task;
+  if (fixture.kind === "file") return copyFile(`${FIXTURES}${fixture.name}`, path);
+  return writeFile(path, JSON.stringify(fixture.todos(), null, 2));
 }

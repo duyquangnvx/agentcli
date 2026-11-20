@@ -47,6 +47,7 @@ const record = (shape: Shape): RunRecord => ({
   read: shape.read ?? 0,
   tokens: { input: 0, cacheWrites: 0, cacheReads: shape.tokens ?? 1000, output: 0 },
   version: "9.9.9",
+  dryRunFirst: null,
 });
 
 const comparison = (report: string): string => report.split("## Comparison")[1] ?? "";
@@ -228,10 +229,10 @@ test("the report shows each task per mode, and compares refs only on the same ta
   ]);
   expect(report).toContain(
     [
-      "| 9 | main | with-skill | 1/1 | 0 | 2–2 | 0–0 | 1000–1000 |",
-      "| 9 | dev | with-skill | 1/1 | 0 | 1–1 | 0–0 | 1000–1000 |",
-      "| 9 | main | without-skill | 0/1 | 0 | 9–9 | 0–0 | 1000–1000 |",
-      "| 9 | dev | without-skill | 0/1 | 0 | 8–8 | 0–0 | 1000–1000 |",
+      "| 9 | main | with-skill | 1/1 | 0 | 2–2 | 0–0 | 1000–1000 | – |",
+      "| 9 | dev | with-skill | 1/1 | 0 | 1–1 | 0–0 | 1000–1000 | – |",
+      "| 9 | main | without-skill | 0/1 | 0 | 9–9 | 0–0 | 1000–1000 | – |",
+      "| 9 | dev | without-skill | 0/1 | 0 | 8–8 | 0–0 | 1000–1000 | – |",
     ].join("\n"),
   );
   expect(report).toContain(

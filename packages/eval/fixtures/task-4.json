@@ -1,0 +1,26 @@
+[
+  { "id": 1, "title": "File taxes", "priority": "high", "tags": ["money", "q4"], "done": false },
+  { "id": 2, "title": "Send invoices", "priority": "medium", "tags": ["q4"], "done": false },
+  { "id": 3, "title": "Draft the budget", "priority": "medium", "tags": ["q4"], "done": true },
+  { "id": 4, "title": "Plan the Q4 offsite", "priority": "low", "tags": ["work"], "done": false },
+  {
+    "id": 5,
+    "title": "Close the books",
+    "priority": "high",
+    "tags": ["work", "q4"],
+    "done": false
+  },
+  {
+    "id": 6,
+    "title": "Review q4 goals",
+    "priority": "medium",
+    "tags": ["q4-review"],
+    "done": false
+  },
+  { "id": 7, "title": "Renew contracts", "priority": "low", "tags": ["q4"], "done": false },
+  { "id": 8, "title": "Order supplies", "priority": "low", "tags": ["Q4"], "done": false },
+  { "id": 9, "title": "Pay suppliers", "priority": "high", "tags": ["money", "q4"], "done": false },
+  { "id": 10, "title": "Book flights", "priority": "low", "tags": ["travel"], "done": false },
+  { "id": 11, "title": "Audit expenses", "priority": "medium", "tags": ["q4"], "done": false },
+  { "id": 12, "title": "Archive q3 files", "priority": "low", "tags": ["q3"], "done": false }
+]

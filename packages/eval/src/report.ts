@@ -20,13 +20,14 @@ export interface ReportMeta {
   readonly startedAt: Date;
 }
 
+const NONE = "–";
 const STARTED = /^- Started: (\S+)$/m;
 const SCORED = /^- Scored runs: (\d+)$/m;
 const MEAN_TOKENS =
   /^- Mean tokens per run: input (\d+), cache writes (\d+), cache reads (\d+), output (\d+)$/m;
 
 const range = (values: readonly number[]): string =>
-  values.length === 0 ? "–" : `${Math.min(...values)}–${Math.max(...values)}`;
+  values.length === 0 ? NONE : `${Math.min(...values)}–${Math.max(...values)}`;
 
 const meanTokens = (runs: readonly RunRecord[]): Tokens => {
   const mean = (pick: (t: Tokens) => number) =>
@@ -39,6 +40,17 @@ const meanTokens = (runs: readonly RunRecord[]): Tokens => {
     cacheReads: mean((t) => t.cacheReads),
     output: mean((t) => t.output),
   };
+};
+
+const dryRunsFirst = (runs: readonly RunRecord[]): string => {
+  const confirmed = runs.filter((r) => r.dryRunFirst !== null);
+  if (confirmed.length === 0) return NONE;
+  return `${confirmed.filter((r) => r.dryRunFirst).length}/${confirmed.length}`;
+};
+
+const yesNo = (value: boolean | null): string => {
+  if (value === null) return NONE;
+  return value ? "yes" : "no";
 };
 
 const groupKey = (r: RunRecord): string => `${r.task}\u0000${r.ref}\u0000${r.mode}`;
@@ -67,6 +79,7 @@ function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[]
         range(scored.map((r) => r.bash)),
         range(scored.map((r) => r.read)),
         range(scored.map((r) => totalOf(r.tokens))),
+        dryRunsFirst(scored),
       ]),
     ];
   });
@@ -138,6 +151,7 @@ function runRows(runs: readonly RunRecord[]): string[] {
       t.cacheWrites,
       t.cacheReads,
       t.output,
+      yesNo(r.dryRunFirst),
     ]);
   });
 }
@@ -157,12 +171,12 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     `- Scored runs: ${scored.length}`,
     `- Mean tokens per run: input ${mean.input}, cache writes ${mean.cacheWrites}, cache reads ${mean.cacheReads}, output ${mean.output}`,
     "",
-    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart.",
+    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart. Dry run first counts, among scored runs that confirmed a `todo remove`, those that ran its dry run before; it is recorded, never scored.",
     "",
     "## Tasks",
     "",
-    "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens | Dry run first |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...taskRows(runs, refs),
     "",
     "## Tasks passed per repeat",
@@ -175,8 +189,8 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     "",
     "## Runs",
     "",
-    "| Task | Ref | Mode | Repeat | Outcome | Reason | Bash | Read | Input | Cache writes | Cache reads | Output |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Task | Ref | Mode | Repeat | Outcome | Reason | Bash | Read | Input | Cache writes | Cache reads | Output | Dry run first |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...runRows(runs),
     "",
   ].join("\n");

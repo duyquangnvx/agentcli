@@ -19,6 +19,7 @@ export const done = defineCommand({
       ctx.env,
       (await load(ctx.env)).map((t) => (t.id === update.id ? update : t)),
     );
+    ctx.log(`Marked todo ${update.id} done in the store.`);
     return update;
   },
   render: (t) => `Done #${t.id}: ${t.title}`,

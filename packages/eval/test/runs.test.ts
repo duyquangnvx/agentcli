@@ -515,3 +515,49 @@ test(
   },
   TEST_TIMEOUT_MS,
 );
+
+test(
+  "task 11 records from the stream's Bash calls whether a dry run of todo remove came before the confirmed call, and the report shows it",
+  async () => {
+    const { result, report } = await batch(
+      ["removeDryRunFirst", "removeChained", "removeUnconfirmed", "removeDryRunAfter"],
+      [
+        "--task",
+        "11",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "4",
+        "--runs",
+        "4",
+        "--parallel",
+        "1",
+      ],
+    );
+    expect(result.data).toMatchObject({ runs: 4, passed: 4, failed: 0, errors: 0 });
+    expect(report).toMatch(/^\| 11 \| checkout \| without-skill \| 4\/4 \| 0 \|.*\| 2\/4 \|$/m);
+    const dryRunFirst = (repeat: number) =>
+      new RegExp(
+        `^\\| 11 \\| checkout \\| without-skill \\| ${repeat} \\| passed \\|.*\\| (\\S+) \\|$`,
+        "m",
+      ).exec(report)?.[1];
+    expect([1, 2, 3, 4].map(dryRunFirst)).toEqual(["yes", "yes", "no", "no"]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a run that never confirms todo remove records no dry-run order, and a generated fixture reaches its store",
+  async () => {
+    const { fake, report } = await batch(
+      ["pass"],
+      ["--task", "1", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+    );
+    const [run] = await fake.started();
+    const store = JSON.parse(run?.store ?? "[]") as { done: boolean }[];
+    expect(store.filter((t) => !t.done)).toHaveLength(120);
+    expect(report).toMatch(/^\| 1 \| checkout \| without-skill \| 0\/1 \| 0 \|.*\| – \|$/m);
+    expect(report).toMatch(/^\| 1 \| checkout \| without-skill \| 1 \| failed \|.*\| – \|$/m);
+  },
+  TEST_TIMEOUT_MS,
+);

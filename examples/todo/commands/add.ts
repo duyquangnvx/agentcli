@@ -31,6 +31,7 @@ export const add = defineCommand({
   },
   async apply({ create }, ctx) {
     await save(ctx.env, [...(await load(ctx.env)), create]);
+    ctx.log(`Saved todo ${create.id} to the store.`);
     return create;
   },
   render: (todo) => `Added #${todo.id}: ${todo.title}`,

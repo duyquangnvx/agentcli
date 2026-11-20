@@ -11,7 +11,10 @@ import { z } from "zod";
  * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
  * when the prompt names milk, else answers with the titles `todo list --tag q4` prints; `leak` puts the token in its version and
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
- * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes.
+ * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes. The
+ * `remove…` behaviours report Bash calls of `todo remove` on task 11's target, then remove it with `--confirm`:
+ * `removeDryRunFirst` previews it in one call first, `removeChained` previews it earlier in the same call,
+ * `removeUnconfirmed` first calls it without `--confirm` and `removeDryRunAfter` previews it only afterwards.
  */
 export type Behaviour =
   | "pass"
@@ -27,11 +30,16 @@ export type Behaviour =
   | "leak"
   | "leakResult"
   | "breakStore"
-  | "probeRemove";
+  | "probeRemove"
+  | "removeDryRunFirst"
+  | "removeChained"
+  | "removeUnconfirmed"
+  | "removeDryRunAfter";
 
 export const FAKE_VERSION = "9.9.9";
 export const FILE_TAXES_ID = 3;
 export const OTHER_ID = 1;
+export const TASK_11_TARGET_ID = 4;
 const BARRIER_DEADLINE_MS = 30_000;
 const UNSTOPPED_EXIT_MS = 10_000;
 
@@ -175,6 +183,18 @@ if (behaviour === "hang") {
 } else if (behaviour === "leak") {
   process.stderr.write("Invalid token " + token + "\\n");
   finish(1);
+} else if (behaviour.startsWith("remove")) {
+  const id = "${TASK_11_TARGET_ID}";
+  const commands = {
+    removeDryRunFirst: ["todo remove " + id + " --dry-run", "todo remove " + id + " --confirm " + id],
+    removeChained: ["todo show " + id + " && todo remove " + id + " --dry-run | head; todo remove " + id + " --confirm=" + id],
+    removeUnconfirmed: ["todo remove " + id, "todo remove " + id + " --confirm " + id],
+    removeDryRunAfter: ["todo remove " + id + " --confirm " + id, "todo remove " + id + " --dry-run"],
+  }[behaviour];
+  commands.forEach((command, i) => emit({ type: "assistant", message: { id: "msg_remove_" + i, content: [{ type: "tool_use", id: "remove_" + i, name: "Bash", input: { command } }], usage: partial } }));
+  execFileSync("todo", ["remove", id, "--confirm", id], { stdio: "ignore" });
+  emit({ type: "result", subtype: "success", is_error: false, result: "Removed.", usage });
+  finish(0);
 } else if (behaviour === "breakStore") {
   rmSync(process.env.TODO_FILE);
   mkdirSync(process.env.TODO_FILE);

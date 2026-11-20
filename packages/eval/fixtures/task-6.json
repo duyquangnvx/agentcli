@@ -1,0 +1,8 @@
+[
+  { "id": 1, "title": "Water the plants", "priority": "low", "tags": ["home"], "done": false },
+  { "id": 2, "title": "Call the bank", "priority": "high", "tags": ["money"], "done": false },
+  { "id": 3, "title": "Book flights", "priority": "low", "tags": ["travel"], "done": true },
+  { "id": 4, "title": "Renew the lease", "priority": "medium", "tags": ["home"], "done": false },
+  { "id": 5, "title": "Renew the passport", "priority": "high", "tags": ["travel"], "done": false },
+  { "id": 6, "title": "Pay rent", "priority": "high", "tags": ["money"], "done": false }
+]

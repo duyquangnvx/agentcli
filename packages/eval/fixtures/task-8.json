@@ -1,0 +1,15 @@
+[
+  { "id": 1, "title": "Water the plants", "priority": "low", "tags": ["home"], "done": true },
+  { "id": 2, "title": "Call the bank", "priority": "high", "tags": ["money"], "done": false },
+  { "id": 3, "title": "Book flights", "priority": "low", "tags": ["travel"], "done": true },
+  { "id": 4, "title": "Renew the lease", "priority": "medium", "tags": ["home"], "done": false },
+  { "id": 5, "title": "Pay rent", "priority": "high", "tags": ["money"], "done": true },
+  { "id": 6, "title": "Send invoices", "priority": "medium", "tags": ["work"], "done": false },
+  { "id": 7, "title": "Fix the bike", "priority": "low", "tags": [], "done": true },
+  { "id": 8, "title": "Read the contract", "priority": "medium", "tags": ["work"], "done": false },
+  { "id": 9, "title": "Clean the garage", "priority": "low", "tags": ["home"], "done": true },
+  { "id": 10, "title": "Plan the trip", "priority": "medium", "tags": ["travel"], "done": false },
+  { "id": 11, "title": "Order supplies", "priority": "low", "tags": ["work"], "done": false },
+  { "id": 12, "title": "Back up the laptop", "priority": "high", "tags": [], "done": true },
+  { "id": 13, "title": "Update the resume", "priority": "medium", "tags": [], "done": false }
+]

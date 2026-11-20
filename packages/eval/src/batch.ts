@@ -1,11 +1,11 @@
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Clock } from "@duyquangnvx/agentcli";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
 import { installSkill, type SkillSource } from "./skill.ts";
 import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
-import { fixturePath, loadFixture, type Task } from "./tasks.ts";
+import { loadFixture, type Task, writeFixture } from "./tasks.ts";
 import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -47,6 +47,8 @@ export interface RunRecord {
   readonly read: number;
   readonly tokens: Tokens;
   readonly version: string | null;
+  /** Whether a dry run of `todo remove` came before the confirmed call; null when the run confirmed none. */
+  readonly dryRunFirst: boolean | null;
 }
 
 export interface RunContext {
@@ -87,7 +89,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
     const bin = join(root, "bin");
     const store = join(root, "store", "todos.json");
     await Promise.all([mkdir(work), mkdir(home), mkdir(bin), mkdir(join(root, "store"))]);
-    await copyFile(fixturePath(spec.task), store);
+    await writeFixture(spec.task, store);
     await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
     if (spec.skill !== null) await installSkill(spec.skill, work);
     const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
@@ -100,6 +102,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       read: trace?.read ?? 0,
       tokens: trace?.tokens ?? NO_TOKENS,
       version: trace?.version ?? null,
+      dryRunFirst: trace?.dryRunFirst ?? null,
     });
     if (context.signal.aborted) return record({ kind: "error", reason: "cancelled" });
     const spawned = await spawnClaude({

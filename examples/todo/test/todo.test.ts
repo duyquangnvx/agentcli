@@ -130,6 +130,14 @@ test("add creates a todo with the next id, and done marks one completed", async 
   expect((await cli.run(["list"])).data).toEqual([added.data]);
 });
 
+test("add and done each write one log line on stderr, outside the result", async () => {
+  const added = await cli.run(["add", "Water plants"]);
+  expect(added.stderr).toBe("Saved todo 3 to the store.");
+  const done = await cli.run(["done", "1"]);
+  expect(done.stderr).toBe("Marked todo 1 done in the store.");
+  expect(done.data).toEqual({ ...todos[0], done: true });
+});
+
 test("add --dry-run shows the todo it would create and the call that creates it, and saves nothing", async () => {
   const r = await cli.run(["add", "Water plants", "--tags", "home,garden", "--dry-run"]);
   expect(r.data).toEqual({

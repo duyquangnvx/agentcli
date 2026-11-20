@@ -1,6 +1,6 @@
 # 04: The remaining tasks
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -12,5 +12,5 @@ See `../spec.md` (Tasks) and the eval spec (Tasks).
 
 **Blocked by:** 01
 
-- [ ] Behaviours: Remaining tasks
-- [ ] `pnpm check` passes
+- [x] Behaviours: Remaining tasks
+- [x] `pnpm check` passes

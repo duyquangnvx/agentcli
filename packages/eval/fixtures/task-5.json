@@ -1,0 +1,5 @@
+[
+  { "id": 1, "title": "Buy milk", "priority": "low", "tags": ["home"], "done": true },
+  { "id": 2, "title": "Call the bank", "priority": "high", "tags": ["money"], "done": false },
+  { "id": 3, "title": "Buy eggs", "priority": "medium", "tags": ["food"], "done": false }
+]
