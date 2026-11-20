@@ -71,8 +71,22 @@ const gate = () => {
 /** A clock the test moves by hand, whose sleeps wait a real millisecond without moving it, so waiters keep polling while a step is held. */
 const steppedClock = () => {
   let now = EPOCH_MS;
-  const clock: Clock = { now: () => now, sleep: () => delay(1) };
-  return { clock, pass: (ms: number) => (now += ms) };
+  let sleepers: (() => void)[] = [];
+  const clock: Clock = {
+    now: () => now,
+    sleep: () => {
+      const woken = sleepers;
+      sleepers = [];
+      for (const wake of woken) wake();
+      return delay(1);
+    },
+  };
+  /** Settles at the next sleep, once a waiter has ended a try. */
+  const nextSleep = (): Promise<void> =>
+    new Promise((resolve) => {
+      sleepers.push(resolve);
+    });
+  return { clock, pass: (ms: number) => (now += ms), nextSleep };
 };
 
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
@@ -286,7 +300,7 @@ test("a holder releasing its lock never deletes the lock of a call that took it 
 test("removing a stale takeover guard never removes the fresh guard another call has made meanwhile", async () => {
   const home = await scratch();
   const dir = authDir(home);
-  const { clock } = steppedClock();
+  const { clock, nextSleep } = steppedClock();
   const dead = deadPid();
   await writeRecord(lockPath(dir), { pid: dead, takenAt: clock.now() });
   await writeRecord(guardPath(dir), { pid: dead, takenAt: clock.now() });
@@ -310,8 +324,10 @@ test("removing a stale takeover guard never removes the fresh guard another call
   await secondGuarded.opened;
   const secondGuard = await idIn(guardPath(dir));
 
+  // The first call sleeps only once its try, the stale guard's removal included, has ended.
+  const firstTried = nextSleep();
   resumeFirst.open();
-  await delay(20);
+  await firstTried;
   expect(existsSync(guardPath(dir))).toBe(true);
   expect(await idIn(guardPath(dir))).toBe(secondGuard);
 

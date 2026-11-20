@@ -72,7 +72,20 @@ const notBuilt = (name: string, description: string): Command =>
     },
   });
 
+const HTTPS = "https:";
+
+/** The device code and tokens go to these endpoints, so each must be https. */
+const checkEndpoints = (metadata: OAuthMetadata): void => {
+  for (const [field, url] of Object.entries(metadata)) {
+    if (url === undefined) continue;
+    if (!URL.canParse(url) || new URL(url).protocol !== HTTPS) {
+      throw new Error(`oauth: metadata.${field} must be an https:// URL.`);
+    }
+  }
+};
+
 export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OAuth {
+  checkEndpoints(metadata);
   const logout = notBuilt("logout", "Sign out: revoke the stored token and clear it.");
   const signOut = { run: { command: logout, input: {} } };
   const login = loginCommand({

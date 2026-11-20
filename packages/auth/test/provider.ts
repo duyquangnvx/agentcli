@@ -45,6 +45,14 @@ export const userCodeOf = (n: number): string => `USER-${n}`;
 export const accessTokenOf = (n: number): string => `secret-access-${n}`;
 export const refreshTokenOf = (n: number): string => `secret-refresh-${n}`;
 
+const FORM = "application/x-www-form-urlencoded";
+
+/** The form fields each endpoint requires (RFC 8628 §3.1 and §3.4). */
+const REQUIRED: Readonly<Record<string, readonly string[]>> = {
+  [DEVICE_ENDPOINT]: ["client_id"],
+  [TOKEN_ENDPOINT]: ["grant_type", "device_code", "client_id"],
+};
+
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -109,11 +117,20 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
 
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
     const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
-    requests.push({ url, method: init?.method ?? "GET", body, at: clock.now() });
-    if (url === DEVICE_ENDPOINT) return device();
-    if (url === TOKEN_ENDPOINT) return token(body);
-    return new Response("not found", { status: 404 });
+    requests.push({ url, method, body, at: clock.now() });
+    const required = REQUIRED[url];
+    if (required === undefined) return new Response("not found", { status: 404 });
+    if (method !== "POST") return new Response("method not allowed", { status: 405 });
+    const type = new Headers(init?.headers).get("content-type");
+    if (type !== FORM || required.some((field) => !body[field])) {
+      return oauthError("invalid_request");
+    }
+    if (url === TOKEN_ENDPOINT && body.grant_type !== DEVICE_GRANT) {
+      return oauthError("unsupported_grant_type");
+    }
+    return url === DEVICE_ENDPOINT ? device() : token(body);
   };
 
   return {

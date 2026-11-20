@@ -1,7 +1,7 @@
 import type { CliError, Clock, CtxFetch } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { parseJson } from "./json.ts";
-import type { DeviceFlow, TokenSet } from "./store.ts";
+import { type DeviceFlow, MAX_DATE_MS, type TokenSet } from "./store.ts";
 
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 /** RFC 8628 §3.2: the interval when the provider sends none, and what `slow_down` adds to it (§3.5). */
@@ -12,7 +12,7 @@ const MS_PER_S = 1000;
 export interface ProviderCall {
   readonly fetch: CtxFetch;
   readonly clock: Clock;
-  /** The error for an answer that cannot be used, with its OAuth error code when it sent a printable one. */
+  /** The error for an answer that cannot be used, with its OAuth error code when it is a registered one. */
   readonly invalid: (oauthError: string | undefined) => CliError;
 }
 
@@ -49,8 +49,25 @@ const TokenAnswer = z.object({
 
 const ErrorAnswer = z.object({ error: z.string() });
 
-// RFC 6749 §5.2: an error code is only these characters, so one made of others is not echoed.
-const ERROR_CODE = /^[\x20\x21\x23-\x5B\x5D-\x7E]+$/;
+// The registered OAuth error codes (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5); any other text is the provider's own and may hold a secret, such as the device code.
+const REGISTERED_ERRORS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "access_denied",
+  "unsupported_response_type",
+  "server_error",
+  "temporarily_unavailable",
+  "authorization_pending",
+  "slow_down",
+  "expired_token",
+]);
+
+// RFC 6750: the only token type this package sends, as `Authorization: Bearer`; the type is case-insensitive (RFC 6749 §5.1).
+const BEARER = "bearer";
 
 const OK = 200;
 
@@ -61,11 +78,17 @@ const form = (fields: Readonly<Record<string, string | undefined>>): URLSearchPa
     ),
   );
 
-const post = (call: ProviderCall, url: string, body: URLSearchParams): Promise<Response> =>
+const post = (
+  call: ProviderCall,
+  url: string,
+  body: URLSearchParams,
+  timeoutMs?: number,
+): Promise<Response> =>
   call.fetch(url, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   });
 
 /** The answer's body as JSON, its OAuth error code when it is not a 200, or a failure naming neither. */
@@ -83,7 +106,14 @@ const read = async (
 };
 
 const unruled = (call: ProviderCall, error: string): CliError =>
-  call.invalid(ERROR_CODE.test(error) ? error : undefined);
+  call.invalid(REGISTERED_ERRORS.has(error) ? error : undefined);
+
+/** The epoch milliseconds `seconds` from now, which must fit a Date as the store requires. */
+const timeIn = (call: ProviderCall, seconds: number): number => {
+  const at = Math.round(call.clock.now() + seconds * MS_PER_S);
+  if (!Number.isFinite(at) || Math.abs(at) > MAX_DATE_MS) throw call.invalid(undefined);
+  return at;
+};
 
 export async function startDeviceFlow(call: ProviderCall, client: Client): Promise<DeviceFlow> {
   const answer = await read(
@@ -105,15 +135,17 @@ export async function startDeviceFlow(call: ProviderCall, client: Client): Promi
     ...(flow.verification_uri_complete === undefined
       ? {}
       : { verificationUriComplete: flow.verification_uri_complete }),
-    expiresAt: Math.round(call.clock.now() + flow.expires_in * MS_PER_S),
+    expiresAt: timeIn(call, flow.expires_in),
     interval: flow.interval ?? DEFAULT_INTERVAL_S,
   };
 }
 
+/** One poll of the token endpoint, sent with at most `timeoutMs` to answer. */
 export async function pollDeviceFlow(
   call: ProviderCall,
   client: Client,
   flow: DeviceFlow,
+  timeoutMs: number,
 ): Promise<PollAnswer> {
   const answer = await read(
     call,
@@ -121,19 +153,20 @@ export async function pollDeviceFlow(
       call,
       client.tokenEndpoint,
       form({ grant_type: DEVICE_GRANT, device_code: flow.deviceCode, client_id: client.clientId }),
+      timeoutMs,
     ),
   );
   if (answer.ok) {
     const parsed = TokenAnswer.safeParse(answer.body);
-    if (!parsed.success) throw call.invalid(undefined);
+    if (!parsed.success || parsed.data.token_type.toLowerCase() !== BEARER) {
+      throw call.invalid(undefined);
+    }
     const set = parsed.data;
     return {
       kind: "approved",
       set: {
         accessToken: set.access_token,
-        ...(set.expires_in === undefined
-          ? {}
-          : { expiresAt: Math.round(call.clock.now() + set.expires_in * MS_PER_S) }),
+        ...(set.expires_in === undefined ? {} : { expiresAt: timeIn(call, set.expires_in) }),
         ...(set.refresh_token === undefined ? {} : { refreshToken: set.refresh_token }),
         afterRejection: false,
       },

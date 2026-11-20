@@ -29,6 +29,8 @@ import {
 import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
 
 const MS_PER_S = 1000;
+/** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
+const POLL_TIMEOUT_MS = 30_000;
 
 const LOGIN_ERRORS = {
   TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
@@ -162,17 +164,22 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     });
   };
 
-  /** Keeps a slower interval in device.json, so the next call polls at it too. */
-  const slowDown = async (s: Store, flow: DeviceFlow): Promise<DeviceFlow> => {
-    const slower = { ...flow, interval: flow.interval + SLOW_DOWN_S };
-    await s.locked(async () => {
-      if ((await s.device())?.deviceCode === flow.deviceCode) await s.writeDevice(slower);
+  /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
+  const slowDown = async (s: Store, flow: DeviceFlow): Promise<DeviceFlow> =>
+    s.locked(async () => {
+      const stored = await s.device();
+      if (stored?.deviceCode !== flow.deviceCode) {
+        return { ...flow, interval: flow.interval + SLOW_DOWN_S };
+      }
+      const slower = { ...stored, interval: stored.interval + SLOW_DOWN_S };
+      await s.writeDevice(slower);
+      return slower;
     });
-    return slower;
-  };
 
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
   const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {
+    // Only an approval is acted on after a cancel: the others can wait for the next call, while its device code is spent.
+    if (ctx.signal.aborted && answer.kind !== "approved") return { kind: "polling", flow };
     switch (answer.kind) {
       case "pending":
         return { kind: "polling", flow };
@@ -187,12 +194,18 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     }
   };
 
-  /** One poll's answer, or null when a cancel cut it short, which changed nothing the next call cannot pick up. */
-  const pollOnce = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<PollAnswer | null> => {
+  /** One poll's answer, given only until `end`; null when a cancel or `end` cut it short, which changed nothing the next call cannot pick up. */
+  const pollOnce = async (
+    s: Store,
+    ctx: Ctx,
+    flow: DeviceFlow,
+    end: number,
+  ): Promise<PollAnswer | null> => {
+    const timeoutMs = Math.min(POLL_TIMEOUT_MS, Math.ceil(end - ctx.clock.now()));
     try {
-      return await pollDeviceFlow(s.provider, client, flow);
+      return await pollDeviceFlow(s.provider, client, flow, timeoutMs);
     } catch (error) {
-      if (ctx.signal.aborted) return null;
+      if (ctx.signal.aborted || ctx.clock.now() >= end) return null;
       throw error;
     }
   };
@@ -201,7 +214,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
   const step = async (s: Store, ctx: Ctx, flow: DeviceFlow, end: number): Promise<Step> => {
     await ctx.clock.sleep(Math.min(flow.interval * MS_PER_S, end - ctx.clock.now()), ctx.signal);
     if (ctx.signal.aborted || ctx.clock.now() >= end) return { kind: "polling", flow };
-    const answer = await pollOnce(s, ctx, flow);
+    const answer = await pollOnce(s, ctx, flow, end);
     return answer === null ? { kind: "polling", flow } : actOn(s, ctx, flow, answer);
   };
 
@@ -235,10 +248,11 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
       const flow = await s.device();
       return { step: flow === null || s.expired(flow) ? "start" : "poll" };
     },
-    apply: async (_changes, ctx) => {
+    apply: async ({ step }, ctx) => {
       const s = store(ctx);
       if ((await s.tokens()) !== null) return SIGNED_IN;
-      const flow = await s.device();
+      // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
+      const flow = step === "start" ? null : await s.device();
       const settled =
         flow === null || s.expired(flow) ? await flowAfter(s, undefined) : await poll(s, ctx, flow);
       return settled.kind === "signed-in" ? SIGNED_IN : ctx.again(pendingOf(settled.flow));

@@ -1,8 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { type Clock, DEFAULT_WAIT_S } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import {
@@ -23,6 +22,7 @@ import {
   fakeProvider,
   type ProviderOptions,
   refreshTokenOf,
+  TOKEN_ENDPOINT,
   userCodeOf,
   VERIFICATION_URI,
 } from "./provider.ts";
@@ -101,6 +101,44 @@ test("a second login after the Operator approves returns signed-in and stores th
   });
 });
 
+test("a login that planned start returns the flow another call stored since its plan, without polling", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  time.pass(900_000);
+  const other = {
+    deviceCode: "secret-other-device-code",
+    userCode: "OTHER-1",
+    verificationUri: VERIFICATION_URI,
+    expiresAt: time.clock.now() + 900_000,
+    interval: 5,
+  };
+  let landed = false;
+  // login's first clock read is plan judging the expired flow; another call's fresh flow lands right after it.
+  const clock: Clock = {
+    now: () => {
+      if (!landed && new Error().stack?.includes("/src/login.ts")) {
+        landed = true;
+        writeFileSync(join(authDir(home), "device.json"), JSON.stringify(other));
+      }
+      return time.clock.now();
+    },
+    sleep: time.clock.sleep,
+  };
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch: provider.fetch, clock });
+  expect(r.data).toMatchObject({ state: "pending", userCode: "OTHER-1" });
+  expect(provider.polls()).toEqual([]);
+  expect(provider.deviceRequests()).toHaveLength(1);
+});
+
+/** A promise to await and the function that settles it. */
+const gate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+};
+
 const deltas = (times: readonly number[], from: number): number[] =>
   times.map((at, i) => at - (i === 0 ? from : (times[i - 1] ?? from)));
 
@@ -117,20 +155,71 @@ test("a second login before approval returns pending with the same codes once DE
   expect(provider.deviceRequests()).toHaveLength(1);
 });
 
-test.each([
-  ["between polls", false],
-  ["during a poll", true],
-])(
-  "a second login cancelled %s returns pending with the same codes, exit 0",
-  async (_when, midPoll) => {
+/** A clock on `time` whose `nth` sleep cancels the call and then waits for the call's signal, so a sleep that ignores the signal never ends. */
+const cancellingClock = (
+  time: ReturnType<typeof fakeClock>,
+  cancel: AbortController,
+  nth: number,
+) => {
+  let sleeps = 0;
+  const clock: Clock = {
+    now: time.clock.now,
+    sleep: (ms, signal) => {
+      sleeps += 1;
+      if (sleeps !== nth) return time.clock.sleep(ms, signal);
+      const woken = new Promise<void>((resolve) => {
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      queueMicrotask(() => cancel.abort("SIGINT"));
+      return woken;
+    },
+  };
+  return clock;
+};
+
+test("a second login cancelled while it sleeps between polls returns pending with the same codes, exit 0, and sends no further poll", async () => {
+  const { home, time, provider, run } = await setUp();
+  const first = await run();
+  const cancel = new AbortController();
+  const r = await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch: provider.fetch,
+    clock: cancellingClock(time, cancel, 3),
+    signal: cancel.signal,
+  });
+  expect([r.exitCode, r.data, r.next]).toEqual([0, first.data, { command: "acme auth login" }]);
+  expect(provider.polls()).toHaveLength(2);
+});
+
+test("a second login cancelled during a poll returns pending with the same codes, exit 0", async () => {
+  const { home, time, provider, run } = await setUp();
+  const first = await run();
+  const cancel = new AbortController();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (provider.polls().length < 2) return provider.fetch(input, init);
+    cancel.abort("SIGINT");
+    throw init?.signal?.reason;
+  };
+  const r = await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch,
+    clock: time.clock,
+    signal: cancel.signal,
+  });
+  expect([r.exitCode, r.data, r.next]).toEqual([0, first.data, { command: "acme auth login" }]);
+});
+
+test.each(["slow_down", "authorization_pending", "access_denied", "expired_token"] as const)(
+  "a cancel that arrives with a %s answer returns pending with the same codes, exit 0, and keeps the flow",
+  async (answer) => {
     const { home, time, provider, run } = await setUp();
     const first = await run();
+    provider.answerPolls(answer);
     const cancel = new AbortController();
     const fetch: typeof globalThis.fetch = async (input, init) => {
-      if (provider.polls().length < 2) return provider.fetch(input, init);
+      const response = await provider.fetch(input, init);
       cancel.abort("SIGINT");
-      if (midPoll) throw init?.signal?.reason;
-      return provider.fetch(input, init);
+      return response;
     };
     const r = await cli.run(LOGIN, {
       env: { XDG_CONFIG_HOME: home },
@@ -138,11 +227,32 @@ test.each([
       clock: time.clock,
       signal: cancel.signal,
     });
-    expect(r.exitCode).toBe(0);
-    expect(r.data).toEqual(first.data);
-    expect(r.next).toEqual({ command: "acme auth login" });
+    expect([r.exitCode, r.data, r.next]).toEqual([0, first.data, { command: "acme auth login" }]);
+    expect(existsSync(join(authDir(home), "device.json"))).toBe(true);
+    expect(provider.deviceRequests()).toHaveLength(1);
   },
 );
+
+test("a poll the provider does not answer ends at the flow's expiresAt, not ctx.fetch's deadline, and starts a new flow", async () => {
+  const { home, time, provider, run } = await setUp({ expiresIn: 5.05 });
+  await run();
+  // A provider that never answers a poll, whose wait the fake clock sees as real time passing.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (provider.deviceRequests().length > 1 || String(input) !== TOKEN_ENDPOINT) {
+      return provider.fetch(input, init);
+    }
+    const sent = Date.now();
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        time.pass(Date.now() - sent);
+        reject(init.signal?.reason);
+      });
+    });
+  };
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({ state: "pending", userCode: userCodeOf(2) });
+}, 5000);
 
 test("the wait ends at the flow's expiresAt when that comes first, starting a new flow", async () => {
   const { time, provider, run } = await setUp({ expiresIn: 30 });
@@ -206,32 +316,31 @@ test("two concurrent first logins request one device code and return the same co
   const [a, b] = await Promise.all([run(), run()]);
   expect(provider.deviceRequests()).toHaveLength(1);
   expect(a.data).toEqual(b.data);
+  expect(provider.polls()).toEqual([]);
 });
-
-/** Waits, in real time, until `path` exists. */
-const until = async (path: string): Promise<void> => {
-  for (let tries = 0; tries < 400; tries += 1) {
-    if (existsSync(path)) return;
-    await delay(5);
-  }
-  throw new Error(`${path} never appeared.`);
-};
 
 test("two concurrent second logins on one flow both return signed-in and store one set, though the later poll gets invalid_grant", async () => {
   const { home, time, provider, run } = await setUp();
   await run();
   provider.approve();
   const answers: number[] = [];
-  // The later answer arrives once the first call has stored its set, as a poll answered second does.
+  const firstDone = gate();
+  // The later answer arrives once the first call has stored its set and ended, as a poll answered second does.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
     answers.push(response.status);
-    if (response.status !== 200) await until(join(authDir(home), "tokens.json"));
+    if (response.status !== 200) await firstDone.opened;
     return response;
   };
-  const both = await Promise.all(
-    [0, 1].map(() => cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock })),
+  const runs = [0, 1].map(() =>
+    cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch,
+      clock: fakeClock(time.clock.now()).clock,
+    }),
   );
+  void Promise.race(runs).then(firstDone.open);
+  const both = await Promise.all(runs);
   expect(both.map((r) => [r.exitCode, r.data])).toEqual([
     [0, { state: "signed-in" }],
     [0, { state: "signed-in" }],
@@ -500,4 +609,102 @@ test("on a TTY, a pending login shows the code and URL and ends with waiting: <c
   expect(r.stdout).toContain(VERIFICATION_URI);
   expect(r.stdout + r.stderr).not.toContain(deviceCodeOf(1));
   expect(r.stderr.trimEnd().split("\n").at(-1)).toBe("waiting: acme auth login");
+});
+
+test("two pollers that both get slow_down store both increases", async () => {
+  const { home, time, provider, run } = await setUp();
+  await run();
+  provider.answerPolls("slow_down", "slow_down");
+  const bothAnswered = gate();
+  let answered = 0;
+  // Both slow_down answers arrive before either call acts on its own.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    if (String(input) === TOKEN_ENDPOINT && answered < 2) {
+      answered += 1;
+      if (answered === 2) bothAnswered.open();
+      await bothAnswered.opened;
+    }
+    return response;
+  };
+  // Each call has a clock of its own, so one call's instant polling cannot run out the other's lock wait.
+  const both = await Promise.all(
+    [0, 1].map(() =>
+      cli.run(LOGIN, {
+        env: { XDG_CONFIG_HOME: home },
+        fetch,
+        clock: fakeClock(time.clock.now()).clock,
+      }),
+    ),
+  );
+  expect(both.map((r) => r.exitCode)).toEqual([0, 0]);
+  expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toMatchObject({
+    deviceCode: deviceCodeOf(1),
+    interval: 15,
+  });
+});
+
+const errorAnswer = (error: string) => ({ status: 401, body: JSON.stringify({ error }) });
+
+test.each([
+  ["the device code", deviceCodeOf(1)],
+  ["an unregistered code", "made_up_error"],
+])("an OAuth error that is %s carries no details.error", async (_kind, error) => {
+  const { provider, run } = await setUp();
+  await run();
+  provider.answerPolls(errorAnswer(error));
+  const r = await run();
+  expect(r.error?.code).toBe("AUTH_PROVIDER_INVALID");
+  expect(r.error?.details).toBeUndefined();
+  expect(r.stdout + r.stderr).not.toContain(error);
+});
+
+test.each(["invalid_request", "unauthorized_client", "unsupported_grant_type"])(
+  "the registered OAuth error %s fails AUTH_PROVIDER_INVALID with details.error",
+  async (error) => {
+    const { provider, run } = await setUp();
+    provider.answerDevice(errorAnswer(error));
+    expect((await run()).error).toMatchObject({
+      code: "AUTH_PROVIDER_INVALID",
+      details: { error },
+    });
+  },
+);
+
+test("a device answer whose expires_in is out of range fails AUTH_PROVIDER_INVALID and writes nothing", async () => {
+  const { home, provider, run } = await setUp();
+  provider.answerDevice({
+    status: 200,
+    body: '{"device_code":"secret-dc","user_code":"U-1","verification_uri":"https://id.example.com/a","expires_in":1e308}',
+  });
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+  expect((await run()).data).toMatchObject({ state: "pending", userCode: userCodeOf(1) });
+});
+
+test.each([
+  [
+    "whose expires_in is out of range",
+    '{"access_token":"secret-at","token_type":"Bearer","expires_in":1e308}',
+  ],
+  ["whose token_type is not Bearer", '{"access_token":"secret-at","token_type":"DPoP"}'],
+])("a token answer %s fails AUTH_PROVIDER_INVALID and stores nothing", async (_kind, body) => {
+  const { home, provider, run } = await setUp();
+  await run();
+  provider.answerPolls({ status: 200, body });
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(existsSync(join(authDir(home), "tokens.json"))).toBe(false);
+  expect((await cli.run(["auth", "status"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+    signedIn: false,
+  });
+});
+
+test("a token_type of bearer in any case is accepted", async () => {
+  const { home, provider, run } = await setUp();
+  await run();
+  provider.answerPolls({ status: 200, body: '{"access_token":"secret-at","token_type":"bEaReR"}' });
+  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
 });

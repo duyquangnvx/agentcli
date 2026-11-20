@@ -17,7 +17,7 @@ const DEVICE_FILE = "device.json";
 const LOCK_FILE = "lock";
 const GUARD_FILE = "lock.takeover";
 // The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
-const MAX_DATE_MS = 8_640_000_000_000_000;
+export const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export interface TokenSet {
   readonly accessToken: string;
