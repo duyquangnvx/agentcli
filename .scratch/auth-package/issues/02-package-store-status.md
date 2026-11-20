@@ -1,6 +1,6 @@
 # 02: Package, token store, lock, `status` and `auth` without refresh
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -15,6 +15,6 @@ See `../spec.md` (Package, Interface, Token store and lock) and the sign-in spec
 
 **Blocked by:** 01
 
-- [ ] Behaviours: Package and `auth` from the environment, Store and lock, `status`
-- [ ] `pnpm check` passes, `test:pack` included; `pnpm pack --dry-run` in the new package lists only what it ships
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: Package and `auth` from the environment, Store and lock, `status`
+- [x] `pnpm check` passes, `test:pack` included; `pnpm pack --dry-run` in the new package lists only what it ships
+- [x] An `## Unreleased` line in CHANGELOG

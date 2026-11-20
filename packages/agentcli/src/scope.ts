@@ -11,6 +11,7 @@ import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import type { Clock } from "./job.ts";
 import type { Outcome, SignalName } from "./output.ts";
+import type { CliInfo } from "./package.ts";
 import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
@@ -54,6 +55,7 @@ export interface ScopeOptions {
   readonly fetch: CtxFetch;
   readonly signal: AbortSignal;
   readonly clock: Clock;
+  readonly cli: CliInfo;
   readonly fail: ResourceContext<ErrorCodes, EnvValues>["fail"];
   readonly log: (message: string) => void;
   readonly cancellation: Pick<Cancellation, "adopt">;
@@ -212,6 +214,7 @@ export async function inScope(
         fetch,
         signal,
         clock: options.clock,
+        cli: options.cli,
         fail: options.fail,
       });
       if (closing) {

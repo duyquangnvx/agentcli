@@ -99,6 +99,41 @@ if (failures.length > 0 || !ran.includes("stdout-json")) {
 }
 `;
 
+const AUTH_PACKAGE = "@duyquangnvx/agentcli-auth";
+
+const AUTH_CLI = `import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { oauth } from "${AUTH_PACKAGE}";
+import { z } from "zod";
+
+const { login, logout, status, auth } = oauth({
+  clientId: "acme-cli",
+  metadata: {
+    tokenEndpoint: "https://id.example.com/token",
+    deviceAuthorizationEndpoint: "https://id.example.com/device",
+  },
+  tokenEnv: "ACME_TOKEN",
+});
+const whoami = defineCommand({
+  description: "Show the token's length.",
+  input: z.object({}),
+  uses: { auth },
+  run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
+});
+const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
+const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
+const signedOut = await cli.run(["status"], { env });
+if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false })) {
+  throw new Error(\`status signed out: \${signedOut.stdout}\${signedOut.stderr}\`);
+}
+const required = await cli.run(["whoami"], { env });
+if (required.error?.code !== "AUTH_REQUIRED" || !required.error.hint?.includes("Run: acme login")) {
+  throw new Error(\`auth's CliError lost its code or hint, so two kernels ran: \${required.stderr}\`);
+}
+`;
+
 const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
 
 const TSCONFIG = {
@@ -172,6 +207,7 @@ const testPack = (packages: readonly Publishable[]): void => {
       writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
       writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
     }
+    if (names.has(AUTH_PACKAGE)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
     writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
     const peers = packages
       .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
@@ -187,6 +223,7 @@ const testPack = (packages: readonly Publishable[]): void => {
     run(process.execPath, ["consumer.ts"], work);
     if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);
     if (names.has(TESTKIT_PACKAGE)) run(process.execPath, ["testkit-check.ts"], work);
+    if (names.has(AUTH_PACKAGE)) run(process.execPath, ["auth-cli.ts"], work);
     console.log(`The packed ${[...names].join(" and ")} install side by side, type-check and run.`);
   } finally {
     rmSync(work, { recursive: true, force: true });

@@ -36,7 +36,7 @@ export const db = defineResource({
 });
 ```
 
-- **`create(ctx)`** returns the value, or a promise of it. Its `ctx` has the resource's own `env`, parsed, `log`, `fetch`, `signal`, `clock`, and `fail` typed by the resource's own `errors`.
+- **`create(ctx)`** returns the value, or a promise of it. Its `ctx` has the resource's own `env`, parsed, `log`, `fetch`, `signal`, `clock`, `cli`, the CLI's name, version and folders as on a command's Context, and `fail` typed by the resource's own `errors`.
 - **`ctx.fail`'s `run`** names a command that helps, by its definition, as a command's `ctx.fail` does: `ctx.fail("AUTH_REQUIRED", "Not signed in.", { run: { command: login, input: {} } })` puts `Run: acme auth login` in the hint, with the path the command has in the tree that uses the resource. A command the tree does not hold fails the call as `INTERNAL`.
 - **`ctx.clock`** is `{ now(), sleep(ms, signal) }`, `now()` in milliseconds since the Unix epoch: the clock `cli.run` was given, else the system clock. Read expiry and time waits with it, so a test passing a fake clock runs them at once.
 - **`env` and `errors` join every command that uses the resource**, directly or through another resource. A command using `db` fails as `MISSING_ENV` naming `DB_URL` before anything is created, and its help and `--schema` list `DB_URL` and `DB_UNREACHABLE`. A command that does not use it never needs `DB_URL`.

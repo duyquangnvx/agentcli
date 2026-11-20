@@ -5,7 +5,7 @@
   "scripts": {
     "lint": "biome check --error-on-warnings",
     "format": "biome check --write",
-    "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json --noEmit && tsc -p packages/setup/tsconfig.build.json --noEmit && tsc -p packages/testkit/tsconfig.build.json --noEmit",
+    "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json --noEmit && tsc -p packages/setup/tsconfig.build.json --noEmit && tsc -p packages/auth/tsconfig.build.json --noEmit && tsc -p packages/testkit/tsconfig.build.json --noEmit",
     "test": "vitest run",
     "test:pack": "node scripts/test-pack.ts",
     "example": "node --conditions=source examples/todo/todo.ts",

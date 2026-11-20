@@ -440,6 +440,7 @@ export async function invoke(
       fetch,
       signal: runtime.signal,
       clock: runtime.clock,
+      cli: runtime.cli,
       fail,
       log: runtime.log,
       cancellation: runtime.cancellation,

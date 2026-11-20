@@ -3,6 +3,7 @@ import type { FailOptions } from "./command.ts";
 import type { CliError, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
+import type { CliInfo } from "./package.ts";
 
 export type NoErrors = Readonly<Record<never, never>>;
 
@@ -47,6 +48,8 @@ export interface ResourceContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEn
   readonly signal: AbortSignal;
   /** What to read the time and sleep with: the clock `cli.run` was given, else the system clock. */
   readonly clock: Clock;
+  /** The CLI's name, version, package folder and docs folder, as on a command's Context. */
+  readonly cli: CliInfo;
   /** The error to throw for a failure the resource declares in `errors`; `run` renders a command into the hint as `ctx.fail` does. */
   fail<I extends z.ZodObject>(
     code: keyof R & string,

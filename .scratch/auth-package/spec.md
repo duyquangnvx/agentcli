@@ -186,6 +186,17 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - A `run` naming a command outside the CLI fails with `A fail's run names a command that is not in this CLI.`, since a Resource's `fail` raises it too.
 - `apply`'s return is not a context that keeps literals: an enum field returned from `apply` needs `as const`, with or without `ctx.again`. This predates slice 01 and is left as is.
 
+**Slice 02 (package, store, lock, `status`, `auth` without refresh):**
+
+- A Resource's `create` had no `cli`, so `auth` could not reach `configDir(ctx.cli, ctx.env)`. The kernel's ResourceContext gains `cli`, the same `CliInfo` a command's Context has; `cli` was already a reserved `uses` key.
+- A package can neither declare `UNAVAILABLE`, a framework code, nor raise it, since `frameworkError` is internal. A lock still held after `LOCK_WAIT_MS`, or a wait cancelled, fails `TOKEN_STORE_BUSY` (retryable) instead, declared in `auth`'s errors beside the four the sign-in spec names. The 5xx and lost-connection cases of slice 04 still fail `UNAVAILABLE`, since `ctx.fetch` raises them.
+- Stale takeover runs under a second exclusive file, `lock.takeover`: its holder removes the lock only if its bytes are still the ones judged stale, then every waiter competes with `O_EXCL` again. Renaming aside alone lets a slow taker rename aside the fresh lock a fast one has just made, and both hold it. The concurrent-takeover test shows that sixteen takers never overlap, but that interleaving is too narrow for it to provoke reliably, so the guard rests on this reasoning rather than on a failing test. A lock whose body cannot be parsed, being written or cut short by a crash, is judged by its file's modification time against `ctx.clock.now()`.
+- A holder releases the lock only while the lock file still holds its own bytes, so a call whose lock was taken over never deletes the new holder's.
+- Nothing public writes `tokens.json` or takes the lock until `login` (03) and refresh (04), so the store's write and lock lines are tested at the store module (`packages/auth/src/store.ts`: `readTokenSet`, `writeTokenSet`, `withLock`) with the lock files written by the test. Slices 03 and 04 cover the same behaviours through `cli.run` once a command writes; the read, damage, `status` and `auth` lines already go through `cli.run`.
+- `status`'s `expiresAt` is ISO 8601; the store keeps epoch milliseconds.
+- A `tokenEnv` set to the empty string counts as unset, as `configDir` treats `XDG_CONFIG_HOME`.
+- `login` and `logout` are write commands whose `plan` returns `{}` and whose `apply` throws, failing `INTERNAL`, until 03 and 05. `rejected()` against the stored set throws likewise until 04, rather than guess at an answer without refresh.
+
 ### Slices
 
 One ticket each under [issues/](issues/), in this order, with no release between them:

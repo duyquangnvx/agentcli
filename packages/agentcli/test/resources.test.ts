@@ -671,3 +671,15 @@ test("a resource's fail with run naming a command outside the CLI fails as INTER
   expect(r.error?.message).toMatch(/A fail's run names a command that is not in this CLI/);
   expect(r.error?.message).not.toMatch(/ctx\.fail/);
 });
+
+test("a resource's create gets ctx.cli, the CLI's name and version, as a command does", async () => {
+  const folder = defineResource({ create: (ctx) => `${ctx.cli.name}@${ctx.cli.version}` });
+  const show = defineCommand({
+    description: "Show.",
+    input: z.object({}),
+    uses: { folder },
+    run: (_input, ctx) => ctx.folder,
+  });
+  const cli = createCli({ name: "acme", version: "2.1.0", commands: { show } });
+  expect((await cli.run(["show"])).data).toBe("acme@2.1.0");
+});

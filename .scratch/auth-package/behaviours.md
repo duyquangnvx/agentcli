@@ -41,7 +41,7 @@ A slice is done when every line in its groups has a test.
 - A lock file left by a pid that does not exist does not block the next call (sign-in 03)
 - A lock older than `LOCK_STALE_MS` is taken over even when its pid exists ([spec](spec.md), Token store)
 - Two calls taking over one stale lock at once never both hold it (sign-in 03)
-- A held lock fails `UNAVAILABLE` after `LOCK_WAIT_MS`, and waiting for it stops on cancel (sign-in 03)
+- A held lock fails `TOKEN_STORE_BUSY` (retryable) after `LOCK_WAIT_MS`, and waiting for it stops on cancel (sign-in 03; [spec](spec.md), Author API, slice 02)
 - A corrupt `tokens.json` fails `TOKEN_STORE_UNREADABLE` with a hint running `logout`, and none of its content appears on stderr (sign-in 03)
 - A Token Set without `expiresAt` is used until rejected (sign-in 04)
 
