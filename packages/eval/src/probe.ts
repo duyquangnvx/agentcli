@@ -25,7 +25,8 @@ import {
 
 const PROBE_RUNS = 1;
 const BARE = "sh -c 'echo out; echo err >&2; exit 3'";
-const PIPED_INTO_HEAD = /^\s*\|\s*head(?:\s+[^|;&<>]*)?$/;
+const PIPED_INTO_HEAD = /^[ \t]*\|[ \t]*head(?:[ \t]+(?:-n[ \t]*\d+|-\d+))?$/;
+const STDOUT_LINE = /^out$/m;
 const STDERR_LINE = /^err$/m;
 const EXIT_CODE = /\bExit code 3\b/;
 const RESULT_CHARS = 200;
@@ -46,14 +47,15 @@ const Fact = z.object({
 });
 type Fact = z.infer<typeof Fact>;
 
-type CallProblem = "missing-call" | "missing-result" | "malformed-result";
+type CallProblem = "missing-call" | "missing-result" | "malformed-result" | "not-run";
 type Read = { readonly kind: "fact"; readonly fact: Fact } | { readonly kind: CallProblem };
 
 function readCall(calls: readonly BashCall[], matches: (command: string) => boolean): Read {
   const matching = calls.filter((call) => matches(call.command.trim()));
   if (matching.length === 0) return { kind: "missing-call" };
   for (const { command, result } of matching) {
-    if (result.kind !== "result") continue;
+    // A line `out` is what proves the command ran; a refusal or an empty result would read as nothing seen.
+    if (result.kind !== "result" || !STDOUT_LINE.test(result.text)) continue;
     return {
       kind: "fact",
       fact: {
@@ -65,6 +67,7 @@ function readCall(calls: readonly BashCall[], matches: (command: string) => bool
       },
     };
   }
+  if (matching.some((call) => call.result.kind === "result")) return { kind: "not-run" };
   return matching.some((call) => call.result.kind === "malformed")
     ? { kind: "malformed-result" }
     : { kind: "missing-result" };
@@ -169,8 +172,13 @@ export const probe = defineCommand({
     const claude = await claudeOnPath(ctx.env.PATH);
     if (typeof claude !== "string") throw refuse(claude);
     const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
-    const spawned = await inRunFolder(base, (folder) =>
-      spawnClaude({
+    const cancelled = () =>
+      ctx.fail("PROBE_CANCELLED", "The probe was cancelled before it wrote its report.", {
+        hint: `Its run was stopped or never started, and no report was written; start it again with ${plan.command}.`,
+      });
+    const spawned = await inRunFolder(base, (folder) => {
+      if (ctx.signal.aborted) throw cancelled();
+      return spawnClaude({
         claude,
         args: claudeArgs(plan.model, PROMPT),
         cwd: folder.work,
@@ -178,18 +186,14 @@ export const probe = defineCommand({
         clock: ctx.clock,
         signal: ctx.signal,
         watch: initProblemOfLine(WITHOUT_SKILL),
-      }),
-    );
+      });
+    });
     const inconclusive = (reason: StopReason, details: Readonly<Record<string, string>>) =>
       ctx.fail("PROBE_INCONCLUSIVE", `The probe's run gives no facts: ${reason}.`, {
         hint: `Run it again with ${plan.command}; no report was written.`,
         details,
       });
-    if (spawned.stopped === "cancelled") {
-      throw ctx.fail("PROBE_CANCELLED", "The probe was cancelled before its run ended.", {
-        hint: `Its run was stopped and no report was written; start it again with ${plan.command}.`,
-      });
-    }
+    if (spawned.stopped === "cancelled") throw cancelled();
     if (spawned.stopped !== null) throw inconclusive(spawned.stopped, { reason: spawned.stopped });
     const trace = readStream(spawned.lines, WITHOUT_SKILL);
     if (trace.initProblem !== null) {
@@ -217,6 +221,7 @@ export const probe = defineCommand({
       command: redact(fact.command, token),
       result: redact(fact.result, token),
     });
+    if (ctx.signal.aborted) throw cancelled();
     const meta = { model: plan.model, version, startedAt };
     const report = await writeReport(
       results,

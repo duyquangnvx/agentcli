@@ -16,13 +16,13 @@ Both spend the Maintainer's subscription quota, so the Maintainer gives the go-a
 The token comes from `claude setup-token` and goes in `CLAUDE_CODE_OAUTH_TOKEN`, never on the command line or in a file in the repo. An agent asks for it through a secret prompt delivered as a file and passes it as `CLAUDE_CODE_OAUTH_TOKEN="$(cat <file>)"` without printing it; or the Maintainer runs the commands.
 
 ```sh
-pnpm eval probe --dry-run
-CLAUDE_CODE_OAUTH_TOKEN=… pnpm eval probe --runs 1
-pnpm eval run --dry-run            # check: runs 110, and the estimate
-CLAUDE_CODE_OAUTH_TOKEN=… pnpm eval run --runs 110
+CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval probe --dry-run   # runs: 1
+CLAUDE_CODE_OAUTH_TOKEN="$(cat <token file>)" pnpm eval probe --runs 1
+CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval run --dry-run     # runs: 110, and the estimate
+CLAUDE_CODE_OAUTH_TOKEN="$(cat <token file>)" pnpm eval run --runs 110
 ```
 
-Each `--dry-run` needs the variable set too (any value), since the kernel checks `env` before the plan.
+A dry run needs the variable set, since the kernel checks `env` before the plan, but never reads its value, so a placeholder does.
 
 See `../spec.md` (Baseline, Probe) and `packages/eval/README.md`.
 

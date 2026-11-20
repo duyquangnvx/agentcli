@@ -234,7 +234,7 @@ export interface BashCall {
 }
 
 function bashResultOf(block: z.infer<typeof ToolResult>): BashResult {
-  const content = ToolResultContent.safeParse(block.content ?? "");
+  const content = ToolResultContent.safeParse(block.content);
   if (!content.success) return { kind: "malformed" };
   const text =
     typeof content.data === "string" ? content.data : content.data.map((b) => b.text).join("\n");

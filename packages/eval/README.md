@@ -6,14 +6,16 @@ A real run spends your Claude subscription quota. Nothing in `pnpm check` or CI 
 
 ## Token
 
-Make one with `claude setup-token` and pass it in `CLAUDE_CODE_OAUTH_TOKEN`. It goes only to each run's environment and is redacted from logs and reports. Every call needs it, dry runs too.
+Make one with `claude setup-token` and pass it in `CLAUDE_CODE_OAUTH_TOKEN`. It goes only to each run's environment and is redacted from logs and reports. A dry run needs the variable set but never reads its value, so any placeholder does.
 
 ## Plan, then run
 
 ```sh
-pnpm eval run --dry-run            # run count, token estimate and the command that starts it
-pnpm eval run --runs <N>           # starts only when N equals the planned count
+CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval run --dry-run   # 110 runs by default, the estimate and the command that starts it
+pnpm eval run --runs 110                                      # starts only when --runs equals the planned count
 ```
+
+`--runs 110` is the default plan: 11 tasks × 2 modes × 5 repeats. Any flag that changes the plan changes the count; take it from the dry run.
 
 - `--task <n>`: one task; repeat for several (default all 11).
 - `--mode with-skill|without-skill`: repeat for both (default both). With the Skill, the example's Skill is installed as a project Skill.
@@ -23,7 +25,7 @@ pnpm eval run --runs <N>           # starts only when N equals the planned count
 ## Probe
 
 ```sh
-pnpm eval probe --dry-run
+CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval probe --dry-run
 pnpm eval probe --runs 1
 ```
 

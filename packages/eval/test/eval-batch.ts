@@ -21,6 +21,7 @@ export interface Batch {
 
 export interface BatchOptions {
   readonly holdMs?: number;
+  readonly versionHoldMs?: number;
   readonly barrier?: number;
   readonly clock?: (fake: FakeClaude) => Clock;
   readonly path?: (fake: FakeClaude) => string;
@@ -41,7 +42,12 @@ export async function evalCall(
   argv: readonly string[],
   options: BatchOptions = {},
 ): Promise<Batch> {
-  const fake = await fakeClaude({ behaviours, holdMs: options.holdMs, barrier: options.barrier });
+  const fake = await fakeClaude({
+    behaviours,
+    holdMs: options.holdMs,
+    versionHoldMs: options.versionHoldMs,
+    barrier: options.barrier,
+  });
   const results = await mkdtemp(join(tmpdir(), "eval-results-"));
   const env = {
     CLAUDE_CODE_OAUTH_TOKEN: TOKEN,

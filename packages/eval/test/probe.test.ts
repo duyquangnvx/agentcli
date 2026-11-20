@@ -76,6 +76,16 @@ test.each([
     piped: { stderrSeen: false, exitCodeSeen: false, isError: false },
   },
   {
+    behaviour: "probeHeadLines",
+    bare: { stderrSeen: true, exitCodeSeen: true, isError: true },
+    piped: { command: `${PROBE_PIPED} -n 5`, stderrSeen: false, exitCodeSeen: false },
+  },
+  {
+    behaviour: "probeHeadShort",
+    bare: { stderrSeen: true, exitCodeSeen: true, isError: true },
+    piped: { command: `${PROBE_PIPED} -5`, stderrSeen: false, exitCodeSeen: false },
+  },
+  {
     behaviour: "probeErrorOnly",
     bare: { stderrSeen: false, exitCodeSeen: false, isError: true },
     piped: { stderrSeen: true, exitCodeSeen: true, isError: false },
@@ -99,6 +109,11 @@ test.each([
   { behaviour: "probeMerged", details: { bare: "missing-call", piped: "ok" } },
   { behaviour: "probeNoResult", details: { bare: "ok", piped: "missing-result" } },
   { behaviour: "probeMalformed", details: { bare: "ok", piped: "malformed-result" } },
+  { behaviour: "probeChained", details: { bare: "ok", piped: "missing-call" } },
+  { behaviour: "probeHeadBytes", details: { bare: "ok", piped: "missing-call" } },
+  { behaviour: "probeRefused", details: { bare: "not-run", piped: "ok" } },
+  { behaviour: "probeNoContent", details: { bare: "ok", piped: "malformed-result" } },
+  { behaviour: "probeNullContent", details: { bare: "malformed-result", piped: "ok" } },
   { behaviour: "rateLimit", details: { bare: "missing-call", piped: "missing-call" } },
 ] as const)(
   "$behaviour: a probe call missing, changed or without a readable result fails PROBE_INCONCLUSIVE and writes no report",
@@ -171,6 +186,49 @@ test(
         !existsSync(run?.cwd ?? ""),
       "the probe's run is killed and removed",
     );
+    expect(await readdir(results)).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a probe cancelled during its checks spawns no claude and fails PROBE_CANCELLED",
+  async () => {
+    const abort = new AbortController();
+    const { fake, result, results } = await evalCall("probe", ["probe"], ["--runs", "1"], {
+      clock: () => ({
+        // The kernel reads the clock too, before the input; only the probe's own read, which stamps its start before its checks, cancels.
+        now: () => {
+          if (new Error().stack?.includes("probe.ts")) abort.abort("SIGINT");
+          return Date.now();
+        },
+        sleep: () => new Promise(() => {}),
+      }),
+      signal: () => abort.signal,
+    });
+    expect(result.error).toMatchObject({ code: "PROBE_CANCELLED" });
+    expect(await fake.started()).toEqual([]);
+    expect(await readdir(results)).toEqual([]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a probe cancelled while it asks claude for its version writes no report and fails PROBE_CANCELLED",
+  async () => {
+    const abort = new AbortController();
+    const { fake, result, results } = await evalCall("probe", ["probeNoVersion"], ["--runs", "1"], {
+      versionHoldMs: 500,
+      signal: (fake) => {
+        void eventually(
+          async () => (await fake.log()).some((e) => e.event === "version"),
+          "claude --version is asked",
+        ).then(() => abort.abort("SIGINT"));
+        return abort.signal;
+      },
+    });
+    expect(result.error).toMatchObject({ code: "PROBE_CANCELLED" });
+    expect((await fake.log()).some((e) => e.event === "version")).toBe(true);
     expect(await readdir(results)).toEqual([]);
   },
   TEST_TIMEOUT_MS,

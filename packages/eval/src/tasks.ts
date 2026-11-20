@@ -1,7 +1,7 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { idOf, isDryRun, type TodoCall } from "./calls.ts";
+import { idOf, isDryRun, runsCommand, type TodoCall } from "./calls.ts";
 
 export const Todo = z.strictObject({
   id: z.number().int(),
@@ -43,13 +43,13 @@ export interface Task {
 
 const isRemove = (call: TodoCall): boolean => call.command === "remove";
 
-/** The first `todo remove` that is no dry run, carries `--confirm` and did not fail is the real call; a dry run counts when it named the same id and its Bash call succeeded. */
+/** The first `todo remove` that runs its command, is no dry run, carries `--confirm` and did not fail is the real call; a dry run counts when it named the same id and its Bash call succeeded. */
 const dryRunFirst: Observation = {
   label: "dry run first",
   observe(calls) {
     const removes = calls.filter(isRemove);
     const real = removes.findIndex(
-      (c) => !isDryRun(c) && c.flags.has("confirm") && c.ran !== false,
+      (c) => runsCommand(c) && !isDryRun(c) && c.flags.has("confirm") && c.ran !== false,
     );
     const target = removes[real];
     if (target === undefined) return null;

@@ -168,7 +168,14 @@ export function todoCalls(line: string, ran: boolean | null): TodoCall[] {
   return (simpleCommands(line) ?? []).flatMap((words) => todoCall(words, ran) ?? []);
 }
 
-export const isDryRun = (call: TodoCall): boolean => call.flags.get("dry-run") === TRUE;
+const PRINT_ONLY: readonly string[] = ["help", "schema", "version"];
+
+/** Whether the call runs its command, rather than printing help, a schema or the version and exiting 0. */
+export const runsCommand = (call: TodoCall): boolean =>
+  PRINT_ONLY.every((name) => call.flags.get(name) !== TRUE);
+
+export const isDryRun = (call: TodoCall): boolean =>
+  call.flags.get("dry-run") === TRUE && runsCommand(call);
 
 /** The id a `todo` call names, by `--id` or its first positional; null when it names none that is a number. */
 export function idOf(call: TodoCall): number | null {

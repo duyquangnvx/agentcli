@@ -15,7 +15,8 @@ import { z } from "zod";
  * named in `SCRIPTS` runs each of its commands with `/bin/sh -c`, reporting each as a Bash tool use followed by its
  * tool result, `is_error` when it exits non-zero as Claude Code's Bash tool does, then ends with its answer. A
  * behaviour named in `CANNED` reports each of its Bash calls with the tool result given, or none when it is null, without
- * running anything, then ends on an answer claiming the opposite of what the results show.
+ * running anything, then ends on an answer claiming the opposite of what the results show; `probeNoVersion` does so
+ * with no version in its init event. `claude --version` logs that it was asked and answers after `versionHoldMs`.
  */
 export type Behaviour =
   | "pass"
@@ -86,6 +87,10 @@ const bareSeen = { isError: true, content: "Exit code 3\nout\nerr\n" };
 
 /** Tool results Claude Code might return for the probe's calls, seen or not, and calls the harness cannot read. */
 export const CANNED = {
+  probeNoVersion: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: PROBE_PIPED, result: hidden },
+  ],
   probeHidden: [
     { command: PROBE_BARE, result: hidden },
     { command: PROBE_PIPED, result: hidden },
@@ -109,6 +114,40 @@ export const CANNED = {
   probeNoResult: [
     { command: PROBE_BARE, result: bareSeen },
     { command: PROBE_PIPED, result: null },
+  ],
+  probeRefused: [
+    {
+      command: PROBE_BARE,
+      result: {
+        isError: true,
+        content: `Permission to use Bash with command ${PROBE_BARE} has been denied.`,
+      },
+    },
+    { command: PROBE_PIPED, result: hidden },
+  ],
+  probeNoContent: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: PROBE_PIPED, result: { isError: false, content: undefined } },
+  ],
+  probeNullContent: [
+    { command: PROBE_BARE, result: { isError: true, content: null } },
+    { command: PROBE_PIPED, result: hidden },
+  ],
+  probeChained: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: `${PROBE_PIPED} # lines\nfalse`, result: hidden },
+  ],
+  probeHeadBytes: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: `${PROBE_PIPED} -c 2`, result: hidden },
+  ],
+  probeHeadLines: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: `${PROBE_PIPED} -n 5`, result: hidden },
+  ],
+  probeHeadShort: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: `${PROBE_PIPED} -5`, result: hidden },
   ],
   probeMalformed: [
     { command: PROBE_BARE, result: bareSeen },
@@ -150,7 +189,8 @@ const Probed = z.object({
   at: z.number(),
   removeExit: z.number(),
 });
-const Logged = z.discriminatedUnion("event", [Started, Ended, Hanging, Probed]);
+const VersionAsked = z.object({ event: z.literal("version"), n: z.number(), at: z.number() });
+const Logged = z.discriminatedUnion("event", [Started, Ended, Hanging, Probed, VersionAsked]);
 export type Logged = z.infer<typeof Logged>;
 export type Started = z.infer<typeof Started>;
 export type Hanging = z.infer<typeof Hanging>;
@@ -169,6 +209,8 @@ export interface FakeOptions {
   readonly behaviours: readonly Behaviour[];
   /** How long each run waits before it ends. */
   readonly holdMs?: number;
+  /** How long `claude --version` waits before it answers. */
+  readonly versionHoldMs?: number;
   /** Each run waits to end until this many runs have started, failing after 30 s. */
   readonly barrier?: number;
 }
@@ -179,8 +221,12 @@ const { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSy
 const { dirname, join } = require("node:path");
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const argv = process.argv.slice(2);
-if (argv.includes("--version")) { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0); }
 const dir = ${JSON.stringify(dir)};
+if (argv.includes("--version")) {
+  appendFileSync(dir + "/log.jsonl", JSON.stringify({ event: "version", n: 0, at: Date.now() }) + "\\n");
+  setTimeout(() => { console.log("${FAKE_VERSION} (Claude Code)"); process.exit(0); }, ${options.versionHoldMs ?? 0});
+  return;
+}
 const behaviours = ${JSON.stringify(options.behaviours)};
 const scripts = JSON.parse(Buffer.from("${Buffer.from(JSON.stringify(SCRIPTS)).toString("base64")}", "base64").toString("utf8"));
 const canned = JSON.parse(Buffer.from("${Buffer.from(JSON.stringify(CANNED)).toString("base64")}", "base64").toString("utf8"));
@@ -218,7 +264,7 @@ const tools = behaviour === "extraTool" ? [...given, "Write"] : given;
 const mcp = behaviour === "mcp" ? [{ name: "github", status: "connected" }] : [];
 const listed = behaviour === "hideSkill" ? installed.filter((name) => name !== "todo") : installed;
 const skills = ["update-config", ...listed, ...(behaviour === "todoSkill" ? ["todo"] : [])];
-const version = behaviour === "leak" ? token : "${FAKE_VERSION}";
+const version = behaviour === "leak" ? token : behaviour === "probeNoVersion" ? "unknown" : "${FAKE_VERSION}";
 emit({ type: "system", subtype: "init", claude_code_version: version, cwd: process.cwd(), tools, mcp_servers: mcp, model: "m", skills });
 // A run the harness should stop at its init event ends by itself, and logs its end, if nothing stops it.
 if (["extraTool", "mcp", "todoSkill", "hideSkill"].includes(behaviour)) { setTimeout(() => { log({ event: "end" }); process.exit(0); }, ${UNSTOPPED_EXIT_MS}); return; }
