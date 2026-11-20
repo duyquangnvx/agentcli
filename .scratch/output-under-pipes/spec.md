@@ -1,6 +1,6 @@
 # Output under pipes
 
-Status: ready-for-human
+Status: resolved
 
 The decided half, Framework Line before data, is built by [the kernel spec](../kernel/spec.md) ([ticket 01](issues/01-framework-line-first.md), resolved). The variants were grilled on 2026-11-20, after the eval's first baseline, and are measured by tickets 02 to 05.
 
@@ -34,6 +34,14 @@ Nothing changes. The probe ([2026-11-20](../../packages/eval/results/2026-11-20-
 - Each variant is a local branch from `dev`, never pushed or merged, deleted once the decision is recorded. It changes the kernel only as far as its behaviour needs, with no tests or docs beyond one rule: a sentence in the example Skill or root `--help`'s output contract that the variant makes false is corrected (NDJSON: a List Command prints one JSON item per line; V1: `--verbose` appears in `--help`). The testkit, `RunResult.data` and `--fields` change only if NDJSON wins.
 - Two batches, with-Skill mode only, 5 repeats: V1 is `--ref dev --ref variant/v1-silent-logs --task 2 --task 4 --task 5`, 30 runs; V2 is `--ref dev --ref variant/v2-pretty --ref variant/v2-ndjson --task 1 --task 4 --task 7`, 45 runs. The baseline passed these tasks 5/5 with the Skill, so calls and tokens decide, not completion.
 - **A variant wins** when its report says it beats `dev` on tokens or calls in at least 2 of its 3 tasks and no task's completion drops. Otherwise today's output stays. A winner is written into this spec, with an ADR if it changes ADR 0006's "one JSON value on stdout" or ADR 0007's array `output`; NDJSON would also change the testkit's `stdout-json`, `RunResult.data`, ADR 0007's `OUTPUT_INVALID` length check and `--fields` projection.
+
+### Verdict (2026-11-20)
+
+No variant wins; today's output stays: logs on stderr off a TTY, and a List Command's result as one-line JSON. ADRs 0006 and 0007 stand.
+
+- V1 ([report](../../packages/eval/results/2026-11-20-dev-variant_v1-silent-logs.md)): `dev` beats silent logs on tokens in tasks 2 and 5, and task 4 overlaps; calls are equal. One short log line saves less than the `--verbose` line adds to `--help`.
+- V2 ([report](../../packages/eval/results/2026-11-20-dev-variant_v2-pretty-variant_v2-ndjson.md)): every range overlaps `dev`'s in tasks 1, 4 and 7, and both variants lean worse in task 7 (5–9 calls against 3–7).
+- Every run passed (75/75), so completion cannot tell them apart either.
 
 ### Tickets
 

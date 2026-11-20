@@ -8,6 +8,7 @@ The end state agentcli is built toward, from the [2026-11-16 architecture & road
 - Reproduced 2026-11-17: `todo list --limit 20000 | head -c 10` crashes with an unhandled `write EPIPE` stack, exit 1.
 - Under `2>&1`, the `{"next":…}` line lands before the data, so `head -c` keeps it but `2>&1 | jq` fails.
 - Stderr probe, 2026-11-20, Claude Code 2.1.329 with `claude-opus-5-5` ([report](../../packages/eval/results/2026-11-20-probe.md)), the same facts as 2026-11-17 on 2.1.326: a Bash tool result shows stdout and stderr merged in one text, interleaved in time order, as under `2>&1`, so every bare call sees what [output-under-pipes](../output-under-pipes/spec.md) designs for `2>&1`. Bare, stderr and the exit code reach the agent (`Exit code 3` heads the result, `is_error: true`). Piped into `head`, stderr still reaches it but the exit code is the pipeline's, 0. ADR 0006 stands.
+- Output variants, 2026-11-20: silent logs off a TTY, and pretty-printed or NDJSON list results, beat today's output on no task ([verdict](../output-under-pipes/spec.md#verdict-2026-11-20)); logs stay on stderr and a list stays one-line JSON.
 
 ## Decisions so far
 
@@ -47,6 +48,5 @@ Build order after the kernel rewrite. The sprint specs below remain the decision
 
 - `doctor`: whether a CLI needs one once setup and auth exist ([kernel](../kernel/spec.md), Fog).
 
-- Sprint 4: which log and list-format variants win, once the eval runs.
 - Sprint 8: no real OAuth provider tried yet; the design follows the RFCs, and the how-to says so. The check against ztask's sign-in ([sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md)) gates 1.0.
 - After the last sprint: review every decision and spec for a design narrowed to one case where the need is general (as the app context first was to `{ api }`).

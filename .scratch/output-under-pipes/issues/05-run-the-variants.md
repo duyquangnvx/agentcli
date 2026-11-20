@@ -1,6 +1,6 @@
 # 05: Run the variants
 
-Status: ready-for-human
+Status: resolved
 
 **What to build:** nothing new; run the two batches for real, commit both reports, and record the verdict in `../spec.md` by its win rule.
 
@@ -13,8 +13,10 @@ CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval run --dry-run --ref dev --ref vari
 
 Then each again with the real token and `--runs` from its dry run.
 
-- [ ] V1 report committed and its verdict in the spec
-- [ ] V2 report committed and its verdict in the spec
-- [ ] The variant branches deleted; a winner gets its own spec slice and, if it changes ADR 0006 or 0007, an ADR
+- [x] V1 report committed and its verdict in the spec
+- [x] V2 report committed and its verdict in the spec
+- [x] The variant branches deleted; a winner gets its own spec slice and, if it changes ADR 0006 or 0007, an ADR
 
 **Blocked by:** 02, 03, 04, and the Maintainer's go-ahead
+
+Run 2026-11-20 on `dev` at 123827a, Claude Code 2.1.329, `claude-opus-5-5`: 75/75 passed, no variant wins (see the spec's Verdict); the branches are deleted.
