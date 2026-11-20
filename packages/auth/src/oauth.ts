@@ -4,7 +4,7 @@ import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
-import { readTokenSet } from "./store.ts";
+import { HttpsUrl, readTokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
@@ -49,8 +49,6 @@ const Status = z.discriminatedUnion("signedIn", [
   }),
 ]);
 
-const HTTPS = "https:";
-
 /** A copy of `metadata`'s endpoints, each checked to be https, since the device code and tokens go to them; later changes to `metadata` reach nothing. */
 const checkedEndpoints = (metadata: OAuthMetadata): OAuthMetadata => {
   const endpoints: OAuthMetadata = Object.freeze({
@@ -61,7 +59,7 @@ const checkedEndpoints = (metadata: OAuthMetadata): OAuthMetadata => {
       : { revocationEndpoint: metadata.revocationEndpoint }),
   });
   for (const [field, url] of Object.entries(endpoints)) {
-    if (typeof url !== "string" || !URL.canParse(url) || new URL(url).protocol !== HTTPS) {
+    if (!HttpsUrl.safeParse(url).success) {
       throw new Error(`oauth: metadata.${field} must be an https:// URL.`);
     }
   }

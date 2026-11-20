@@ -170,12 +170,13 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     return spentRefresh.has(sent) ? oauthError("invalid_grant") : issueRefresh(sent);
   };
 
-  /** RFC 7009 §2.2: 200 for any token, valid or not; the API refuses a revoked access token from then on. */
+  /** RFC 7009 §2.2: 200 for any token, valid or not; a revoked access token is refused by the API, and a revoked refresh token by a refresh, from then on. */
   const revocation = (body: Readonly<Record<string, string>>): Response => {
     const scripted = revocationScript.shift();
     if (scripted === "unreachable") throw networkError("ECONNREFUSED");
     if (scripted !== undefined) return answerOf(scripted);
     revokedAccess.add(body.token ?? "");
+    spentRefresh.add(body.token ?? "");
     return new Response(null, { status: 200 });
   };
 

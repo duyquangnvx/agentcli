@@ -76,7 +76,7 @@ Request in `scope` only what your commands call. `--dry-run` and `--confirm` gua
 
 ## What the agent sees
 
-Every call ends stderr with the framework's line, as in the [README](../../README.md#what-the-calling-agent-gets). Piped, the flow reads like this.
+Piped, a success prints its data alone on stdout. The framework adds a last line on stderr only when it has something to say, as in the [README](../../README.md#what-the-calling-agent-gets): an Error Line on a failure, `next` on a pending `login`, and `dryRun` on a dry run. A `signed-in` `login`, `status` and a real `logout` end with no such line. Piped, the flow reads like this.
 
 A command that uses `auth`, signed out:
 
@@ -105,12 +105,18 @@ $ acme auth login                 # exit 0, once the Operator approves
 - **The Operator denied it.** `login` fails `LOGIN_DENIED`. Tell the Operator, and sign in again only if they ask.
 - **Already signed in.** `login` returns `signed-in` at once and sends nothing. To switch accounts, `logout` first.
 - **Two agents at once.** Two `login` calls share one flow, so the Operator gets one code.
-- **Looking first.** `login --dry-run` returns `{"step":"start"}`, `"poll"` or `"signed-in"`, and calls nobody.
+- **Looking first.** `login --dry-run` returns `{"step":"start"}`, `"poll"` or `"signed-in"`, calls nobody, and ends stderr with `{"dryRun":{"command":"acme auth login"}}`, the call to run.
 
 Then:
 
 - **`status`** reads `{"signedIn":true,"source":"store","expiresAt":"…"}`, `{"signedIn":true,"source":"env"}` when `tokenEnv` is set, or `{"signedIn":false}`. It reads only local files, so it never fails on a lost connection. Check it before acting as the Operator.
-- **`logout`** asks the provider to revoke the refresh token, or the access token when there is none, then clears the stored sign-in and any pending flow. It returns `{"revoked":true,"cleared":true}`. A revocation that fails is logged on stderr and the store is cleared anyway: `{"revoked":false,"cleared":true}`. Signed out already, it succeeds with `{"revoked":false,"cleared":false}`. `logout --dry-run` returns `{"revoke":…,"clear":…}`.
+- **`logout`** asks the provider to revoke the refresh token, or the access token when there is none, then clears the stored sign-in and any pending flow. It returns `{"revoked":true,"cleared":true}`. A revocation that fails is logged on stderr and the store is cleared anyway: `{"revoked":false,"cleared":true}`. Signed out already, it succeeds with `{"revoked":false,"cleared":false}`. A damaged store is cleared without revoking: a file that is not a plain file, such as a symlink, is removed itself and never followed, and a folder in a file's place is moved aside within `auth/` and named in a log line. Before acting, look:
+
+```text
+$ acme auth logout --dry-run      # exit 0
+stdout: {"revoke":true,"clear":true}
+stderr: {"dryRun":{"command":"acme auth logout"}}
+```
 
 The auth Error Codes, which `--schema` lists on each command that uses `auth`:
 
@@ -127,7 +133,7 @@ A refresh that cannot reach the provider fails as `ctx.fetch` fails: `UNAVAILABL
 
 ## Where the token lives
 
-The Token Set is stored in `auth/` in the CLI's config folder: `$XDG_CONFIG_HOME/acme/auth/`, else `~/.config/acme/auth/`. It holds `tokens.json`, `device.json` while a flow is pending, and a lock file. The folder is mode 0700 and the files 0600, set even on a folder that already existed. Every change happens under the lock, and a lock left by a killed process is taken over. `login`, `logout`, `status` and `auth` declare `HOME` and `XDG_CONFIG_HOME`, so a test points them at a scratch folder.
+The Token Set is stored in `auth/` in the CLI's config folder: `$XDG_CONFIG_HOME/acme/auth/`, else `~/.config/acme/auth/`. It holds `tokens.json`, `device.json` while a flow is pending, and a lock file. The folder is mode 0700 and the files 0600, set even on a folder that already existed. Each file must be a plain file in `auth/`: a symlink or anything else in its place counts as a damaged store. The config folder itself may be a symlink you made. Every change happens under the lock, and a lock left by a killed process is taken over. `login`, `logout`, `status` and `auth` declare `HOME` and `XDG_CONFIG_HOME`, so a test points them at a scratch folder.
 
 ## Test it
 

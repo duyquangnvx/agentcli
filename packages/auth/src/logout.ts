@@ -6,7 +6,9 @@ import {
   clearTokenSet,
   inspectDeviceFlow,
   inspectTokenSet,
+  lockDamaged,
   removeStoreFolderEntry,
+  repairLock,
   type StoreFile,
   storeFolder,
   type TokenSet,
@@ -47,6 +49,13 @@ type Logout = z.input<typeof Logout>;
 
 const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
 
+/** The token to revoke: only from a whole store, since a damaged file beside a valid one means the store cannot be trusted. */
+const revocable = (
+  tokens: StoreFile<TokenSet>,
+  device: StoreFile<unknown>,
+): TokenSet | undefined =>
+  tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
+
 export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Command {
   type Ctx = Context<LogoutErrors, StoreEnv>;
 
@@ -84,9 +93,10 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
       const folder = await storeFolder(dir);
       if (folder !== "folder") return { revoke: false, clear: folder === "other" };
       const tokens = await inspectTokenSet(dir);
+      const device = await inspectDeviceFlow(dir);
       return {
-        revoke: revocationEndpoint !== undefined && tokens.kind === "found",
-        clear: stored(tokens) || stored(await inspectDeviceFlow(dir)),
+        revoke: revocationEndpoint !== undefined && revocable(tokens, device) !== undefined,
+        clear: stored(tokens) || stored(device) || (await lockDamaged(dir)),
       };
     },
     apply: async (_plan, ctx): Promise<Logout> => {
@@ -98,23 +108,33 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
         await removeStoreFolderEntry(dir);
         return { revoked: false, cleared: true };
       }
-      const unreadable = (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE);
+      const unreadable = (): CliError =>
+        ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+          hint: `Remove what is not a plain file in ${dir} by hand, then run logout again.`,
+        });
+      const movedAside = (path: string | null): void => {
+        if (path !== null) ctx.log(`Moved ${path} aside: it was not a plain file.`);
+      };
       const lock = {
         clock: ctx.clock,
         signal: ctx.signal,
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
         unreadable,
       };
+      // A lock entry that is not a regular file is never held, and the lock cannot be taken past it.
+      const lockWasDamaged = await lockDamaged(dir);
+      for (const path of await repairLock(dir, unreadable)) movedAside(path);
       return withLock(dir, lock, async () => {
         const tokens = await inspectTokenSet(dir);
         const device = await inspectDeviceFlow(dir);
+        const set = revocable(tokens, device);
         const revoked =
-          tokens.kind === "found" && revocationEndpoint !== undefined
-            ? await revoke(ctx, revocationEndpoint, tokens.value)
+          set !== undefined && revocationEndpoint !== undefined
+            ? await revoke(ctx, revocationEndpoint, set)
             : false;
-        await clearTokenSet(dir, unreadable);
-        await clearDeviceFlow(dir, unreadable);
-        return { revoked, cleared: stored(tokens) || stored(device) };
+        movedAside(await clearTokenSet(dir, unreadable));
+        movedAside(await clearDeviceFlow(dir, unreadable));
+        return { revoked, cleared: stored(tokens) || stored(device) || lockWasDamaged };
       });
     },
   });

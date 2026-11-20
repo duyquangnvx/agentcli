@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmod, link, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { CliError, Clock } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -34,6 +35,11 @@ export interface TokenSet {
 // RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry.
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
 
+/** An absolute `https://` URL, the only scheme the device code, tokens and the Operator's sign-in page travel over. */
+export const HttpsUrl: z.ZodType<string> = z
+  .string()
+  .refine((url) => URL.canParse(url) && new URL(url).protocol === "https:");
+
 const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
 
 const TokenSetSchema: z.ZodType<TokenSet> = z.object({
@@ -58,8 +64,8 @@ export interface DeviceFlow {
 const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
   deviceCode: z.string().min(1),
   userCode: z.string().min(1),
-  verificationUri: z.string().min(1),
-  verificationUriComplete: z.string().min(1).optional(),
+  verificationUri: HttpsUrl,
+  verificationUriComplete: HttpsUrl.optional(),
   expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
   interval: z.number().positive(),
 });
@@ -173,6 +179,43 @@ const pidExists = (pid: number): boolean => {
   }
 };
 
+// O_NOFOLLOW: a symlink is never read through; O_NONBLOCK: a FIFO in a file's place cannot block the open.
+const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/** What a regular file at `path` holds, judged by its descriptor; a symlink or anything else that is not a regular file is "damaged". */
+type Regular =
+  | { readonly kind: "absent" }
+  | { readonly kind: "damaged" }
+  | {
+      readonly kind: "file";
+      readonly text: string;
+      readonly ino: number;
+      readonly modifiedAt: number;
+    };
+
+const readRegular = async (path: string): Promise<Regular> => {
+  let file: Awaited<ReturnType<typeof open>>;
+  try {
+    file = await open(path, READ_FLAGS);
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return { kind: "absent" };
+    if (errnoOf(error) === "ELOOP") return { kind: "damaged" };
+    throw error;
+  }
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) return { kind: "damaged" };
+    return {
+      kind: "file",
+      text: await file.readFile("utf8"),
+      ino: info.ino,
+      modifiedAt: info.mtimeMs,
+    };
+  } finally {
+    await file.close();
+  }
+};
+
 interface Held {
   readonly record: HolderRecord | null;
   readonly text: string;
@@ -180,20 +223,17 @@ interface Held {
   readonly modifiedAt: number;
 }
 
-const look = async (path: string): Promise<Held | null> => {
-  try {
-    const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
-    const parsed = HolderRecord.safeParse(parseJson(text));
-    return {
-      record: parsed.success ? parsed.data : null,
-      text,
-      ino: info.ino,
-      modifiedAt: info.mtimeMs,
-    };
-  } catch (error) {
-    if (errnoOf(error) === "ENOENT") return null;
-    throw error;
-  }
+/** The lock record at `path`, null when there is none, or "damaged" when something other than a regular file stands there. */
+const look = async (path: string): Promise<Held | null | "damaged"> => {
+  const read = await readRegular(path);
+  if (read.kind !== "file") return read.kind === "absent" ? null : "damaged";
+  const parsed = HolderRecord.safeParse(parseJson(read.text));
+  return {
+    record: parsed.success ? parsed.data : null,
+    text: read.text,
+    ino: read.ino,
+    modifiedAt: read.modifiedAt,
+  };
 };
 
 const sameFile = (a: Held, b: Held): boolean =>
@@ -220,13 +260,15 @@ const inspectStoreFile = async <T>(
 ): Promise<StoreFile<T>> => {
   const folder = await storeFolder(dir);
   if (folder !== "folder") return folder === "absent" ? ABSENT : DAMAGED;
-  let text: string;
+  let read: Regular;
   try {
-    text = await readFile(join(dir, name), "utf8");
-  } catch (error) {
-    return errnoOf(error) === "ENOENT" ? ABSENT : DAMAGED;
+    read = await readRegular(join(dir, name));
+  } catch {
+    // Any other failure to open or read it, such as EACCES, makes the file unusable as a store file.
+    return DAMAGED;
   }
-  const parsed = schema.safeParse(parseJson(text));
+  if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;
+  const parsed = schema.safeParse(parseJson(read.text));
   return parsed.success ? { kind: "found", value: parsed.data } : DAMAGED;
 };
 
@@ -241,13 +283,67 @@ const readStoreFile = async <T>(
   return file.kind === "found" ? file.value : null;
 };
 
+/**
+ * Removes the entry `name` in `dir`: a regular file or a symlink itself, never a link's target.
+ * Anything else, such as a directory, is moved aside within `dir` to `.<name>-damaged-<uuid>`, keeping what it holds; that path is returned.
+ */
+const removeStoreEntry = async (
+  dir: string,
+  name: string,
+  unreadable: () => CliError,
+): Promise<string | null> => {
+  const path = join(dir, name);
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return null;
+    throw error;
+  }
+  if (info.isFile() || info.isSymbolicLink()) {
+    await unlink(path);
+    return null;
+  }
+  const aside = join(dir, `.${name}-damaged-${randomUUID()}`);
+  try {
+    await rename(path, aside);
+  } catch (error) {
+    throw Object.assign(unreadable(), { cause: error });
+  }
+  return aside;
+};
+
+/** Returns the path an entry that was not a regular file was moved aside to, if any. */
 const removeStoreFile = async (
   dir: string,
   name: string,
   unreadable: () => CliError,
-): Promise<void> => {
-  if (await isStoreDir(dir, unreadable)) await rm(join(dir, name), { force: true });
+): Promise<string | null> =>
+  (await isStoreDir(dir, unreadable)) ? removeStoreEntry(dir, name, unreadable) : null;
+
+const isDamagedEntry = async (path: string): Promise<boolean> => {
+  try {
+    return !(await lstat(path)).isFile();
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return false;
+    throw error;
+  }
 };
+
+/** Whether something other than a regular file stands where the lock or its takeover guard belongs. */
+export const lockDamaged = async (dir: string): Promise<boolean> =>
+  (await isDamagedEntry(join(dir, LOCK_FILE))) || (await isDamagedEntry(join(dir, GUARD_FILE)));
+
+/** Removes a lock or guard entry that is not a regular file, which no call ever holds, so the lock can be taken; returns the paths moved aside. */
+export async function repairLock(dir: string, unreadable: () => CliError): Promise<string[]> {
+  const moved: string[] = [];
+  for (const name of [LOCK_FILE, GUARD_FILE]) {
+    if (!(await isDamagedEntry(join(dir, name)))) continue;
+    const aside = await removeStoreEntry(dir, name, unreadable);
+    if (aside !== null) moved.push(aside);
+  }
+  return moved;
+}
 
 export const readTokenSet = (dir: string, unreadable: () => CliError): Promise<TokenSet | null> =>
   readStoreFile(dir, TOKENS_FILE, TokenSetSchema, unreadable);
@@ -266,7 +362,7 @@ export async function writeTokenSet(
 }
 
 /** Call it while holding the lock. */
-export const clearTokenSet = (dir: string, unreadable: () => CliError): Promise<void> =>
+export const clearTokenSet = (dir: string, unreadable: () => CliError): Promise<string | null> =>
   removeStoreFile(dir, TOKENS_FILE, unreadable);
 
 export const readDeviceFlow = (
@@ -288,7 +384,7 @@ export async function writeDeviceFlow(
 }
 
 /** Call it while holding the lock. */
-export const clearDeviceFlow = (dir: string, unreadable: () => CliError): Promise<void> =>
+export const clearDeviceFlow = (dir: string, unreadable: () => CliError): Promise<string | null> =>
   removeStoreFile(dir, DEVICE_FILE, unreadable);
 
 const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockContext) => {
@@ -307,6 +403,18 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
     return clock.now() - held.record.takenAt > staleMs || !pidExists(held.record.pid);
   };
 
+  /** For taking the lock or guard: a record, or none; anything but a regular file there makes the store damaged. */
+  const lookStrict = async (path: string): Promise<Held | null> => {
+    const seen = await look(path);
+    if (seen === "damaged") throw unreadable();
+    return seen;
+  };
+  /** For releasing: a record, or none, since what is not a regular file is never this call's. */
+  const lookHeld = async (path: string): Promise<Held | null> => {
+    const seen = await look(path);
+    return seen === "damaged" ? null : seen;
+  };
+
   // Moved aside first, so only the guard judged stale is deleted; a fresh one moved by mistake is linked back unless another has taken its place.
   const removeStaleGuard = async (judged: Held): Promise<void> => {
     const aside = join(dir, `.${GUARD_FILE}.${randomUUID()}.stale`);
@@ -317,7 +425,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
       throw error;
     }
     try {
-      const moved = await look(aside);
+      const moved = await lookHeld(aside);
       if (moved === null || sameFile(moved, judged)) return;
       await link(aside, join(dir, GUARD_FILE));
     } catch (error) {
@@ -331,7 +439,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
   const tryGuard = async (): Promise<string | null> => {
     const record = newRecord();
     if (await publish(dir, GUARD_FILE, JSON.stringify(record))) return record.id;
-    const seen = await look(join(dir, GUARD_FILE));
+    const seen = await lookStrict(join(dir, GUARD_FILE));
     if (seen !== null && isStale(seen, GUARD_STALE_MS)) {
       await stop("guard-judged");
       await removeStaleGuard(seen);
@@ -340,7 +448,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
   };
 
   const releaseGuard = async (id: string): Promise<void> => {
-    const seen = await look(join(dir, GUARD_FILE));
+    const seen = await lookHeld(join(dir, GUARD_FILE));
     if (seen?.record?.id === id) await rm(join(dir, GUARD_FILE), { force: true });
   };
 
@@ -357,7 +465,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
     const id = await tryGuard();
     if (id === null) return;
     await guarded(id, async () => {
-      const now = await look(join(dir, LOCK_FILE));
+      const now = await lookStrict(join(dir, LOCK_FILE));
       if (now !== null && sameFile(now, judged)) await rm(join(dir, LOCK_FILE), { force: true });
     });
   };
@@ -369,7 +477,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
 
   /** One try at the lock: its id when this call holds it, else null. */
   const attempt = async (): Promise<string | null> => {
-    const seen = await look(join(dir, LOCK_FILE));
+    const seen = await lookStrict(join(dir, LOCK_FILE));
     if (seen === null) return publishLock();
     if (!isStale(seen, LOCK_STALE_MS)) return null;
     await takeOver(seen);
@@ -383,7 +491,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
       const guard = await tryGuard();
       if (guard !== null) {
         await guarded(guard, async () => {
-          const seen = await look(join(dir, LOCK_FILE));
+          const seen = await lookHeld(join(dir, LOCK_FILE));
           if (seen?.record?.id !== id) return;
           await stop("release-checked");
           await rm(join(dir, LOCK_FILE), { force: true });

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Clock, DEFAULT_WAIT_S } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
@@ -715,4 +715,71 @@ test("a token_type of bearer in any case is accepted", async () => {
   provider.answerPolls({ status: 200, body: '{"access_token":"secret-at","token_type":"bEaReR"}' });
   expect((await run()).data).toEqual({ state: "signed-in" });
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
+});
+
+test.each([
+  ["verification_uri", "not a url"],
+  ["verification_uri", "http://id.example.com/activate"],
+  ["verification_uri", "javascript:alert(1)"],
+  ["verification_uri_complete", "http://id.example.com/activate?code=1"],
+])(
+  "a device answer whose %s is %s fails AUTH_PROVIDER_INVALID and writes nothing",
+  async (field, uri) => {
+    const { home, provider, run } = await setUp();
+    provider.answerDevice({
+      status: 200,
+      body: JSON.stringify({
+        device_code: "secret-dc",
+        user_code: "U-1",
+        verification_uri: VERIFICATION_URI,
+        expires_in: 900,
+        [field]: uri,
+      }),
+    });
+    const r = await run();
+    expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+    expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+  },
+);
+
+test("a device.json whose verificationUri is not an https URL is a damaged store", async () => {
+  const { home, run } = await setUp();
+  await mkdir(authDir(home), { recursive: true });
+  await writeFile(
+    join(authDir(home), "device.json"),
+    JSON.stringify({
+      deviceCode: "secret-device-code-1",
+      userCode: "USER-1",
+      verificationUri: "http://id.example.com/activate",
+      expiresAt: EPOCH_MS + 900_000,
+      interval: 5,
+    }),
+  );
+  const r = await run();
+  expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+});
+
+test("a symlink or a FIFO in place of the lock file is a damaged store, failing at once, and logout repairs it", async () => {
+  for (const make of ["symlink", "fifo"] as const) {
+    const { home, run, time } = await setUp();
+    await mkdir(authDir(home), { recursive: true });
+    const lock = join(authDir(home), "lock");
+    if (make === "symlink") {
+      const target = join(await scratch(), "elsewhere");
+      writeFileSync(target, JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "x" }));
+      await symlink(target, lock);
+    } else {
+      expect(spawnSync("mkfifo", [lock]).status).toBe(0);
+    }
+    const started = time.clock.now();
+    const r = await run();
+    expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+    expect(time.clock.now()).toBe(started);
+    const out = await cli.run(["auth", "logout"], {
+      env: { XDG_CONFIG_HOME: home },
+      clock: time.clock,
+    });
+    expect(out.exitCode).toBe(0);
+    expect((await run()).data).toMatchObject({ state: "pending" });
+  }
 });

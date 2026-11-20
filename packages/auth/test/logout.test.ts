@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createCli } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
@@ -174,4 +175,93 @@ test("a symlink in place of the store folder is removed without touching its tar
   expect(existsSync(authDir(home))).toBe(false);
   expect(existsSync(join(authDir(elsewhere), "tokens.json"))).toBe(true);
   expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+});
+
+test("a symlinked tokens.json is a damaged store: logout removes the link without revoking, and its target is untouched", async () => {
+  const { home, provider, run, stored } = await setUp();
+  const target = await storeTokens(await scratch(), signedIn);
+  const before = await readFile(target, "utf8");
+  await mkdir(authDir(home), { recursive: true });
+  await symlink(target, join(authDir(home), "tokens.json"));
+  expect((await run(["auth", "status"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect((await run(["token"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
+
+  expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
+  const r = await run();
+  expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
+  expect(provider.requests).toEqual([]);
+  expect(stored("tokens.json")).toBe(false);
+  expect(await readFile(target, "utf8")).toBe(before);
+});
+
+test("a symlinked config folder is followed: the sign-in stored through it is read and cleared", async () => {
+  const { home, provider, run } = await setUp();
+  const elsewhere = await scratch();
+  await symlink(elsewhere, join(home, CLI_NAME));
+  await storeTokens(home, signedIn);
+  expect((await run(["auth", "status"])).data).toMatchObject({ signedIn: true, source: "store" });
+  expect((await run()).data).toEqual({ revoked: true, cleared: true });
+  expect(provider.revocations()).toHaveLength(1);
+  expect(existsSync(join(elsewhere, "auth", "tokens.json"))).toBe(false);
+});
+
+test("a valid tokens.json beside a corrupt device.json is a damaged store: cleared without revoking", async () => {
+  const { home, provider, run, stored } = await setUp();
+  await storeTokens(home, signedIn);
+  await writeFile(join(authDir(home), "device.json"), "{ damaged");
+  expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
+  const r = await run();
+  expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
+  expect(provider.requests).toEqual([]);
+  expect([stored("tokens.json"), stored("device.json")]).toEqual([false, false]);
+});
+
+test("a directory named tokens.json is moved aside within auth/, logged, with its contents kept, and the rest cleared", async () => {
+  const { home, provider, run, stored } = await setUp();
+  const dir = join(authDir(home), "tokens.json");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "keep.txt"), "kept");
+  await writeFile(join(authDir(home), "device.json"), "{ damaged");
+  expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
+
+  const r = await run();
+  expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
+  expect(provider.requests).toEqual([]);
+  expect([stored("tokens.json"), stored("device.json")]).toEqual([false, false]);
+  const aside = (await readdir(authDir(home))).filter((name) =>
+    /^\.tokens\.json-damaged-[0-9a-f-]{36}$/.test(name),
+  );
+  expect(aside).toHaveLength(1);
+  const moved = join(authDir(home), aside[0] ?? "");
+  expect(await readFile(join(moved, "keep.txt"), "utf8")).toBe("kept");
+  expect(r.stderr).toContain(moved);
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "a wrong-type entry that cannot be moved aside fails TOKEN_STORE_UNREADABLE with a hint naming the folder",
+  async () => {
+    const { home, run } = await setUp();
+    const dir = join(authDir(home), "device.json");
+    await mkdir(dir, { recursive: true });
+    expect(spawnSync("chflags", ["uchg", dir]).status).toBe(0);
+    try {
+      const r = await run();
+      expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+      expect(r.error?.hint).toContain(authDir(home));
+      expect(existsSync(dir)).toBe(true);
+    } finally {
+      spawnSync("chflags", ["nouchg", dir]);
+    }
+  },
+);
+
+test("a refresh token logout revoked is refused afterwards", async () => {
+  const { home, provider, run } = await setUp();
+  await storeTokens(home, signedIn);
+  await run();
+  await storeTokens(home, { ...signedIn, expiresAt: EPOCH_MS - 1 });
+  const r = await run(["token"]);
+  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect(provider.refreshes()).toHaveLength(1);
 });
