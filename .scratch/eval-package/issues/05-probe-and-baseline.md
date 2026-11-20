@@ -1,17 +1,19 @@
-# 05: The probe and the baseline
+# 05: The probe
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
 1. `probe`, and its four facts in a report.
-2. The baseline batch on `main`: 11 tasks, both modes, 5 repeats, 110 runs. It needs the Maintainer's token. Ask for it through a secret prompt delivered as a file, never print it, or let the Maintainer run the command.
-3. Commit the baseline report, and add the probe's facts to the completion map's Notes.
-4. Close the eval spec's tickets and target ticket 03, each pointing here. The completion map's row E points at this spec.
+2. Close the eval spec's tickets and target ticket 03, each pointing at this spec. The completion map's row E points at this spec.
 
-See `../spec.md` (Probe, Baseline).
+The baseline batch, its committed report and refreshing the completion map's Notes moved to [06](06-baseline-run.md): they spend the Maintainer's quota and wait for their go-ahead.
+
+See `../spec.md` (Probe; Author API, Slice 05).
 
 **Blocked by:** 02, 03, 04
 
-- [ ] Behaviours: Probe and baseline
-- [ ] `pnpm check` passes
+- [x] Behaviours: Probe and baseline, the probe's line
+- [x] The eval spec's tickets 01–05 and target ticket 03 resolved, each pointing at this spec; the eval spec resolved
+- [x] The completion map's row E points at this spec
+- [x] `pnpm check` passes

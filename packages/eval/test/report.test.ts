@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test } from "vitest";
 import type { Mode, Outcome, RunRecord } from "../src/batch.ts";
-import { type ReportMeta, renderReport, writeReport } from "../src/report.ts";
+import { batchStem, type ReportMeta, renderReport, writeReport } from "../src/report.ts";
 
 const STARTED = new Date("2026-11-20T09:00:00.000Z");
 
@@ -22,6 +22,9 @@ const meta = (
   repeats,
   startedAt: STARTED,
 });
+
+const writeBatchReport = (dir: string, m: ReportMeta): Promise<string> =>
+  writeReport(dir, batchStem(m.startedAt, m.refs), "# Eval report\n");
 
 interface Shape {
   readonly ref: string;
@@ -164,9 +167,9 @@ test("one ref has nothing to compare", () => {
 
 test("the report is named by its date and its refs, made safe for a file name", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eval-report-"));
-  const path = await writeReport(dir, meta(["main", "feature/x y", "v1.0"], 1), "# Eval report\n");
+  const path = await writeBatchReport(dir, meta(["main", "feature/x y", "v1.0"], 1));
   expect(basename(path)).toBe("2026-11-20-main-feature_x_y-v1.0.md");
-  const again = await writeReport(dir, meta(["main", "feature/x y", "v1.0"], 1), "# Eval report\n");
+  const again = await writeBatchReport(dir, meta(["main", "feature/x y", "v1.0"], 1));
   expect(basename(again)).toBe("2026-11-20-main-feature_x_y-v1.0-2.md");
 });
 
@@ -209,9 +212,9 @@ test("a ref name holding a pipe is escaped in every table, so each row keeps its
 test("a report name from long refs is capped at 255 bytes, keeping a readable prefix and a hash of the ordered refs", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eval-report-"));
   const long = ["feature/".concat("a".repeat(200)), "feature/".concat("b".repeat(200))];
-  const first = basename(await writeReport(dir, meta(long, 1), "# Eval report\n"));
-  const again = basename(await writeReport(dir, meta(long, 1), "# Eval report\n"));
-  const swapped = basename(await writeReport(dir, meta(long.toReversed(), 1), "# Eval report\n"));
+  const first = basename(await writeBatchReport(dir, meta(long, 1)));
+  const again = basename(await writeBatchReport(dir, meta(long, 1)));
+  const swapped = basename(await writeBatchReport(dir, meta(long.toReversed(), 1)));
   for (const name of [first, again, swapped]) {
     expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
   }

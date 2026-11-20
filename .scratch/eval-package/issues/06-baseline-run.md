@@ -1,0 +1,32 @@
+# 06: The baseline batch
+
+Status: ready-for-human
+
+**What to build:** nothing new; run the eval for real once and commit what it writes.
+
+1. The probe: one run.
+2. The baseline batch: 11 tasks × 2 modes × 5 repeats = 110 runs.
+3. Commit both reports from `packages/eval/results/`, and refresh the probe's facts in the completion map's Notes (dated, with the Claude Code version and model the report names).
+
+Both spend the Maintainer's subscription quota, so the Maintainer gives the go-ahead and decides where the baseline runs:
+
+- **On the checkout of `dev`, without `--ref`** (labelled `checkout` in the report, its commit noted in the commit message). `main` cannot be a `--ref` yet: until `dev` is merged it has the pre-rewrite `example/` layout, which the eval refuses as `REF_UNSUPPORTED`.
+- **Or on `main` after `dev` is merged**, still without `--ref` from a checkout of `main`, or with `--ref main` from any post-rewrite checkout.
+
+The token comes from `claude setup-token` and goes in `CLAUDE_CODE_OAUTH_TOKEN`, never on the command line or in a file in the repo. An agent asks for it through a secret prompt delivered as a file and passes it as `CLAUDE_CODE_OAUTH_TOKEN="$(cat <file>)"` without printing it; or the Maintainer runs the commands.
+
+```sh
+pnpm eval probe --dry-run
+CLAUDE_CODE_OAUTH_TOKEN=… pnpm eval probe --runs 1
+pnpm eval run --dry-run            # check: runs 110, and the estimate
+CLAUDE_CODE_OAUTH_TOKEN=… pnpm eval run --runs 110
+```
+
+Each `--dry-run` needs the variable set too (any value), since the kernel checks `env` before the plan.
+
+See `../spec.md` (Baseline, Probe) and `packages/eval/README.md`.
+
+**Blocked by:** 05, and the Maintainer's go-ahead
+
+- [ ] The probe's report committed, and its facts in the completion map's Notes
+- [ ] A baseline batch, 11 tasks × 2 modes × 5 repeats, run with a real token and its report committed

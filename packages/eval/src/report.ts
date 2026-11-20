@@ -207,8 +207,11 @@ const MAX_STEM_BYTES = MAX_NAME_BYTES - LONGEST_SUFFIX.length;
 
 const fileWord = (ref: string): string => ref.replaceAll(UNSAFE_IN_NAME, "_");
 
-function reportStem(startedAt: Date, refs: readonly RefMeta[]): string {
-  const full = `${startedAt.toISOString().slice(0, 10)}-${refs.map((ref) => fileWord(ref.name)).join("-")}`;
+const dateOf = (startedAt: Date): string => startedAt.toISOString().slice(0, 10);
+
+/** The name of a batch's report before its `.md` or copy suffix: its date and refs. */
+export function batchStem(startedAt: Date, refs: readonly RefMeta[]): string {
+  const full = `${dateOf(startedAt)}-${refs.map((ref) => fileWord(ref.name)).join("-")}`;
   if (full.length <= MAX_STEM_BYTES) return full;
   const hash = createHash("sha256")
     .update(JSON.stringify(refs.map((ref) => ref.name)))
@@ -217,19 +220,17 @@ function reportStem(startedAt: Date, refs: readonly RefMeta[]): string {
   return `${full.slice(0, MAX_STEM_BYTES - HASH_CHARS - 1)}-${hash}`;
 }
 
+export const probeStem = (startedAt: Date): string => `${dateOf(startedAt)}-probe`;
+
 const nameOf = (stem: string, copy: number): string =>
   copy === 1 ? `${stem}.md` : `${stem}-${copy}.md`;
 
 const isCode = (error: unknown, code: string): boolean =>
   error instanceof Error && "code" in error && error.code === code;
 
-/** Creates and removes the longest name a report of these refs may take, so a folder that cannot hold it fails first. */
-export async function probeReportName(
-  dir: string,
-  startedAt: Date,
-  refs: readonly RefMeta[],
-): Promise<void> {
-  const path = join(dir, nameOf(reportStem(startedAt, refs), MAX_COPIES));
+/** Creates and removes the longest name a report of `stem` may take, so a folder that cannot hold it fails first. */
+export async function checkReportName(dir: string, stem: string): Promise<void> {
+  const path = join(dir, nameOf(stem, MAX_COPIES));
   try {
     await writeFile(path, "", { flag: "wx" });
   } catch (error) {
@@ -239,8 +240,7 @@ export async function probeReportName(
   await unlink(path);
 }
 
-export async function writeReport(dir: string, meta: ReportMeta, text: string): Promise<string> {
-  const stem = reportStem(meta.startedAt, meta.refs);
+export async function writeReport(dir: string, stem: string, text: string): Promise<string> {
   for (let copy = 1; copy <= MAX_COPIES; copy += 1) {
     const path = join(dir, nameOf(stem, copy));
     try {

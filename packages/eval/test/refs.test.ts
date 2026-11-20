@@ -219,7 +219,7 @@ test(
     expect(result.error).toBeUndefined();
     expect(result.data).toMatchObject({ runs: 4, passed: 4 });
     const started = await fake.started();
-    const trees = started.map((run) => worktreeOf(run.shim));
+    const trees = started.map((run) => worktreeOf(run.shim ?? ""));
     // Runs go repeat by repeat, each ref in the order given.
     expect(new Set(trees).size).toBe(2);
     expect(trees[0]).toBe(trees[2]);

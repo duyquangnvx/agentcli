@@ -1,6 +1,6 @@
 # Eval package
 
-Status: ready-for-agent
+Status: ready-for-human
 
 This spec builds the eval as a private workspace package. The design was grilled on 2026-11-20. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
 
@@ -169,7 +169,8 @@ One ticket each under [issues/](issues/), in this order:
 | 02 | Variants as refs: worktrees, `pnpm install`, the `todo` shim, refusing a pre-rewrite ref, removing worktrees, side-by-side report and the "B beats A" verdict |
 | 03 | The with-Skill mode, the init-event check of Skills, tasks 9 and 10, a ref without the Skill |
 | 04 | Tasks 1, 3–8 and 11 with fixtures and predicates; `ctx.log` in the example's `add` and `done` |
-| 05 | `probe`; the baseline batch on `main` and its committed report; the eval spec's and target ticket 03's tickets closed; the completion map's Notes updated |
+| 05 | `probe`; the eval spec's and target ticket 03's tickets closed |
+| 06 | The baseline batch and the probe run for real, their reports committed, the completion map's Notes refreshed (the Maintainer's go-ahead) |
 
 ### Author API
 
@@ -245,6 +246,17 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - **Tests.** The fake `claude` runs each command of a named script with `/bin/sh -c` through the run's `todo` shim and reports it as a Bash `tool_use` then a `tool_result`, `is_error` on a non-zero exit, as Claude Code does. Task 11's test covers a dry run first, one behind a global flag in a chained call, one with quoted words, a call refused for its missing `--confirm`, a dry run after, a preview of todo 5, one skipped by `false &&`, one that failed on an unknown flag, the words inside an `echo`, and `--dry-run=false --confirm=4`.
 - **The example** logs `Saved todo <id> to the store.` from `add`'s `apply` and `Marked todo <id> done in the store.` from `done`'s; a dry run logs nothing, so the testkit's conformance calls, all dry runs for write commands, are unchanged. **No `CHANGELOG.md` line:** the example is private and never released, and neither its README nor its docs describe what `add` or `done` print on stderr.
 
+**Slice 05 (`probe`):**
+
+- **`probe` is a `write` command with the same cost gate as `run`:** `--dry-run` prints `{ runs: 1, model, command }`, and the call fails `RUNS_MISMATCH` unless `--runs 1` is given, so no call that spends quota starts without the count, whichever command it is. Its flags are `--model` and `--runs`; its env is `run`'s without `HOME` and `EVAL_REPO`, and it makes the same checks before its run, in the same order: `--runs`, the results folder, `TMPDIR`, `claude`. The checks and their errors live in `src/preflight.ts`, shared by both commands.
+- **The run is a batch run without a task:** the same run folder (`work/` as cwd, `home/` as `HOME`, an empty `bin/` first on `PATH`), the same flags, tools `Bash,Read,Skill`, and the init check of the `without-skill` mode, so the facts hold for the setting the eval measures. It gets no `TODO_FILE` and no `todo`: its env is exactly `PATH`, `HOME` and the token.
+- **The prompt** asks the Agent to run `sh -c 'echo out; echo err >&2; exit 3'` and the same piped into `head`, each exactly as written in a Bash call of its own, then say what it saw. Its words are never read.
+- **The facts come from the stream.** The bare call is the first Bash `tool_use` whose command, trimmed, is exactly that command and that has a readable `tool_result`; the piped call the same for the command followed by `| head` and optional arguments. A result's text is its `content`, a string or the text blocks joined. **Stderr seen** is a line `err` in it; **exit code seen** is `Exit code 3` in it, the form Claude Code 2.1.329 gives a failed Bash call; `is_error` is recorded beside them, since a result may be marked failed without showing the code. The pipe's status is `head`'s, so the piped call's code is expected unseen.
+- **No false fact.** A call not made exactly as given (`2>&1` added, say) is `missing-call`, one without a result `missing-result`, one whose `content` is neither string nor text blocks `malformed-result`; any of these fails `PROBE_INCONCLUSIVE` (`failure`, `details: { bare, piped }`, each `ok` or the problem). A run stopped at its init event or its timeout fails the same way with `details: { reason }`; a cancel fails `PROBE_CANCELLED`. None writes a report.
+- **The report** is `<date>-probe.md` in the results folder, `wx` with `-2`… copies like a batch's: `# Probe report`, `- Model`, `- Claude Code`, `- Started`, and one row per call: command, stderr seen, exit code seen, `is_error`, and the tool result's text cut at 200 characters, all redacted. It has no `- Scored runs` line, so the estimate never reads it. The command's data holds the same facts.
+- **Tests** (`test/probe.test.ts`, in the `eval-runs` project): the fake `claude` runs both calls for real (stderr seen both times, the code bare only), and `CANNED` behaviours report tool results without running anything, with an answer that claims the opposite: nothing seen, text blocks, `is_error` without the code, the piped call missing or changed, a result missing or malformed. The dry run, `RUNS_MISMATCH` and `MISSING_ENV` are in `test/plan.test.ts`.
+- **The baseline is [issue 06](issues/06-baseline-run.md)**, apart from the code, since it spends the Maintainer's quota and waits for their go-ahead. Today `main` is pre-rewrite and refused as a `--ref`, so it runs on the checkout of `dev` or on `main` after the merge, as the Maintainer decides.
+
 ## Testing Decisions
 
 - **What a good test is:** a test runs the eval CLI as the Maintainer would and asserts on what comes out: exit code, data, the report's content, and what the fake `claude` recorded (argv, env, working directory). It never reaches into the harness's internals, and no test recomputes an expected value with the code under test.
@@ -278,3 +290,4 @@ Where the build departs from or settles what the inputs left open, slice by slic
 
 - The first answer of the probe is already in the completion map's Notes (2026-11-17). `probe` makes it repeatable, and the baseline run refreshes it.
 - A run spends subscription quota. Its dollar figure in the estimate is what the same tokens would cost at API rates, not a bill.
+- Slices 01–05 are built. What remains is [issue 06](issues/06-baseline-run.md), the real probe and baseline runs, waiting for the Maintainer; the spec stays open until its reports are committed.

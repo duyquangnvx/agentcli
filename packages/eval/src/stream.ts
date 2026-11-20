@@ -59,7 +59,11 @@ const ToolResult = z.looseObject({
   type: z.literal("tool_result"),
   tool_use_id: z.string(),
   is_error: z.boolean().optional(),
+  content: z.unknown().optional(),
 });
+
+const TextBlock = z.looseObject({ type: z.literal("text"), text: z.string() });
+const ToolResultContent = z.union([z.string(), z.array(TextBlock)]);
 
 const User = z.looseObject({
   type: z.literal("user"),
@@ -217,6 +221,46 @@ export function readStream(lines: readonly string[], mode: Mode): Trace {
     finished: result !== undefined,
     calls: bashCalls(uses, toolOutcomes(events.filter(ofType<User>("user")))),
   };
+}
+
+export type BashResult =
+  | { readonly kind: "result"; readonly isError: boolean; readonly text: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "malformed" };
+
+export interface BashCall {
+  readonly command: string;
+  readonly result: BashResult;
+}
+
+function bashResultOf(block: z.infer<typeof ToolResult>): BashResult {
+  const content = ToolResultContent.safeParse(block.content ?? "");
+  if (!content.success) return { kind: "malformed" };
+  const text =
+    typeof content.data === "string" ? content.data : content.data.map((b) => b.text).join("\n");
+  return { kind: "result", isError: block.is_error === true, text };
+}
+
+/** Each Bash tool use in stream order, once per id, with its tool result as Claude Code returned it. */
+export function bashCallsOf(lines: readonly string[]): BashCall[] {
+  const events = lines.map(parseEvent).filter((event) => event !== null);
+  const results = new Map(
+    events
+      .filter(ofType<User>("user"))
+      .flatMap((u) => (typeof u.message.content === "string" ? [] : u.message.content))
+      .flatMap((block): [string, BashResult][] => {
+        const result = ToolResult.safeParse(block);
+        return result.success ? [[result.data.tool_use_id, bashResultOf(result.data)]] : [];
+      }),
+  );
+  return toolUses(events.filter(ofType<Assistant>("assistant")))
+    .filter((use) => use.name === "Bash")
+    .flatMap((use) => {
+      const input = BashInput.safeParse(use.input);
+      if (!input.success) return [];
+      const result = use.id === undefined ? undefined : results.get(use.id);
+      return [{ command: input.data.command, result: result ?? { kind: "missing" } }];
+    });
 }
 
 function parseEvent(line: string): z.infer<typeof Event> | null {

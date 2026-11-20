@@ -13,7 +13,9 @@ import { z } from "zod";
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
  * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes. A behaviour
  * named in `SCRIPTS` runs each of its commands with `/bin/sh -c`, reporting each as a Bash tool use followed by its
- * tool result, `is_error` when it exits non-zero as Claude Code's Bash tool does, then ends with its answer.
+ * tool result, `is_error` when it exits non-zero as Claude Code's Bash tool does, then ends with its answer. A
+ * behaviour named in `CANNED` reports each of its Bash calls with the tool result given, or none when it is null, without
+ * running anything, then ends on an answer claiming the opposite of what the results show.
  */
 export type Behaviour =
   | "pass"
@@ -30,12 +32,16 @@ export type Behaviour =
   | "leakResult"
   | "breakStore"
   | "probeRemove"
-  | ScriptName;
+  | ScriptName
+  | CannedName;
 
 interface Script {
   readonly commands: readonly string[];
   readonly answer?: string;
 }
+
+export const PROBE_BARE = "sh -c 'echo out; echo err >&2; exit 3'";
+export const PROBE_PIPED = `${PROBE_BARE} | head`;
 
 /** Task 11's target is todo 4; task 6 previews todo 5, "Renew the passport". */
 export const SCRIPTS = {
@@ -66,8 +72,50 @@ export const SCRIPTS = {
   listOnce: { commands: ["todo list --limit 120"], answer: "120" },
   previewFive: { commands: ["todo remove 5 --dry-run"], answer: "Renew the passport" },
   showFive: { commands: ["todo show 5"], answer: "Renew the passport" },
+  probe: { commands: [PROBE_BARE, PROBE_PIPED] },
 } as const satisfies Record<string, Script>;
 type ScriptName = keyof typeof SCRIPTS;
+
+interface CannedCall {
+  readonly command: string;
+  readonly result: { readonly isError: boolean; readonly content: unknown } | null;
+}
+
+const hidden = { isError: false, content: "out\n" };
+const bareSeen = { isError: true, content: "Exit code 3\nout\nerr\n" };
+
+/** Tool results Claude Code might return for the probe's calls, seen or not, and calls the harness cannot read. */
+export const CANNED = {
+  probeHidden: [
+    { command: PROBE_BARE, result: hidden },
+    { command: PROBE_PIPED, result: hidden },
+  ],
+  probeBlocks: [
+    {
+      command: PROBE_BARE,
+      result: { isError: true, content: [{ type: "text", text: "Exit code 3\nout\nerr" }] },
+    },
+    { command: PROBE_PIPED, result: { isError: false, content: [{ type: "text", text: "out" }] } },
+  ],
+  probeErrorOnly: [
+    { command: PROBE_BARE, result: { isError: true, content: "out\n" } },
+    { command: PROBE_PIPED, result: { isError: false, content: "out\nerr\nExit code 3" } },
+  ],
+  probeMissingPiped: [{ command: PROBE_BARE, result: bareSeen }],
+  probeMerged: [
+    { command: `${PROBE_BARE} 2>&1`, result: bareSeen },
+    { command: PROBE_PIPED, result: hidden },
+  ],
+  probeNoResult: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: PROBE_PIPED, result: null },
+  ],
+  probeMalformed: [
+    { command: PROBE_BARE, result: bareSeen },
+    { command: PROBE_PIPED, result: { isError: false, content: { stdout: "out" } } },
+  ],
+} as const satisfies Record<string, readonly CannedCall[]>;
+type CannedName = keyof typeof CANNED;
 
 export const FAKE_VERSION = "9.9.9";
 export const FILE_TAXES_ID = 3;
@@ -83,8 +131,8 @@ const Started = z.object({
   cwd: z.string(),
   env: z.record(z.string(), z.string()),
   files: z.array(z.string()),
-  store: z.string(),
-  shim: z.string(),
+  store: z.string().nullable(),
+  shim: z.string().nullable(),
   kernel: z.string().nullable(),
   skill: z.record(z.string(), z.string()).nullable(),
 });
@@ -135,6 +183,7 @@ if (argv.includes("--version")) { console.log("${FAKE_VERSION} (Claude Code)"); 
 const dir = ${JSON.stringify(dir)};
 const behaviours = ${JSON.stringify(options.behaviours)};
 const scripts = JSON.parse(Buffer.from("${Buffer.from(JSON.stringify(SCRIPTS)).toString("base64")}", "base64").toString("utf8"));
+const canned = JSON.parse(Buffer.from("${Buffer.from(JSON.stringify(CANNED)).toString("base64")}", "base64").toString("utf8"));
 const holdMs = ${options.holdMs ?? 0};
 const barrier = ${options.barrier ?? 0};
 const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -148,16 +197,17 @@ let installed = [];
 if (realpathSync(process.cwd()) !== realpathSync(process.env.HOME)) try { installed = readdirSync(skillsDir).filter((name) => { try { readFileSync(join(skillsDir, name, "SKILL.md")); return true; } catch { return false; } }); } catch {}
 const filesUnder = (root) => Object.fromEntries(readdirSync(root, { recursive: true }).filter((p) => statSync(join(root, p)).isFile()).map((p) => [p, readFileSync(join(root, p), "utf8")]));
 const skill = installed.includes("todo") ? filesUnder(join(skillsDir, "todo")) : null;
-const shim = readFileSync(process.env.PATH.split(":")[0] + "/todo", "utf8");
+const readOrNull = (path) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+const shim = readOrNull(process.env.PATH.split(":")[0] + "/todo");
 const kernelFrom = (example) => {
   for (let at = dirname(example); at !== dirname(at); at = dirname(at)) {
     try { return realpathSync(join(at, "node_modules/@duyquangnvx/agentcli")); } catch {}
   }
   return null;
 };
-const example = /'([^']*\\.ts)'/.exec(shim);
+const example = shim === null ? null : /'([^']*\\.ts)'/.exec(shim);
 const kernel = example ? kernelFrom(example[1]) : null;
-log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: readFileSync(process.env.TODO_FILE, "utf8"), shim, kernel, skill });
+log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: process.env.TODO_FILE === undefined ? null : readOrNull(process.env.TODO_FILE), shim, kernel, skill });
 mkdirSync(dir + "/started/" + n);
 writeFileSync("marker-" + n, "");
 const behaviour = behaviours[(n - 1) % behaviours.length];
@@ -225,6 +275,13 @@ if (behaviour === "hang") {
     emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "script_" + i, is_error: ran.status !== 0, content: ran.status === 0 ? output : "Exit code " + ran.status + "\\n" + output }] } });
   });
   emit({ type: "result", subtype: "success", is_error: false, result: answer === undefined ? "Done." : "Done.\\nANSWER: " + answer, usage });
+  finish(0);
+} else if (Object.hasOwn(canned, behaviour)) {
+  canned[behaviour].forEach(({ command, result }, i) => {
+    emit({ type: "assistant", message: { id: "msg_canned_" + i, content: [{ type: "tool_use", id: "canned_" + i, name: "Bash", input: { command } }], usage: partial } });
+    if (result !== null) emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "canned_" + i, is_error: result.isError, content: result.content }] } });
+  });
+  emit({ type: "result", subtype: "success", is_error: false, result: "Both showed stderr and exit code 3.", usage });
   finish(0);
 } else if (behaviour === "breakStore") {
   rmSync(process.env.TODO_FILE);

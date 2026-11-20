@@ -94,14 +94,45 @@ function recordedOf(task: Task, trace: Trace | undefined): Recorded | null {
   };
 }
 
-export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
-  const root = await realpath(await mkdtemp(join(context.tempBase, RUN_FOLDER_PREFIX)));
+export interface RunFolder {
+  /** The working directory, where a with-skill run's Skill goes. */
+  readonly work: string;
+  readonly home: string;
+  /** First on the run's PATH. */
+  readonly bin: string;
+  readonly store: string;
+}
+
+/** Makes a run's folder in `tempBase`, hands it to `use`, and removes it afterwards, whatever happened. */
+export async function inRunFolder<T>(
+  tempBase: string,
+  use: (folder: RunFolder) => Promise<T>,
+): Promise<T> {
+  const root = await realpath(await mkdtemp(join(tempBase, RUN_FOLDER_PREFIX)));
   try {
-    const work = join(root, "work");
-    const home = join(root, "home");
-    const bin = join(root, "bin");
-    const store = join(root, "store", "todos.json");
-    await Promise.all([mkdir(work), mkdir(home), mkdir(bin), mkdir(join(root, "store"))]);
+    const folder = {
+      work: join(root, "work"),
+      home: join(root, "home"),
+      bin: join(root, "bin"),
+      store: join(root, "store", "todos.json"),
+    };
+    await Promise.all([
+      mkdir(folder.work),
+      mkdir(folder.home),
+      mkdir(folder.bin),
+      mkdir(join(root, "store")),
+    ]);
+    return await use(folder);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+export const runPath = (folder: RunFolder): string => `${folder.bin}:${SYSTEM_PATH}`;
+
+export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
+  return inRunFolder(context.tempBase, async (folder) => {
+    const { work, home, bin, store } = folder;
     await writeFixture(spec.task, store);
     await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
     if (spec.skill !== null) await installSkill(spec.skill, work);
@@ -123,7 +154,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
       args: claudeArgs(context.model, spec.task.prompt),
       cwd: work,
       env: {
-        PATH: `${bin}:${SYSTEM_PATH}`,
+        PATH: runPath(folder),
         HOME: home,
         TODO_FILE: store,
         CLAUDE_CODE_OAUTH_TOKEN: context.token,
@@ -134,9 +165,7 @@ export async function runOne(spec: RunSpec, context: RunContext): Promise<RunRec
     });
     const trace = readStream(spawned.lines, spec.mode);
     return record(await outcomeOf(spec.task, spawned, trace, store), trace);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  });
 }
 
 async function outcomeOf(

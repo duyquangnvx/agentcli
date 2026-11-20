@@ -8,6 +8,7 @@ import type { Clock } from "@duyquangnvx/agentcli";
 import type { InitProblem } from "./stream.ts";
 
 export const RUN_TIMEOUT_MS = 600_000;
+export const DEFAULT_MODEL = "claude-opus-5-5";
 // Skill descriptions reach the model only through the Skill tool, so both modes get it and differ only in the Skill installed.
 const AGENT_TOOLS = "Bash,Read,Skill";
 const KILL_GRACE_MS = 1_000;

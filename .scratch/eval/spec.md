@@ -1,6 +1,6 @@
 # Eval
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the eval package spec](../eval-package/spec.md), which builds it as a private workspace package and records where the build departs from it.
 
@@ -54,7 +54,7 @@ Later sprints add tasks, such as the dry-run-then-confirm flow of a Target in Sp
 
 ### Probe
 
-A one-off headless run in which the agent runs `sh -c 'echo out; echo err >&2; exit 3'` bare and piped into `head`. The harness reads the Bash tool results from the stream and records whether stderr and the exit code reach the agent. ADR 0006 (errors only on stderr), the testkit's `error-line` and [output-under-pipes](../output-under-pipes/spec.md) rest on the answer, so it runs first, by hand with the command line under Running, before Sprint 1. The answer goes into the map's Notes; [issue 05](issues/05-stderr-probe.md) makes it repeatable, and it runs again with the eval.
+A one-off headless run in which the agent runs `sh -c 'echo out; echo err >&2; exit 3'` bare and piped into `head`. The harness reads the Bash tool results from the stream and records whether stderr and the exit code reach the agent. ADR 0006 (errors only on stderr), the testkit's `error-line` and [output-under-pipes](../output-under-pipes/spec.md) rest on the answer, so it runs first, by hand with the command line under Running, before Sprint 1. The answer goes into the map's Notes; [issue 05](issues/05-stderr-probe.md) makes it repeatable as `pnpm eval probe`, and it runs again with the eval.
 
 ### Example CLI changes
 

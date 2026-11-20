@@ -28,7 +28,15 @@ export interface BatchOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-export async function batch(
+export const batch = (
+  behaviours: readonly Behaviour[],
+  argv: readonly string[],
+  options: BatchOptions = {},
+): Promise<Batch> => evalCall("run", behaviours, argv, options);
+
+/** Calls the eval's `command` in-process with a fake `claude` first on PATH, reading the report it names. */
+export async function evalCall(
+  command: "run" | "probe",
   behaviours: readonly Behaviour[],
   argv: readonly string[],
   options: BatchOptions = {},
@@ -43,7 +51,7 @@ export async function batch(
   };
   const clock = options.clock?.(fake);
   const signal = options.signal?.(fake);
-  const result = await cli.run(["run", ...argv], {
+  const result = await cli.run([command, ...argv], {
     env,
     ...(clock ? { clock } : {}),
     ...(signal ? { signal } : {}),

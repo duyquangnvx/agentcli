@@ -191,3 +191,28 @@ test("a run folder under a CLAUDE.md, CLAUDE.local.md or .claude/ fails RUN_FOLD
     expect(r.error?.message).toContain(marker);
   }
 });
+
+test("probe --dry-run plans one run and names the command that starts it, spawning nothing", async () => {
+  const r = await cli.run(["probe", "--dry-run"], { env });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({
+    runs: 1,
+    model: "claude-opus-5-5",
+    command: "pnpm eval probe --model claude-opus-5-5 --runs 1",
+  });
+});
+
+test("probe without --runs 1 fails RUNS_MISMATCH naming the planned count, before anything runs", async () => {
+  for (const argv of [["probe"], ["probe", "--runs", "2"]]) {
+    const r = await cli.run(argv, { env });
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({ code: "RUNS_MISMATCH", details: { plannedRuns: 1 } });
+    expect(r.error?.hint).toContain("--runs 1");
+  }
+});
+
+test("probe without CLAUDE_CODE_OAUTH_TOKEN fails MISSING_ENV", async () => {
+  const { CLAUDE_CODE_OAUTH_TOKEN: _, ...rest } = env;
+  const r = await cli.run(["probe", "--dry-run"], { env: rest });
+  expect(r.error).toMatchObject({ code: "MISSING_ENV" });
+});

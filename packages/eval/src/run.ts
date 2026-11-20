@@ -1,6 +1,5 @@
-import { lstat, mkdir, realpath, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -16,7 +15,18 @@ import {
   SYSTEM_PATH,
   WITH_SKILL,
 } from "./batch.ts";
-import { findOnPath, versionOf } from "./claude.ts";
+import { DEFAULT_MODEL, versionOf } from "./claude.ts";
+import {
+  checkResults,
+  checkRuns,
+  claudeOnPath,
+  codeOf,
+  type Refusal,
+  runEnv,
+  runErrors,
+  runFolderBase,
+  shellWord,
+} from "./preflight.ts";
 import { redact } from "./redact.ts";
 import {
   buildRefs,
@@ -26,49 +36,25 @@ import {
   resolveRefs,
   type Worktree,
 } from "./refs.ts";
-import {
-  latestTokens,
-  probeReportName,
-  type RefMeta,
-  renderReport,
-  writeReport,
-} from "./report.ts";
+import { batchStem, latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
 import { checkSkill, SKILL_FILE, type SkillSource } from "./skill.ts";
 import { validVersion } from "./stream.ts";
 import { type Task, taskById, taskIds } from "./tasks.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
 
-export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_PARALLEL = 3;
 export const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
-const RESULTS_DIR = fileURLToPath(new URL("../results", import.meta.url));
 const ESTIMATE_GUESS = "guess";
-const SETTINGS_MARKERS = ["CLAUDE.md", "CLAUDE.local.md", ".claude"];
-const PLAIN_WORD = /^[A-Za-z0-9._:/=-]+$/;
 
 const env = z.object({
-  CLAUDE_CODE_OAUTH_TOKEN: z
-    .string()
-    .min(1)
-    .describe("Claude subscription OAuth token, passed only to each run's environment"),
-  PATH: z.string().default("").describe("Where `claude` is looked up"),
-  EVAL_RESULTS_DIR: z
-    .string()
-    .default(RESULTS_DIR)
-    .describe("Folder reports are written to and the estimate reads"),
+  ...runEnv,
   HOME: z.string().optional().describe("Passed to git and pnpm when building a --ref"),
   EVAL_REPO: z
     .string()
     .default(CHECKOUT)
     .describe(
       "Git repository whose commits --ref names and where their worktrees are added (default this checkout)",
-    ),
-  TMPDIR: z
-    .string()
-    .default(tmpdir())
-    .describe(
-      "Folder each run's temporary folder is made in; no Claude Code settings may lie above it",
     ),
 });
 
@@ -90,26 +76,6 @@ const summaryOf = (r: RunRecord): string => {
   const detail = r.outcome.kind === "passed" ? "" : ` (${r.outcome.reason})`;
   return `task ${r.task} ${r.mode} repeat ${r.repeat}: ${r.outcome.kind}${detail}, ${r.bash} Bash, ${r.read} Read, ${totalOf(r.tokens)} tokens`;
 };
-
-const shellWord = (value: string): string =>
-  PLAIN_WORD.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-
-const codeOf = (error: unknown): string =>
-  error instanceof Error && "code" in error ? String(error.code) : "unknown error";
-
-async function settingsAbove(base: string): Promise<string | null> {
-  for (let dir = base; ; dir = dirname(dir)) {
-    for (const marker of SETTINGS_MARKERS) {
-      const path = join(dir, marker);
-      const found = await lstat(path).then(
-        () => true,
-        () => false,
-      );
-      if (found) return path;
-    }
-    if (dirname(dir) === dir) return null;
-  }
-}
 
 interface Batch {
   readonly tasks: readonly number[];
@@ -145,26 +111,6 @@ function runSpecs(
       ),
     ),
   );
-}
-
-const givenRuns = (confirmed: number | null): string =>
-  confirmed === null ? "No --runs given" : `--runs ${confirmed}`;
-
-type RunFolderBase =
-  | { readonly kind: "ok"; readonly path: string }
-  | { readonly kind: "unresolved"; readonly code: string }
-  | { readonly kind: "unsafe"; readonly path: string; readonly settings: string };
-
-/** Resolves the folder runs are made in, refusing one under Claude Code settings a run's walk up from its cwd would load. */
-async function runFolderBase(tmp: string): Promise<RunFolderBase> {
-  let path: string;
-  try {
-    path = await realpath(tmp);
-  } catch (error) {
-    return { kind: "unresolved", code: codeOf(error) };
-  }
-  const settings = await settingsAbove(path);
-  return settings === null ? { kind: "ok", path } : { kind: "unsafe", path, settings };
 }
 
 type SkillsChecked =
@@ -236,19 +182,7 @@ export const run = defineCommand({
       exit: "failure",
       description: "A --ref's worktree could not be added or installed; no run started.",
     },
-    RUNS_MISMATCH: {
-      exit: "usage",
-      description: "--runs is missing or differs from the planned count.",
-    },
-    RESULTS_DIR_UNUSABLE: {
-      exit: "failure",
-      description: "EVAL_RESULTS_DIR cannot be read, created or written.",
-    },
-    RUN_FOLDER_UNSAFE: {
-      exit: "failure",
-      description: "TMPDIR lies under Claude Code settings a run would load.",
-    },
-    CLAUDE_NOT_FOUND: { exit: "failure", description: "No `claude` on PATH." },
+    ...runErrors,
     BATCH_CANCELLED: {
       exit: "failure",
       description: "The batch was cancelled; its runs were stopped and no report was written.",
@@ -336,45 +270,19 @@ export const run = defineCommand({
     };
   },
   async apply(plan, ctx) {
-    if (plan.confirmedRuns !== plan.runs) {
-      throw ctx.fail(
-        "RUNS_MISMATCH",
-        `${givenRuns(plan.confirmedRuns)}, but this batch is ${plan.runs} runs.`,
-        {
-          hint: `Check the plan and its estimate with --dry-run, then pass --runs ${plan.runs} to start it.`,
-          details: { plannedRuns: plan.runs },
-        },
-      );
-    }
-    const results = ctx.env.EVAL_RESULTS_DIR;
-    try {
-      await mkdir(results, { recursive: true });
-      await probeReportName(results, new Date(ctx.clock.now()), plan.refs);
-    } catch (error) {
-      throw ctx.fail("RESULTS_DIR_UNUSABLE", `Cannot write to ${results}: ${codeOf(error)}.`, {
-        hint: "Point EVAL_RESULTS_DIR at a folder you can write that takes file names of 255 bytes.",
+    const refuse = (refusal: Refusal) =>
+      ctx.fail(refusal.code, refusal.message, {
+        hint: refusal.hint,
+        ...(refusal.details ? { details: refusal.details } : {}),
       });
-    }
+    const mismatch = checkRuns(plan.confirmedRuns, plan.runs);
+    if (mismatch !== null) throw refuse(mismatch);
+    const results = ctx.env.EVAL_RESULTS_DIR;
+    const unusable = await checkResults(results, batchStem(new Date(ctx.clock.now()), plan.refs));
+    if (unusable !== null) throw refuse(unusable);
     const base = await runFolderBase(ctx.env.TMPDIR);
-    if (base.kind === "unresolved") {
-      throw ctx.fail(
-        "RUN_FOLDER_UNSAFE",
-        `Cannot resolve TMPDIR ${ctx.env.TMPDIR}: ${base.code}.`,
-        {
-          hint: "Point TMPDIR at an existing folder outside any checkout.",
-        },
-      );
-    }
-    if (base.kind === "unsafe") {
-      throw ctx.fail(
-        "RUN_FOLDER_UNSAFE",
-        `Run folders in ${base.path} would load ${base.settings}.`,
-        {
-          hint: "Point TMPDIR at a folder with no CLAUDE.md, CLAUDE.local.md or .claude/ in it or above it.",
-        },
-      );
-    }
-    const tempBase = base.path;
+    if (typeof base !== "string") throw refuse(base);
+    const tempBase = base;
     const token = ctx.env.CLAUDE_CODE_OAUTH_TOKEN;
     const report = async (
       records: readonly RunRecord[],
@@ -388,16 +296,16 @@ export const run = defineCommand({
         repeats: plan.repeats,
         startedAt,
       };
-      const path = await writeReport(results, meta, redact(renderReport(meta, records), token));
+      const path = await writeReport(
+        results,
+        batchStem(startedAt, plan.refs),
+        redact(renderReport(meta, records), token),
+      );
       return { ...tallyOf(records), report: path };
     };
     if (plan.runs === 0) return report([], null, new Date(ctx.clock.now()));
-    const claude = await findOnPath("claude", ctx.env.PATH);
-    if (claude === null) {
-      throw ctx.fail("CLAUDE_NOT_FOUND", "No `claude` on PATH.", {
-        hint: "Install Claude Code, or put the folder holding `claude` on PATH.",
-      });
-    }
+    const claude = await claudeOnPath(ctx.env.PATH);
+    if (typeof claude !== "string") throw refuse(claude);
     const running = plan.refs.filter((ref) => modesOf(ref.skill, plan.modes).length > 0);
     const variants = running.flatMap((ref) =>
       ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit, skill: ref.skill }],

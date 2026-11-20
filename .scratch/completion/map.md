@@ -39,7 +39,7 @@ Build order after the kernel rewrite. The sprint specs below remain the decision
 | K | Kernel rewrite (Sprints 1b, 4 decided half, 5, 6, 7) | [kernel](../kernel/spec.md), ADR 0015 | — |
 | S | Setup package: Skills sync, `SKILL_CONFLICT`, Skill checks, stale-Skills notice | [skills](../skills/spec.md), [setup](../setup/spec.md), ADR 0014 | K |
 | T | Testkit package: conformance | [testkit](../testkit/spec.md) | K, S |
-| E | Eval, then the output-under-pipes variants | [eval](../eval/spec.md), [output-under-pipes](../output-under-pipes/spec.md) | S |
+| E | Eval, then the output-under-pipes variants | [eval package](../eval-package/spec.md) (building [eval](../eval/spec.md)), [output-under-pipes](../output-under-pipes/spec.md) | S |
 | A | Auth package | [auth package](../auth-package/spec.md), porting [sign-in](../sign-in/spec.md), ADR 0013 | K |
 | 1.0 | Version 1.0 | [v1](../v1/spec.md) | all |
 
