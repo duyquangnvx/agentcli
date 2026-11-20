@@ -80,6 +80,10 @@ _Avoid_: failed request, lost request
 The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
 _Avoid_: admin, user
 
+**Token Set**:
+What signing in leaves on the machine for one CLI: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+_Avoid_: credentials, session, auth state
+
 **Skill**:
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
 _Avoid_: manual, prompt, agent docs

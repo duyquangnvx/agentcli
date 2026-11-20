@@ -1,0 +1,228 @@
+# Auth package
+
+Status: ready-for-agent
+
+This spec ports sign-in onto the rewritten kernel as a sibling package, `@duyquangnvx/agentcli-auth`. The design was grilled on 2026-11-20. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
+
+Fixed inputs, not reopened:
+
+- the [sign-in spec](../sign-in/spec.md);
+- ADRs 0001, 0005, 0011, 0012, 0013 (amended by this spec) and 0015.
+
+This spec records only where the port departs from those inputs, the kernel changes it needs, and the slices. Where it is silent, the sign-in spec holds.
+
+## Problem Statement
+
+An Author whose CLI calls an API on the Operator's behalf has no way to sign the Operator in. Writing it by hand is hard in exactly the ways an agent trips over:
+
+- The agent cannot open a browser on a remote machine, and cannot answer a prompt.
+- One blocking sign-in call hides the code the Operator must type until the call ends.
+- Agents run commands in parallel. Two refreshes that use one single-use refresh token sign the Operator out.
+- A lock left behind by a killed process blocks every later call.
+- A token kept in the environment is visible to every child process.
+
+The kernel rewrite deleted the sign-in design's only home, the `agentcli/auth` subpath, before any of it was built. The question of how a waiting `login` continues ([sign-in issue 01](../sign-in/issues/01-how-login-continues.md)) was never answered.
+
+## Solution
+
+`@duyquangnvx/agentcli-auth` exports `oauth({ clientId, metadata, scope?, tokenEnv })`. It returns three commands, `login`, `logout` and `status`, which the Author places in the tree, and an `auth` Resource that API commands list in `uses`.
+
+Sign-in uses the OAuth device flow and takes two calls:
+
+1. The first `login` returns the code and the URL at once.
+2. The agent passes them to the Operator and runs the `next` the result names. That call waits for approval.
+
+The Token Set lives in a file the CLI owns, behind a lock. `ctx.auth.token()` hands commands a fresh access token. `await ctx.auth.rejected()` turns an API's 401 into a retryable failure, or into a request to sign in again.
+
+The kernel gains three small members:
+
+- `ctx.again`, so a write command can hand back a result that continues;
+- `ctx.clock`, so waits and expiry run on a fake clock in tests;
+- a `run` option on a Resource's `fail`, so a hint can name `login` wherever the Author placed it.
+
+## User Stories
+
+Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running that CLI. Operator: the person who signs in.
+
+### Signing in
+
+1. As an Author, I want `oauth({ clientId, metadata, scope?, tokenEnv })` to give me `login`, `logout`, `status` and `auth`, so that sign-in is a few lines in my CLI.
+2. As an Author, I want to copy `metadata` from a provider's `.well-known/oauth-authorization-server` by its RFC names in camelCase, so that I do not translate field names.
+3. As an Author, I want to place `login`, `logout` and `status` anywhere in my tree, so that they fit my CLI's shape (`acme login` or `acme auth login`).
+4. As a Caller, I want the first `login` to return the user code, the verification URL and its expiry at once, so that I can pass them to the Operator straight away.
+5. As a Caller, I want a pending `login` to end stderr with `next` naming the same call, so that I know exactly what to run after relaying the code.
+6. As a Caller, I want the second `login` to wait for approval itself, polling at the provider's pace, so that I make one call instead of many.
+7. As a Caller, I want that wait to end after the default wait, or when I cancel it, with `pending` and the same codes and exit 0, so that I can call again without starting over.
+8. As a Caller, I want `login` to return `signed-in` at once when a Token Set is already stored, so that calling it is always safe.
+9. As a Caller, I want a denied sign-in to fail `LOGIN_DENIED`, so that I stop and tell the Operator.
+10. As a Caller, I want an expired device code to start a new flow, so that a slow Operator is never stuck.
+11. As a Caller, I want two `login` calls at once to share one flow, so that the Operator never gets two codes.
+12. As a Caller, I want `login --dry-run` to tell me what it would do without calling the provider, so that I can look before acting.
+13. As an Operator, I want the device code never printed, so that only the short user code leaves the machine.
+14. As a Caller, on a TTY, I want a pending `login` to end with `waiting: <command>`, so that a person reading it knows what to run.
+
+### Using the token
+
+15. As an Author, I want `uses: { auth }` on an API command and `await ctx.auth.token()` in it, so that every request carries a fresh access token.
+16. As an Author, I want a token near expiry refreshed before `plan` runs, so that a dry run sees the API as the real call will.
+17. As an Author, I want `throw await ctx.auth.rejected()` on the API's 401, so that one line turns an expired or revoked token into the right failure.
+18. As a Caller, I want a rejected token to fail `TOKEN_REJECTED`, retryable, after the store was refreshed, so that re-running the call just works.
+19. As a Caller, I want a token rejected twice in a row to fail `AUTH_REQUIRED` with a hint running `login`, so that I never loop on a revoked token.
+20. As a Caller, I want a command using `auth` while signed out to fail `AUTH_REQUIRED`, exit 5, before `plan`, with a hint naming `login`'s real path, so that I know the one call that fixes it.
+21. As an Operator, I want to set the `tokenEnv` variable, in the environment or the env file, to use a personal access token or a CI token, so that no sign-in is needed there.
+22. As a Caller, I want `--schema` and help of every command using `auth` to list `tokenEnv` and the auth Error Codes, so that I know every failure up front.
+23. As an Operator, I want refresh to survive a lost connection with the Token Set kept, so that a network blip does not sign me out.
+24. As an Operator, I want concurrent calls to send one refresh, so that a rotating refresh token never signs me out.
+
+### The store
+
+25. As an Operator, I want the Token Set in my config folder, at mode 0600 in a folder of mode 0700, so that other users cannot read it.
+26. As an Operator, I want that mode set even on a folder that already existed with looser rights, so that a past mistake does not leak tokens.
+27. As an Operator, I want every write to replace the file in one rename, from a temporary file of its own, so that a crash or a concurrent write never leaves half a file.
+28. As an Operator, I want a lock left by a killed process taken over, so that a crash never blocks every later call.
+29. As a Caller, I want waiting for a held lock to end after a bound, or when I cancel, failing `UNAVAILABLE`, so that a call never hangs.
+30. As a Caller, I want a damaged store to fail `TOKEN_STORE_UNREADABLE` with a hint running `logout`, and with none of the file's content, so that I can recover without leaking a token.
+31. As a Caller, I want a provider answer I cannot use, a non-JSON body included, to fail `AUTH_PROVIDER_INVALID`, so that a provider fault is named and not a crash.
+
+### Signing out and checking
+
+32. As a Caller, I want `logout` to revoke the token when the provider supports it, then clear the store, so that a leaked token stops working.
+33. As a Caller, I want `logout` to succeed when already signed out, so that it is safe to repeat.
+34. As a Caller, I want a failed revocation logged and the store still cleared, so that signing out always works locally.
+35. As a Caller, I want `logout --dry-run` to say whether it would revoke and clear, so that I can look before acting.
+36. As a Caller, I want `status` to say whether I am signed in, and whether the token comes from the environment or the store, without calling the provider, so that I check identity before acting and never fail on a lost connection.
+37. As a Caller, I want nothing `status`, `login` or `logout` prints to hold a token, so that my transcript never leaks one.
+
+### Kernel
+
+38. As an Author, I want `ctx.again(output)` in a write command's `apply`, so that a result can continue with the same call, `next` rendered by the framework.
+39. As an Author, I want `ctx.clock` in commands and Resources, so that waits and expiry use the clock `cli.run` was given and tests run instantly.
+40. As an Author, I want a Resource's `fail` to take `run`, so that a Resource's hint can name a command by its definition, as a command's can.
+
+### Building agentcli
+
+41. As a Maintainer, I want a fixture CLI using `oauth` to pass `checkConformance` with nothing skipped, so that auth keeps the Contract from outside.
+42. As a Maintainer, I want `test:pack` to install the kernel and auth tarballs side by side and run a CLI using `oauth`, so that the published pair works.
+43. As a Maintainer, I want auth versioned and released with the kernel, so that the pair always matches.
+44. As an Author, I want a how-to "Sign in to an API", so that I wire it up right the first time.
+
+## Implementation Decisions
+
+### Package
+
+- `@duyquangnvx/agentcli-auth` lives in `packages/auth`. It has the kernel and zod as peerDependencies, and the build config and `source` export condition setup uses. It imports only the kernel's public entry, `zod` and `node:` builtins. It has no runtime dependency: the token store, the lock and the device flow are ours.
+- It is versioned with the kernel and released with it, beside setup and testkit. The root typecheck covers its build config.
+- The sign-in spec's Biome boundary rules are dropped: the package boundary enforces them (ADR 0015).
+- zod validates every provider response and every file the store reads, since both are external input.
+
+### Interface
+
+- `oauth({ clientId, metadata, scope?, tokenEnv }) → { login, logout, status, auth }`, as in the sign-in spec.
+- The store's folder is `configDir(ctx.cli, ctx.env)/auth/`. `login`, `logout`, `status` and `auth` each declare `HOME` and `XDG_CONFIG_HOME` as optional variables, as setup does, so a test points them at a scratch folder through `cli.run`'s `env`.
+
+### Kernel change: `ctx.again`
+
+- `ctx.again(output)` is on the Context of `apply` for a `write` command that is not a Job Command. Returning it makes the data `output`, checked against `output` like any result, and the call ends with exit 0 and a Next Line.
+- The kernel builds `next.command` from the call's own input, the way it builds a job's status call, with no `--dry-run`. It carries no cursor.
+- On a TTY the line reads `waiting: <command>`, not a job's `still running:`. Root help's output contract says that `next` may also repeat a write that is still waiting.
+- `Again` is nominal, like `Resume`: only `ctx.again` makes one. `again` is already a reserved `uses` key.
+- `destructive` commands and Job Commands do not get it. A destructive repeat would have to carry `--confirm`, and a job already continues through `resume`. No command needs either.
+
+### Kernel change: `ctx.clock`
+
+- `ctx.clock`, the `Clock` `{ now(), sleep(ms, signal) }`, is on every command's Context and on the ResourceContext. It is the clock `cli.run` was given, and the system clock under `main`. `clock` joins the reserved `uses` keys.
+- `Clock.now()` returns milliseconds since the Unix epoch, and the system clock reads `Date.now()`. Today it reads `performance.now()`, which only works within one process. A Token Set's expiry is written by one process and read by another. A job's wait only measures differences, so it is unaffected.
+- The kernel exports `DEFAULT_WAIT_S`, so that `login`'s wait is the job wait and not a copy of it.
+
+### Kernel change: `run` on a Resource's `fail`
+
+- The ResourceContext's `fail` takes `run: { command, input }`, as a command's `ctx.fail` does, and renders `Run: <command line>` into the hint.
+- `auth` uses it for every `AUTH_REQUIRED` hint and every `TOKEN_STORE_UNREADABLE` hint. That `fail` is captured in `create`, so that `rejected()` can use it during `run` or `apply`.
+
+### `login`
+
+- `apply` returns `ctx.again(pending)` for a pending result and plain `{ state: "signed-in" }` otherwise. This answers [sign-in issue 01](../sign-in/issues/01-how-login-continues.md).
+- `login` has no `--wait`. It polls for at most `DEFAULT_WAIT_S` or until the flow expires, whichever comes first. Each sleep is `ctx.clock.sleep`, which ends when the call is cancelled. A cancelled wait returns `pending`, exit 0, inside the kernel's grace.
+- The `interval` and `slow_down` rules hold as in the sign-in spec, measured on `ctx.clock`.
+
+### Token store and lock
+
+- Each write goes to a temporary file whose name is unique to that write, in the same folder, and is then renamed over the old file. A fixed temporary name would let two writers clobber each other.
+- The `auth/` folder is created at 0700 and also chmodded to 0700 when it already exists. `tokens.json` and `device.json` are 0600.
+- The lock file holds the holder's `pid` and the time it was taken, by `ctx.clock`. The sign-in spec's process start time is dropped, because no portable way reads another process's start time.
+- A lock is stale when its pid no longer exists, or when it is older than `LOCK_STALE_MS`. A pid exists when `process.kill(pid, 0)` succeeds or fails with `EPERM`. The age bound covers a pid that was reused.
+- Every refresh runs under the lock, after the Token Set is read again: in `create`, in `token()` and in `rejected()`, whether or not an access token is cached.
+- `expiresAt` is stored as epoch milliseconds from `ctx.clock.now()` plus `expires_in`. A response without `expires_in` stores no `expiresAt`.
+
+### Provider answers
+
+- A response body that is not JSON, or that is JSON of the wrong shape, fails `AUTH_PROVIDER_INVALID`. So does an OAuth error the flow has no rule for, such as `invalid_client` or `invalid_scope`. Its `details.error` holds the RFC 6749 error code when the code is made only of the characters RFC 6749 allows. Neither the message nor the details carry any other text from the response.
+- A 5xx answer from the token endpoint fails `UNAVAILABLE`, and the Token Set is kept. A connection lost or a deadline missed fails as `ctx.fetch` already fails, `UNAVAILABLE` or `UNANSWERED`.
+
+### Example and eval
+
+- The example `todo` CLI does not gain auth, because it calls no API.
+- A fixture CLI in the auth package's tests places `login`, `logout` and `status`, and an API command with `uses: { auth }`. That command calls a fake API, which answers 401 to a token the test revoked.
+- The eval task for the two-call flow moves to the eval package.
+
+### Docs and ADR
+
+- A how-to, "Sign in to an API", goes in the kernel package's docs beside the other how-tos, with the content the sign-in spec lists. It says plainly that no real provider has been tried yet.
+- ADR 0013 is amended so that the code lives in the `@duyquangnvx/agentcli-auth` package rather than `src/auth/`, and so that `login` continues through `ctx.again`. It moves to `accepted` when slice 05 lands.
+- The sign-in tickets point here: 01 gets its answer, and 02 to 05 are built by this spec. [Sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md) stays `ready-for-human`, blocked by slice 04, and gates 1.0 as the completion map says.
+
+### Author API
+
+Where the build departs from or settles what the inputs left open, slice by slice: (filled in as slices land.)
+
+### Slices
+
+One ticket each under [issues/](issues/), in this order, with no release between them:
+
+| # | Slice |
+|---|---|
+| 01 | Kernel: `ctx.again`, `ctx.clock` (epoch `now`), `run` on a Resource's `fail`, export `DEFAULT_WAIT_S` |
+| 02 | Package skeleton, `test:pack` and release for kernel + auth, the token store and lock, `status`, and `auth` reading `tokenEnv` or the stored Token Set without refresh; `rejected()` with `tokenEnv` |
+| 03 | `login`: the two-call device flow against a fake RFC 8628 server |
+| 04 | Refresh in `create` and `token()`, and `rejected()` against the store |
+| 05 | `logout` with revocation, the fixture CLI's conformance test, the how-to, ADR 0013 accepted, the sign-in tickets closed |
+
+## Testing Decisions
+
+- **What a good test is:** a test runs a CLI the way a Caller does and asserts on what comes out: exit code, data, stderr, the files in the scratch config folder and their modes, and the requests the fake server received. It never reaches into the package's internals, and no test recomputes the expected value with the code under test.
+- **Seams:** the same three the setup and testkit packages use, and no new one.
+  - **`cli.run(argv, options)`, in-process.** This is the main seam, for every behaviour of `login`, `logout`, `status`, `auth`, refresh and `rejected()`.
+    - `options.fetch` is a fake server implementing RFC 8628, RFC 6749 and RFC 7009, plus the fake API. It covers each optional field both ways: `interval`, `expires_in`, `refresh_token` in a refresh answer, and `verification_uri_complete`.
+    - `options.env` points `XDG_CONFIG_HOME` at a scratch folder, and sets `tokenEnv` when a test needs it.
+    - `options.clock` is a fake clock, so the 5 s interval, `slow_down`, `DEFAULT_WAIT_S`, `LOCK_WAIT_MS`, `LOCK_STALE_MS` and expiry run instantly.
+    - Concurrency is tested with several `cli.run` calls at once.
+    - A dead holder is tested with a lock file the test writes, holding a pid that does not exist.
+  - **A spawned fixture CLI under `checkConformance`**, in the `spawned` vitest project, with nothing skipped.
+  - **`test:pack`**, which installs the kernel and auth tarballs, type-checks a CLI using `oauth`, and runs its `status`.
+- **Kernel changes** are tested at the kernel's existing seams. A command defined in the test calls `ctx.again` and `ctx.clock` through `cli.run`. A Resource defined in the test fails with `run`. Type-level tests show that `again` is absent from `run`, from a read's Context, from a destructive command's Context and from a job's `apply`.
+- **Acceptance:** [behaviours.md](behaviours.md) lists every checkbox from sign-in issues 02 to 05, rewritten where this spec changes them, plus this spec's own behaviours. A slice is done when every line in its groups has a test.
+- **Prior art:**
+  - The setup package's tests, which fake a Resource through `cli.run` and use scratch `HOME` and config folders.
+  - The kernel's job tests, which use a fake `Clock`.
+  - The testkit's example conformance test.
+- **Platform:** only POSIX file modes are asserted. The suite has run only on macOS.
+- **How slices are built:** test-first (`/tdd`), one behaviour at a time.
+
+## Out of Scope
+
+- A real provider: [sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md), `ready-for-human`.
+- Auth in the example `todo` CLI, and the eval task.
+- Windows guarantees: the store writes the same files, but nothing is tested there.
+- Everything the sign-in spec lists as out of scope: the browser flow, discovery, the keychain, resource indicators, client credentials and token exchange.
+- Publishing.
+
+## Further Notes
+
+- [logto-io/cli-auth](https://github.com/logto-io/cli-auth) was read again on 2026-11-20, at `0.1.0-beta.0`. ADR 0013's rejection stands:
+  - Its lock spins forever, with no takeover and no timeout.
+  - Its device flow blocks the agent.
+  - Its store uses a fixed temporary name, does not chmod a folder that already exists, and requires `expires_in`.
+  - It refreshes without the lock when no access token is cached.
+
+  Each of these is a regression line in [behaviours.md](behaviours.md).
+- `login`'s wait is the job wait, 600 s, because Claude Code moves a long call to the background rather than killing it (completion map, decisions). On a harness that kills long calls, the Caller cancels, and `login` returns `pending`.

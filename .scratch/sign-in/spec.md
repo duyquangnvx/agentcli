@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Built by [the auth package spec](../auth-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-auth` and records where the port departs from it.
+
 ## Why
 
 A CLI that calls an API on the Operator's behalf needs them to sign in once, from an agent that cannot open a browser on a remote machine and cannot answer a prompt, and then keep working for hours without calling them back. See [ADR 0013](../../docs/adr/0013-sign-in-tokens-behind-a-resource.md), which moves to `accepted` when this lands. Sprint 8 of [the completion map](../completion/map.md). Researched against [Logto's CLI auth article](https://blog.logto.io/cli-authentication-methods).
