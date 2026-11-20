@@ -1,6 +1,8 @@
 # 01: Declare a Target and confirm with `--confirm`
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `target` on `defineCommand`, its type and `createCli` rules, and `--confirm <value>` replacing `--yes` on `destructive` commands, with `CONFIRMATION_REQUIRED` and `CONFIRMATION_MISMATCH` in the gate order of the spec. Help examples of a destructive command render the `--dry-run` form and the `--confirm` line explains the flag; `render` never adds it. A `write` or `destructive` command without `output` becomes a `createCli` issue; the example's `add`, `done` and `remove` already declare one. The example's `remove` declares `target: "id"`. The testkit's `destructive-guard` takes the confirmed call only from the `dryRun` line and never runs it ([testkit](../../testkit/spec.md)). `--yes` goes everywhere it lives: `README.md`, `docs/how-to/add-a-command.md`, `docs/how-to/test-a-cli.md` (its `clear` gains a scope Target), the `CONFIRMATION_REQUIRED` description, doc comments and hints in `src/`, the synonym table, `test/`, and `.agents/skills/agent-friendly-cli`. See `../spec.md`.
 

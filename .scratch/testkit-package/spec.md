@@ -1,6 +1,6 @@
 # Testkit package
 
-Status: ready-for-agent
+Status: resolved
 
 This spec ports the conformance testkit onto the rewritten kernel as a sibling package, `@duyquangnvx/agentcli-testkit`. The design was grilled on 2026-11-19. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
 

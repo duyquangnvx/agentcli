@@ -1,6 +1,6 @@
 # 08: ctx.fetch and openFile
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 06
 

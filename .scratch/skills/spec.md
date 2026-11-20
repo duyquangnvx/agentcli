@@ -1,6 +1,6 @@
 # Skills and docs
 
-Status: ready-for-agent
+Status: resolved
 
 The setup half is built by [the setup package spec](../setup-package/spec.md), which records where the port departs from it.
 

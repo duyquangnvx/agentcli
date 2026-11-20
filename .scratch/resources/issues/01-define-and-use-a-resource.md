@@ -1,6 +1,8 @@
 # 01: Define a resource and use it from a command
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `defineResource({ env?, errors?, create, dispose? })` and `uses` on `defineCommand`, typed into `ctx`; the resource's `env` and `errors` joined into the command's; reserved `uses` keys rejected; one instance per call, created before `plan`/`run` and disposed after under `DISPOSE_GRACE_MS`; the phase-aware `fetch` in `create`; `RunOptions.resources` with `replace`. No resources using resources yet. See `../spec.md`.
 

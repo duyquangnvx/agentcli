@@ -1,6 +1,6 @@
 # 06: write commands and dry run
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 05
 

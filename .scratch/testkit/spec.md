@@ -1,6 +1,6 @@
 # Conformance testkit
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the testkit package spec](../testkit-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-testkit` and records where the port departs from it.
 

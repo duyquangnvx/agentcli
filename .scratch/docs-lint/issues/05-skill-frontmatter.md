@@ -1,6 +1,8 @@
 # 05: `SKILL.md` frontmatter matches its folder and the Agent Skills limits
 
-Status: ready-for-agent
+Status: wontfix
+
+Dropped with [docs-lint](../spec.md).
 
 **What to build:** `checkDocs` fails a declared Skill whose `SKILL.md` frontmatter `name` differs from its folder's name, or breaks the Agent Skills limits on `name` and `description`, as `doc-skill`. See `../spec.md` "What fails".
 

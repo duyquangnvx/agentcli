@@ -1,6 +1,6 @@
 # 10: Job Commands
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 09
 

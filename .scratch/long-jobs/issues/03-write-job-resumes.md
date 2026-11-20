@@ -1,6 +1,8 @@
 # 03: A write job resumes at its status command
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `job: { resume: statusCommand }` on a `write` or `destructive` command, `ctx.resume(statusInput)` returned from `apply`, and the framework continuing with the status command's checks under the remaining wait. `createCli` checks the status command is a read job in the tree. A failed check after `apply` names the status command in its hint. See `../spec.md`.
 

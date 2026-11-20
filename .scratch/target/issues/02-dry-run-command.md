@@ -1,6 +1,8 @@
 # 02: Every dry run hands back the call to run
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** Every dry run ends stderr with `{"dryRun":{"command":…}}`: the same call without `--dry-run` and `--fields`, with no `--json` (output is JSON when piped), plus `--confirm <value>` for a `destructive` command. A TTY prints `run: <command>` after "dry run: nothing was changed". `RunResult.dryRun` and `OUTPUT_CONTRACT` follow. The testkit's `destructive-guard` checks the dry run's command against `--schema` without running it. ADR 0010 moves to `accepted`. See `../spec.md`.
 

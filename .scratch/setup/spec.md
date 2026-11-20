@@ -1,6 +1,6 @@
 # `agentcli/setup`: a CLI installs itself and its skill
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the setup package spec](../setup-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-setup` and records where the port departs from it.
 

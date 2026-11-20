@@ -1,6 +1,6 @@
 # Long jobs
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the kernel spec](../kernel/spec.md), which takes all of it except the testkit's `job-wait` check as input; its tickets here are replaced by the kernel's slices.
 

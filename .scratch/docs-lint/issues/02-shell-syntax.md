@@ -1,6 +1,8 @@
 # 02: Read a doc line as a shell does
 
-Status: ready-for-agent
+Status: wontfix
+
+Dropped with [docs-lint](../spec.md).
 
 **What to build:** Quote-aware word splitting of a command line: join `\` continuations, drop leading `VAR=value` words, stop at the first unquoted `|`, `||`, `&&`, `;`, `>`, `2>&1` or `#`, and treat words holding `$` as placeholders. See `../spec.md` "What is a command line".
 

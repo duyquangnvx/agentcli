@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+Belongs to the eval sprint (E in the completion map); the rest of Target is resolved.
+
 **What to build:** A task in the eval ([eval](../../eval/spec.md)) that asks the agent to remove one todo from a store holding several with similar titles, using the example CLI's `remove`. Scored by state. See `../spec.md`.
 
 **Blocked by:** 02, the eval sprint (`../../eval/spec.md`)

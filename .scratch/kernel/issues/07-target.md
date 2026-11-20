@@ -1,6 +1,6 @@
 # 07: destructive commands and Target
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 06
 

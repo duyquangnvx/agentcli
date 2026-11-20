@@ -1,6 +1,8 @@
 # 02: Help, docs and hints never show inline JSON input
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** Help's `--input` line names `@file` and `-` only; the two hints in `src/input.ts` and README and how-tos use `--input @file.json` or `--input -` with a heredoc; docs lint fails a documented `--input` whose value starts with `{` or `[`. Inline JSON still parses. See `../spec.md`.
 

@@ -1,6 +1,6 @@
 # Calling conventions
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the kernel spec](../kernel/spec.md), which takes all of it as input; its tickets here are replaced by the kernel's slices.
 

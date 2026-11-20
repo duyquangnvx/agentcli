@@ -1,6 +1,6 @@
 # 09: Resources, scope and cancellation
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 07, 08
 

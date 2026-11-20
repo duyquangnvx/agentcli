@@ -1,6 +1,6 @@
 # Kernel
 
-Status: ready-for-agent
+Status: resolved
 
 The kernel rewritten from scratch on the `kernel-rewrite` branch, built straight to the end state the grilled sprint specs describe instead of sprint by sprint on v0.1.3. Grilled 2026-11-18. Domain terms are in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary (module, interface, seam, adapter, depth) is the `codebase-design` skill's. It supersedes [completion/architecture.md](../completion/architecture.md) and builds the kernel parts of the sprint specs listed under Inputs.
 

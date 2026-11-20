@@ -1,6 +1,8 @@
 # 03: Cancel on SIGINT and SIGTERM
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `RunOptions.signal`, aborted by `main()` on SIGINT or SIGTERM with handlers installed per call; `ctx.signal` passed to `create`, `run`, `plan` and `apply`; `ctx.fetch` combining it with its deadline and classifying a cancelled request as a missed deadline; the call's own outcome within `ABORT_GRACE_MS`, then `dispose` under its own grace and exit 130 or 143 with no Error Line; a second signal exits at once. See `../spec.md`.
 

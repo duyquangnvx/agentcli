@@ -1,6 +1,8 @@
 # 02: Resources that use other resources
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `uses` on `defineResource`. Instances shared per definition, created in dependency order, disposed in reverse; a failed `create` disposes what was created; environment and errors joined transitively; `createCli` issues for one variable with two schemas, one code with two Exit Classes, and an `undefined` resource. The how-to "Share a resource between commands"; ADR 0011 moves to `accepted`. See `../spec.md`.
 

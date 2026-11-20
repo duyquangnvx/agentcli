@@ -1,6 +1,6 @@
 # 04: --input, --fields, env and env file
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 03
 

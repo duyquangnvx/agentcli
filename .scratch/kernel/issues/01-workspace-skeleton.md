@@ -1,6 +1,6 @@
 # 01: Workspace skeleton
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:** Cut the pnpm workspace: `packages/agentcli` (the kernel, empty public entry), `examples/todo` (a private package on `workspace:*`, ported command by command in later slices), root Biome/lefthook/vitest, per-package `tsconfig.build.json` and `test:pack`, the `source` export condition. Delete `src/`, `test/`, `example/` (its commands, docs and package.json move to `examples/todo`; its Skill folder stays as data for the setup package), `scripts/test-pack.ts` reworked per package, and the how-tos that describe deleted parts. See `../spec.md` (Layout, Branch and release).
 

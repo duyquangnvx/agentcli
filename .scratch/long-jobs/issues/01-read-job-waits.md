@@ -1,6 +1,8 @@
 # 01: A read job waits until done or `--wait`
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `job: { done }` on a `read` command; the framework re-calls `run` with backoff until `done` or the wait ends. `--wait` added through the Job Command's input, `0` to `MAX_WAIT_S`, default `DEFAULT_WAIT_S`. `next` as `{ command, cursor? }`, `still running:` on a TTY, and `OUTPUT_CONTRACT` describing a running job. `--schema` marks the job, and the testkit appends `--wait 0` to every Job Command it runs. Fixture CLI in `test/` with a fake server. See `../spec.md`.
 

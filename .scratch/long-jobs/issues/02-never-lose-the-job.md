@@ -1,6 +1,8 @@
 # 02: A signal or a failed check never loses the job
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** SIGINT or SIGTERM while waiting ends the sleep, abandons a check in flight and returns the latest status with `next`, exit 0, within `ABORT_GRACE_MS`. A failure with no status seen ends as that failure. See `../spec.md`.
 

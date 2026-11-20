@@ -1,6 +1,6 @@
 # Setup package
 
-Status: ready-for-agent
+Status: resolved
 
 This spec ports `setup` and the Skill sync onto the rewritten kernel. They become a sibling package, `@duyquangnvx/agentcli-setup`. The design was grilled on 2026-11-19. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md), and design vocabulary comes from the `codebase-design` skill. Two specs are fixed inputs and are not reopened: [setup](../setup/spec.md), for npm, `setup`, `update` and the Error Codes, and [skills](../skills/spec.md), for the sync, the record and docs. This spec records only where the port departs from them, and the slices.
 

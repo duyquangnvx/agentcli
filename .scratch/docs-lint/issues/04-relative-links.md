@@ -1,6 +1,8 @@
 # 04: Relative links resolve
 
-Status: ready-for-agent
+Status: wontfix
+
+Dropped with [docs-lint](../spec.md).
 
 **What to build:** `checkDocs` fails a relative Markdown link to a file that does not exist as `doc-link`, resolving `docs/…` from a `SKILL.md` against the declared docs folder, as it will be once installed. See `../spec.md` "What fails".
 

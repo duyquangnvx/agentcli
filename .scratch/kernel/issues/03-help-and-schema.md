@@ -1,6 +1,6 @@
 # 03: Help, --schema, --version, usage errors
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 02
 

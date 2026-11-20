@@ -1,6 +1,6 @@
 # Sign-in
 
-Status: ready-for-agent
+Status: resolved
 
 Built by [the auth package spec](../auth-package/spec.md), which ports it onto the rewritten kernel as `@duyquangnvx/agentcli-auth` and records where the port departs from it.
 

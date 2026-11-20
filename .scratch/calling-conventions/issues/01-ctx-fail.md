@@ -1,6 +1,8 @@
 # 01: A failure takes its exit code from the declaration
 
-Status: ready-for-agent
+Status: resolved
+
+Replaced by [the kernel spec](../../kernel/spec.md)'s slices, which built it.
 
 **What to build:** `ctx.fail(code, message, options)` typed by the command's `errors`; `CliError` without `exitCode`, taking its Exit Class from the running command's declaration wherever it is thrown; an undeclared code failing as `INTERNAL`; `UsageError` removed. The example, `src/setup/` (`SETUP_ERRORS` and its `exitCode` repeats), README and how-tos switch over; `findTodo` keeps `new CliError("NOT_FOUND", …)`. See `../spec.md`.
 

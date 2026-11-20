@@ -1,6 +1,8 @@
 # 01: `checkDocs` over fenced code blocks
 
-Status: ready-for-agent
+Status: wontfix
+
+Dropped with [docs-lint](../spec.md).
 
 **What to build:** `checkDocs({ cli, files? })` in `agentcli/testkit`, in `src/testkit/docs.ts`, reading the declared Skills and docs and finding command lines in fenced blocks (no language, `sh`, `bash`, `zsh`, `console`, `shell`, `shell-session`; optional `$ `), failing unknown commands and flags, wrong enum values or types, and extra positionals through the real parser as `doc-command` failures with `file` and `line`. See `../spec.md`.
 

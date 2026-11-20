@@ -1,6 +1,6 @@
 # 11: Package metadata
 
-Status: ready-for-agent
+Status: resolved
 
 Blocked by: 04
 
