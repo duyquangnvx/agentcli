@@ -43,7 +43,7 @@ export async function startDeviceFlow(call: ProviderCall, client: Client): Promi
   const answer = await read(
     call,
     await post(
-      call,
+      call.fetch,
       client.deviceAuthorizationEndpoint,
       form({ client_id: client.clientId, scope: client.scope }),
     ),
@@ -74,7 +74,7 @@ export async function pollDeviceFlow(
   const answer = await read(
     call,
     await post(
-      call,
+      call.fetch,
       client.tokenEndpoint,
       form({ grant_type: DEVICE_GRANT, device_code: flow.deviceCode, client_id: client.clientId }),
       timeoutMs,

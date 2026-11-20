@@ -52,12 +52,12 @@ export const form = (fields: Readonly<Record<string, string | undefined>>): URLS
   );
 
 export const post = (
-  call: ProviderCall,
+  fetch: CtxFetch,
   url: string,
   body: URLSearchParams,
   timeoutMs?: number,
 ): Promise<Response> =>
-  call.fetch(url, {
+  fetch(url, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body,
@@ -132,7 +132,7 @@ export async function refreshTokenSet(
   const answer = await read(
     call,
     await post(
-      call,
+      call.fetch,
       client.tokenEndpoint,
       form({ grant_type: REFRESH_GRANT, refresh_token: refreshToken, client_id: client.clientId }),
     ),

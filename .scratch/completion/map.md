@@ -40,7 +40,7 @@ Build order after the kernel rewrite. The sprint specs below remain the decision
 | S | Setup package: Skills sync, `SKILL_CONFLICT`, Skill checks, stale-Skills notice | [skills](../skills/spec.md), [setup](../setup/spec.md), ADR 0014 | K |
 | T | Testkit package: conformance | [testkit](../testkit/spec.md) | K, S |
 | E | Eval, then the output-under-pipes variants | [eval](../eval/spec.md), [output-under-pipes](../output-under-pipes/spec.md) | S |
-| A | Auth package | [sign-in](../sign-in/spec.md), ADR 0013 | K |
+| A | Auth package | [auth package](../auth-package/spec.md), porting [sign-in](../sign-in/spec.md), ADR 0013 | K |
 | 1.0 | Version 1.0 | [v1](../v1/spec.md) | all |
 
 ## Fog
@@ -48,5 +48,5 @@ Build order after the kernel rewrite. The sprint specs below remain the decision
 - `doctor`: whether a CLI needs one once setup and auth exist ([kernel](../kernel/spec.md), Fog).
 
 - Sprint 4: which log and list-format variants win, once the eval runs.
-- Sprint 8: no real OAuth provider tried yet; the design follows the RFCs, and a check against ztask's sign-in comes before the how-to.
+- Sprint 8: no real OAuth provider tried yet; the design follows the RFCs, and the how-to says so. The check against ztask's sign-in ([sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md)) gates 1.0.
 - After the last sprint: review every decision and spec for a design narrowed to one case where the need is general (as the app context first was to `{ api }`).

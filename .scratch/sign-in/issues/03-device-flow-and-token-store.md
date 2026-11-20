@@ -1,6 +1,8 @@
 # 03: Two-call device flow and the token store
 
-Status: needs-info
+Status: resolved
+
+Built by ../../auth-package/spec.md
 
 **What to build:** `login` with the two-call device flow, `plan`, `next` repeating the call through the mechanism issue 01 chooses, and the outcomes in `../spec.md`; the token store in `<config folder>/auth/` with atomic writes and modes; the lock with `O_EXCL`, stale-lock takeover, `LOCK_WAIT_MS` and `ctx.signal`; `TOKEN_STORE_UNREADABLE` and `AUTH_PROVIDER_INVALID`; `auth` reading the stored set. Fake RFC 8628 server in tests.
 

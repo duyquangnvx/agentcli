@@ -1,6 +1,6 @@
 # Auth package
 
-Status: ready-for-agent
+Status: resolved
 
 This spec ports sign-in onto the rewritten kernel as a sibling package, `@duyquangnvx/agentcli-auth`. The design was grilled on 2026-11-20. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
 
@@ -239,6 +239,17 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - **Access token syntax.** An access token must be RFC 6750 §2.1 `b64token` (`[A-Za-z0-9-._~+/]+=*`) in a provider answer, `login`'s or a refresh's, else `AUTH_PROVIDER_INVALID` with the fixed message, before anything is stored; a stored one outside it makes the store damaged. Otherwise a token holding CR or LF would replace a good set and then fail `INTERNAL` when the header is built. A `tokenEnv` value is the Operator's and is not checked.
 - **A cancel during a refresh** fails as `ctx.fetch` fails a cancelled POST, keeps the old set and releases the lock.
 - **The fixture** has `token` (the former `api`, returning the token it would send), `api` (a read that calls the fake API with `await ctx.auth.token()` and throws `await ctx.auth.rejected(token)` on 401), `twice` (two requests at once with one token) and `update` (a write whose `plan` reads the API and whose `apply` POSTs to it). The fake provider answers the refresh grant (any refresh token not spent by rotation is valid; `rotate: false` sends none back), scripts refresh answers, including a connection refused and an answer lost after rotating, answers the fake API 401 for a token the test revoked or for every token, and answers a form that repeats a parameter as `invalid_request`.
+
+**Slice 05 (`logout`, conformance, docs):**
+
+- **Output.** `logout` returns `{ revoked, cleared }`: whether the provider answered 200 to the revocation, and whether there was anything to clear. Signed out already, it is `{ revoked: false, cleared: false }`, exit 0. `plan`'s `revoke` is true only for a readable Token Set with `revocationEndpoint` set; `clear` is true for anything stored, a damaged file included.
+- **Revocation runs under the lock**, after reading both files again, so a concurrent refresh cannot rotate the refresh token between the read and the clear. `ctx.fetch`'s 30 s deadline keeps it inside `LOCK_WAIT_MS`. It sends the endpoint copy `oauth()` checked, as a form POST with `token`, `token_type_hint` and `client_id`.
+- **A failed revocation** is one `ctx.fetch` fails (`UNAVAILABLE`, `UNANSWERED`, a cancel included) or one answered with a status other than 200. It is logged with the status or `ctx.fetch`'s message, never the body, and the store is cleared anyway. Any other error is a bug and fails `INTERNAL`.
+- **Damage.** A `tokens.json` or `device.json` that cannot be read or parsed is removed without revoking. Something other than a real directory where `auth/` belongs (a symlink or a file) is removed itself, without following it and without the lock, which cannot be taken there; otherwise `TOKEN_STORE_UNREADABLE`'s hint, which runs `logout`, would loop. With no `auth/` folder, `logout` takes no lock and creates nothing.
+- **Errors.** `logout` declares `TOKEN_STORE_BUSY` and `TOKEN_STORE_UNREADABLE` (the folder replaced between the check and the lock). It does not declare `tokenEnv`: like `login`, it manages the store whatever the variable holds.
+- **Conformance.** `packages/auth/test/bin.ts` runs the fixture CLI through `main()`, and `test/conformance.test.ts` (the `spawned` project, left out of the pre-commit hook as the other auth-free spawned suites are) runs `checkConformance` with no `skip` and no `env`. The commands using `auth` fail `AUTH_REQUIRED` in the testkit's empty config folder, and `login` and `logout` run only as dry runs, so no call reaches the network. The testkit flagged nothing. `list-limit`, `destructive-guard` and `job-wait` do not run: the fixture has no List Command, destructive command or Job Command.
+- **Docs.** The how-to is `packages/agentcli/docs/how-to/sign-in-to-an-api.md`, listed in the kernel README's Guides and linked from the auth README by its GitHub URL, since both READMEs ship. The root README's layout gains `packages/auth`. The CHANGELOG describes auth's final API once under Added, with no `**Breaking:**` line for changes made within this unreleased work.
+- `post` in `token-endpoint.ts` takes `ctx.fetch` rather than a `ProviderCall`, since revocation raises no `AUTH_PROVIDER_INVALID`.
 
 ### Slices
 

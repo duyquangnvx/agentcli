@@ -2,7 +2,7 @@
 
 Sign-in for a CLI built on [`@duyquangnvx/agentcli`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/README.md) that calls an API on the Operator's behalf. `oauth()` gives the CLI `login`, `logout` and `status` commands and an `auth` Resource that hands API commands the Operator's token. The Token Set lives in the CLI's config folder, at mode 0600, behind a lock.
 
-Work in progress: `login`, `status` and `auth` work, with the token from the environment or from the Token Set `login` stored, refreshed near expiry and after the API rejects it; `logout` is not built yet.
+Sign-in takes two calls: the first `login` returns a code for the Operator, and the call its `next` names waits for their approval. No real provider has been tried yet; the package is tested against a fake server that follows RFC 8628, RFC 6749, RFC 6750 and RFC 7009. The how-to [Sign in to an API](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/how-to/sign-in-to-an-api.md), which also ships in the kernel package, covers the whole API and what an agent sees at each step.
 
 ```sh
 npm install @duyquangnvx/agentcli @duyquangnvx/agentcli-auth zod
@@ -45,6 +45,6 @@ export const cli = createCli({
 });
 ```
 
-`metadata` takes the provider's RFC 8414 metadata names in camelCase; `oauth()` copies them, so changing the object later has no effect. Pass `rejected` the token the rejected request carried, as `token()` returned it. `tokenEnv` names a variable that, when set in the environment or the env file, is sent instead of the stored token, for a personal access token or CI.
+`metadata` takes the provider's RFC 8414 metadata names in camelCase, each an `https://` URL; `oauth()` copies them, so changing the object later has no effect. With `revocationEndpoint`, `logout` revokes the stored token before clearing it. Pass `rejected` the token the rejected request carried, as `token()` returned it. `tokenEnv` names a variable that, when set in the environment or the env file, is sent instead of the stored token, for a personal access token or CI.
 
 The package requires Node 22+ and Zod 4.

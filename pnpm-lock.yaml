@@ -219,6 +219,9 @@ importers:
       '@duyquangnvx/agentcli':
         specifier: workspace:*
         version: link:../agentcli
+      '@duyquangnvx/agentcli-testkit':
+        specifier: workspace:*
+        version: link:../testkit
 
   packages/setup:
     dependencies:

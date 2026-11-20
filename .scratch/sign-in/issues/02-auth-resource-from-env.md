@@ -1,6 +1,8 @@
 # 02: `oauth` with an `auth` Resource reading `tokenEnv`
 
-Status: ready-for-agent
+Status: resolved
+
+Built by ../../auth-package/spec.md
 
 **What to build:** The `agentcli/auth` subpath with `oauth(...)` returning `{ login, logout, status, auth }`; the `auth` Resource reading only the `tokenEnv` variable, declaring its Error Codes, failing `AUTH_REQUIRED` when unset, and `ctx.auth.rejected()`. `login`, `logout` and `status` are placeholders until 03 and 05. The Biome boundary, `exports` and `test:pack`. See `../spec.md`.
 

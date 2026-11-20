@@ -59,6 +59,7 @@ export const { login, logout, status, auth } = oauth({
   metadata: {
     tokenEndpoint: "https://id.example.com/token",
     deviceAuthorizationEndpoint: "https://id.example.com/device",
+    revocationEndpoint: "https://id.example.com/revoke",
   },
   tokenEnv: TOKEN_ENV,
 });

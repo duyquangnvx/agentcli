@@ -1,6 +1,8 @@
 # 05: `logout`, `status`, the how-to and the eval task
 
-Status: ready-for-agent
+Status: resolved
+
+Built by ../../auth-package/spec.md
 
 **What to build:** `logout` with its `plan` and `apply`, and `status`, as in `../spec.md`; the how-to "Sign in to an API"; `login`, `logout` and `status` in the example CLI against a fake provider the eval harness starts as its own process, and the eval task for the two-call flow. ADR 0013 moves to `accepted`.
 

@@ -2,6 +2,7 @@ import type { Clock } from "@duyquangnvx/agentcli";
 
 export const DEVICE_ENDPOINT = "https://id.example.com/device";
 export const TOKEN_ENDPOINT = "https://id.example.com/token";
+export const REVOCATION_ENDPOINT = "https://id.example.com/revoke";
 export const VERIFICATION_URI = "https://id.example.com/activate";
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export const REFRESH_GRANT = "refresh_token";
@@ -24,6 +25,9 @@ export type PollAnswer =
 
 /** One scripted answer of the token endpoint to a refresh: an OAuth error, a raw answer, or the connection failing before it is sent or after the provider rotated the token. */
 export type RefreshAnswer = "invalid_grant" | RawAnswer | "unreachable" | "lost";
+
+/** One scripted answer of the revocation endpoint: a raw answer, or the connection failing before it is sent. */
+export type RevocationAnswer = RawAnswer | "unreachable";
 
 export interface ProviderOptions {
   /** `interval` in the device answer; absent when undefined. */
@@ -59,9 +63,10 @@ export const refreshedRefreshOf = (k: number): string => `secret-refresh-r${k}`;
 
 const FORM = "application/x-www-form-urlencoded";
 
-/** The form fields each request requires (RFC 8628 §3.1 and §3.4, RFC 6749 §6), by endpoint and, at the token endpoint, grant. */
+/** The form fields each request requires (RFC 8628 §3.1 and §3.4, RFC 6749 §6, RFC 7009 §2.1), by endpoint and, at the token endpoint, grant. */
 const REQUIRED: Readonly<Record<string, readonly string[]>> = {
   [DEVICE_ENDPOINT]: ["client_id"],
+  [REVOCATION_ENDPOINT]: ["token", "client_id"],
   [DEVICE_GRANT]: ["grant_type", "device_code", "client_id"],
   [REFRESH_GRANT]: ["grant_type", "refresh_token", "client_id"],
 };
@@ -100,6 +105,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   const script: PollAnswer[] = [];
   const deviceScript: RawAnswer[] = [];
   const refreshScript: RefreshAnswer[] = [];
+  const revocationScript: RevocationAnswer[] = [];
   const spentRefresh = new Set<string>();
   const revokedAccess = new Set<string>();
   let rejectingAll = false;
@@ -164,10 +170,33 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     return spentRefresh.has(sent) ? oauthError("invalid_grant") : issueRefresh(sent);
   };
 
+  /** RFC 7009 §2.2: 200 for any token, valid or not; the API refuses a revoked access token from then on. */
+  const revocation = (body: Readonly<Record<string, string>>): Response => {
+    const scripted = revocationScript.shift();
+    if (scripted === "unreachable") throw networkError("ECONNREFUSED");
+    if (scripted !== undefined) return answerOf(scripted);
+    revokedAccess.add(body.token ?? "");
+    return new Response(null, { status: 200 });
+  };
+
   const apiAnswer = (bearer: string | undefined): Response =>
     bearer === undefined || rejectingAll || revokedAccess.has(bearer)
       ? new Response(JSON.stringify({ error: "invalid_token" }), { status: UNAUTHORIZED })
       : json(200, { ok: true });
+
+  /** The answer by endpoint and, at the token endpoint, grant. */
+  const answerFor = (grant: string, body: Readonly<Record<string, string>>): Response => {
+    switch (grant) {
+      case DEVICE_ENDPOINT:
+        return device();
+      case REVOCATION_ENDPOINT:
+        return revocation(body);
+      case REFRESH_GRANT:
+        return refresh(body);
+      default:
+        return token(body);
+    }
+  };
 
   const oauthAnswer = (
     url: string,
@@ -182,8 +211,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     if (headers.get("content-type") !== FORM || required.some((field) => !body[field])) {
       return oauthError("invalid_request");
     }
-    if (url === DEVICE_ENDPOINT) return device();
-    return grant === REFRESH_GRANT ? refresh(body) : token(body);
+    return answerFor(grant, body);
   };
 
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -201,7 +229,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
       at: clock.now(),
     });
     if (url === API_URL) return apiAnswer(bearer);
-    if (url !== DEVICE_ENDPOINT && url !== TOKEN_ENDPOINT) {
+    if (![DEVICE_ENDPOINT, TOKEN_ENDPOINT, REVOCATION_ENDPOINT].includes(url)) {
       return new Response("not found", { status: 404 });
     }
     // RFC 6749 §3.1: a parameter sent more than once makes the request invalid.
@@ -220,6 +248,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
       requests.filter((r) => r.url === TOKEN_ENDPOINT && r.body.grant_type === REFRESH_GRANT),
     apiCalls: () => requests.filter((r) => r.url === API_URL),
     deviceRequests: () => requests.filter((r) => r.url === DEVICE_ENDPOINT),
+    revocations: () => requests.filter((r) => r.url === REVOCATION_ENDPOINT),
     /** The Operator approves flow n (default the latest). */
     approve: (n: number = flows) => approved.add(deviceCodeOf(n)),
     /** Answers the next polls with these, in order. */
@@ -228,6 +257,8 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     answerDevice: (...answers: RawAnswer[]) => deviceScript.push(...answers),
     /** Answers the next refreshes with these, in order. */
     answerRefreshes: (...answers: RefreshAnswer[]) => refreshScript.push(...answers),
+    /** Answers the next revocations with these, in order. */
+    answerRevocations: (...answers: RevocationAnswer[]) => revocationScript.push(...answers),
     /** The API answers 401 to this access token from now on. */
     revoke: (accessToken: string) => revokedAccess.add(accessToken),
     /** The API answers 401 to every token from now on. */

@@ -1,6 +1,8 @@
 # 04: Refresh the stored token, and a token the API rejects
 
-Status: ready-for-agent
+Status: resolved
+
+Built by ../../auth-package/spec.md
 
 **What to build:** `auth`'s `create` refreshing a stored set within `REFRESH_MARGIN_S` of expiry under the lock, `token()` refreshing again in `run` or `apply`, the refresh outcomes, and `await ctx.auth.rejected()` with `TOKEN_REJECTED`, all as in `../spec.md`.
 

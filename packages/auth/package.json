@@ -24,7 +24,8 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@duyquangnvx/agentcli": "workspace:*"
+    "@duyquangnvx/agentcli": "workspace:*",
+    "@duyquangnvx/agentcli-testkit": "workspace:*"
   },
   "engines": {
     "node": ">=22"

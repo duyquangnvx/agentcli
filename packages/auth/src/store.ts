@@ -87,15 +87,23 @@ const errnoOf = (error: unknown): string | undefined =>
     ? error.code
     : undefined;
 
-/** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
-const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
+/** What stands where the store folder belongs: nothing, a real directory, or something else. */
+export type StoreFolder = "absent" | "folder" | "other";
+
+export const storeFolder = async (dir: string): Promise<StoreFolder> => {
   try {
-    if ((await lstat(dir)).isDirectory()) return true;
+    return (await lstat(dir)).isDirectory() ? "folder" : "other";
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return false;
+    if (errnoOf(error) === "ENOENT") return "absent";
     throw error;
   }
-  throw unreadable();
+};
+
+/** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
+const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
+  const folder = await storeFolder(dir);
+  if (folder === "other") throw unreadable();
+  return folder === "folder";
 };
 
 const ensureDir = async (dir: string, unreadable: () => CliError): Promise<void> => {
@@ -191,23 +199,46 @@ const look = async (path: string): Promise<Held | null> => {
 const sameFile = (a: Held, b: Held): boolean =>
   a.ino === b.ino && a.text === b.text && a.modifiedAt === b.modifiedAt;
 
+/** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
+export type StoreFile<T> =
+  | { readonly kind: "absent" }
+  | { readonly kind: "found"; readonly value: T }
+  | { readonly kind: "damaged" };
+
+const ABSENT = { kind: "absent" } as const;
+const DAMAGED = { kind: "damaged" } as const;
+
+/** Removes what stands in place of the store folder when it is not a real directory, without following it. */
+export async function removeStoreFolderEntry(dir: string): Promise<void> {
+  if ((await storeFolder(dir)) === "other") await rm(dir, { force: true });
+}
+
+const inspectStoreFile = async <T>(
+  dir: string,
+  name: string,
+  schema: z.ZodType<T>,
+): Promise<StoreFile<T>> => {
+  const folder = await storeFolder(dir);
+  if (folder !== "folder") return folder === "absent" ? ABSENT : DAMAGED;
+  let text: string;
+  try {
+    text = await readFile(join(dir, name), "utf8");
+  } catch (error) {
+    return errnoOf(error) === "ENOENT" ? ABSENT : DAMAGED;
+  }
+  const parsed = schema.safeParse(parseJson(text));
+  return parsed.success ? { kind: "found", value: parsed.data } : DAMAGED;
+};
+
 const readStoreFile = async <T>(
   dir: string,
   name: string,
   schema: z.ZodType<T>,
   unreadable: () => CliError,
 ): Promise<T | null> => {
-  if (!(await isStoreDir(dir, unreadable))) return null;
-  let text: string;
-  try {
-    text = await readFile(join(dir, name), "utf8");
-  } catch (error) {
-    if (errnoOf(error) === "ENOENT") return null;
-    throw unreadable();
-  }
-  const parsed = schema.safeParse(parseJson(text));
-  if (!parsed.success) throw unreadable();
-  return parsed.data;
+  const file = await inspectStoreFile(dir, name, schema);
+  if (file.kind === "damaged") throw unreadable();
+  return file.kind === "found" ? file.value : null;
 };
 
 const removeStoreFile = async (
@@ -220,6 +251,9 @@ const removeStoreFile = async (
 
 export const readTokenSet = (dir: string, unreadable: () => CliError): Promise<TokenSet | null> =>
   readStoreFile(dir, TOKENS_FILE, TokenSetSchema, unreadable);
+
+export const inspectTokenSet = (dir: string): Promise<StoreFile<TokenSet>> =>
+  inspectStoreFile(dir, TOKENS_FILE, TokenSetSchema);
 
 /** Call it while holding the lock. */
 export async function writeTokenSet(
@@ -239,6 +273,9 @@ export const readDeviceFlow = (
   dir: string,
   unreadable: () => CliError,
 ): Promise<DeviceFlow | null> => readStoreFile(dir, DEVICE_FILE, DeviceFlowSchema, unreadable);
+
+export const inspectDeviceFlow = (dir: string): Promise<StoreFile<DeviceFlow>> =>
+  inspectStoreFile(dir, DEVICE_FILE, DeviceFlowSchema);
 
 /** Call it while holding the lock. */
 export async function writeDeviceFlow(

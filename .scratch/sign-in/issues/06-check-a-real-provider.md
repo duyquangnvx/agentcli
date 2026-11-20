@@ -10,7 +10,13 @@ Type: prototype
 - [ ] Response content type, and whether requests need `Accept: application/json`
 - [ ] Refresh: whether a refresh token is issued, rotated, and how long it lives
 - [ ] Revocation, and what a revoked token's next API call answers (401 `invalid_token`)
+- [ ] Every endpoint it publishes is `https://`, which `oauth()` requires
+- [ ] Its access tokens are RFC 6750 `b64token` and its `token_type` is `Bearer`, else `login` and refresh fail `AUTH_PROVIDER_INVALID`
+- [ ] Its error answers use the registered OAuth codes, the only ones `details.error` carries
+- [ ] Revocation accepts `token_type_hint` and `client_id` with no client secret (RFC 7009)
 
 **Done when:** the answer is appended under `## Answer`; a difference the RFCs allow becomes a fake-server case and a test, and one they do not is recorded as unsupported.
 
-**Blocked by:** 04
+Built against the [auth package spec](../../auth-package/spec.md), whose Author API records what the build settled.
+
+**Blocked by:** ../../auth-package/issues/04-refresh-and-rejected.md

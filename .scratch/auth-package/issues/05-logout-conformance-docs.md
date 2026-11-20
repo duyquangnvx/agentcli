@@ -1,6 +1,6 @@
 # 05: `logout`, conformance, how-to, ADR
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 
@@ -14,6 +14,6 @@ See `../spec.md` (Example and eval, Docs and ADR).
 
 **Blocked by:** 04
 
-- [ ] Behaviours: `logout`, conformance and docs
-- [ ] `pnpm check` passes
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Behaviours: `logout`, conformance and docs
+- [x] `pnpm check` passes
+- [x] An `## Unreleased` line in CHANGELOG

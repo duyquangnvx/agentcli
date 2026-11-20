@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
+import { logoutCommand } from "./logout.ts";
 import { readTokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
 
@@ -48,19 +49,6 @@ const Status = z.discriminatedUnion("signedIn", [
   }),
 ]);
 
-const notBuilt = (name: string, description: string): Command =>
-  defineCommand({
-    description,
-    effect: "write",
-    input: z.object({}),
-    output: z.object({}),
-    env: StoreEnvSchema,
-    plan: () => ({}),
-    apply: () => {
-      throw new Error(`${name} is not built yet.`);
-    },
-  });
-
 const HTTPS = "https:";
 
 /** A copy of `metadata`'s endpoints, each checked to be https, since the device code and tokens go to them; later changes to `metadata` reach nothing. */
@@ -82,7 +70,7 @@ const checkedEndpoints = (metadata: OAuthMetadata): OAuthMetadata => {
 
 export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OAuth {
   const endpoints = checkedEndpoints(metadata);
-  const logout = notBuilt("logout", "Sign out: revoke the stored token and clear it.");
+  const logout = logoutCommand({ clientId, revocationEndpoint: endpoints.revocationEndpoint });
   const signOut = { run: { command: logout, input: {} } };
   const login = loginCommand({
     client: {
