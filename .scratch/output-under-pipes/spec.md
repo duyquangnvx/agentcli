@@ -1,10 +1,8 @@
 # Output under pipes
 
-Status: needs-info
+Status: ready-for-human
 
-Built by [the kernel spec](../kernel/spec.md), which takes the decided half (Framework Line before data) as input; its tickets here are replaced by the kernel's slices.
-
-The decided half is [ticket 01](issues/01-framework-line-first.md), ready for an agent; the variants wait on the eval.
+The decided half, Framework Line before data, is built by [the kernel spec](../kernel/spec.md) ([ticket 01](issues/01-framework-line-first.md), resolved). The variants were grilled on 2026-11-20, after the eval's first baseline, and are measured by tickets 02 to 05.
 
 ## Why
 
@@ -22,18 +20,29 @@ Agents often run `cli 2>&1 | head -c N`. Under that call, a log line mixes into 
 
 ### A failure under a pipe without `2>&1`
 
-`cli | head` reports `head`'s exit code, and the Error Line is on stderr, so the agent sees the failure only if the harness shows stderr. The eval's [probe](../eval/spec.md#probe) settles whether Claude Code does; if it does not, the response is decided here.
+Nothing changes. The probe ([2026-11-20](../../packages/eval/results/2026-11-20-probe.md), Claude Code 2.1.329) shows Claude Code's Bash tool result holds stderr under `| head` too, so the agent sees the Error Line; only the exit code is the pipeline's. Re-run the probe when Claude Code changes.
 
-### To measure with the eval (needs-info)
+### Variants to measure
 
-| Variant | Options | Tasks |
+| Variant | Ref | Options against today | Tasks |
+| --- | --- | --- | --- |
+| V1. Logs off a TTY | `variant/v1-silent-logs` | Off a TTY, `ctx.log` writes nothing unless the global `--verbose` is given; on a TTY, as today. Framework Lines are always written. | 2, 4, 5 |
+| V2. A List Command's result | `variant/v2-pretty` | The array indented by 2 spaces (`JSON.stringify(data, null, 2)`); other commands stay one line. | 1, 4, 7 |
+| V2. A List Command's result | `variant/v2-ndjson` | One item per line, nothing for an empty page; `next` and its cursor stay on stderr; other commands stay one line. | 1, 4, 7 |
+
+- Today is the `dev` ref, run in the same batch so every variant is compared against it on the same model and day.
+- Each variant is a local branch from `dev`, never pushed or merged, deleted once the decision is recorded. It changes the kernel only as far as its behaviour needs, with no tests or docs beyond one rule: a sentence in the example Skill or root `--help`'s output contract that the variant makes false is corrected (NDJSON: a List Command prints one JSON item per line; V1: `--verbose` appears in `--help`). The testkit, `RunResult.data` and `--fields` change only if NDJSON wins.
+- Two batches, with-Skill mode only, 5 repeats: V1 is `--ref dev --ref variant/v1-silent-logs --task 2 --task 4 --task 5`, 30 runs; V2 is `--ref dev --ref variant/v2-pretty --ref variant/v2-ndjson --task 1 --task 4 --task 7`, 45 runs. The baseline passed these tasks 5/5 with the Skill, so calls and tokens decide, not completion.
+- **A variant wins** when its report says it beats `dev` on tokens or calls in at least 2 of its 3 tasks and no task's completion drops. Otherwise today's output stays. A winner is written into this spec, with an ADR if it changes ADR 0006's "one JSON value on stdout" or ADR 0007's array `output`; NDJSON would also change the testkit's `stdout-json`, `RunResult.data`, ADR 0007's `OUTPUT_INVALID` length check and `--fields` projection.
+
+### Tickets
+
+| # | Ticket | Blocked by |
 | --- | --- | --- |
-| V1. Logs off a TTY | Always on stderr (today), or silent unless `--verbose` | 2, 4, 5 |
-| V2. A List Command's result | One-line JSON (today), pretty-printed JSON, NDJSON | 1, 4, 7 |
-
-Each variant other than today's is a throwaway ref beside `main`. Two V1 variants and three V2 variants, 3 tasks each, 5 repeats, with-Skill mode only: 75 runs. The winning variants go into this spec, and an ADR if a variant replaces ADR 0006's "one JSON value on stdout".
-
-NDJSON would also change the testkit's `stdout-json`, `RunResult.data`, ADR 0007's "`output` is an array" and its `OUTPUT_INVALID` length check, and `--fields` projection.
+| 02 | [V1 silent-logs branch](issues/02-v1-silent-logs-branch.md) | — |
+| 03 | [V2 pretty branch](issues/03-v2-pretty-branch.md) | — |
+| 04 | [V2 NDJSON branch](issues/04-v2-ndjson-branch.md) | — |
+| 05 | [Run the variants](issues/05-run-the-variants.md) | 02, 03, 04, the Maintainer's go-ahead |
 
 ## Out of scope
 
