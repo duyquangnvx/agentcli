@@ -1,5 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CliError, type Clock } from "@duyquangnvx/agentcli";
@@ -8,6 +19,8 @@ import {
   LOCK_POLL_MS,
   LOCK_STALE_MS,
   LOCK_WAIT_MS,
+  type LockContext,
+  type LockStep,
   withLock,
   writeTokenSet,
 } from "../src/store.ts";
@@ -16,7 +29,10 @@ import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 // Nothing public writes the store or takes its lock until login and refresh land, so these lines test the store at its own interface.
 
 const MODE_BITS = 0o777;
+const MS_PER_S = 1000;
+const TAKERS = 16;
 const busy = () => new CliError("TOKEN_STORE_BUSY", "The lock stayed held.");
+const unreadable = () => new CliError("TOKEN_STORE_UNREADABLE", "The store cannot be read.");
 const never = new AbortController().signal;
 
 const modeOf = async (path: string): Promise<number> => (await stat(path)).mode & MODE_BITS;
@@ -28,36 +44,107 @@ const deadPid = (): number => {
   return pid;
 };
 
-const writeLock = async (dir: string, holder: { pid: number; takenAt: number }): Promise<void> => {
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "lock"), JSON.stringify(holder));
+const lockPath = (dir: string): string => join(dir, "lock");
+const guardPath = (dir: string): string => join(dir, "lock.takeover");
+
+/** A lock or guard record as another process would have left it. */
+const writeRecord = async (
+  path: string,
+  holder: { pid: number; takenAt: number },
+): Promise<void> => {
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, JSON.stringify({ ...holder, id: randomUUID() }));
 };
 
-/** The real time, with sleeps cut to a millisecond, so many concurrent waiters interleave without running out the wait. */
-const quickClock: Clock = { now: () => Date.now(), sleep: () => delay(1) };
+const idIn = async (path: string): Promise<unknown> =>
+  (JSON.parse(await readFile(path, "utf8")) as { id?: unknown }).id;
+
+/** A promise to await and the function that settles it, to stop a call at one step until the test lets it go on. */
+const gate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+};
+
+/** A clock the test moves by hand, whose sleeps wait a real millisecond without moving it, so waiters keep polling while a step is held. */
+const steppedClock = () => {
+  let now = EPOCH_MS;
+  const clock: Clock = { now: () => now, sleep: () => delay(1) };
+  return { clock, pass: (ms: number) => (now += ms) };
+};
+
+const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
+  clock,
+  signal: never,
+  busy,
+  unreadable,
+  ...extra,
+});
+
+/** Stops at `step` once, signalling `reached`, until `resume` is opened. */
+const stopAt = (step: LockStep, reached: () => void, resume: Promise<void>) => {
+  let stopped = false;
+  return async (at: LockStep) => {
+    if (at !== step || stopped) return;
+    stopped = true;
+    reached();
+    await resume;
+  };
+};
 
 test("auth/ is made 0700, also when it already existed as 0755, and tokens.json is 0600", async () => {
   const fresh = await scratch();
-  await writeTokenSet(authDir(fresh), { accessToken: "a-1", afterRejection: false });
+  await writeTokenSet(authDir(fresh), { accessToken: "a-1", afterRejection: false }, unreadable);
   expect(await modeOf(authDir(fresh))).toBe(0o700);
   expect(await modeOf(join(authDir(fresh), "tokens.json"))).toBe(0o600);
 
   const loose = await scratch();
   await mkdir(authDir(loose), { recursive: true });
   await chmod(authDir(loose), 0o755);
-  await writeTokenSet(authDir(loose), { accessToken: "a-1", afterRejection: false });
+  await writeTokenSet(authDir(loose), { accessToken: "a-1", afterRejection: false }, unreadable);
   expect(await modeOf(authDir(loose))).toBe(0o700);
   expect((await cli.run(["api"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
     token: "a-1",
   });
 });
 
+test("tokens.json is 0600 even under a umask that takes the owner's write bit", async () => {
+  const home = await scratch();
+  await mkdir(authDir(home), { recursive: true });
+  const before = process.umask(0o277);
+  try {
+    await writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable);
+  } finally {
+    process.umask(before);
+  }
+  expect(await modeOf(join(authDir(home), "tokens.json"))).toBe(0o600);
+});
+
 test("taking the lock makes auth/ 0700, also when it already existed as 0755", async () => {
   const home = await scratch();
   await mkdir(authDir(home), { recursive: true });
   await chmod(authDir(home), 0o755);
-  await withLock(authDir(home), { clock: fakeClock().clock, signal: never, busy }, async () => {});
+  await withLock(authDir(home), lockCtx(fakeClock().clock), async () => {});
   expect(await modeOf(authDir(home))).toBe(0o700);
+});
+
+test("an auth/ that is a symlink fails writes and the lock as unreadable, and its target keeps its mode", async () => {
+  const home = await scratch();
+  const target = join(home, "elsewhere");
+  await mkdir(target, { mode: 0o755 });
+  await chmod(target, 0o755);
+  await mkdir(join(authDir(home), ".."), { recursive: true });
+  await symlink(target, authDir(home));
+  await expect(
+    writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable),
+  ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
+  await expect(
+    withLock(authDir(home), lockCtx(fakeClock().clock), async () => {}),
+  ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
+  expect(await modeOf(target)).toBe(0o755);
+  expect(await readdir(target)).toEqual([]);
 });
 
 test("concurrent writes each use a temporary name of their own: one whole file is left, and no temporary file", async () => {
@@ -66,7 +153,7 @@ test("concurrent writes each use a temporary name of their own: one whole file i
     accessToken: `access-${i}-${"x".repeat(4096)}`,
     afterRejection: false,
   }));
-  await Promise.all(sets.map((set) => writeTokenSet(authDir(home), set)));
+  await Promise.all(sets.map((set) => writeTokenSet(authDir(home), set, unreadable)));
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
   const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home } });
   expect(sets.map((set) => set.accessToken)).toContain(
@@ -74,11 +161,20 @@ test("concurrent writes each use a temporary name of their own: one whole file i
   );
 });
 
+test("a write whose rename fails leaves no temporary file behind", async () => {
+  const home = await scratch();
+  await mkdir(join(authDir(home), "tokens.json"), { recursive: true });
+  await expect(
+    writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable),
+  ).rejects.toThrow();
+  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+});
+
 test("a lock file left by a pid that does not exist does not block the next call", async () => {
   const home = await scratch();
   const { clock, sleeps } = fakeClock();
-  await writeLock(authDir(home), { pid: deadPid(), takenAt: clock.now() });
-  const ran = await withLock(authDir(home), { clock, signal: never, busy }, async () => "ran");
+  await writeRecord(lockPath(authDir(home)), { pid: deadPid(), takenAt: clock.now() });
+  const ran = await withLock(authDir(home), lockCtx(clock), async () => "ran");
   expect(ran).toBe("ran");
   expect(sleeps).toEqual([]);
   expect(await readdir(authDir(home))).toEqual([]);
@@ -87,48 +183,148 @@ test("a lock file left by a pid that does not exist does not block the next call
 test("a lock older than LOCK_STALE_MS is taken over even when its pid exists", async () => {
   const home = await scratch();
   const { clock, sleeps } = fakeClock();
-  await writeLock(authDir(home), { pid: process.pid, takenAt: clock.now() - LOCK_STALE_MS - 1 });
-  const ran = await withLock(authDir(home), { clock, signal: never, busy }, async () => "ran");
+  await writeRecord(lockPath(authDir(home)), {
+    pid: process.pid,
+    takenAt: clock.now() - LOCK_STALE_MS - 1,
+  });
+  const ran = await withLock(authDir(home), lockCtx(clock), async () => "ran");
   expect(ran).toBe("ran");
   expect(sleeps).toEqual([]);
 });
 
-const TAKEOVER_ROUNDS = 5;
-const TAKERS = 16;
-const TAKEOVER_TIMEOUT_MS = 30_000;
+test("an empty lock file, as a process killed right after creating it leaves, is judged by its age on the real clock", async () => {
+  const home = await scratch();
+  const dir = authDir(home);
+  await mkdir(dir, { recursive: true });
+  await writeFile(lockPath(dir), "");
+  const fresh = withLock(dir, lockCtx(fakeClock(EPOCH_MS).clock), async () => "ran");
+  await expect(fresh).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
 
-test(
-  "calls taking over one stale lock at once never both hold it",
-  async () => {
-    const dead = deadPid();
-    for (let round = 0; round < TAKEOVER_ROUNDS; round += 1) {
-      const home = await scratch();
-      const clock = quickClock;
-      await writeLock(authDir(home), { pid: dead, takenAt: clock.now() });
-      let holding = 0;
-      let most = 0;
-      const calls = Array.from({ length: TAKERS }, (_, i) =>
-        withLock(authDir(home), { clock, signal: never, busy }, async () => {
-          holding += 1;
-          most = Math.max(most, holding);
-          await delay(2);
-          holding -= 1;
-          return i;
-        }),
-      );
-      expect((await Promise.all(calls)).length).toBe(TAKERS);
-      expect(most).toBe(1);
-    }
-  },
-  TAKEOVER_TIMEOUT_MS,
-);
+  const old = (Date.now() - LOCK_STALE_MS - MS_PER_S) / MS_PER_S;
+  await utimes(lockPath(dir), old, old);
+  expect(await withLock(dir, lockCtx(fakeClock(EPOCH_MS).clock), async () => "ran")).toBe("ran");
+});
+
+test("a temporary file left by a process killed before it published its lock does not block the next call", async () => {
+  const home = await scratch();
+  const dir = authDir(home);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `.lock.${randomUUID()}.tmp`), "");
+  expect(await withLock(dir, lockCtx(fakeClock().clock), async () => "ran")).toBe("ran");
+  expect(existsSync(lockPath(dir))).toBe(false);
+});
+
+test("the lock file is never empty: it appears with its whole record", async () => {
+  const home = await scratch();
+  const dir = authDir(home);
+  const seen = await withLock(dir, lockCtx(fakeClock().clock), async () =>
+    readFile(lockPath(dir), "utf8"),
+  );
+  expect(JSON.parse(seen)).toMatchObject({ pid: process.pid, takenAt: EPOCH_MS });
+});
+
+test("calls taking over one stale lock at once never both hold it", async () => {
+  const home = await scratch();
+  const clock: Clock = { now: () => Date.now(), sleep: () => delay(1) };
+  await writeRecord(lockPath(authDir(home)), { pid: deadPid(), takenAt: clock.now() });
+  let holding = 0;
+  let most = 0;
+  const calls = Array.from({ length: TAKERS }, (_, i) =>
+    withLock(authDir(home), lockCtx(clock), async () => {
+      holding += 1;
+      most = Math.max(most, holding);
+      await delay(2);
+      holding -= 1;
+      return i;
+    }),
+  );
+  expect((await Promise.all(calls)).length).toBe(TAKERS);
+  expect(most).toBe(1);
+});
+
+test("a holder releasing its lock never deletes the lock of a call that took it over meanwhile", async () => {
+  const home = await scratch();
+  const dir = authDir(home);
+  const { clock, pass } = steppedClock();
+  const atRelease = gate();
+  const resumeRelease = gate();
+  const first = withLock(
+    dir,
+    lockCtx(clock, { pause: stopAt("release-checked", atRelease.open, resumeRelease.opened) }),
+    async () => {
+      pass(LOCK_STALE_MS + 1);
+    },
+  );
+  await atRelease.opened;
+
+  const inSecond = gate();
+  const leaveSecond = gate();
+  const secondWaits = gate();
+  const secondClock: Clock = {
+    now: clock.now,
+    sleep: (ms, signal) => {
+      secondWaits.open();
+      return clock.sleep(ms, signal);
+    },
+  };
+  const second = withLock(dir, lockCtx(secondClock), async () => {
+    inSecond.open();
+    await leaveSecond.opened;
+  });
+  await Promise.race([inSecond.opened, secondWaits.opened]);
+  resumeRelease.open();
+  await first;
+  await inSecond.opened;
+
+  expect(existsSync(lockPath(dir))).toBe(true);
+  const third = withLock(dir, lockCtx(fakeClock(clock.now()).clock), async () => "third");
+  await expect(third).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+  leaveSecond.open();
+  await second;
+});
+
+test("removing a stale takeover guard never removes the fresh guard another call has made meanwhile", async () => {
+  const home = await scratch();
+  const dir = authDir(home);
+  const { clock } = steppedClock();
+  const dead = deadPid();
+  await writeRecord(lockPath(dir), { pid: dead, takenAt: clock.now() });
+  await writeRecord(guardPath(dir), { pid: dead, takenAt: clock.now() });
+
+  const firstJudged = gate();
+  const resumeFirst = gate();
+  const first = withLock(
+    dir,
+    lockCtx(clock, { pause: stopAt("guard-judged", firstJudged.open, resumeFirst.opened) }),
+    async () => "first",
+  );
+  await firstJudged.opened;
+
+  const secondGuarded = gate();
+  const resumeSecond = gate();
+  const second = withLock(
+    dir,
+    lockCtx(clock, { pause: stopAt("guarded", secondGuarded.open, resumeSecond.opened) }),
+    async () => "second",
+  );
+  await secondGuarded.opened;
+  const secondGuard = await idIn(guardPath(dir));
+
+  resumeFirst.open();
+  await delay(20);
+  expect(existsSync(guardPath(dir))).toBe(true);
+  expect(await idIn(guardPath(dir))).toBe(secondGuard);
+
+  resumeSecond.open();
+  expect(await Promise.all([first, second])).toEqual(["first", "second"]);
+});
 
 test("a held lock fails as busy after LOCK_WAIT_MS, polling every LOCK_POLL_MS, and the work never runs", async () => {
   const home = await scratch();
   const { clock, sleeps } = fakeClock();
-  await writeLock(authDir(home), { pid: process.pid, takenAt: clock.now() });
+  await writeRecord(lockPath(authDir(home)), { pid: process.pid, takenAt: clock.now() });
   let ran = false;
-  const taken = withLock(authDir(home), { clock, signal: never, busy }, async () => {
+  const taken = withLock(authDir(home), lockCtx(clock), async () => {
     ran = true;
   });
   await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
@@ -137,19 +333,52 @@ test("a held lock fails as busy after LOCK_WAIT_MS, polling every LOCK_POLL_MS, 
   expect(sleeps.length * LOCK_POLL_MS).toBe(LOCK_WAIT_MS);
 });
 
-test("waiting for a held lock stops on cancel, failing as busy", async () => {
+test("waiting for a held lock stops on cancel, through the signal its sleep is given, failing as busy", async () => {
   const home = await scratch();
   const cancel = new AbortController();
   const sleeps: number[] = [];
   const clock: Clock = {
     now: () => EPOCH_MS,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      if (sleeps.length === 3) cancel.abort("SIGINT");
-    },
+    sleep: (ms, signal) =>
+      new Promise<void>((resolve) => {
+        sleeps.push(ms);
+        if (sleeps.length < 3) {
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", () => resolve(), { once: true });
+        setImmediate(() => cancel.abort("SIGINT"));
+      }),
   };
-  await writeLock(authDir(home), { pid: process.pid, takenAt: EPOCH_MS });
-  const taken = withLock(authDir(home), { clock, signal: cancel.signal, busy }, async () => {});
+  await writeRecord(lockPath(authDir(home)), { pid: process.pid, takenAt: EPOCH_MS });
+  const taken = withLock(authDir(home), lockCtx(clock, { signal: cancel.signal }), async () => {});
   await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
   expect(sleeps).toHaveLength(3);
+});
+
+test("a call cancelled, or past its wait, as it takes the lock releases it and fails as busy without running the work", async () => {
+  for (const end of ["cancel", "deadline"] as const) {
+    const home = await scratch();
+    const dir = authDir(home);
+    const { clock, pass } = steppedClock();
+    const cancel = new AbortController();
+    let ran = false;
+    const taken = withLock(
+      dir,
+      lockCtx(clock, {
+        signal: cancel.signal,
+        pause: async (step) => {
+          if (step !== "acquired") return;
+          if (end === "cancel") cancel.abort("SIGTERM");
+          else pass(LOCK_WAIT_MS);
+        },
+      }),
+      async () => {
+        ran = true;
+      },
+    );
+    await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+    expect(ran).toBe(false);
+    expect(existsSync(lockPath(dir))).toBe(false);
+  }
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm, stat, unlink } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CliError, Clock } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -7,12 +7,15 @@ import { z } from "zod";
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
 export const LOCK_WAIT_MS = 45_000;
+export const GUARD_STALE_MS = 10_000;
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const TOKENS_FILE = "tokens.json";
 const LOCK_FILE = "lock";
-const TAKEOVER_FILE = "lock.takeover";
+const GUARD_FILE = "lock.takeover";
+// The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
+const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export interface TokenSet {
   readonly accessToken: string;
@@ -24,18 +27,27 @@ export interface TokenSet {
 // isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
 const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   accessToken: z.string().min(1),
-  expiresAt: z.number().int().optional(),
+  expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS).optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
 });
 
-const Holder = z.object({ pid: z.number().int().positive(), takenAt: z.number() });
-type Holder = z.infer<typeof Holder>;
+const HolderRecord = z.object({
+  pid: z.number().int().positive(),
+  takenAt: z.number(),
+  id: z.string().min(1),
+});
+type HolderRecord = z.infer<typeof HolderRecord>;
+
+/** Where a test may stop a lock call to order it against another. */
+export type LockStep = "guard-judged" | "guarded" | "release-checked" | "acquired";
 
 export interface LockContext {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly busy: () => CliError;
+  readonly unreadable: () => CliError;
+  readonly pause?: ((step: LockStep) => Promise<void>) | undefined;
 }
 
 const errnoOf = (error: unknown): string | undefined =>
@@ -52,32 +64,68 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-const ensureDir = async (dir: string): Promise<void> => {
-  await mkdir(dir, { recursive: true, mode: DIR_MODE });
+/** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
+const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
+  try {
+    if ((await lstat(dir)).isDirectory()) return true;
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return false;
+    throw error;
+  }
+  throw unreadable();
+};
+
+const ensureDir = async (dir: string, unreadable: () => CliError): Promise<void> => {
+  if (!(await isStoreDir(dir, unreadable))) {
+    await mkdir(dir, { recursive: true, mode: DIR_MODE });
+    await isStoreDir(dir, unreadable);
+  }
   await chmod(dir, DIR_MODE);
 };
 
-const createExclusive = async (path: string, text: string): Promise<boolean> => {
-  let file: Awaited<ReturnType<typeof open>>;
+/** A new file in `dir` holding `text` at mode 0600, under a name no other write uses. */
+const writeTemporary = async (dir: string, name: string, text: string): Promise<string> => {
+  for (;;) {
+    const path = join(dir, `.${name}.${randomUUID()}.tmp`);
+    let file: Awaited<ReturnType<typeof open>>;
+    try {
+      file = await open(path, "wx", FILE_MODE);
+    } catch (error) {
+      if (errnoOf(error) === "EEXIST") continue;
+      throw error;
+    }
+    try {
+      await file.chmod(FILE_MODE);
+      await file.writeFile(text);
+    } catch (error) {
+      await file.close();
+      await rm(path, { force: true });
+      throw error;
+    }
+    await file.close();
+    return path;
+  }
+};
+
+const replaceWith = async (dir: string, name: string, text: string): Promise<void> => {
+  const temporary = await writeTemporary(dir, name, text);
   try {
-    file = await open(path, "wx", FILE_MODE);
+    await rename(temporary, join(dir, name));
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+};
+
+/** Makes `name` hold `text` only if nothing is there, all at once, so it is never seen empty; false when something is. */
+const publish = async (dir: string, name: string, text: string): Promise<boolean> => {
+  const temporary = await writeTemporary(dir, name, text);
+  try {
+    await link(temporary, join(dir, name));
+    return true;
   } catch (error) {
     if (errnoOf(error) === "EEXIST") return false;
     throw error;
-  }
-  try {
-    await file.writeFile(text);
-  } finally {
-    await file.close();
-  }
-  return true;
-};
-
-const writeReplacing = async (dir: string, name: string, text: string): Promise<void> => {
-  const temporary = join(dir, `.${name}.${randomUUID()}.tmp`);
-  try {
-    await createExclusive(temporary, text);
-    await rename(temporary, join(dir, name));
   } finally {
     await rm(temporary, { force: true });
   }
@@ -95,34 +143,36 @@ const pidExists = (pid: number): boolean => {
 };
 
 interface Held {
-  readonly kind: "held";
-  readonly holder: Holder | null;
+  readonly record: HolderRecord | null;
   readonly text: string;
+  readonly ino: number;
   readonly modifiedAt: number;
 }
 
-type Seen = { readonly kind: "gone" } | Held;
-
-const look = async (path: string): Promise<Seen> => {
+const look = async (path: string): Promise<Held | null> => {
   try {
     const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
-    const parsed = Holder.safeParse(parseJson(text));
+    const parsed = HolderRecord.safeParse(parseJson(text));
     return {
-      kind: "held",
-      holder: parsed.success ? parsed.data : null,
+      record: parsed.success ? parsed.data : null,
       text,
+      ino: info.ino,
       modifiedAt: info.mtimeMs,
     };
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return { kind: "gone" };
+    if (errnoOf(error) === "ENOENT") return null;
     throw error;
   }
 };
+
+const sameFile = (a: Held, b: Held): boolean =>
+  a.ino === b.ino && a.text === b.text && a.modifiedAt === b.modifiedAt;
 
 export async function readTokenSet(
   dir: string,
   unreadable: () => CliError,
 ): Promise<TokenSet | null> {
+  if (!(await isStoreDir(dir, unreadable))) return null;
   let text: string;
   try {
     text = await readFile(join(dir, TOKENS_FILE), "utf8");
@@ -136,70 +186,151 @@ export async function readTokenSet(
 }
 
 /** Call it while holding the lock. */
-export async function writeTokenSet(dir: string, set: TokenSet): Promise<void> {
-  await ensureDir(dir);
-  await writeReplacing(dir, TOKENS_FILE, JSON.stringify(set));
+export async function writeTokenSet(
+  dir: string,
+  set: TokenSet,
+  unreadable: () => CliError,
+): Promise<void> {
+  await ensureDir(dir, unreadable);
+  await replaceWith(dir, TOKENS_FILE, JSON.stringify(set));
 }
 
-export async function withLock<T>(
-  dir: string,
-  { clock, signal, busy }: LockContext,
-  work: () => Promise<T>,
-): Promise<T> {
-  const lockPath = join(dir, LOCK_FILE);
-  const takeoverPath = join(dir, TAKEOVER_FILE);
+const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockContext) => {
+  const stop = async (step: LockStep): Promise<void> => {
+    await pause?.(step);
+  };
+  const newRecord = (): HolderRecord => ({
+    pid: process.pid,
+    takenAt: clock.now(),
+    id: randomUUID(),
+  });
 
-  // A lock whose body is not yet written, or was cut short by a crash, is judged by when its file last changed.
-  const isStale = (seen: Held): boolean => {
-    const takenAt = seen.holder?.takenAt ?? seen.modifiedAt;
-    if (clock.now() - takenAt > LOCK_STALE_MS) return true;
-    return seen.holder !== null && !pidExists(seen.holder.pid);
+  // A leftover without a record has no time of ours in it, so it is judged by its file's time, on the clock that wrote it.
+  const isStale = (held: Held, staleMs: number): boolean => {
+    if (held.record === null) return Date.now() - held.modifiedAt > staleMs;
+    return clock.now() - held.record.takenAt > staleMs || !pidExists(held.record.pid);
   };
 
-  const holderText = (): string => JSON.stringify({ pid: process.pid, takenAt: clock.now() });
-
-  // Removing a stale lock under a guard keeps a second taker from removing the lock the first one has just made.
-  const takeOver = async (judged: string): Promise<void> => {
-    if (!(await createExclusive(takeoverPath, holderText()))) {
-      const guard = await look(takeoverPath);
-      if (guard.kind === "held" && isStale(guard)) await rm(takeoverPath, { force: true });
-      return;
+  // Moved aside first, so only the guard judged stale is deleted; a fresh one moved by mistake is linked back unless another has taken its place.
+  const removeStaleGuard = async (judged: Held): Promise<void> => {
+    const aside = join(dir, `.${GUARD_FILE}.${randomUUID()}.stale`);
+    try {
+      await rename(join(dir, GUARD_FILE), aside);
+    } catch (error) {
+      if (errnoOf(error) === "ENOENT") return;
+      throw error;
     }
     try {
-      const now = await look(lockPath);
-      if (now.kind === "held" && now.text === judged) await rm(lockPath, { force: true });
+      const moved = await look(aside);
+      if (moved === null || sameFile(moved, judged)) return;
+      await link(aside, join(dir, GUARD_FILE));
+    } catch (error) {
+      if (errnoOf(error) !== "EEXIST") throw error;
     } finally {
-      await rm(takeoverPath, { force: true });
+      await rm(aside, { force: true });
     }
   };
 
-  const attempt = async (): Promise<string | null> => {
-    const mine = holderText();
-    if (await createExclusive(lockPath, mine)) return mine;
-    const seen = await look(lockPath);
-    if (seen.kind === "held" && !isStale(seen)) return null;
-    if (seen.kind === "held") await takeOver(seen.text);
-    const again = holderText();
-    return (await createExclusive(lockPath, again)) ? again : null;
+  /** One try at the guard: its id when this call holds it, else null. */
+  const tryGuard = async (): Promise<string | null> => {
+    const record = newRecord();
+    if (await publish(dir, GUARD_FILE, JSON.stringify(record))) return record.id;
+    const seen = await look(join(dir, GUARD_FILE));
+    if (seen !== null && isStale(seen, GUARD_STALE_MS)) {
+      await stop("guard-judged");
+      await removeStaleGuard(seen);
+    }
+    return null;
   };
 
-  const take = async (): Promise<string> => {
-    await ensureDir(dir);
+  const releaseGuard = async (id: string): Promise<void> => {
+    const seen = await look(join(dir, GUARD_FILE));
+    if (seen?.record?.id === id) await rm(join(dir, GUARD_FILE), { force: true });
+  };
+
+  const guarded = async (id: string, work: () => Promise<void>): Promise<void> => {
+    try {
+      await stop("guarded");
+      await work();
+    } finally {
+      await releaseGuard(id);
+    }
+  };
+
+  const takeOver = async (judged: Held): Promise<void> => {
+    const id = await tryGuard();
+    if (id === null) return;
+    await guarded(id, async () => {
+      const now = await look(join(dir, LOCK_FILE));
+      if (now !== null && sameFile(now, judged)) await rm(join(dir, LOCK_FILE), { force: true });
+    });
+  };
+
+  const publishLock = async (): Promise<string | null> => {
+    const record = newRecord();
+    return (await publish(dir, LOCK_FILE, JSON.stringify(record))) ? record.id : null;
+  };
+
+  /** One try at the lock: its id when this call holds it, else null. */
+  const attempt = async (): Promise<string | null> => {
+    const seen = await look(join(dir, LOCK_FILE));
+    if (seen === null) return publishLock();
+    if (!isStale(seen, LOCK_STALE_MS)) return null;
+    await takeOver(seen);
+    return publishLock();
+  };
+
+  // Release runs under the guard, so a takeover never removes a lock between its holder's check and its unlink, and goes on after a cancel.
+  const release = async (id: string): Promise<void> => {
     const deadline = clock.now() + LOCK_WAIT_MS;
     for (;;) {
-      if (signal.aborted) throw busy();
-      const mine = await attempt();
-      if (mine !== null) return mine;
+      const guard = await tryGuard();
+      if (guard !== null) {
+        await guarded(guard, async () => {
+          const seen = await look(join(dir, LOCK_FILE));
+          if (seen?.record?.id !== id) return;
+          await stop("release-checked");
+          await rm(join(dir, LOCK_FILE), { force: true });
+        });
+        return;
+      }
+      if (clock.now() >= deadline) return;
+      await clock.sleep(LOCK_POLL_MS, new AbortController().signal);
+    }
+  };
+
+  const ended = (deadline: number): boolean => signal.aborted || clock.now() >= deadline;
+
+  const take = async (): Promise<string> => {
+    await ensureDir(dir, unreadable);
+    const deadline = clock.now() + LOCK_WAIT_MS;
+    for (;;) {
+      if (ended(deadline)) throw busy();
+      const id = await attempt();
+      if (id !== null) {
+        await stop("acquired");
+        if (!ended(deadline)) return id;
+        await release(id);
+        throw busy();
+      }
       if (clock.now() >= deadline) throw busy();
       await clock.sleep(LOCK_POLL_MS, signal);
     }
   };
 
-  const mine = await take();
+  return { take, release };
+};
+
+export async function withLock<T>(
+  dir: string,
+  ctx: LockContext,
+  work: () => Promise<T>,
+): Promise<T> {
+  const lock = lockIn(dir, ctx);
+  const id = await lock.take();
   try {
     return await work();
   } finally {
-    const seen = await look(lockPath);
-    if (seen.kind === "held" && seen.text === mine) await unlink(lockPath);
+    await lock.release(id);
   }
 }

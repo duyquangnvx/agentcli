@@ -1,5 +1,7 @@
+import { mkdir, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { cli, scratch, storeTokens } from "./fixture.ts";
+import { authDir, cli, scratch, storeTokens } from "./fixture.ts";
 
 const SECRET = "secret-access-token";
 
@@ -37,5 +39,34 @@ test.each([
     expect(r.error?.hint).toContain("Run: acme auth logout");
     expect(r.stderr).not.toContain(SECRET);
     expect(r.stderr).not.toContain("accessToken");
+  },
+);
+
+test.each(["api", "auth status"])(
+  "a stored expiresAt outside the range of a Date fails %s with TOKEN_STORE_UNREADABLE and a hint running logout",
+  async (command) => {
+    const home = await scratch();
+    await storeTokens(home, {
+      accessToken: SECRET,
+      expiresAt: 8_700_000_000_000_000,
+      afterRejection: false,
+    });
+    const r = await cli.run(command.split(" "), { env: { XDG_CONFIG_HOME: home } });
+    expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+    expect(r.error?.hint).toContain("Run: acme auth logout");
+  },
+);
+
+test.each(["api", "auth status"])(
+  "an auth/ that is a symlink fails %s with TOKEN_STORE_UNREADABLE, without reading through it",
+  async (command) => {
+    const home = await scratch();
+    const elsewhere = join(home, "elsewhere");
+    await storeTokens(elsewhere, { accessToken: SECRET, afterRejection: false });
+    await mkdir(join(authDir(home), ".."), { recursive: true });
+    await symlink(authDir(elsewhere), authDir(home));
+    const r = await cli.run(command.split(" "), { env: { XDG_CONFIG_HOME: home } });
+    expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+    expect(r.stderr).not.toContain(SECRET);
   },
 );

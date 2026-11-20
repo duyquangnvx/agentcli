@@ -66,7 +66,8 @@ const variableIn = (env: object, name: string): string | undefined => {
   return typeof value === "string" && value !== "" ? value : undefined;
 };
 
-const STORE_UNREADABLE = "The token store cannot be read: a file in it is damaged or not readable.";
+const STORE_UNREADABLE =
+  "The token store cannot be read: its folder or a file in it is damaged, not readable, or not a plain folder and file.";
 
 const Status = z.discriminatedUnion("signedIn", [
   z.object({ signedIn: z.literal(false) }),

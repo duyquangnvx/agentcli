@@ -45,6 +45,7 @@ test("--schema lists tokenEnv and auth's Error Codes, each with its Exit Class, 
         AUTH_REQUIRED: { exitCode: 5 },
         TOKEN_REJECTED: { exitCode: 4 },
         TOKEN_STORE_UNREADABLE: { exitCode: 1 },
+        TOKEN_STORE_BUSY: { exitCode: 4 },
         AUTH_PROVIDER_INVALID: { exitCode: 1 },
       },
     });
@@ -79,4 +80,23 @@ test("the store follows HOME when XDG_CONFIG_HOME is unset", async () => {
     (await cli.run(["api"], { env: { HOME: home, XDG_CONFIG_HOME: join(home, "elsewhere") } }))
       .error?.code,
   ).toBe("AUTH_REQUIRED");
+});
+
+test("an empty tokenEnv in the environment falls through to the env file, and with both empty to the store", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${TOKEN_ENV}=pat-file\n`);
+  const fromFile = await cli.run(["api"], {
+    env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "" },
+    envFile,
+  });
+  expect(fromFile.data).toEqual({ token: "pat-file" });
+
+  await writeFile(envFile, `${TOKEN_ENV}=\n`);
+  await storeTokens(home, { accessToken: "stored-1", afterRejection: false });
+  const fromStore = await cli.run(["api"], {
+    env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "" },
+    envFile,
+  });
+  expect(fromStore.data).toEqual({ token: "stored-1" });
 });

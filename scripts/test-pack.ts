@@ -101,9 +101,10 @@ if (failures.length > 0 || !ran.includes("stdout-json")) {
 
 const AUTH_PACKAGE = "@duyquangnvx/agentcli-auth";
 
-const AUTH_CLI = `import { mkdtempSync } from "node:fs";
+const AUTH_CLI = `import { mkdtempSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { oauth } from "${AUTH_PACKAGE}";
 import { z } from "zod";
@@ -122,6 +123,12 @@ const whoami = defineCommand({
   uses: { auth },
   run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
 });
+const kernelFrom = (from: string): string =>
+  realpathSync(createRequire(from).resolve("@duyquangnvx/agentcli"));
+const authEntry = realpathSync(createRequire(import.meta.url).resolve("${AUTH_PACKAGE}"));
+if (kernelFrom(import.meta.url) !== kernelFrom(join(dirname(authEntry), "index.js"))) {
+  throw new Error("The CLI and the auth package resolve two copies of the kernel.");
+}
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
 const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
 const signedOut = await cli.run(["status"], { env });
