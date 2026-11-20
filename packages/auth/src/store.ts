@@ -20,16 +20,27 @@ const GUARD_FILE = "lock.takeover";
 export const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export interface TokenSet {
+  /** Unique to each set stored, so a call can tell whether the stored set is the one it sent a token from. */
+  readonly id: string;
   readonly accessToken: string;
   readonly expiresAt?: number | undefined;
+  /** When the provider issued it, so a lifetime shorter than the refresh margin can be told apart. */
+  readonly issuedAt?: number | undefined;
   readonly refreshToken?: string | undefined;
   readonly afterRejection: boolean;
 }
 
 // isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
+// RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry.
+export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
+
 const TokenSetSchema: z.ZodType<TokenSet> = z.object({
-  accessToken: z.string().min(1),
-  expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS).optional(),
+  id: z.string().min(1),
+  accessToken: z.string().regex(BEARER_TOKEN),
+  expiresAt: EpochMs.optional(),
+  issuedAt: EpochMs.optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
 });

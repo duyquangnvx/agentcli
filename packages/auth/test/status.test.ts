@@ -23,6 +23,7 @@ test("status reads source: store with expiresAt for a stored Token Set, also onc
     accessToken: ACCESS,
     refreshToken: REFRESH,
     expiresAt: EXPIRES_AT,
+    id: "set-1",
     afterRejection: false,
   });
   const before = fakeClock(EXPIRES_AT - 1000).clock;
@@ -39,13 +40,17 @@ test("status reads source: store with expiresAt for a stored Token Set, also onc
 
 test("status reads source: store without expiresAt for a Token Set that has none", async () => {
   const home = await scratch();
-  await storeTokens(home, { accessToken: ACCESS, afterRejection: false });
+  await storeTokens(home, { accessToken: ACCESS, id: "set-1", afterRejection: false });
   const r = await cli.run(["auth", "status"], { env: { XDG_CONFIG_HOME: home } });
   expect(r.data).toEqual({ signedIn: true, source: "store" });
 });
 
 test("status reads source: env with tokenEnv set, whatever the store holds", async () => {
-  for (const stored of [null, { accessToken: ACCESS, afterRejection: false }, "{ damaged"]) {
+  for (const stored of [
+    null,
+    { accessToken: ACCESS, id: "set-1", afterRejection: false },
+    "{ damaged",
+  ]) {
     const home = await scratch();
     if (stored !== null) await storeTokens(home, stored);
     const r = await cli.run(["auth", "status"], {
@@ -61,6 +66,7 @@ test("status sends no request, and nothing it prints holds a token", async () =>
     accessToken: ACCESS,
     refreshToken: REFRESH,
     expiresAt: EXPIRES_AT,
+    id: "set-1",
     afterRejection: false,
   });
   const { fetch, requests } = noServer();

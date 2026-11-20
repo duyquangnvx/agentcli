@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { CliError, Clock, CtxFetch } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { parseJson } from "./json.ts";
-import { MAX_DATE_MS, type TokenSet } from "./store.ts";
+import { BEARER_TOKEN, MAX_DATE_MS, type TokenSet } from "./store.ts";
 
 const MS_PER_S = 1000;
 
@@ -13,7 +14,7 @@ export interface ProviderCall {
 }
 
 const TokenAnswer = z.object({
-  access_token: z.string().min(1),
+  access_token: z.string().regex(BEARER_TOKEN),
   token_type: z.string().min(1),
   expires_in: z.number().positive().optional(),
   refresh_token: z.string().min(1).optional(),
@@ -100,7 +101,9 @@ export const tokenSetOf = (
   const set = parsed.data;
   const kept = set.refresh_token ?? refreshToken;
   return {
+    id: randomUUID(),
     accessToken: set.access_token,
+    issuedAt: Math.round(call.clock.now()),
     ...(set.expires_in === undefined ? {} : { expiresAt: timeIn(call, set.expires_in) }),
     ...(kept === undefined ? {} : { refreshToken: kept }),
     afterRejection,

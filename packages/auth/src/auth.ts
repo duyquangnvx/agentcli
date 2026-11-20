@@ -14,8 +14,8 @@ const refusedInPlan = (error: unknown): boolean =>
 export interface Auth {
   /** A fresh access token to send, refreshed once within `REFRESH_MARGIN_S` of expiry; inside `plan`, which may only read, the token as it is. */
   token(): Promise<string>;
-  /** The error to throw when the API answered 401 to that token: `TOKEN_REJECTED` once a fresh one is stored, else `AUTH_REQUIRED`. */
-  rejected(): Promise<CliError>;
+  /** The error to throw when the API answered 401 to `token`, the one `token()` returned for that request: `TOKEN_REJECTED` once a fresh set is stored, else `AUTH_REQUIRED`. */
+  rejected(token: string): Promise<CliError>;
 }
 
 /** The failures `auth` raises, each made by the Resource's `fail` captured in `create`. */
@@ -50,8 +50,14 @@ export async function storedAuth({
   const read = () => readTokenSet(dir, fail.unreadable);
   const locked = <T>(work: () => Promise<T>): Promise<T> =>
     withLock(dir, { clock, signal, busy: fail.busy, unreadable: fail.unreadable }, work);
+  // A token that lives less than twice the margin is refreshed halfway, not on every call.
+  const marginOf = ({ expiresAt, issuedAt }: TokenSet & { expiresAt: number }): number =>
+    issuedAt === undefined
+      ? REFRESH_MARGIN_S * MS_PER_S
+      : Math.min(REFRESH_MARGIN_S * MS_PER_S, (expiresAt - issuedAt) / 2);
   const nearExpiry = (set: TokenSet): boolean =>
-    set.expiresAt !== undefined && clock.now() >= set.expiresAt - REFRESH_MARGIN_S * MS_PER_S;
+    set.expiresAt !== undefined &&
+    clock.now() >= set.expiresAt - marginOf({ ...set, expiresAt: set.expiresAt });
   const expired = (set: TokenSet): boolean =>
     set.expiresAt !== undefined && clock.now() >= set.expiresAt;
 
@@ -61,18 +67,29 @@ export async function storedAuth({
     return fail.signInAgain();
   };
 
-  /** Under the lock: a new set for `refreshToken`, stored. */
-  const refreshed = async (refreshToken: string, afterRejection: boolean): Promise<TokenSet> => {
+  /** For `token()`, which may run inside a dry run's plan: it never clears the store, and leaves that to the next call's `create`. */
+  const keepStore = async (): Promise<CliError> => fail.signInAgain();
+
+  /** Under the lock: a new set for `refreshToken`, stored; `end` is the failure for one the provider no longer takes. */
+  const refreshed = async (
+    refreshToken: string,
+    afterRejection: boolean,
+    end: () => Promise<CliError>,
+  ): Promise<TokenSet> => {
     const answer = await refreshTokenSet(provider, client, refreshToken, afterRejection);
-    if (answer.kind === "invalid-grant") throw await signOut();
+    if (answer.kind === "invalid-grant") throw await end();
     await writeTokenSet(dir, answer.set, fail.unreadable);
     return answer.set;
   };
 
   /** Under the lock: `stored` refreshed, or as it is inside plan, which sends the token it has. */
-  const renewed = async (stored: TokenSet, refreshToken: string): Promise<TokenSet> => {
+  const renewed = async (
+    stored: TokenSet,
+    refreshToken: string,
+    end: () => Promise<CliError>,
+  ): Promise<TokenSet> => {
     try {
-      return await refreshed(refreshToken, false);
+      return await refreshed(refreshToken, false, end);
     } catch (error) {
       if (refusedInPlan(error)) return stored;
       throw error;
@@ -80,36 +97,43 @@ export async function storedAuth({
   };
 
   /** Under the lock, after reading the set again: one that is not near expiry, refreshed when it must be. */
-  const fresh = (): Promise<TokenSet> =>
+  const fresh = (end: () => Promise<CliError>): Promise<TokenSet> =>
     locked(async () => {
       const stored = await read();
       if (stored === null) throw fail.signedOut();
       if (!nearExpiry(stored)) return stored;
-      if (stored.refreshToken !== undefined) return renewed(stored, stored.refreshToken);
-      if (expired(stored)) throw await signOut();
+      if (stored.refreshToken !== undefined) return renewed(stored, stored.refreshToken, end);
+      if (expired(stored)) throw await end();
       return stored;
     });
 
   const first = await read();
   if (first === null) throw fail.signedOut();
-  let current = nearExpiry(first) ? await fresh() : first;
+  let current = nearExpiry(first) ? await fresh(signOut) : first;
+  // The set each token this call handed out came from, so a rejection is judged against that set, not whichever is current.
+  const setOf = new Map<string, string>();
   return {
     token: async () => {
-      if (nearExpiry(current)) current = await fresh();
+      if (nearExpiry(current)) current = await fresh(keepStore);
+      setOf.set(current.accessToken, current.id);
       return current.accessToken;
     },
-    rejected: () =>
-      locked(async () => {
+    rejected: async (token) => {
+      const sentFrom = setOf.get(token);
+      if (sentFrom === undefined) {
+        throw new Error(
+          "rejected() was given a token that ctx.auth.token() did not return in this call.",
+        );
+      }
+      return locked(async () => {
         const stored = await read();
         if (stored === null) return fail.signedOut();
-        if (stored.accessToken !== current.accessToken) {
-          current = stored;
-          return fail.rejected();
-        }
+        if (stored.id !== sentFrom) return fail.rejected();
         // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
         if (stored.afterRejection || stored.refreshToken === undefined) return signOut();
-        current = await refreshed(stored.refreshToken, true);
+        current = await refreshed(stored.refreshToken, true, signOut);
         return fail.rejected();
-      }),
+      });
+    },
   };
 }

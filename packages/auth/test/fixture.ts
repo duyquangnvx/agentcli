@@ -1,9 +1,15 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Cli, type Clock, createCli, defineCommand } from "@duyquangnvx/agentcli";
+import {
+  type Cli,
+  type Clock,
+  type CtxFetch,
+  createCli,
+  defineCommand,
+} from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { oauth } from "../src/index.ts";
+import { type Auth, oauth } from "../src/index.ts";
 import { API_URL } from "./provider.ts";
 
 export const TOKEN_ENV = "ACME_TOKEN";
@@ -70,17 +76,26 @@ const token = defineCommand({
   description: "Return the token the command would send.",
   input: z.object({
     reject: z.boolean().default(false).describe("Act as if the API answered 401"),
+    rejectToken: z.string().optional().describe("The token to say the API rejected"),
     waitS,
   }),
   uses: { auth },
-  run: async ({ reject, waitS }, ctx) => {
+  run: async ({ reject, rejectToken, waitS }, ctx) => {
     await wait(waitS, ctx);
-    if (reject) throw await ctx.auth.rejected();
+    if (reject) throw await ctx.auth.rejected(rejectToken ?? (await ctx.auth.token()));
     return { token: await ctx.auth.token() };
   },
 });
 
 const UNAUTHORIZED = 401;
+
+/** Sends one request to the fake API as an Author would: the token from `token()`, and `rejected(token)` on a 401. */
+const send = async (ctx: { auth: Auth; fetch: CtxFetch }, method = "GET"): Promise<boolean> => {
+  const sent = await ctx.auth.token();
+  const response = await ctx.fetch(API_URL, { method, headers: bearer(sent) });
+  if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected(sent);
+  return response.ok;
+};
 
 const api = defineCommand({
   description: "Read from the fake API with the Operator's token.",
@@ -89,9 +104,26 @@ const api = defineCommand({
   uses: { auth },
   run: async ({ waitS }, ctx) => {
     await wait(waitS, ctx);
-    const response = await ctx.fetch(API_URL, { headers: bearer(await ctx.auth.token()) });
-    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
-    return { ok: response.ok };
+    return { ok: await send(ctx) };
+  },
+});
+
+const twice = defineCommand({
+  description:
+    "Send two requests at once with one token, and say what rejected() gave for each 401.",
+  input: z.object({}),
+  output: z.object({ codes: z.array(z.string()) }),
+  uses: { auth },
+  run: async (_input, ctx) => {
+    const sent = await ctx.auth.token();
+    const responses = await Promise.all(
+      [0, 1].map(() => ctx.fetch(API_URL, { headers: bearer(sent) })),
+    );
+    const codes: string[] = [];
+    for (const response of responses) {
+      if (response.status === UNAUTHORIZED) codes.push((await ctx.auth.rejected(sent)).code);
+    }
+    return { codes };
   },
 });
 
@@ -107,19 +139,12 @@ const update = defineCommand({
   uses: { auth },
   plan: async ({ planWaitS, waitS, postInPlan }, ctx) => {
     await wait(planWaitS, ctx);
-    const method = postInPlan ? "POST" : "GET";
-    const response = await ctx.fetch(API_URL, { method, headers: bearer(await ctx.auth.token()) });
-    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
+    await send(ctx, postInPlan ? "POST" : "GET");
     return { waitS };
   },
   apply: async ({ waitS }, ctx) => {
     await wait(waitS, ctx);
-    const response = await ctx.fetch(API_URL, {
-      method: "POST",
-      headers: bearer(await ctx.auth.token()),
-    });
-    if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected();
-    return { ok: response.ok };
+    return { ok: await send(ctx, "POST") };
   },
 });
 
@@ -142,5 +167,5 @@ const change = defineCommand({
 export const cli: Cli = createCli({
   name: CLI_NAME,
   version: "1.0.0",
-  commands: { auth: { login, logout, status }, token, api, update, change },
+  commands: { auth: { login, logout, status }, token, api, twice, update, change },
 });

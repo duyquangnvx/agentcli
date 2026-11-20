@@ -11,6 +11,7 @@ test("a stored Token Set is read by auth, and ctx.auth.token() returns its acces
     accessToken: SECRET,
     refreshToken: "secret-refresh",
     expiresAt: 4_000_000_000_000,
+    id: "set-1",
     afterRejection: false,
   });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
@@ -20,7 +21,7 @@ test("a stored Token Set is read by auth, and ctx.auth.token() returns its acces
 
 test("a Token Set without expiresAt is used", async () => {
   const home = await scratch();
-  await storeTokens(home, { accessToken: SECRET, afterRejection: false });
+  await storeTokens(home, { accessToken: SECRET, id: "set-1", afterRejection: false });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: SECRET,
   });
@@ -49,6 +50,7 @@ test.each(["token", "auth status"])(
     await storeTokens(home, {
       accessToken: SECRET,
       expiresAt: 8_700_000_000_000_000,
+      id: "set-1",
       afterRejection: false,
     });
     const r = await cli.run(command.split(" "), { env: { XDG_CONFIG_HOME: home } });
@@ -62,7 +64,7 @@ test.each(["token", "auth status"])(
   async (command) => {
     const home = await scratch();
     const elsewhere = join(home, "elsewhere");
-    await storeTokens(elsewhere, { accessToken: SECRET, afterRejection: false });
+    await storeTokens(elsewhere, { accessToken: SECRET, id: "set-1", afterRejection: false });
     await mkdir(join(authDir(home), ".."), { recursive: true });
     await symlink(authDir(elsewhere), authDir(home));
     const r = await cli.run(command.split(" "), { env: { XDG_CONFIG_HOME: home } });

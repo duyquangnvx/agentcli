@@ -1,6 +1,7 @@
+import { readdir } from "node:fs/promises";
 import { expect, test } from "vitest";
-import { EPOCH_MS } from "./fixture.ts";
-import { REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
+import { authDir, cli, EPOCH_MS, storeTokens } from "./fixture.ts";
+import { API_URL, REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
 import { expectSignedOut, HOUR_MS, runTwice, setUp } from "./stored.ts";
 
 test("a Token Set within the margin of expiry is refreshed in create, and a refresh_token in the answer replaces the stored one", async () => {
@@ -15,6 +16,8 @@ test("a Token Set within the margin of expiry is refreshed in create, and a refr
     accessToken: refreshedAccessOf(1),
     refreshToken: refreshedRefreshOf(1),
     expiresAt: EPOCH_MS + HOUR_MS,
+    issuedAt: EPOCH_MS,
+    id: expect.any(String),
     afterRejection: false,
   });
   expect(r.stdout + r.stderr).not.toContain("secret-");
@@ -28,6 +31,8 @@ test("a refresh answer without refresh_token keeps the stored one", async () => 
     accessToken: refreshedAccessOf(1),
     refreshToken: "secret-refresh-old",
     expiresAt: EPOCH_MS + HOUR_MS,
+    issuedAt: EPOCH_MS,
+    id: expect.any(String),
     afterRejection: false,
   });
 });
@@ -180,6 +185,14 @@ test.each([
     },
   ],
   ["an unregistered error", { status: 400, body: '{"error":"secret-leak"}' }],
+  [
+    "an access token with a line break",
+    { status: 200, body: '{"access_token":"secret-leak\\r\\nX-Evil: 1","token_type":"Bearer"}' },
+  ],
+  [
+    "an access token with a space",
+    { status: 200, body: '{"access_token":"secret leak","token_type":"Bearer"}' },
+  ],
 ] as const)(
   "a refresh answer %s fails AUTH_PROVIDER_INVALID without details, keeping the set and none of the answer",
   async (_kind, answer) => {
@@ -210,6 +223,90 @@ test("a refresh answer without expires_in stores a set without expiresAt", async
   expect(await tokens()).toEqual({
     accessToken: refreshedAccessOf(1),
     refreshToken: refreshedRefreshOf(1),
+    issuedAt: EPOCH_MS,
+    id: expect.any(String),
     afterRejection: false,
   });
+});
+
+test("a token whose lifetime is under the margin is refreshed once per call, not on every token(), and once for two concurrent calls", async () => {
+  const one = await setUp(10_000, { tokenExpiresIn: 30 });
+  expect((await one.run(["api"])).data).toEqual({ ok: true });
+  expect(one.provider.refreshes()).toHaveLength(1);
+  expect((await one.run(["api"])).data).toEqual({ ok: true });
+  expect(one.provider.refreshes()).toHaveLength(1);
+
+  const two = await setUp(10_000, { tokenExpiresIn: 30 });
+  const both = await runTwice(two, ["api"]);
+  expect(both.map((r) => r.exitCode)).toEqual([0, 0]);
+  expect(two.provider.refreshes()).toHaveLength(1);
+});
+
+test("a short-lived token is refreshed again once half its lifetime has passed", async () => {
+  const { provider, run } = await setUp(10_000, { tokenExpiresIn: 30 });
+  await run(["api", "--wait-s", "16"]);
+  expect(provider.refreshes()).toHaveLength(2);
+});
+
+test("a set that expires while plan waits, with no refresh token, fails AUTH_REQUIRED in token() and the dry run leaves tokens.json in place", async () => {
+  const { provider, run, tokens, stored } = await setUp(120_000, { refreshToken: false });
+  const r = await run(["update", "--dry-run", "--plan-wait-s", "130"]);
+  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect(r.error?.hint).toContain("Run: acme auth login");
+  expect(await tokens()).toEqual(stored);
+  expect(provider.requests).toEqual([]);
+});
+
+test("invalid_grant on a refresh from token() fails AUTH_REQUIRED and leaves clearing to the next call's create", async () => {
+  const setup = await setUp(120_000);
+  setup.provider.answerRefreshes("invalid_grant", "invalid_grant");
+  const r = await setup.run(["api", "--wait-s", "90"]);
+  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect(await setup.tokens()).toEqual(setup.stored);
+  setup.time.pass(90_000);
+  await expectSignedOut(await setup.run(["api"]), setup);
+});
+
+test("a refresh token holding +, & and = reaches the provider whole", async () => {
+  const { home, provider, run } = await setUp(30_000);
+  const awkward = "secret-refresh+a&grant_type=b=";
+  await storeTokens(home, {
+    id: "set-1",
+    accessToken: "secret-access-old",
+    refreshToken: awkward,
+    expiresAt: EPOCH_MS + 30_000,
+    afterRejection: false,
+  });
+  expect((await run(["api"])).data).toEqual({ ok: true });
+  expect(provider.refreshes().map((each) => each.body.refresh_token)).toEqual([awkward]);
+  expect(provider.apiCalls().map((each) => each.bearer)).toEqual([refreshedAccessOf(1)]);
+});
+
+test("a cancel while the refresh request is pending keeps the old set and releases the lock, so the next call refreshes", async () => {
+  const { home, time, provider, run, tokens, stored } = await setUp(30_000);
+  const cancel = new AbortController();
+  // The provider never answers this refresh; the call is cancelled while it waits.
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === API_URL) return provider.fetch(input, init);
+    cancel.abort("SIGINT");
+    const signal = init?.signal;
+    if (!signal) throw new Error("ctx.fetch sends a signal");
+    if (!signal.aborted) {
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    }
+    throw signal.reason;
+  };
+  const cancelled = await cli.run(["api"], {
+    env: { XDG_CONFIG_HOME: home },
+    fetch,
+    clock: time.clock,
+    signal: cancel.signal,
+  });
+  expect(cancelled.exitCode).not.toBe(0);
+  expect(await tokens()).toEqual(stored);
+  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+
+  const next = await run(["api"]);
+  expect([next.exitCode, next.data]).toEqual([0, { ok: true }]);
+  expect(provider.refreshes()).toHaveLength(1);
 });

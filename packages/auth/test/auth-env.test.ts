@@ -27,7 +27,7 @@ test("signed out, a command using auth fails AUTH_REQUIRED, exit 5, before plan,
 test("ctx.auth.rejected() with tokenEnv set gives AUTH_REQUIRED naming the variable, and the store is untouched", async () => {
   const home = await scratch();
   await mkdir(authDir(home), { recursive: true });
-  const stored = JSON.stringify({ accessToken: "stored-1", afterRejection: false });
+  const stored = JSON.stringify({ accessToken: "stored-1", id: "set-1", afterRejection: false });
   await writeFile(join(authDir(home), "tokens.json"), stored);
   const r = await cli.run(["token", "--reject"], {
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" },
@@ -76,7 +76,11 @@ test("with tokenEnv set, auth ignores the store, also a damaged one", async () =
 
 test("the store follows HOME when XDG_CONFIG_HOME is unset", async () => {
   const home = await scratch();
-  await storeTokens(join(home, ".config"), { accessToken: "stored-1", afterRejection: false });
+  await storeTokens(join(home, ".config"), {
+    accessToken: "stored-1",
+    id: "set-1",
+    afterRejection: false,
+  });
   expect((await cli.run(["token"], { env: { HOME: home } })).data).toEqual({ token: "stored-1" });
   expect(
     (await cli.run(["token"], { env: { HOME: home, XDG_CONFIG_HOME: join(home, "elsewhere") } }))
@@ -95,7 +99,7 @@ test("an empty tokenEnv in the environment falls through to the env file, and wi
   expect(fromFile.data).toEqual({ token: "pat-file" });
 
   await writeFile(envFile, `${TOKEN_ENV}=\n`);
-  await storeTokens(home, { accessToken: "stored-1", afterRejection: false });
+  await storeTokens(home, { accessToken: "stored-1", id: "set-1", afterRejection: false });
   const fromStore = await cli.run(["token"], {
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "" },
     envFile,

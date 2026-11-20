@@ -29,10 +29,11 @@ const whoami = defineCommand({
   input: z.object({}),
   uses: { auth },
   run: async (_input, ctx) => {
+    const token = await ctx.auth.token();
     const response = await ctx.fetch("https://api.acme.dev/me", {
-      headers: { authorization: `Bearer ${await ctx.auth.token()}` },
+      headers: { authorization: `Bearer ${token}` },
     });
-    if (response.status === 401) throw await ctx.auth.rejected();
+    if (response.status === 401) throw await ctx.auth.rejected(token);
     return response.json();
   },
 });
@@ -44,6 +45,6 @@ export const cli = createCli({
 });
 ```
 
-`metadata` takes the provider's RFC 8414 metadata names in camelCase. `tokenEnv` names a variable that, when set in the environment or the env file, is sent instead of the stored token, for a personal access token or CI.
+`metadata` takes the provider's RFC 8414 metadata names in camelCase; `oauth()` copies them, so changing the object later has no effect. Pass `rejected` the token the rejected request carried, as `token()` returned it. `tokenEnv` names a variable that, when set in the environment or the env file, is sent instead of the stored token, for a personal access token or CI.
 
 The package requires Node 22+ and Zod 4.

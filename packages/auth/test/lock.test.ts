@@ -110,14 +110,22 @@ const stopAt = (step: LockStep, reached: () => void, resume: Promise<void>) => {
 
 test("auth/ is made 0700, also when it already existed as 0755, and tokens.json is 0600", async () => {
   const fresh = await scratch();
-  await writeTokenSet(authDir(fresh), { accessToken: "a-1", afterRejection: false }, unreadable);
+  await writeTokenSet(
+    authDir(fresh),
+    { accessToken: "a-1", id: "set-1", afterRejection: false },
+    unreadable,
+  );
   expect(await modeOf(authDir(fresh))).toBe(0o700);
   expect(await modeOf(join(authDir(fresh), "tokens.json"))).toBe(0o600);
 
   const loose = await scratch();
   await mkdir(authDir(loose), { recursive: true });
   await chmod(authDir(loose), 0o755);
-  await writeTokenSet(authDir(loose), { accessToken: "a-1", afterRejection: false }, unreadable);
+  await writeTokenSet(
+    authDir(loose),
+    { accessToken: "a-1", id: "set-1", afterRejection: false },
+    unreadable,
+  );
   expect(await modeOf(authDir(loose))).toBe(0o700);
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
     token: "a-1",
@@ -129,7 +137,11 @@ test("tokens.json is 0600 even under a umask that takes the owner's write bit", 
   await mkdir(authDir(home), { recursive: true });
   const before = process.umask(0o277);
   try {
-    await writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable);
+    await writeTokenSet(
+      authDir(home),
+      { accessToken: "a-1", id: "set-1", afterRejection: false },
+      unreadable,
+    );
   } finally {
     process.umask(before);
   }
@@ -152,7 +164,11 @@ test("an auth/ that is a symlink fails writes and the lock as unreadable, and it
   await mkdir(join(authDir(home), ".."), { recursive: true });
   await symlink(target, authDir(home));
   await expect(
-    writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable),
+    writeTokenSet(
+      authDir(home),
+      { accessToken: "a-1", id: "set-1", afterRejection: false },
+      unreadable,
+    ),
   ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
   await expect(
     withLock(authDir(home), lockCtx(fakeClock().clock), async () => {}),
@@ -165,6 +181,7 @@ test("concurrent writes each use a temporary name of their own: one whole file i
   const home = await scratch();
   const sets = Array.from({ length: 20 }, (_, i) => ({
     accessToken: `access-${i}-${"x".repeat(4096)}`,
+    id: "set-1",
     afterRejection: false,
   }));
   await Promise.all(sets.map((set) => writeTokenSet(authDir(home), set, unreadable)));
@@ -179,7 +196,11 @@ test("a write whose rename fails leaves no temporary file behind", async () => {
   const home = await scratch();
   await mkdir(join(authDir(home), "tokens.json"), { recursive: true });
   await expect(
-    writeTokenSet(authDir(home), { accessToken: "a-1", afterRejection: false }, unreadable),
+    writeTokenSet(
+      authDir(home),
+      { accessToken: "a-1", id: "set-1", afterRejection: false },
+      unreadable,
+    ),
   ).rejects.toThrow();
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
 });

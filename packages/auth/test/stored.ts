@@ -20,6 +20,7 @@ export const setUp = async (
     accessToken: "secret-access-old",
     expiresAt: EPOCH_MS + expiresInMs,
     ...(options.refreshToken === false ? {} : { refreshToken: "secret-refresh-old" }),
+    id: "set-1",
     afterRejection: false,
   };
   await storeTokens(home, stored);

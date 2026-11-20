@@ -63,26 +63,33 @@ const notBuilt = (name: string, description: string): Command =>
 
 const HTTPS = "https:";
 
-/** The device code and tokens go to these endpoints, so each must be https. */
-const checkEndpoints = (metadata: OAuthMetadata): void => {
-  for (const [field, url] of Object.entries(metadata)) {
-    if (url === undefined) continue;
-    if (!URL.canParse(url) || new URL(url).protocol !== HTTPS) {
+/** A copy of `metadata`'s endpoints, each checked to be https, since the device code and tokens go to them; later changes to `metadata` reach nothing. */
+const checkedEndpoints = (metadata: OAuthMetadata): OAuthMetadata => {
+  const endpoints: OAuthMetadata = Object.freeze({
+    tokenEndpoint: metadata.tokenEndpoint,
+    deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
+    ...(metadata.revocationEndpoint === undefined
+      ? {}
+      : { revocationEndpoint: metadata.revocationEndpoint }),
+  });
+  for (const [field, url] of Object.entries(endpoints)) {
+    if (typeof url !== "string" || !URL.canParse(url) || new URL(url).protocol !== HTTPS) {
       throw new Error(`oauth: metadata.${field} must be an https:// URL.`);
     }
   }
+  return endpoints;
 };
 
 export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OAuth {
-  checkEndpoints(metadata);
+  const endpoints = checkedEndpoints(metadata);
   const logout = notBuilt("logout", "Sign out: revoke the stored token and clear it.");
   const signOut = { run: { command: logout, input: {} } };
   const login = loginCommand({
     client: {
       clientId,
       scope,
-      tokenEndpoint: metadata.tokenEndpoint,
-      deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
+      tokenEndpoint: endpoints.tokenEndpoint,
+      deviceAuthorizationEndpoint: endpoints.deviceAuthorizationEndpoint,
     },
     logout,
   });
@@ -102,7 +109,7 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
       if (fromEnv !== undefined) {
         return {
           token: async () => fromEnv,
-          rejected: async () =>
+          rejected: async (_token) =>
             ctx.fail("AUTH_REQUIRED", `The API rejected the token in ${tokenEnv}.`, {
               hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
             }),
@@ -110,7 +117,7 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
       }
       return storedAuth({
         dir: storeDir(ctx.cli, ctx.env),
-        client: { clientId, tokenEndpoint: metadata.tokenEndpoint },
+        client: { clientId, tokenEndpoint: endpoints.tokenEndpoint },
         fetch: ctx.fetch,
         clock: ctx.clock,
         signal: ctx.signal,

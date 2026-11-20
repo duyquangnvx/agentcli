@@ -91,6 +91,8 @@ test("a second login after the Operator approves returns signed-in and stores th
     accessToken: accessTokenOf(1),
     refreshToken: refreshTokenOf(1),
     expiresAt: EPOCH_MS + 5000 + 3_600_000,
+    issuedAt: EPOCH_MS + 5000,
+    id: expect.any(String),
     afterRejection: false,
   });
   expect(await modeOf(join(authDir(home), "tokens.json"))).toBe(0o600);
@@ -401,7 +403,7 @@ test("expired_token when device.json already holds a different flow returns pend
 
 test("with a Token Set stored, login and login --dry-run return signed-in and send no request", async () => {
   const home = await scratch();
-  await storeTokens(home, { accessToken: "secret-stored", afterRejection: false });
+  await storeTokens(home, { accessToken: "secret-stored", id: "set-1", afterRejection: false });
   const { fetch, requests } = noServer();
   const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch });
   expect([r.exitCode, r.data, r.next]).toEqual([0, { state: "signed-in" }, undefined]);
@@ -426,6 +428,8 @@ test("a token answer without expires_in or refresh_token is stored, and auth use
   await run();
   expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toEqual({
     accessToken: accessTokenOf(1),
+    issuedAt: expect.any(Number),
+    id: expect.any(String),
     afterRejection: false,
   });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
@@ -515,7 +519,7 @@ test("an approval that finds a Token Set already stored returns signed-in and ke
   const { home, time, provider, run } = await setUp();
   await run();
   provider.approve();
-  const first = { accessToken: "secret-first", afterRejection: false };
+  const first = { accessToken: "secret-first", id: "set-1", afterRejection: false };
   // Another login stored its set while this one's approving poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
@@ -689,6 +693,10 @@ test.each([
     '{"access_token":"secret-at","token_type":"Bearer","expires_in":1e308}',
   ],
   ["whose token_type is not Bearer", '{"access_token":"secret-at","token_type":"DPoP"}'],
+  [
+    "whose access token is not RFC 6750 token syntax",
+    '{"access_token":"secret-at\\r\\nX-Evil: 1","token_type":"Bearer"}',
+  ],
 ])("a token answer %s fails AUTH_PROVIDER_INVALID and stores nothing", async (_kind, body) => {
   const { home, provider, run } = await setUp();
   await run();

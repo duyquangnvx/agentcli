@@ -102,6 +102,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   const refreshScript: RefreshAnswer[] = [];
   const spentRefresh = new Set<string>();
   const revokedAccess = new Set<string>();
+  let rejectingAll = false;
   let refreshes = 0;
   const approved = new Set<string>();
   const used = new Set<string>();
@@ -164,7 +165,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   };
 
   const apiAnswer = (bearer: string | undefined): Response =>
-    bearer === undefined || revokedAccess.has(bearer)
+    bearer === undefined || rejectingAll || revokedAccess.has(bearer)
       ? new Response(JSON.stringify({ error: "invalid_token" }), { status: UNAUTHORIZED })
       : json(200, { ok: true });
 
@@ -188,7 +189,8 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
-    const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
+    const params = [...new URLSearchParams(String(init?.body ?? ""))];
+    const body = Object.fromEntries(params);
     const headers = new Headers(init?.headers);
     const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
     requests.push({
@@ -201,6 +203,10 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     if (url === API_URL) return apiAnswer(bearer);
     if (url !== DEVICE_ENDPOINT && url !== TOKEN_ENDPOINT) {
       return new Response("not found", { status: 404 });
+    }
+    // RFC 6749 §3.1: a parameter sent more than once makes the request invalid.
+    if (new Set(params.map(([name]) => name)).size !== params.length) {
+      return oauthError("invalid_request");
     }
     return oauthAnswer(url, method, headers, body);
   };
@@ -224,5 +230,9 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     answerRefreshes: (...answers: RefreshAnswer[]) => refreshScript.push(...answers),
     /** The API answers 401 to this access token from now on. */
     revoke: (accessToken: string) => revokedAccess.add(accessToken),
+    /** The API answers 401 to every token from now on. */
+    rejectAll: () => {
+      rejectingAll = true;
+    },
   };
 }

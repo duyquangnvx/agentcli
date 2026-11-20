@@ -18,6 +18,8 @@ test("a command throwing ctx.auth.rejected() on a 401 fails TOKEN_REJECTED, retr
     accessToken: refreshedAccessOf(1),
     refreshToken: refreshedRefreshOf(1),
     expiresAt: EPOCH_MS + HOUR_MS,
+    issuedAt: EPOCH_MS,
+    id: expect.any(String),
     afterRejection: true,
   });
 
@@ -43,6 +45,7 @@ test("a rejected token that another call has already replaced fails TOKEN_REJECT
   const { home, time, provider, tokens } = await setUp(HOUR_MS);
   provider.revoke("secret-access-old");
   const replaced = {
+    id: "set-other",
     accessToken: "secret-access-other",
     refreshToken: "secret-refresh-other",
     expiresAt: EPOCH_MS + HOUR_MS,
@@ -123,4 +126,28 @@ test("a 401 after another call signed out fails AUTH_REQUIRED with a hint runnin
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
   expect(r.error?.hint).toContain("Run: acme auth login");
   expect(provider.refreshes()).toEqual([]);
+});
+
+test("with short-lived tokens, an API that rejects every token ends at AUTH_REQUIRED by the second rejection", async () => {
+  const setup = await setUp(10_000, { tokenExpiresIn: 30 });
+  setup.provider.rejectAll();
+  expect((await setup.run(["api"])).error?.code).toBe("TOKEN_REJECTED");
+  await expectSignedOut(await setup.run(["api"]), setup);
+});
+
+test("two requests of one call rejected with the same token refresh once, and the second rejected() leaves the new set", async () => {
+  const { provider, run, tokens } = await setUp(HOUR_MS);
+  provider.revoke("secret-access-old");
+  const r = await run(["twice"]);
+  expect(r.data).toEqual({ codes: ["TOKEN_REJECTED", "TOKEN_REJECTED"] });
+  expect(provider.refreshes()).toHaveLength(1);
+  expect(await tokens()).toMatchObject({ accessToken: refreshedAccessOf(1), afterRejection: true });
+});
+
+test("rejected() given a token that token() did not return in this call fails INTERNAL and leaves the store", async () => {
+  const { provider, run, tokens, stored } = await setUp(HOUR_MS);
+  const r = await run(["token", "--reject", "--reject-token", "made-up"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "INTERNAL"]);
+  expect(provider.refreshes()).toEqual([]);
+  expect(await tokens()).toEqual(stored);
 });
