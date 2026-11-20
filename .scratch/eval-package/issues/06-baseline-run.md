@@ -1,6 +1,6 @@
 # 06: The baseline batch
 
-Status: ready-for-human
+Status: resolved
 
 **What to build:** nothing new; run the eval for real once and commit what it writes.
 
@@ -28,5 +28,7 @@ See `../spec.md` (Baseline, Probe) and `packages/eval/README.md`.
 
 **Blocked by:** 05, and the Maintainer's go-ahead
 
-- [ ] The probe's report committed, and its facts in the completion map's Notes
-- [ ] A baseline batch, 11 tasks × 2 modes × 5 repeats, run with a real token and its report committed
+- [x] The probe's report committed, and its facts in the completion map's Notes
+- [x] A baseline batch, 11 tasks × 2 modes × 5 repeats, run with a real token and its report committed
+
+**Run:** 2026-11-20 on the checkout of `dev` at 01fa0f1, Claude Code 2.1.329, `claude-opus-5-5`: [probe](../../../packages/eval/results/2026-11-20-probe.md), [baseline](../../../packages/eval/results/2026-11-20-checkout.md), 105/110 passed, 0 errors. Every failure is task 9 without the Skill.

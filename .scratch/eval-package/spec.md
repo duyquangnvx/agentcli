@@ -1,6 +1,6 @@
 # Eval package
 
-Status: ready-for-human
+Status: resolved
 
 This spec builds the eval as a private workspace package. The design was grilled on 2026-11-20. Domain terms are defined in [GLOSSARY.md](../../GLOSSARY.md); design vocabulary comes from the `codebase-design` skill.
 
