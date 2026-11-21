@@ -121,9 +121,10 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
             ),
           unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
           busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-          invalid: (error) =>
+          invalid: (error, hint) =>
             ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
               ...(error === undefined ? {} : { details: { error } }),
+              ...(hint === undefined ? {} : { hint }),
             }),
         },
       });

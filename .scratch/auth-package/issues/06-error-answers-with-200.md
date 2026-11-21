@@ -1,6 +1,6 @@
 # 06: An OAuth error answered with 200
 
-Status: ready-for-agent
+Status: resolved
 
 **Why:** GitHub's token endpoint answers device-flow polls with HTTP 200 and an `error` field ("Until the user enters the code, GitHub will respond with a 200 status and an `error` response", GitHub docs, 2026-11-21), where RFC 6749 §5.2 says 400. `read()` in `packages/auth/src/token-endpoint.ts` takes every 200 as a token answer, so the first poll of a GitHub `login` fails `AUTH_PROVIDER_INVALID`.
 
@@ -8,7 +8,7 @@ Status: ready-for-agent
 
 **Blocked by:** —
 
-- [ ] `login` against the fake server's GitHub mode: pending, then `slow_down`, then signed in
-- [ ] `access_denied`, `expired_token` and a refresh's `invalid_grant` answered with 200 behave as with 400
-- [ ] A 200 with an unregistered `error` and no token fails `AUTH_PROVIDER_INVALID` with no `details.error`
-- [ ] `pnpm check` passes
+- [x] `login` against the fake server's GitHub mode: pending, then `slow_down`, then signed in
+- [x] `access_denied`, `expired_token` and a refresh's `invalid_grant` answered with 200 behave as with 400
+- [x] A 200 with an unregistered `error` and no token fails `AUTH_PROVIDER_INVALID` with no `details.error`
+- [x] `pnpm check` passes

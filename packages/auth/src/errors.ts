@@ -37,3 +37,5 @@ export const LOGIN_DENIED = {
 export const STORE_BUSY =
   "Another call held the token store's lock too long, or the wait was cancelled.";
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
+export const CLIENT_SETUP_HINT =
+  "Tell the Operator to check the CLI's OAuth client ID and that Device Flow is enabled on its app at the provider.";

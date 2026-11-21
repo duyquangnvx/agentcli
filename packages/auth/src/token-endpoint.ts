@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CliError, Clock, CtxFetch } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+import { CLIENT_SETUP_HINT } from "./errors.ts";
 import { parseJson } from "./json.ts";
 import { BEARER_TOKEN, MAX_DATE_MS, type TokenSet } from "./store.ts";
 
@@ -9,8 +10,8 @@ const MS_PER_S = 1000;
 export interface ProviderCall {
   readonly fetch: CtxFetch;
   readonly clock: Clock;
-  /** The error for an answer that cannot be used, with its OAuth error code when it is a registered one. */
-  readonly invalid: (oauthError: string | undefined) => CliError;
+  /** The error for an answer that cannot be used, with its OAuth error code when it is a registered one, and a fixed hint when one fits. */
+  readonly invalid: (oauthError: string | undefined, hint?: string) => CliError;
 }
 
 const TokenAnswer = z.object({
@@ -21,6 +22,8 @@ const TokenAnswer = z.object({
 });
 
 const ErrorAnswer = z.object({ error: z.string() });
+// GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.
+const ErrorAnswerWith200 = z.object({ error: z.string(), access_token: z.never().optional() });
 
 // The registered OAuth error codes (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5); any other text is the provider's own and may hold a secret, such as the device code.
 const REGISTERED_ERRORS = new Set([
@@ -38,6 +41,17 @@ const REGISTERED_ERRORS = new Set([
   "slow_down",
   "expired_token",
 ]);
+
+// Codes GitHub documents in place of a registered one (docs read 2026-11-21), each read as the code it stands for.
+const ALIASES: ReadonlyMap<string, string> = new Map([
+  ["bad_refresh_token", "invalid_grant"],
+  ["token_expired", "expired_token"],
+  ["incorrect_device_code", "expired_token"],
+  ["bad_verification_code", "expired_token"],
+]);
+
+// GitHub's codes for a client that cannot use the device flow: a wrong client ID, or Device Flow not enabled on the app.
+const CLIENT_SETUP_ERRORS = new Set(["device_flow_disabled", "incorrect_client_credentials"]);
 
 // RFC 6750: the only token type this package sends, as `Authorization: Bearer`; the type is case-insensitive (RFC 6749 §5.1).
 const BEARER = "bearer";
@@ -64,7 +78,7 @@ export const post = (
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   });
 
-/** The answer's body as JSON, its OAuth error code when it is not a 200, or a failure naming neither. */
+/** The answer's body as JSON, its OAuth error code (an alias read as the code it stands for), or a failure naming neither. */
 export const read = async (
   call: ProviderCall,
   response: Response,
@@ -72,14 +86,18 @@ export const read = async (
   { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly error: string }
 > => {
   const body = parseJson(await response.text());
+  const parsed = (response.status === OK ? ErrorAnswerWith200 : ErrorAnswer).safeParse(body);
+  if (parsed.success) {
+    return { ok: false, error: ALIASES.get(parsed.data.error) ?? parsed.data.error };
+  }
   if (response.status === OK) return { ok: true, body };
-  const parsed = ErrorAnswer.safeParse(body);
-  if (!parsed.success) throw call.invalid(undefined);
-  return { ok: false, error: parsed.data.error };
+  throw call.invalid(undefined);
 };
 
-export const unruled = (call: ProviderCall, error: string): CliError =>
-  call.invalid(REGISTERED_ERRORS.has(error) ? error : undefined);
+export const unruled = (call: ProviderCall, error: string): CliError => {
+  if (CLIENT_SETUP_ERRORS.has(error)) return call.invalid(undefined, CLIENT_SETUP_HINT);
+  return call.invalid(REGISTERED_ERRORS.has(error) ? error : undefined);
+};
 
 /** The epoch milliseconds `seconds` from now, which must fit a Date as the store requires. */
 export const timeIn = (call: ProviderCall, seconds: number): number => {

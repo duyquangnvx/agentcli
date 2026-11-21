@@ -104,9 +104,10 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     const provider: ProviderCall = {
       fetch: ctx.fetch,
       clock: ctx.clock,
-      invalid: (error) =>
+      invalid: (error, hint) =>
         ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
           ...(error === undefined ? {} : { details: { error } }),
+          ...(hint === undefined ? {} : { hint }),
         }),
     };
     const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;

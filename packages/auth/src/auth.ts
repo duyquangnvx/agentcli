@@ -25,7 +25,7 @@ export interface AuthFailures {
   readonly rejected: () => CliError;
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
-  readonly invalid: (oauthError: string | undefined) => CliError;
+  readonly invalid: (oauthError: string | undefined, hint?: string) => CliError;
 }
 
 export interface StoredAuthOptions {

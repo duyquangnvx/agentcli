@@ -321,39 +321,49 @@ test("two concurrent first logins request one device code and return the same co
   expect(provider.polls()).toEqual([]);
 });
 
-test("two concurrent second logins on one flow both return signed-in and store one set, though the later poll gets invalid_grant", async () => {
-  const { home, time, provider, run } = await setUp();
-  await run();
-  provider.approve();
-  const answers: number[] = [];
-  const firstDone = gate();
-  // The later answer arrives once the first call has stored its set and ended, as a poll answered second does.
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const response = await provider.fetch(input, init);
-    answers.push(response.status);
-    if (response.status !== 200) await firstDone.opened;
-    return response;
-  };
-  const runs = [0, 1].map(() =>
-    cli.run(LOGIN, {
-      env: { XDG_CONFIG_HOME: home },
-      fetch,
-      clock: fakeClock(time.clock.now()).clock,
-    }),
-  );
-  void Promise.race(runs).then(firstDone.open);
-  const both = await Promise.all(runs);
-  expect(both.map((r) => [r.exitCode, r.data])).toEqual([
-    [0, { state: "signed-in" }],
-    [0, { state: "signed-in" }],
-  ]);
-  expect(answers).toEqual([200, 400]);
-  expect(provider.deviceRequests()).toHaveLength(1);
-  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
-  expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toMatchObject({
-    accessToken: accessTokenOf(1),
-  });
-});
+test.each([
+  ["with 400", {}, 400],
+  ["with 200, as GitHub sends it", { github: true }, 200],
+] as const)(
+  "two concurrent second logins on one flow both return signed-in and store one set, though the later poll gets invalid_grant %s",
+  async (_kind, options, laterStatus) => {
+    const { home, time, provider, run } = await setUp(options);
+    await run();
+    provider.approve();
+    const answers: string[] = [];
+    const firstDone = gate();
+    // The later answer arrives once the first call has stored its set and ended, as a poll answered second does.
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      const later = answers.length > 0;
+      answers.push(`${response.status} ${await response.clone().text()}`);
+      if (later) await firstDone.opened;
+      return response;
+    };
+    const runs = [0, 1].map(() =>
+      cli.run(LOGIN, {
+        env: { XDG_CONFIG_HOME: home },
+        fetch,
+        clock: fakeClock(time.clock.now()).clock,
+      }),
+    );
+    void Promise.race(runs).then(firstDone.open);
+    const both = await Promise.all(runs);
+    expect(both.map((r) => [r.exitCode, r.data])).toEqual([
+      [0, { state: "signed-in" }],
+      [0, { state: "signed-in" }],
+    ]);
+    expect(answers).toEqual([
+      expect.stringMatching(/^200 .*"access_token"/),
+      expect.stringMatching(new RegExp(`^${laterStatus} .*"error":"invalid_grant"`)),
+    ]);
+    expect(provider.deviceRequests()).toHaveLength(1);
+    expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+    expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toMatchObject({
+      accessToken: accessTokenOf(1),
+    });
+  },
+);
 
 test("access_denied fails LOGIN_DENIED and clears the flow, so the next login starts a new one", async () => {
   const { home, provider, run } = await setUp();

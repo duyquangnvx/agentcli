@@ -156,6 +156,8 @@ Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running
 
 ### Provider answers
 
+- A provider may send its OAuth errors with 200 instead of RFC 6749's 400, as GitHub does: a 200 whose JSON body has a string `error` and no `access_token` is read as that error, at the device authorization, polling and refresh requests alike.
+- A few codes a provider documents in place of a registered one are read as that code: GitHub's `bad_refresh_token` as `invalid_grant` (the set is cleared and the call fails `AUTH_REQUIRED`), and `token_expired`, `incorrect_device_code` and `bad_verification_code` as `expired_token` (a new flow). `details.error` carries the registered code. GitHub's `device_flow_disabled` and `incorrect_client_credentials` fail `AUTH_PROVIDER_INVALID` with a fixed hint to check the client ID and that Device Flow is enabled on the app; the hint quotes nothing from the answer.
 - A response body that is not JSON, or that is JSON of the wrong shape, fails `AUTH_PROVIDER_INVALID`. So does an OAuth error the flow has no rule for, such as `invalid_client` or `invalid_scope`. Its `details.error` holds the RFC 6749 error code when the code is made only of the characters RFC 6749 allows. Neither the message nor the details carry any other text from the response.
 - A 5xx answer from the token endpoint fails `UNAVAILABLE`, and the Token Set is kept. A connection lost or a deadline missed fails as `ctx.fetch` already fails, `UNAVAILABLE` or `UNANSWERED`.
 
@@ -215,7 +217,7 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - **The wait ends at the flow's expiry** by the rule for a flow past `expiresAt`: `pending` for a different flow already in `device.json`, else a new flow, so that call returns new codes.
 - **The device code request runs under the lock**, after reading both files again; that is how two first calls share one flow. A set already stored wins over every final answer, a denial included. `access_denied` clears `device.json` only while it still holds the denied flow.
 - **Storing an approved set ignores the call's cancel** (still bounded by `LOCK_WAIT_MS`): the device code is spent, and dropping the set would cost the Operator a second approval.
-- **Provider answers.** A 200 is parsed as the grant's answer; any other status must be JSON `{ error }`, else `AUTH_PROVIDER_INVALID` without details. A device answer needs `expires_in` (RFC 8628 §3.2) and a token answer `token_type` (RFC 6749 §5.1), which must be `Bearer` in any case (RFC 6750), since the token is sent as one; any other type, such as `DPoP`, fails `AUTH_PROVIDER_INVALID` before anything is stored. `details.error` is set only for a registered error code (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5), never other text, which may hold the device code. An `expires_in` whose time falls outside the range of a Date fails `AUTH_PROVIDER_INVALID` before anything is written, so the store never holds a time it rejects.
+- **Provider answers.** A 200 is parsed as the grant's answer, unless it holds an error (slice 06); any other status must be JSON `{ error }`, else `AUTH_PROVIDER_INVALID` without details. A device answer needs `expires_in` (RFC 8628 §3.2) and a token answer `token_type` (RFC 6749 §5.1), which must be `Bearer` in any case (RFC 6750), since the token is sent as one; any other type, such as `DPoP`, fails `AUTH_PROVIDER_INVALID` before anything is stored. `details.error` is set only for a registered error code (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5), never other text, which may hold the device code. An `expires_in` whose time falls outside the range of a Date fails `AUTH_PROVIDER_INVALID` before anything is written, so the store never holds a time it rejects.
 - **Endpoints.** `oauth()` throws to the Author when `tokenEndpoint`, `deviceAuthorizationEndpoint` or `revocationEndpoint` is not an `https://` URL, loopback included: `ctx.fetch` refuses no scheme, so nothing else keeps the device code and tokens off plain HTTP. A fake provider the eval starts as its own process needs https or a fetch passed to `cli.run`. `expiresAt` in `pending` is ISO 8601; `device.json` keeps epoch milliseconds and `interval` in seconds.
 - **Errors.** `login` declares `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `AUTH_PROVIDER_INVALID` and `LOGIN_DENIED`; it does not declare `tokenEnv`, which it ignores.
 - **Known limit:** when two calls poll one flow, the loser's `invalid_grant` can be acted on before the winner takes the lock to store its set. The loser then starts a new flow and returns `pending`; the winner stores its set and clears that flow, so the loser's `next` returns `signed-in`. The concurrency test orders the answers so the later one arrives after the first call has ended, as the behaviour line describes.
@@ -256,6 +258,13 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - The fake provider treats a revoked refresh token as spent, so a refresh with it after `logout` gets `invalid_grant`.
 - `post` in `token-endpoint.ts` takes `ctx.fetch` rather than a `ProviderCall`, since revocation raises no `AUTH_PROVIDER_INVALID`.
 
+**Slice 06 (an OAuth error answered with 200):**
+
+- `read()` tells an error answer by its body, not only its status: a 200 holding a string `error` and no `access_token` is an error answer, which every rule for that error then covers, `slow_down` included. A 200 holding both is a token answer. An unregistered `error` in a 200 fails `AUTH_PROVIDER_INVALID` without `details.error`, as with 400.
+- GitHub's `slow_down` carries a new `interval`. It is not read: `login` still adds 5 s to the interval `device.json` holds (RFC 8628 §3.5), which gives the same value GitHub sends (its documented +5 s).
+- The aliases are one table in `token-endpoint.ts`, applied in `read()`, so every rule and `details.error` see only the registered code. `ProviderCall.invalid` takes an optional fixed hint for the two client-setup codes.
+- The fake provider's GitHub mode, `fakeProvider(clock, { github: true })`, answers its OAuth errors with 200, an `error_description`, and on `slow_down` the new `interval`.
+
 ### Slices
 
 One ticket each under [issues/](issues/), in this order, with no release between them:
@@ -267,6 +276,8 @@ One ticket each under [issues/](issues/), in this order, with no release between
 | 03 | `login`: the two-call device flow against a fake RFC 8628 server |
 | 04 | Refresh in `create` and `token()`, and `rejected()` against the store |
 | 05 | `logout` with revocation, the fixture CLI's conformance test, the how-to, ADR 0013 accepted, the sign-in tickets closed |
+| 06 | An OAuth error answered with 200, as GitHub sends one |
+| 07 | `examples/github`, an example CLI that signs in to GitHub |
 
 ## Testing Decisions
 

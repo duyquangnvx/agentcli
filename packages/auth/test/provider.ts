@@ -41,6 +41,8 @@ export interface ProviderOptions {
   readonly refreshToken?: boolean;
   /** Whether a refresh answer carries a new `refresh_token`, spending the one sent. */
   readonly rotate?: boolean;
+  /** GitHub mode: OAuth errors come with 200 instead of 400, and `slow_down` carries the new `interval`, as GitHub sends them. */
+  readonly github?: boolean;
 }
 
 export interface SentRequest {
@@ -80,12 +82,10 @@ const networkError = (code: string): TypeError =>
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const oauthError = (error: string): Response => json(400, { error });
-
-const answerOf = (answer: PollAnswer): Response =>
-  typeof answer === "string"
-    ? oauthError(answer)
-    : new Response(answer.body, { status: answer.status });
+const BAD_REQUEST = 400;
+const OK = 200;
+const SLOW_DOWN_S = 5;
+const DEFAULT_INTERVAL_S = 5;
 
 /**
  * A fake RFC 8628 / RFC 6749 provider, as `cli.run`'s `fetch`. Each device request starts flow n (1, 2, ...).
@@ -100,6 +100,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     tokenExpiresIn = 3600,
     refreshToken = true,
     rotate = true,
+    github = false,
   } = options;
   const requests: SentRequest[] = [];
   const script: PollAnswer[] = [];
@@ -113,6 +114,22 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   const approved = new Set<string>();
   const used = new Set<string>();
   let flows = 0;
+  let pollInterval = interval ?? DEFAULT_INTERVAL_S;
+
+  const oauthError = (error: string): Response => {
+    if (!github) return json(BAD_REQUEST, { error });
+    if (error === "slow_down") pollInterval += SLOW_DOWN_S;
+    return json(OK, {
+      error,
+      error_description: "secret-description",
+      ...(error === "slow_down" ? { interval: pollInterval } : {}),
+    });
+  };
+
+  const answerOf = (answer: PollAnswer): Response =>
+    typeof answer === "string"
+      ? oauthError(answer)
+      : new Response(answer.body, { status: answer.status });
 
   const device = (): Response => {
     const scripted = deviceScript.shift();
