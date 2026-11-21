@@ -2,6 +2,8 @@
 
 Status: resolved
 
+Built by 4ba4a1e.
+
 **Why:** The 1.0 gate needs a CLI that signs in with a real OAuth provider ([v1 spec](../../v1/spec.md), Gate), and [sign-in issue 06](../../sign-in/issues/06-check-a-real-provider.md) checks one. GitHub's device flow needs no client secret and anyone can register a GitHub App, so it is that provider.
 
 **What to build:** `examples/github`, a private workspace package beside `examples/todo`, bin `gh-agent`, built on the kernel and `@duyquangnvx/agentcli-auth`:
