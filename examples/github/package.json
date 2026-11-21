@@ -1,0 +1,25 @@
+{
+  "name": "gh-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "skills"
+  ],
+  "agentcli": {
+    "skills": [
+      "skills/gh-agent"
+    ]
+  },
+  "dependencies": {
+    "@duyquangnvx/agentcli": "workspace:*",
+    "@duyquangnvx/agentcli-auth": "workspace:*",
+    "zod": "^4.0.0"
+  },
+  "bin": {
+    "gh-agent": "./gh-agent.ts"
+  },
+  "devDependencies": {
+    "@duyquangnvx/agentcli-testkit": "workspace:*"
+  }
+}

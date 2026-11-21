@@ -1,0 +1,32 @@
+import { fileURLToPath } from "node:url";
+import { checkConformance } from "@duyquangnvx/agentcli-testkit";
+import { expect, test } from "vitest";
+
+const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));
+const CONFORMANCE_TIMEOUT_MS = 60_000;
+
+test(
+  "gh-agent's bin, spawned as it is declared, passes checkConformance with nothing skipped and no network",
+  async () => {
+    const { ran, failures } = await checkConformance({
+      command: [ghAgent],
+    });
+    expect(failures).toEqual([]);
+    expect(ran).toEqual([
+      "deadline",
+      "output-limit",
+      "schema",
+      "help",
+      "stdout-json",
+      "error-line",
+      "internal-error",
+      "undeclared-code",
+      "no-ansi",
+      "usage-exit",
+      "stdin-closed",
+      "pipe-closed",
+      "framework-line-first",
+    ]);
+  },
+  CONFORMANCE_TIMEOUT_MS,
+);

@@ -1,6 +1,6 @@
 # 07: An example CLI that signs in to GitHub
 
-Status: ready-for-agent
+Status: resolved
 
 **Why:** The 1.0 gate needs a CLI that signs in with a real OAuth provider ([v1 spec](../../v1/spec.md), Gate), and [sign-in issue 06](../../sign-in/issues/06-check-a-real-provider.md) checks one. GitHub's device flow needs no client secret and anyone can register a GitHub App, so it is that provider.
 
@@ -13,5 +13,5 @@ Status: ready-for-agent
 
 **Blocked by:** 06
 
-- [ ] The suite and `checkConformance` pass with no network
-- [ ] `pnpm check` passes
+- [x] The suite and `checkConformance` pass with no network
+- [x] `pnpm check` passes

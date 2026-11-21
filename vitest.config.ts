@@ -5,6 +5,7 @@ const SPAWNED_SUITE_WORKERS = 2;
 const SPAWNED_SUITES = [
   "packages/testkit/test/**/*.test.ts",
   "examples/todo/test/conformance.test.ts",
+  "examples/github/test/conformance.test.ts",
   "packages/auth/test/conformance.test.ts",
   "packages/setup/test/real-npm.test.ts",
   "packages/setup/test/cancel.test.ts",

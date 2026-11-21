@@ -9,6 +9,7 @@ A TypeScript framework for CLIs that coding agents write and agents call. The pa
 - `packages/testkit`: [`@duyquangnvx/agentcli-testkit`](packages/testkit/README.md), `checkConformance`, which spawns a CLI's binary and judges its calls against the contract. Released with the kernel under one version.
 - `packages/auth`: [`@duyquangnvx/agentcli-auth`](packages/auth/README.md), `oauth()`, which gives a CLI `login`, `logout` and `status` commands and an `auth` Resource: OAuth device flow sign-in with a locked token store. Released with the kernel under one version.
 - `examples/todo`: the example CLI, a private package that depends on the kernel and on setup, and checks itself with the testkit.
+- `examples/github`: `gh-agent`, an example CLI that signs in to GitHub with auth, a private package checked against a fake GitHub and with the testkit.
 - [`.agents/skills/agent-friendly-cli`](.agents/skills/agent-friendly-cli/SKILL.md): the conventions every agentcli feature serves, for designing or reviewing a CLI.
 
 ## Develop

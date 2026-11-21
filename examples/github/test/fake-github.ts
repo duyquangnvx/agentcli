@@ -1,0 +1,162 @@
+export const DEVICE_CODE_URL = "https://github.com/login/device/code";
+export const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+export const VERIFICATION_URI = "https://github.com/login/device";
+export const USER_URL = "https://api.github.com/user";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const REFRESH_GRANT = "refresh_token";
+
+/** GitHub's documented lifetimes, in seconds: a device code, a GitHub App user token and its refresh token. */
+export const DEVICE_CODE_EXPIRES_S = 900;
+export const DEVICE_INTERVAL_S = 5;
+export const ACCESS_TOKEN_EXPIRES_S = 28_800;
+const REFRESH_TOKEN_EXPIRES_S = 15_897_600;
+const SLOW_DOWN_S = 5;
+
+export const OCTOCAT = { login: "octocat", id: 583231, name: "The Octocat" };
+
+export const accessTokenOf = (n: number): string => `ghu_access${n}`;
+export const refreshTokenOf = (n: number): string => `ghr_refresh${n}`;
+/** A personal access token the Operator made at github.com, which the API takes as any user token. */
+export const PERSONAL_ACCESS_TOKEN = "ghp_personal";
+export const USER_CODE = "WDJB-MJHT";
+export const DEVICE_CODE = "3584d83530557fdd1f46af8289938c8ef79f9dc5";
+
+/** One scripted answer to a poll, which GitHub sends with 200. */
+export type PollError = "authorization_pending" | "slow_down" | "access_denied" | "expired_token";
+
+/** One scripted answer to `GET /user`: a status and the headers GitHub sends with it. */
+export interface UserAnswer {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+export interface SentRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly headers: Headers;
+  readonly body: Readonly<Record<string, string>>;
+}
+
+const json = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const OK = 200;
+const UNAUTHORIZED = 401;
+const NOT_FOUND = 404;
+
+/**
+ * A fake of GitHub's device flow and `GET /user`, as GitHub documents them: every OAuth error comes with 200,
+ * user tokens expire after 8 hours, and each refresh rotates both tokens. Tokens are numbered from 1 in the order issued.
+ */
+export function fakeGitHub() {
+  const requests: SentRequest[] = [];
+  const script: PollError[] = [];
+  const valid = new Set<string>([PERSONAL_ACCESS_TOKEN]);
+  // Each refresh token, by the access token issued with it, so a rotation drops both.
+  const refreshable = new Map<string, string>();
+  const userScript: UserAnswer[] = [];
+  let interval = DEVICE_INTERVAL_S;
+  let approved = false;
+  let used = false;
+  let issued = 0;
+
+  const error = (code: string, extra: Record<string, unknown> = {}): Response =>
+    json(OK, { error: code, error_description: "secret-description", ...extra });
+
+  const issue = (): Response => {
+    issued += 1;
+    valid.add(accessTokenOf(issued));
+    refreshable.set(refreshTokenOf(issued), accessTokenOf(issued));
+    return json(OK, {
+      access_token: accessTokenOf(issued),
+      expires_in: ACCESS_TOKEN_EXPIRES_S,
+      refresh_token: refreshTokenOf(issued),
+      refresh_token_expires_in: REFRESH_TOKEN_EXPIRES_S,
+      token_type: "bearer",
+      scope: "",
+    });
+  };
+
+  const poll = (body: Readonly<Record<string, string>>): Response => {
+    const scripted = script.shift();
+    if (scripted === "slow_down") interval += SLOW_DOWN_S;
+    if (scripted !== undefined) {
+      return error(scripted, scripted === "slow_down" ? { interval } : {});
+    }
+    if (body.device_code !== DEVICE_CODE || used) return error("incorrect_device_code");
+    if (!approved) return error("authorization_pending");
+    used = true;
+    return issue();
+  };
+
+  const refresh = (body: Readonly<Record<string, string>>): Response => {
+    const sent = body.refresh_token ?? "";
+    const access = refreshable.get(sent);
+    if (access === undefined) return error("bad_refresh_token");
+    refreshable.delete(sent);
+    valid.delete(access);
+    return issue();
+  };
+
+  const token = (body: Readonly<Record<string, string>>): Response => {
+    if (body.grant_type === DEVICE_GRANT) return poll(body);
+    if (body.grant_type === REFRESH_GRANT) return refresh(body);
+    return error("unsupported_grant_type");
+  };
+
+  const device = (): Response =>
+    json(OK, {
+      device_code: DEVICE_CODE,
+      user_code: USER_CODE,
+      verification_uri: VERIFICATION_URI,
+      expires_in: DEVICE_CODE_EXPIRES_S,
+      interval,
+    });
+
+  const user = (headers: Headers): Response => {
+    const scripted = userScript.shift();
+    if (scripted !== undefined) {
+      return new Response(JSON.stringify({ message: "secret-message" }), scripted);
+    }
+    const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
+    if (bearer === undefined || !valid.has(bearer)) {
+      return json(UNAUTHORIZED, {
+        message: "Bad credentials",
+        documentation_url: "https://docs.github.com/rest",
+        status: "401",
+      });
+    }
+    return json(OK, { ...OCTOCAT, node_id: "MDQ6VXNlcjU4MzIzMQ==", type: "User" });
+  };
+
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+    const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
+    requests.push({ url, method, headers, body });
+    if (url === USER_URL && method === "GET") return user(headers);
+    if (method !== "POST") return new Response("not found", { status: NOT_FOUND });
+    if (url === DEVICE_CODE_URL) return device();
+    if (url === ACCESS_TOKEN_URL) return token(body);
+    return new Response("not found", { status: NOT_FOUND });
+  };
+
+  return {
+    fetch,
+    requests,
+    polls: () => requests.filter((r) => r.body.grant_type === DEVICE_GRANT),
+    refreshes: () => requests.filter((r) => r.body.grant_type === REFRESH_GRANT),
+    userCalls: () => requests.filter((r) => r.url === USER_URL),
+    /** The Operator approves the code at github.com/login/device. */
+    approve: () => {
+      approved = true;
+    },
+    /** Answers the next polls with these errors, in order. */
+    answerPolls: (...errors: PollError[]) => script.push(...errors),
+    /** Answers the next `GET /user` calls with these, in order. */
+    answerUser: (...answers: UserAnswer[]) => userScript.push(...answers),
+    /** The API answers 401 to this access token from now on, as after the Operator revokes the App. */
+    revoke: (accessToken: string) => valid.delete(accessToken),
+  };
+}

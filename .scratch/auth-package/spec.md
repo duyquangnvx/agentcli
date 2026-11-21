@@ -164,6 +164,7 @@ Author: a coding agent writing a CLI on agentcli. Caller: a coding agent running
 ### Example and eval
 
 - The example `todo` CLI does not gain auth, because it calls no API.
+- `examples/github`, `gh-agent`, is the example that signs in: to GitHub, the real provider [sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md) checks (slice 07).
 - A fixture CLI in the auth package's tests places `login`, `logout` and `status`, and an API command with `uses: { auth }`. That command calls a fake API, which answers 401 to a token the test revoked.
 - The eval task for the two-call flow moves to the eval package.
 
@@ -264,6 +265,16 @@ Where the build departs from or settles what the inputs left open, slice by slic
 - GitHub's `slow_down` carries a new `interval`. It is not read: `login` still adds 5 s to the interval `device.json` holds (RFC 8628 §3.5), which gives the same value GitHub sends (its documented +5 s).
 - The aliases are one table in `token-endpoint.ts`, applied in `read()`, so every rule and `details.error` see only the registered code. `ProviderCall.invalid` takes an optional fixed hint for the two client-setup codes.
 - The fake provider's GitHub mode, `fakeProvider(clock, { github: true })`, answers its OAuth errors with 200, an `error_description`, and on `slow_down` the new `interval`.
+
+**Slice 07 (`examples/github`):**
+
+- `gh-agent` places `login`, `logout` and `status` under `auth`, as the how-to does, and adds `whoami`, which returns `{ login, id, name }` from `GET https://api.github.com/user`. A 401 throws `ctx.auth.rejected(token)`. Any other status or a body that is not a user fails `GITHUB_INVALID`.
+- **Rate limits.** GitHub sends a spent rate limit as a 403 or a 429 with `x-ratelimit-remaining: 0`. Both fail retryable, exit 4. A 403 one fails `GITHUB_RATE_LIMITED` with `details.retryAt` from `x-ratelimit-reset` and the hint `Re-run the same command after <retryAt>.`, the shape `UNAVAILABLE` has. A 429 never reaches the command: `ctx.fetch` fails it `UNAVAILABLE` first, with `retryAt` only from `Retry-After`, because it discards the answer, `x-ratelimit-reset` included. Making both carry the same code and reset time needs a kernel change (a command cannot raise `UNAVAILABLE`, and cannot see a 429's headers), so the codes differ. Any other 403 fails `GITHUB_FORBIDDEN`, exit 5.
+- The client ID is `GITHUB_APP_CLIENT_ID` in `examples/github/github.ts`, a placeholder until the Maintainer registers the App. No `scope`: a GitHub App's permissions come from its registration.
+- **The bin** `gh-agent.ts` starts with `#!/usr/bin/env -S node --conditions=source` and is executable, so it runs the workspace's source; `test/conformance.test.ts` spawns that file itself. `examples/todo/todo.ts` has neither: the eval writes a launcher for it.
+- **The suite has a fake GitHub of its own**, `examples/github/test/fake-github.ts`, instead of the auth tests' fake in GitHub mode: biome forbids an example from importing anything under `packages/`, since an example uses agentcli as an Author would, and an Author cannot import the package's tests. It follows GitHub's docs (2026-11-21): errors with 200, `slow_down` with the new `interval`, `token_type` `bearer`, a `ghu_` access token living 8 hours and a `ghr_` refresh token living 6 months, both rotated on each refresh, which drops the old pair, and `GET /user` answering 401 `Bad credentials` to a token it does not know. A spent refresh token gets `bad_refresh_token`, which auth reads as `invalid_grant` (slice 06). Every call in the suite checks its output for the fake's token prefixes and device code.
+- `examples/github/test/conformance.test.ts` is in the `spawned` project, left out of the pre-commit hook; `checkConformance` runs with no `skip` and no `env`, and runs the same checks as the auth fixture's.
+- `pnpm example:github` runs it on source, as `pnpm example` runs `todo`. `test:pack` reads only `packages/`, so the private example needs no exclusion.
 
 ### Slices
 
