@@ -65,6 +65,8 @@ These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the on
 
 ## What the calling agent gets
 
+[The runtime contract](docs/contract.md) lists each promise a caller and an Operator rely on, what shows or guarantees it, and how semver covers it; it ships in the package too.
+
 | Behavior                   | Detail                                                                                                                                                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | stdout is the data         | When stdout is not a TTY (or with `--json`), a success prints its data alone as one JSON value on stdout, `null` when there is none, so `todo list | jq '.[0].id'` needs no unwrapping. A failure prints nothing on stdout and ends stderr with an Error Line, `{"error":{code,message,hint,details,retryable}}`, so `cli | jq` never mistakes an error for data. The framework's own line, `error`, `next` or `dryRun`, is always the last line of stderr, after every log line, and is written before the data, so under `2>&1` it comes first and `2>&1 \| head -c N` keeps it. |

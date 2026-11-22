@@ -1,6 +1,6 @@
 # @duyquangnvx/agentcli-testkit
 
-Conformance checks for a CLI built on [`@duyquangnvx/agentcli`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/README.md). `checkConformance` spawns the binary as a real process for each example and judges the calls against the contract: exit codes, one JSON value on stdout, the Error Line, no ANSI when piped, usage errors, stdin left open, pipes closed early, `--limit 1`, the `--confirm` guard, Job Commands under `--wait 0`, and the Framework Line before the data under `2>&1`.
+Conformance checks for a CLI built on [`@duyquangnvx/agentcli`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/README.md). `checkConformance` spawns the binary as a real process for each example and judges the calls against [the runtime contract](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/contract.md): exit codes, one JSON value on stdout, the Error Line, no ANSI when piped, usage errors, stdin left open, pipes closed early, `--limit 1`, the `--confirm` guard, Job Commands under `--wait 0`, and the Framework Line before the data under `2>&1`.
 
 ```sh
 npm install --save-dev @duyquangnvx/agentcli-testkit

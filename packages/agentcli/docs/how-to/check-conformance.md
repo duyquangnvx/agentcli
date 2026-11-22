@@ -1,6 +1,6 @@
 # Check a CLI from outside
 
-`cli.run` tests a command in-process, as in [Test a CLI](test-a-cli.md). Some of what a caller relies on shows only in a real process: the real exit code, a call that never ends, stdin left open, a pipe closed early, and the order of stderr and stdout under `2>&1`. `checkConformance` from `@duyquangnvx/agentcli-testkit` spawns your binary for each example and judges every call against the contract in the [README](../../README.md#what-the-calling-agent-gets).
+`cli.run` tests a command in-process, as in [Test a CLI](test-a-cli.md). Some of what a caller relies on shows only in a real process: the real exit code, a call that never ends, stdin left open, a pipe closed early, and the order of stderr and stdout under `2>&1`. `checkConformance` from `@duyquangnvx/agentcli-testkit` spawns your binary for each example and judges every call against [the runtime contract](../contract.md), which names the check behind each rule it shows.
 
 ```sh
 npm install --save-dev @duyquangnvx/agentcli-testkit

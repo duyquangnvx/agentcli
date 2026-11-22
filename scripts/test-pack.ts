@@ -193,6 +193,15 @@ const assertShipped = (installed: string, manifest: Manifest): void => {
   }
 };
 
+const KERNEL_PACKAGE = "@duyquangnvx/agentcli";
+const CONTRACT = "docs/contract.md";
+
+const assertContractShipped = (installed: string): void => {
+  if (!existsSync(join(installed, CONTRACT))) {
+    throw new Error(`The installed ${KERNEL_PACKAGE} lacks ${CONTRACT}, the runtime contract.`);
+  }
+};
+
 const packInto = (work: string, { dir }: Publishable): string => {
   const before = new Set(readdirSync(work));
   run("pnpm", ["pack", "--pack-destination", work], dir);
@@ -232,6 +241,8 @@ const testPack = (packages: readonly Publishable[]): void => {
     for (const { manifest } of packages) {
       assertShipped(join(work, "node_modules", manifest.name), manifest);
     }
+    if (names.has(KERNEL_PACKAGE))
+      assertContractShipped(join(work, "node_modules", KERNEL_PACKAGE));
     execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
     if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);

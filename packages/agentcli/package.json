@@ -14,7 +14,8 @@
   },
   "files": [
     "dist",
-    "docs/how-to"
+    "docs/how-to",
+    "docs/contract.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
