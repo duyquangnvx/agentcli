@@ -70,8 +70,13 @@ async function withClone(use: (clone: Clone) => Promise<void>): Promise<void> {
   }
 }
 
-const withoutSkill = (tree: string) =>
-  rm(join(tree, "examples/todo/skills"), { recursive: true, force: true });
+/** Makes the tree's todo example a CLI that declares no Skill, as one from before its Skill. */
+async function withoutSkill(tree: string): Promise<void> {
+  await rm(join(tree, "examples/todo/skills"), { recursive: true, force: true });
+  const manifest = join(tree, "examples/todo/package.json");
+  const { agentcli: _, ...rest } = JSON.parse(await readFile(manifest, "utf8"));
+  await writeFile(manifest, JSON.stringify(rest));
+}
 
 /** A folder holding only a link to `git`, so a PATH of it has git and no pnpm or claude. */
 async function gitOnly(): Promise<string> {

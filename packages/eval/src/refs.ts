@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { findOnPath, killTree } from "./claude.ts";
-import { type CliManifest, manifestOf, SKILL_FILE } from "./suite.ts";
+import { type CliManifest, manifestOf, SKILL_FILE, skillFileProblem } from "./suite.ts";
 
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
@@ -12,6 +12,7 @@ const INSTALL_TIMEOUT_MS = 600_000;
 const OUTPUT_TAIL_LINES = 20;
 const MAX_OUTPUT_CHARS = 1024 * 1024;
 const REGULAR_FILE_MODES = new Set(["100644", "100755"]);
+const SYMLINK_MODE = "120000";
 // No hook of the repo runs on checkout; a hooks path that is not a folder holds none.
 const GIT_NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 // Lifecycle scripts and .pnpmfile.cjs are skipped: the root `prepare` would run `lefthook install` on the shared
@@ -170,11 +171,13 @@ async function resolveRef(tools: Tools, ref: string, rel: string): Promise<Resol
       reason: `its ${entryPath} is not a regular file (mode ${entry.mode})`,
     };
   }
-  const skills = await Promise.all(
-    cli.skills.map((folder) => regularFile(tools, commit, posix.join(rel, folder, SKILL_FILE))),
-  );
-  const skill = skills.length > 0 && skills.every((found) => found.kind === "file");
-  return { kind: "ok", commit, skill, cli };
+  for (const folder of cli.skills) {
+    const found = await regularFile(tools, commit, posix.join(rel, folder, SKILL_FILE));
+    const kind = found.kind === "other" && found.mode === SYMLINK_MODE ? "link" : found.kind;
+    const problem = skillFileProblem(folder, kind);
+    if (problem !== null) return { kind: "unsupported", reason: problem };
+  }
+  return { kind: "ok", commit, skill: cli.skills.length > 0, cli };
 }
 
 type Entry = Readonly<{ kind: "file" | "other" | "missing"; mode: string }>;

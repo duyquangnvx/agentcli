@@ -11,9 +11,14 @@ import { NO_TOKENS, type Tokens } from "./tokens.ts";
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
 const RESERVED_ENV: ReadonlySet<string> = new Set(["PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN"]);
-const TaskEnv = z
-  .record(z.string(), z.string())
-  .refine((env) => Object.keys(env).every((name) => !RESERVED_ENV.has(name)));
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TaskEnv = z.record(
+  z
+    .string()
+    .regex(ENV_NAME)
+    .refine((name) => !RESERVED_ENV.has(name)),
+  z.string().refine((value) => !value.includes("\0")),
+);
 const VerdictShape = z.object({ passed: z.boolean(), reason: z.string().optional() });
 const Observed = z.boolean().nullable();
 
@@ -33,8 +38,12 @@ async function called<T>(shape: z.ZodType<T>, call: () => unknown): Promise<Call
   } catch {
     return { kind: "threw" };
   }
-  const parsed = shape.safeParse(value);
-  return parsed.success ? { kind: "ok", value: parsed.data } : { kind: "invalid" };
+  try {
+    const parsed = shape.safeParse(value);
+    return parsed.success ? { kind: "ok", value: parsed.data } : { kind: "invalid" };
+  } catch {
+    return { kind: "invalid" };
+  }
 }
 
 export const MODES = ["with-skill", "without-skill"] as const;

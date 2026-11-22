@@ -345,6 +345,20 @@ test("a bin entry that links outside the package fails SUITE_INVALID", async () 
   expect(r.error).toMatchObject({ code: "SUITE_INVALID" });
 });
 
+test("a declared Skill whose SKILL.md is a link, even inside the package, fails SUITE_INVALID as npm does not pack it", async () => {
+  const suite = await scratchSuite({
+    skills: ["skills/far"],
+    files: { "cli.ts": "", "real.md": "" },
+    folders: ["skills/far"],
+  });
+  await symlink("../../real.md", join(suite, "..", "cli", "skills/far/SKILL.md"));
+  const r = await planOf(suite);
+  expect(r.error).toMatchObject({ code: "SUITE_INVALID" });
+  expect(String((r.error?.details as { problem?: unknown } | undefined)?.problem)).toContain(
+    "SKILL.md is a link",
+  );
+});
+
 test("a suite whose CLI declares no Skill plans the without-skill mode alone by default, and --mode with-skill fails NO_SKILL before any plan", async () => {
   const suite = await scratchSuite({});
   const both = await planOf(suite);

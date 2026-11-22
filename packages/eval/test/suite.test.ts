@@ -92,3 +92,43 @@ test(
   },
   TEST_TIMEOUT_MS,
 );
+
+/** A suite whose callbacks return values that break when read, or env a process cannot take. */
+const HOSTILE = `
+const setup = async ({ dir }) => ({ NOTES_FILE: dir + "/notes.json" });
+const pass = async () => ({ passed: true });
+const task = (id, rest) => ({ id, prompt: "Task " + id + ". Use the \`notes\` CLI.", setup, score: pass, ...rest });
+const throwing = (key) => Object.defineProperty({}, key, { enumerable: true, get() { throw new Error("boom getter"); } });
+export default {
+  packageDir: ${JSON.stringify(NOTES_DIR)},
+  tasks: [
+    task(1, { score: async () => throwing("passed") }),
+    task(2, { setup: async () => throwing("NOTES_FILE") }),
+    task(3, { setup: async () => ({ NOTES_FILE: "boom\\u0000nul" }) }),
+    task(4, { setup: async () => ({ "boom=name": "x" }) }),
+  ],
+};
+`;
+
+test(
+  "a callback result whose getter throws, or env a process cannot take, makes only its run an error with a fixed reason",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eval-hostile-"));
+    const suite = join(dir, "eval.mjs");
+    await writeFile(suite, HOSTILE);
+    const { result, report } = await batch(
+      ["notesCount"],
+      ["--suite", suite, "--repeats", "1", "--parallel", "1", "--runs", "4"],
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.data).toMatchObject({ runs: 4, passed: 0, failed: 0, errors: 4 });
+    const reasons = report
+      .split("## Runs")[1]
+      ?.split("\n")
+      .filter((line) => /^\| \d /.test(line))
+      .map((line) => line.split(" | ")[5]);
+    expect(reasons).toEqual(["score-invalid", "setup-invalid", "setup-invalid", "setup-invalid"]);
+    expect(`${report}${result.stdout}${result.stderr}`).not.toContain("boom");
+  },
+  TEST_TIMEOUT_MS,
+);

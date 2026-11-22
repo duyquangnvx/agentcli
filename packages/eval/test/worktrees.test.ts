@@ -200,6 +200,39 @@ test(
 );
 
 test(
+  "a ref whose declared Skill has no SKILL.md, or a SKILL.md that is a link, is refused as unsupported, naming the Skill",
+  async () => {
+    const skilled = JSON.stringify({
+      bin: { todo: "./todo.ts" },
+      agentcli: { skills: ["skills/todo"] },
+    });
+    const withSkillManifest = async (repo: string) => {
+      await withExample(repo);
+      await writeFile(join(repo, TODO_PACKAGE, "package.json"), skilled);
+      await mkdir(join(repo, TODO_PACKAGE, "skills/todo"), { recursive: true });
+    };
+    const missing = await tempRepo(async (repo) => {
+      await withSkillManifest(repo);
+      await writeFile(join(repo, TODO_PACKAGE, "skills/todo/notes.md"), "");
+    });
+    const linked = await tempRepo(async (repo) => {
+      await withSkillManifest(repo);
+      await writeFile(join(repo, TODO_PACKAGE, "real.md"), "");
+      await symlink("../../real.md", join(repo, TODO_PACKAGE, "skills/todo/SKILL.md"));
+    });
+    const env = { PATH: SYSTEM_PATH };
+    for (const repo of [missing, linked]) {
+      expect(await resolveRefs(env, repo, ["HEAD"], TODO_PACKAGE)).toMatchObject({
+        kind: "unsupported",
+        ref: "HEAD",
+        reason: expect.stringContaining("skills/todo"),
+      });
+    }
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
   "a built ref whose kernel resolves outside its worktree fails the build before any run",
   async () => {
     const repo = await tempRepo(withExample);

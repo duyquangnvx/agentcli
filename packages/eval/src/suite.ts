@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
@@ -81,6 +81,18 @@ const SuiteModule = z.object({
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const SKILL_FILE = "SKILL.md";
 
+/** What a declared Skill's `SKILL.md` is, in the checkout or in a ref's tree. */
+export type SkillFileKind = "file" | "link" | "other" | "missing";
+
+/** Why a declared Skill is broken, or null when its `SKILL.md` is a regular file; a link fails as setup's check does, since npm does not pack it. */
+export function skillFileProblem(skill: string, kind: SkillFileKind): string | null {
+  if (kind === "file") return null;
+  if (kind === "link")
+    return `its Skill ${skill}'s ${SKILL_FILE} is a link, which npm does not pack`;
+  if (kind === "other") return `its Skill ${skill}'s ${SKILL_FILE} is not a regular file`;
+  return `its Skill ${skill} has no ${SKILL_FILE}`;
+}
+
 /** A path inside the package: relative, with no `..` step leading out of it. */
 const insidePath = z
   .string()
@@ -155,6 +167,13 @@ const isRegularFile = (path: string): Promise<boolean> =>
     () => false,
   );
 
+async function skillFileKind(path: string): Promise<SkillFileKind> {
+  const found = await lstat(path).catch(() => null);
+  if (found === null) return "missing";
+  if (found.isSymbolicLink()) return "link";
+  return found.isFile() ? "file" : "other";
+}
+
 /** Why the files `manifest` names are not there in `packageDir`, or null when they are. */
 async function filesProblem(packageDir: string, manifest: CliManifest): Promise<string | null> {
   const root = await realpath(packageDir);
@@ -164,9 +183,8 @@ async function filesProblem(packageDir: string, manifest: CliManifest): Promise<
   }
   if (!(await isRegularFile(entry))) return `its bin entry ${manifest.entry} is not a regular file`;
   for (const skill of manifest.skills) {
-    if (!(await isRegularFile(join(root, skill, SKILL_FILE)))) {
-      return `its Skill ${skill} has no ${SKILL_FILE}`;
-    }
+    const problem = skillFileProblem(skill, await skillFileKind(join(root, skill, SKILL_FILE)));
+    if (problem !== null) return problem;
   }
   return null;
 }
