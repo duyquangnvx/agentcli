@@ -55,9 +55,10 @@ test("--input with a key the command does not take fails UNKNOWN_FLAG", async ()
   expect(r.error?.message).toMatch(/titel/);
 });
 
-test("--input @file that does not exist fails exit 2 saying not found", async () => {
+test("--input @file that does not exist fails exit 2 INVALID_INPUT saying not found", async () => {
   const r = await cli.run(["add", "--input", "@/no/such/input.json"]);
   expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("INVALID_INPUT");
   expect(r.error?.message).toMatch(/not found: \/no\/such\/input\.json/);
 });
 
@@ -65,6 +66,7 @@ test("--input @directory fails exit 2 naming EISDIR, not not found", async () =>
   const dir = await mkdtemp(join(tmpdir(), "agentcli-input-"));
   const r = await cli.run(["add", "--input", `@${dir}`]);
   expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("INVALID_INPUT");
   expect(r.error?.message).toMatch(/EISDIR/);
   expect(r.error?.message).not.toMatch(/not found/);
 });
