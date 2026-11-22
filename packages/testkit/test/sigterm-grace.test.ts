@@ -162,3 +162,38 @@ process.on("SIGTERM", () => {
   },
   SPAWN_TEST_MS,
 );
+
+test(
+  "a call that installs its SIGTERM handler 1.5 s in, then exits 143 past the grace, passes sigterm-grace",
+  async ({ at }) => {
+    const { ran, failures } = await check(
+      at,
+      `const done = setTimeout(() => out("{}"), 3500);
+setTimeout(() => {
+  process.on("SIGTERM", () => {
+    clearTimeout(done);
+    setTimeout(() => process.exit(143), 2200);
+  });
+}, 1500);`,
+      { schema: SHOW_ONLY },
+    );
+    expect(failures).toEqual([]);
+    expect(ran).toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "a call that ends before the SIGTERM is sent gives no verdict, though its own call took 3 s",
+  async ({ at }) => {
+    const { ran, failures } = await check(
+      at,
+      `const shows = readFileSync(LOG, "utf8").split("\\n").filter((line) => line.includes('"argv":["show"')).length;
+setTimeout(() => out("{}"), shows === 1 ? 3200 : 1500);`,
+      { schema: SHOW_ONLY },
+    );
+    expect(failures).toEqual([]);
+    expect(ran).not.toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);

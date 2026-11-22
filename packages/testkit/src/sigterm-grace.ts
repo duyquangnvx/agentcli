@@ -1,7 +1,8 @@
 import type { Call, Exited } from "./call.ts";
 import { hasKey, lastLine, parseJson } from "./framework-line.ts";
 
-export const SIGTERM_AFTER_MS = 1_000;
+export const SIGTERM_AFTER_MS = 2_000;
+const CANDIDATE_MS = 3_000;
 const CANCEL_GRACE_MS = 2_000;
 const GRACE_SLACK_MS = 500;
 const EXIT_SLACK_MS = 1_000;
@@ -18,9 +19,9 @@ interface SigtermFinding {
   readonly actual: string;
 }
 
-/** An own call this long could still be running when the grace after a SIGTERM sent at `SIGTERM_AFTER_MS` ends. */
+/** An own call this long is probed; one that then ends before `SIGTERM_AFTER_MS` gets no verdict. */
 export const outlivesSigterm = (c: Call): c is Exited =>
-  c.kind === "exited" && c.ms >= SIGTERM_AFTER_MS + CANCEL_GRACE_MS;
+  c.kind === "exited" && c.ms >= CANDIDATE_MS;
 
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",

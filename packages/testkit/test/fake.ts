@@ -102,7 +102,7 @@ export async function scratch(): Promise<Scratch> {
         : `process.stdout.write(${JSON.stringify(schemaText)}); process.exit(0);`;
       await writeFile(
         file,
-        `import { appendFileSync, existsSync, fstatSync } from "node:fs";
+        `import { appendFileSync, existsSync, fstatSync, readFileSync } from "node:fs";
 const argv = process.argv.slice(2);
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });

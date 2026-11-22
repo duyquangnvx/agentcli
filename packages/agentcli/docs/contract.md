@@ -132,7 +132,15 @@ Shown by the kernel's `job-command.test.ts` ("a wait that runs out prints the la
 
 SIGINT or SIGTERM cancels a call. One that ends within 2 s keeps its own outcome and Framework Line. One still running 2 s after the signal exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line, unless a write job's `apply` had started a job and no status was seen yet: then it ends stderr with a `CANCELLED` Error Line, `retryable: false`, whose `hint` names the call that checks on the job. A signal during `apply` of a write job that starts a job ends the same way, with no check started. A second signal, of either kind, exits at once with its own code, 130 or 143.
 
-Shown by `sigterm-grace` for SIGTERM, on an example whose own call takes 3 s or more and does not exit 143: sent SIGTERM 1 s after it starts, the call must exit on its own rather than die by the signal, within 3 s, and with exit 143 and no Framework Line on any line of stderr if it ran past the grace. Shown in full by the kernel's `process.test.ts` ("a first SIGINT to a command ignoring it exits 130 after the grace, its resources disposed, with no Error Line", "SIGTERM exits 143 after the grace", "a second SIGINT exits 130 at once, skipping dispose", "a second signal exits at once with its own code, whatever the first was"), `cancellation.test.ts` ("a command that ends on its own within the grace keeps its outcome"), `job-way-back.test.ts` ("after apply started the job, a check ignoring the signal past the grace ends 143 with an Error Line naming the status command") and `job-command.test.ts` ("a signal before any status was seen ends as the check's failure; one during apply starts no check and names the status command"). [ADR 0011](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0011-resources-declared-per-command.md).
+Shown by `sigterm-grace` for SIGTERM, on an example whose own call takes 3 s or more and does not exit 143. That call runs once more and gets SIGTERM 2 s after it starts; one that ends before the signal gets no verdict. Sent the signal, it must exit on its own rather than die by it, and by when it exits after the signal:
+
+| After SIGTERM | The call passes when it |
+|---|---|
+| up to 2.5 s | exits with any code, but not 143 together with a Framework Line |
+| 2.5 s to 3 s | exits 143 with no Framework Line on any line of stderr |
+| past 3 s | never: it is killed and fails |
+
+ Shown in full by the kernel's `process.test.ts` ("a first SIGINT to a command ignoring it exits 130 after the grace, its resources disposed, with no Error Line", "SIGTERM exits 143 after the grace", "a second SIGINT exits 130 at once, skipping dispose", "a second signal exits at once with its own code, whatever the first was"), `cancellation.test.ts` ("a command that ends on its own within the grace keeps its outcome"), `job-way-back.test.ts` ("after apply started the job, a check ignoring the signal past the grace ends 143 with an Error Line naming the status command") and `job-command.test.ts` ("a signal before any status was seen ends as the check's failure; one during apply starts no check and names the status command"). [ADR 0011](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0011-resources-declared-per-command.md).
 
 ### No prompts, and closed pipes
 

@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
-const SLOW_MS = 4_000;
+const SLOW_MS = 6_000;
 const traceFile = process.env.SLOW_CLI_TRACE;
 const trace: { readyAt?: number; sigtermAt?: number } = {};
 const now = () => performance.timeOrigin + performance.now();

@@ -46,7 +46,7 @@ It reads `--schema` first, then runs `--help`, two usage errors, and each comman
 - **A `write` or `destructive` command** runs only with `--dry-run`. A destructive example also runs once without it, in the temporary folder with only `PATH` from your `env`, to prove the guard refuses it; an example that carries `--confirm` fails and is never run.
 - **A Job Command** gets `--wait 0` on every call, so it checks once and hands back `next`.
 - **A List Command** runs its first example once more with `--limit 1`.
-- **A slow call**, an example whose own call took 3 s or more, runs once more and gets SIGTERM 1 s after it starts, so the binary must handle SIGTERM within 1 s of starting. That call is killed 3 s after the signal.
+- **A slow call**, an example whose own call took 3 s or more, runs once more and gets SIGTERM 2 s after it starts, so the binary must handle SIGTERM within 2 s of starting. A call that ends before the signal gets no verdict. That call is killed 3 s after the signal.
 
 The flags it adds go right after the command path, as in `tracker remove --dry-run 3`, so an example ending in a flag that takes a value cannot swallow them. Where it adds `--limit 1` or `--wait 0`, it drops the example's own `--limit` or `--wait` before any `--`, so each call carries one value, its own. A `write` or `destructive` example that carries `--dry-run` or `--no-dry-run` in any form before `--` fails `schema` and is never run, since it could turn the dry run off. It never runs a confirmed destructive call, a `next.command` or a `dryRun.command`.
 
