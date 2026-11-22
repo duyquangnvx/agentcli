@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { type CommandTree, createCli, defineCommand } from "../src/index.ts";
+import { type CommandTree, ConfigDirEnv, createCli, defineCommand } from "../src/index.ts";
 
 const creatingCliWith = (commands: CommandTree) => () =>
   createCli({ name: "x", version: "1.0.0", commands });
@@ -321,6 +321,15 @@ test.each([
       'b: Env variable "TOKEN" is declared with a different schema in "a"; export one schema and reuse it.',
     ),
   );
+});
+
+test("ConfigDirEnv, extended or not, serves any number of commands and resources that find the config folder", () => {
+  expect(
+    creatingCliWith({
+      a: withEnv(ConfigDirEnv),
+      b: withEnv(ConfigDirEnv.extend({ TOKEN: z.string().describe("API token") })),
+    }),
+  ).not.toThrow();
 });
 
 test("an env variable whose union has a branch that takes strings passes createCli", () => {

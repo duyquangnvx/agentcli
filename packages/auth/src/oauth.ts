@@ -1,11 +1,17 @@
-import { type Command, defineCommand, defineResource, type Resource } from "@duyquangnvx/agentcli";
+import {
+  type Command,
+  ConfigDirEnv,
+  defineCommand,
+  defineResource,
+  type Resource,
+} from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { HttpsUrl, readTokenSet } from "./store.ts";
-import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
 export interface OAuthMetadata {
@@ -80,7 +86,7 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
     logout,
   });
   const signIn = { run: { command: login, input: {} } };
-  const Env = StoreEnvSchema.extend({
+  const Env = ConfigDirEnv.extend({
     [tokenEnv]: z
       .string()
       .optional()

@@ -6,10 +6,11 @@ const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
 test(
-  "gh-agent's bin, spawned as it is declared, passes checkConformance with nothing skipped and no network",
+  "gh-agent's bin, spawned as it is declared, passes checkConformance with no network, setup and update skipped",
   async () => {
     const { ran, failures } = await checkConformance({
       command: [ghAgent],
+      skip: ["setup", "update"],
     });
     expect(failures).toEqual([]);
     expect(ran).toEqual([

@@ -1,6 +1,7 @@
 import {
   type CliError,
   type Command,
+  ConfigDirEnv,
   type Context,
   DEFAULT_WAIT_S,
   defineCommand,
@@ -25,7 +26,7 @@ import {
   writeDeviceFlow,
   writeTokenSet,
 } from "./store.ts";
-import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
 const MS_PER_S = 1000;
@@ -249,7 +250,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     effect: "write",
     input: z.object({}),
     output: Login,
-    env: StoreEnvSchema,
+    env: ConfigDirEnv,
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const s = store(ctx);

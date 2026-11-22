@@ -1,4 +1,10 @@
-import { CliError, type Command, type Context, defineCommand } from "@duyquangnvx/agentcli";
+import {
+  CliError,
+  type Command,
+  ConfigDirEnv,
+  type Context,
+  defineCommand,
+} from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
 import {
@@ -14,7 +20,7 @@ import {
   type TokenSet,
   withLock,
 } from "./store.ts";
-import { STORE_UNREADABLE, type StoreEnv, StoreEnvSchema, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 import { form, post } from "./token-endpoint.ts";
 
 const LOGOUT_ERRORS = {
@@ -86,7 +92,7 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
     effect: "write",
     input: z.object({}),
     output: Logout,
-    env: StoreEnvSchema,
+    env: ConfigDirEnv,
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const dir = storeDir(ctx.cli, ctx.env);

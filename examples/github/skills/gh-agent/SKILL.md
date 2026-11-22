@@ -5,7 +5,7 @@ description: "Sign in to GitHub and see the signed-in account with the `gh-agent
 
 # gh-agent
 
-`gh-agent` calls GitHub's API as the Operator, the person you work for, after they sign in through GitHub's device flow.
+`gh-agent` calls GitHub's API as the Operator, the person you work for, after they sign in through GitHub's device flow. When `gh-agent` is not installed, `npx -y gh-agent@latest setup` installs it and this Skill; `gh-agent update` upgrades both.
 
 - Run `gh-agent --help` for the commands and `gh-agent <command> --help` for a command's flags. `gh-agent --schema` prints all of it as JSON Schema. Don't guess a flag; read it there.
 - Piped, every command prints JSON on stdout. A failure prints nothing on stdout and ends stderr with a JSON Error Line whose `hint` says what to do next.

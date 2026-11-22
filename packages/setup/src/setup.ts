@@ -1,6 +1,12 @@
 import { lstat, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { type CliInfo, type Command, configDir, defineCommand } from "@duyquangnvx/agentcli";
+import {
+  type CliInfo,
+  type Command,
+  ConfigDirEnv,
+  configDir,
+  defineCommand,
+} from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { declarationIssues } from "./declared.ts";
 import {
@@ -26,15 +32,7 @@ import {
 import { applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
-const SetupEnv = z.object({
-  HOME: z
-    .string()
-    .optional()
-    .describe("The home folder Skills install under (default: the user's)"),
-  XDG_CONFIG_HOME: z
-    .string()
-    .optional()
-    .describe("Where the CLI's config folder is (default: ~/.config)"),
+const SetupEnv = ConfigDirEnv.extend({
   CLAUDE_CONFIG_DIR: z
     .string()
     .refine(isAbsolute, "Must be an absolute path.")
