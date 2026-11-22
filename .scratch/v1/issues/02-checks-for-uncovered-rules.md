@@ -2,7 +2,7 @@
 
 Status: resolved
 
-Built by 0ed0ee4.
+Built by 0ed0ee4. Review fixes in 9724a0a.
 
 **What to build:** A testkit check for the contract rule a spawned binary can show and no check covers yet: SIGTERM past the grace exits 143 with no Error Line. See `../spec.md`. A wrong `--confirm` exiting 2 as `CONFIRMATION_MISMATCH` stays in the framework's own tests ([target](../../target/spec.md)): the testkit never adds a confirmation flag, since a broken guard would then delete for real.
 

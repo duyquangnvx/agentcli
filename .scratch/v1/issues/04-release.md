@@ -6,6 +6,7 @@ Status: ready-for-human
 
 **Blocked by:** 01, 02, 03, and the ztask-cli branch on agentcli
 
-- [ ] ztask-cli on agentcli passes `checkConformance` and `checkDocs` with no failures, and each of its eval tasks completes in at least 4 of 5 runs
+- [ ] ztask-cli on agentcli passes `checkConformance` with no failures, and each of its eval tasks completes in at least 4 of 5 runs
 - [ ] `gh-agent` (`examples/github`) does the same
 - [ ] A `## 1.0.0` CHANGELOG section stating what semver covers
+- [ ] Before the release, `docs/contract.md`'s GitHub links point at the release tag, not `main`: `origin/main` does not hold ADRs 0010–0014 yet
