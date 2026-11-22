@@ -322,11 +322,15 @@ test("two concurrent first logins request one device code and return the same co
 });
 
 test.each([
-  ["with 400", {}, 400],
-  ["with 200, as GitHub sends it", { github: true }, 200],
+  ["invalid_grant with 400", {}, /^400 .*"error":"invalid_grant"/],
+  [
+    "slow_down with 200, as GitHub answers a redeemed code",
+    { github: true },
+    /^200 .*"error":"slow_down"/,
+  ],
 ] as const)(
-  "two concurrent second logins on one flow both return signed-in and store one set, though the later poll gets invalid_grant %s",
-  async (_kind, options, laterStatus) => {
+  "two concurrent second logins on one flow both return signed-in within one interval and store one set, though the later poll gets %s",
+  async (_kind, options, laterAnswer) => {
     const { home, time, provider, run } = await setUp(options);
     await run();
     provider.approve();
@@ -340,12 +344,10 @@ test.each([
       if (later) await firstDone.opened;
       return response;
     };
-    const runs = [0, 1].map(() =>
-      cli.run(LOGIN, {
-        env: { XDG_CONFIG_HOME: home },
-        fetch,
-        clock: fakeClock(time.clock.now()).clock,
-      }),
+    const start = time.clock.now();
+    const clocks = [0, 1].map(() => fakeClock(start).clock);
+    const runs = clocks.map((clock) =>
+      cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock }),
     );
     void Promise.race(runs).then(firstDone.open);
     const both = await Promise.all(runs);
@@ -353,9 +355,10 @@ test.each([
       [0, { state: "signed-in" }],
       [0, { state: "signed-in" }],
     ]);
+    expect(clocks.map((clock) => clock.now() - start)).toEqual([5000, 5000]);
     expect(answers).toEqual([
       expect.stringMatching(/^200 .*"access_token"/),
-      expect.stringMatching(new RegExp(`^${laterStatus} .*"error":"invalid_grant"`)),
+      expect.stringMatching(laterAnswer),
     ]);
     expect(provider.deviceRequests()).toHaveLength(1);
     expect(await readdir(authDir(home))).toEqual(["tokens.json"]);

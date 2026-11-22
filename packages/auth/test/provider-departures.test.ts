@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
@@ -174,4 +174,28 @@ test("incorrect_client_credentials from a poll fails AUTH_PROVIDER_INVALID with 
   provider.answerPolls(github200("incorrect_client_credentials"));
   const r = await run();
   expect([r.error?.code, r.error?.hint]).toEqual(["AUTH_PROVIDER_INVALID", CLIENT_HINT]);
+});
+
+test("incorrect_client_credentials, GitHub's answer to a rotated refresh token, on the refresh in create clears the set and fails AUTH_REQUIRED", async () => {
+  const setup = await setUpStored(30_000);
+  setup.provider.answerRefreshes(github200("incorrect_client_credentials"));
+  await expectSignedOut(await setup.run(["api"]), setup);
+});
+
+test("incorrect_client_credentials on the refresh after rejected() clears the set and fails AUTH_REQUIRED", async () => {
+  const setup = await setUpStored(3_600_000);
+  setup.provider.revoke("secret-access-old");
+  setup.provider.answerRefreshes(github200("incorrect_client_credentials"));
+  const r = await setup.run(["api"]);
+  expect(setup.provider.refreshes()).toHaveLength(1);
+  await expectSignedOut(r, setup);
+});
+
+test("in GitHub mode, a refresh with a refresh token already rotated away ends the sign-in with AUTH_REQUIRED", async () => {
+  const setup = await setUpStored(30_000, { github: true });
+  const stale = await readFile(join(authDir(setup.home), "tokens.json"), "utf8");
+  expect((await setup.run(["api"])).data).toEqual({ ok: true });
+  await writeFile(join(authDir(setup.home), "tokens.json"), stale);
+  await expectSignedOut(await setup.run(["api"]), setup);
+  expect(setup.provider.refreshes()).toHaveLength(2);
 });

@@ -130,6 +130,9 @@ export const tokenSetOf = (
 
 export const REFRESH_GRANT = "refresh_token";
 
+// GitHub answers a refresh token already rotated away with `incorrect_client_credentials`, not `invalid_grant` (measured 2026-11-22).
+const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "incorrect_client_credentials"]);
+
 export interface RefreshClient {
   readonly clientId: string;
   readonly tokenEndpoint: string;
@@ -161,6 +164,6 @@ export async function refreshTokenSet(
       set: tokenSetOf(call, answer.body, { refreshToken, afterRejection }),
     };
   }
-  if (answer.error === "invalid_grant") return { kind: "invalid-grant" };
+  if (DEAD_REFRESH_TOKEN.has(answer.error)) return { kind: "invalid-grant" };
   throw unruled(call, answer.error);
 }

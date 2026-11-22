@@ -41,7 +41,7 @@ export interface ProviderOptions {
   readonly refreshToken?: boolean;
   /** Whether a refresh answer carries a new `refresh_token`, spending the one sent. */
   readonly rotate?: boolean;
-  /** GitHub mode: OAuth errors come with 200 instead of 400, and `slow_down` carries the new `interval`, as GitHub sends them. */
+  /** GitHub mode: OAuth errors come with 200 instead of 400, and `slow_down` carries the new `interval`, as GitHub sends them; a redeemed device code gets `slow_down` and a spent refresh token `incorrect_client_credentials`, as measured on 2026-11-22. */
   readonly github?: boolean;
 }
 
@@ -149,6 +149,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     const scripted = script.shift();
     if (scripted !== undefined) return answerOf(scripted);
     const code = body.device_code ?? "";
+    if (used.has(code) && github) return oauthError("slow_down");
     if (used.has(code) || !code.startsWith("secret-device-code-")) {
       return oauthError("invalid_grant");
     }
@@ -184,7 +185,8 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
       throw networkError("ECONNRESET");
     }
     if (scripted !== undefined) return answerOf(scripted);
-    return spentRefresh.has(sent) ? oauthError("invalid_grant") : issueRefresh(sent);
+    if (!spentRefresh.has(sent)) return issueRefresh(sent);
+    return oauthError(github ? "incorrect_client_credentials" : "invalid_grant");
   };
 
   /** RFC 7009 §2.2: 200 for any token, valid or not; a revoked access token is refused by the API, and a revoked refresh token by a refresh, from then on. */

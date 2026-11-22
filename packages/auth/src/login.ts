@@ -174,15 +174,26 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
       return slower;
     });
 
+  /**
+   * Under the lock: signed in when another call stored a set meanwhile, clearing the flow.
+   * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
+   */
+  const settledElsewhere = async (s: Store): Promise<Settled | null> =>
+    s.locked(async () => {
+      if ((await s.tokens()) === null) return null;
+      await s.clearDevice();
+      return signedIn;
+    });
+
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
   const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {
     // Only an approval is acted on after a cancel: the others can wait for the next call, while its device code is spent.
     if (ctx.signal.aborted && answer.kind !== "approved") return { kind: "polling", flow };
     switch (answer.kind) {
       case "pending":
-        return { kind: "polling", flow };
+        return (await settledElsewhere(s)) ?? { kind: "polling", flow };
       case "slow-down":
-        return { kind: "polling", flow: await slowDown(s, flow) };
+        return (await settledElsewhere(s)) ?? { kind: "polling", flow: await slowDown(s, flow) };
       case "approved":
         return keep(s, answer.set);
       case "denied":

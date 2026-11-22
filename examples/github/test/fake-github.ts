@@ -83,7 +83,11 @@ export function fakeGitHub() {
     if (scripted !== undefined) {
       return error(scripted, scripted === "slow_down" ? { interval } : {});
     }
-    if (body.device_code !== DEVICE_CODE || used) return error("incorrect_device_code");
+    if (body.device_code !== DEVICE_CODE) return error("incorrect_device_code");
+    if (used) {
+      interval += SLOW_DOWN_S;
+      return error("slow_down", { interval });
+    }
     if (!approved) return error("authorization_pending");
     used = true;
     return issue();
@@ -92,7 +96,12 @@ export function fakeGitHub() {
   const refresh = (body: Readonly<Record<string, string>>): Response => {
     const sent = body.refresh_token ?? "";
     const access = refreshable.get(sent);
-    if (access === undefined) return error("bad_refresh_token");
+    if (access === undefined) {
+      return error("incorrect_client_credentials", {
+        error_description:
+          "secret-description: The client_id and/or client_secret passed are incorrect.",
+      });
+    }
     refreshable.delete(sent);
     valid.delete(access);
     return issue();
