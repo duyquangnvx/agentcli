@@ -2,6 +2,8 @@
 
 Status: resolved
 
+Built by cd84996.
+
 **What to build:** `pnpm eval` takes a CLI's task file and scorer instead of the example's, so a gate CLI brings its own tasks. A task passes the gate when it completes in at least 4 of 5 runs. See `../spec.md` "Gate" and [eval](../../eval/spec.md).
 
 **Blocked by:** eval's last ticket
