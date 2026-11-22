@@ -18,8 +18,8 @@ pnpm eval run --runs 110                                      # starts only when
 `--runs 110` is the default plan: 11 tasks × 2 modes × 5 repeats. Any flag that changes the plan changes the count; take it from the dry run.
 
 - `--task <n>`: one task; repeat for several (default all 11).
-- `--mode with-skill|without-skill`: repeat for both (default both). With the Skill, the example's Skill is installed as a project Skill.
-- `--ref <git ref>`: build that ref in a temporary worktree and run it; repeat to compare, each against the first (default the checkout as it is). A ref from before the kernel rewrite is refused.
+- `--mode with-skill|without-skill`: repeat for both (default both, or without-skill alone when no ref has the CLI's Skill). With the Skill, the CLI's Skills are installed as project Skills. `--mode with-skill` when no ref has the Skill fails `NO_SKILL`.
+- `--ref <git ref>`: build that ref in a temporary worktree and run it; repeat to compare, each against the first (default the checkout as it is). Each ref runs the CLI its own `package.json` declares; a ref whose `package.json` names no command in `bin`, or whose entry point is missing, is refused, and a ref whose declared Skill has no `SKILL.md` runs without-skill only.
 - `--repeats`, `--parallel`, `--model`: see `pnpm eval run --help`.
 
 ## Another CLI's tasks
@@ -30,10 +30,11 @@ CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval run --suite /abs/path/to/eval.ts -
 
 `--suite` names a module whose default export is the CLI's tasks, the shape `Suite` in [`src/suite.ts`](src/suite.ts) gives; [`test/fixtures/notes/eval.ts`](test/fixtures/notes/eval.ts) is a small one, and [`src/todo-suite.ts`](src/todo-suite.ts), the default, is the example's.
 
-- `packageDir` is the CLI's package folder. Its `package.json` names the CLI in `bin`, one command, which each run puts on `PATH` under that name, run with this Node and `--conditions=source`; its `agentcli.skills`, when it declares any, are what the with-skill mode installs.
-- Each task has an `id`, a `prompt` that names the CLI, `setup({ dir })`, which prepares a folder of the run's own outside its working directory and returns the variables the run gets besides `PATH`, `HOME` and the token, and `score({ dir, answer })`, which judges the run from that folder and its last `ANSWER:` line. An optional `observation` records something from the run's Bash calls without scoring it.
+- `packageDir` is the CLI's package folder. Its `package.json` names the CLI in `bin`, one command with a plain name, which each run puts on `PATH` under that name, run with this Node and `--conditions=source`; the entry must be a regular file inside the package. Its `agentcli.skills`, when it declares any, are what the with-skill mode installs: each needs a `SKILL.md`, and no two may share a folder name. A suite that breaks one of these fails `SUITE_INVALID` before anything is planned; one that declares no Skill runs without-skill only.
+- Each task has an `id`, a `prompt` that names the CLI, `setup({ dir })`, which prepares a folder of the run's own outside its working directory and returns the variables the run gets besides `PATH`, `HOME` and the token, and `score({ dir, answer })`, which judges the run from that folder and its last `ANSWER:` line and returns `{ passed, reason? }`. An optional `observation` records `true`, `false` or `null` from the run's Bash calls without scoring it.
+- A callback that throws or returns another shape makes that run an error, never the batch's: its reason is `setup-threw`, `setup-invalid`, `score-threw`, `score-invalid`, `observation-threw` or `observation-invalid`, and what it threw is dropped, since it may hold the Agent's answer or commands.
 
-`--task` defaults to every task of the suite. `--ref` works only for a suite whose CLI is in this repo: each ref's worktree holds it at the same place.
+`--task` defaults to every task of the suite. `--ref` works only for a suite whose CLI is in this repo: each ref's worktree holds it at the same place. The tasks are always the checkout's suite's.
 
 ## The gate
 
@@ -50,4 +51,6 @@ One run that has the agent call `sh -c 'echo out; echo err >&2; exit 3'` bare an
 
 ## Reports
 
-Markdown files in `results/` (or `EVAL_RESULTS_DIR`): `<date>-<refs>.md` for a batch, `<date>-probe.md` for the probe, never overwritten. Commit the one that backs a decision. A dry run's estimate reads the latest batch report.
+Markdown files in `results/` (or `EVAL_RESULTS_DIR`): `<date>-<refs>.md` for a batch, `<date>-probe.md` for the probe, never overwritten. Commit the one that backs a decision. A report's header names its suite and CLI, and a dry run's estimate reads the latest batch report of the same suite.
+
+A run is an error, left out of the scored runs, when Claude Code was rate limited, hit an API error, had a non-isolated init event, gave no result or an error result, or exited non-zero or by a signal after a successful result.

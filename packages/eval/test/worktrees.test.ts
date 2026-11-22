@@ -15,10 +15,8 @@ import {
 } from "../src/refs.ts";
 import { eventually, TEST_TIMEOUT_MS } from "./eval-batch.ts";
 
-const TODO_PATHS = {
-  entry: "examples/todo/todo.ts",
-  skills: ["examples/todo/skills/todo/SKILL.md"],
-};
+const TODO_PACKAGE = "examples/todo";
+const TODO_MANIFEST = JSON.stringify({ bin: { todo: "./todo.ts" } });
 
 const SYSTEM_PATH = "/usr/bin:/bin";
 const KERNEL = "node_modules/@duyquangnvx/agentcli";
@@ -38,8 +36,13 @@ async function tempRepo(files: (repo: string) => Promise<void>): Promise<string>
   return repo;
 }
 
+const withManifest = async (repo: string) => {
+  await mkdir(join(repo, TODO_PACKAGE), { recursive: true });
+  await writeFile(join(repo, TODO_PACKAGE, "package.json"), TODO_MANIFEST);
+};
+
 const withExample = async (repo: string) => {
-  await mkdir(join(repo, "examples/todo"), { recursive: true });
+  await withManifest(repo);
   await writeFile(join(repo, "examples/todo/todo.ts"), "");
 };
 
@@ -89,7 +92,7 @@ interface Setup {
 
 async function setup(repo: string, pnpmBin: string, refs = ["HEAD"]): Promise<Setup> {
   const env = { PATH: `${pnpmBin}:${SYSTEM_PATH}`, HOME: process.env.HOME ?? "" };
-  const resolved = await resolveRefs(env, repo, refs, TODO_PATHS);
+  const resolved = await resolveRefs(env, repo, refs, TODO_PACKAGE);
   if (resolved.kind !== "ok") throw new Error(`refs not resolved: ${resolved.kind}`);
   const builder = await findBuilder(env, repo, resolved.variants);
   if (builder.kind === "missing") throw new Error(`missing ${builder.tool}`);
@@ -106,7 +109,7 @@ async function build(s: Setup, signal = new AbortController().signal) {
     signal,
     (w) => kept.push(w),
     () => {},
-    TODO_PATHS.entry,
+    TODO_PACKAGE,
   );
   return { built, kept };
 }
@@ -175,19 +178,21 @@ test(
   "a ref whose example entry is a symlink or a folder is refused as unsupported",
   async () => {
     const linked = await tempRepo(async (repo) => {
-      await mkdir(join(repo, "examples/todo"), { recursive: true });
+      await withManifest(repo);
       await writeFile(join(repo, "elsewhere.ts"), "");
       await symlink("../../elsewhere.ts", join(repo, "examples/todo/todo.ts"));
     });
     const folder = await tempRepo(async (repo) => {
+      await withManifest(repo);
       await mkdir(join(repo, "examples/todo/todo.ts"), { recursive: true });
       await writeFile(join(repo, "examples/todo/todo.ts/index.ts"), "");
     });
     const env = { PATH: SYSTEM_PATH };
     for (const repo of [linked, folder]) {
-      expect(await resolveRefs(env, repo, ["HEAD"], TODO_PATHS)).toMatchObject({
+      expect(await resolveRefs(env, repo, ["HEAD"], TODO_PACKAGE)).toMatchObject({
         kind: "unsupported",
         ref: "HEAD",
+        reason: expect.stringContaining("examples/todo/todo.ts"),
       });
     }
   },

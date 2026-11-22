@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { batch, TEST_TIMEOUT_MS } from "./eval-batch.ts";
@@ -34,6 +37,58 @@ test(
     expect(report).toMatch(/\| 1 \| checkout \| without-skill \| 1\/2 \|/);
     expect(report).toMatch(/\| 2 \| checkout \| without-skill \| 2\/2 \|/);
     expect(report).toContain('the notes are ["Water the plants","Call the bank","Call Bob"]');
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const NOTES_DIR = fileURLToPath(new URL("./fixtures/notes/", import.meta.url));
+
+/** A suite of the notes CLI whose callbacks misbehave, each task in its own way. */
+const MISBEHAVING = `
+const setup = async ({ dir }) => ({ NOTES_FILE: dir + "/notes.json" });
+const pass = async () => ({ passed: true });
+const task = (id, rest) => ({ id, prompt: "Task " + id + ". Use the \`notes\` CLI.", setup, score: pass, ...rest });
+export default {
+  packageDir: ${JSON.stringify(NOTES_DIR)},
+  tasks: [
+    task(1, { score: async ({ answer }) => { throw new Error("boom " + answer + " notes list"); } }),
+    task(2, { score: async () => ({ passed: "yes" }) }),
+    task(3, { observation: { label: "seen", observe: (calls) => { throw new Error("boom " + calls[0]?.command); } } }),
+    task(4, { observation: { label: "seen", observe: () => "maybe" } }),
+    task(5, { setup: async () => { throw new Error("boom setup"); } }),
+    task(6, { setup: async () => ({ PATH: "/boom" }) }),
+    task(7, { score: async () => ({ passed: false }) }),
+  ],
+};
+`;
+
+test(
+  "a suite callback that throws or returns the wrong shape makes its run an error with a fixed reason, and the batch goes on",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eval-misbehaving-"));
+    const suite = join(dir, "eval.mjs");
+    await writeFile(suite, MISBEHAVING);
+    const { result, report } = await batch(
+      ["notesCount"],
+      ["--suite", suite, "--repeats", "1", "--parallel", "1", "--runs", "7"],
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.data).toMatchObject({ runs: 7, passed: 0, failed: 1, errors: 6 });
+    const reasons = report
+      .split("## Runs")[1]
+      ?.split("\n")
+      .filter((line) => /^\| \d /.test(line))
+      .map((line) => line.split(" | ")[5]);
+    expect(reasons).toEqual([
+      "score-threw",
+      "score-invalid",
+      "observation-threw",
+      "observation-invalid",
+      "setup-threw",
+      "setup-invalid",
+      "",
+    ]);
+    expect(`${report}${result.stdout}${result.stderr}`).not.toContain("boom");
   },
   TEST_TIMEOUT_MS,
 );

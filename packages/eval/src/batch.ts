@@ -11,7 +11,31 @@ import { NO_TOKENS, type Tokens } from "./tokens.ts";
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
 const RESERVED_ENV: ReadonlySet<string> = new Set(["PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN"]);
-const TaskEnv = z.record(z.string(), z.string());
+const TaskEnv = z
+  .record(z.string(), z.string())
+  .refine((env) => Object.keys(env).every((name) => !RESERVED_ENV.has(name)));
+const VerdictShape = z.object({ passed: z.boolean(), reason: z.string().optional() });
+const Observed = z.boolean().nullable();
+
+type Called<T> =
+  | { readonly kind: "ok"; readonly value: T }
+  | { readonly kind: "threw" }
+  | { readonly kind: "invalid" };
+
+/**
+ * Calls a suite's callback and checks what it returns. What it threw is dropped, since it may hold the Agent's
+ * answer or commands; the run's reason names only which callback failed.
+ */
+async function called<T>(shape: z.ZodType<T>, call: () => unknown): Promise<Called<T>> {
+  let value: unknown;
+  try {
+    value = await call();
+  } catch {
+    return { kind: "threw" };
+  }
+  const parsed = shape.safeParse(value);
+  return parsed.success ? { kind: "ok", value: parsed.data } : { kind: "invalid" };
+}
 
 export const MODES = ["with-skill", "without-skill"] as const;
 export type Mode = (typeof MODES)[number];
@@ -77,11 +101,31 @@ const shellQuoted = (value: string): string => `'${value.replaceAll("'", `'\\''`
 const shim = (entry: string): string =>
   `#!/bin/sh\nexec ${shellQuoted(process.execPath)} --conditions=source ${shellQuoted(entry)} "$@"\n`;
 
-function recordedOf(task: Task, trace: Trace | undefined): Recorded | null {
-  if (task.observation === undefined) return null;
+const unobserved = (task: Task): Recorded | null =>
+  task.observation === undefined ? null : { label: task.observation.label, value: null };
+
+type Observation = { readonly recorded: Recorded | null } | { readonly problem: Outcome };
+
+async function observationOf(task: Task, trace: Trace): Promise<Observation> {
+  const { observation } = task;
+  if (observation === undefined) return { recorded: null };
+  const observed = await called(Observed, () => observation.observe(trace.calls));
+  if (observed.kind !== "ok") {
+    return { problem: { kind: "error", reason: `observation-${observed.kind}` } };
+  }
+  return { recorded: { label: observation.label, value: observed.value } };
+}
+
+/** A run's outcome and what its observation recorded; a failed observation makes a scored run an error. */
+function withObservation(
+  outcome: Outcome,
+  observed: Observation,
+  task: Task,
+): { readonly outcome: Outcome; readonly recorded: Recorded | null } {
+  if (!("problem" in observed)) return { outcome, recorded: observed.recorded };
   return {
-    label: task.observation.label,
-    value: trace === undefined ? null : task.observation.observe(trace.calls),
+    outcome: outcome.kind === "error" ? outcome : observed.problem,
+    recorded: unobserved(task),
   };
 }
 
@@ -125,16 +169,11 @@ export const runPath = (folder: RunFolder): string => `${folder.bin}:${SYSTEM_PA
 export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
   return inRunFolder(context.tempBase, async (folder) => {
     const { work, home, bin, state } = folder;
-    const taskEnv = TaskEnv.parse(await spec.task.setup({ dir: state }));
-    const reserved = Object.keys(taskEnv).filter((name) => RESERVED_ENV.has(name));
-    if (reserved.length > 0) {
-      throw new Error(
-        `Task ${spec.task.id}'s setup sets ${reserved.join(", ")}, which the eval sets.`,
-      );
-    }
-    await writeFile(join(bin, spec.cli.name), shim(spec.cli.entry), { mode: 0o755 });
-    if (spec.skill !== null) await installSkill(spec.skill, work);
-    const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
+    const record = (
+      outcome: Outcome,
+      trace?: Trace,
+      recorded: Recorded | null = unobserved(spec.task),
+    ): RunRecord => ({
       task: spec.task.id,
       ref: spec.ref,
       mode: spec.mode,
@@ -144,8 +183,13 @@ export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
       read: trace?.read ?? 0,
       tokens: trace?.tokens ?? NO_TOKENS,
       version: trace?.version ?? null,
-      recorded: recordedOf(spec.task, trace),
+      recorded,
     });
+    const setup = await called(TaskEnv, () => spec.task.setup({ dir: state }));
+    if (setup.kind !== "ok") return record({ kind: "error", reason: `setup-${setup.kind}` });
+    const taskEnv = setup.value;
+    await writeFile(join(bin, spec.cli.name), shim(spec.cli.entry), { mode: 0o755 });
+    if (spec.skill !== null) await installSkill(spec.skill, work);
     if (context.signal.aborted) return record({ kind: "error", reason: "cancelled" });
     const spawned = await spawnClaude({
       claude: context.claude,
@@ -162,7 +206,9 @@ export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
       watch: initProblemOfLine(spec.mode, spec.cli.skills),
     });
     const trace = readStream(spawned.lines, spec.mode, spec.cli.skills);
-    return record(await outcomeOf(spec.task, spawned, trace, state), trace);
+    const outcome = await outcomeOf(spec.task, spawned, trace, state);
+    const observed = withObservation(outcome, await observationOf(spec.task, trace), spec.task);
+    return record(observed.outcome, trace, observed.recorded);
   });
 }
 
@@ -179,8 +225,13 @@ async function outcomeOf(
   if (trace.initProblem !== null) return { kind: "error", reason: trace.initProblem };
   if (!trace.finished) return { kind: "error", reason: "no-result" };
   if (trace.resultError) return { kind: "error", reason: "result-error" };
-  const verdict = await task.score({ dir: state, answer: trace.answer });
-  return verdict.passed ? { kind: "passed" } : { kind: "failed", reason: verdict.reason };
+  if (spawned.signal !== null) return { kind: "error", reason: `signal-${spawned.signal}` };
+  if (spawned.exitCode !== 0)
+    return { kind: "error", reason: `exit-${spawned.exitCode ?? "unknown"}` };
+  const scored = await called(VerdictShape, () => task.score({ dir: state, answer: trace.answer }));
+  if (scored.kind !== "ok") return { kind: "error", reason: `score-${scored.kind}` };
+  const verdict = scored.value;
+  return verdict.passed ? { kind: "passed" } : { kind: "failed", reason: verdict.reason ?? "" };
 }
 
 /**

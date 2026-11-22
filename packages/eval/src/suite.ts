@@ -1,11 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export type Verdict =
-  | { readonly passed: true }
-  | { readonly passed: false; readonly reason: string };
+export interface Verdict {
+  readonly passed: boolean;
+  /** Why the run failed, shown in the report. */
+  readonly reason?: string;
+}
 
 /** A folder of the run's own, outside the Agent's working directory, where a task keeps the state it scores. */
 export interface RunState {
@@ -45,15 +47,9 @@ export interface Suite {
   readonly tasks: readonly Task[];
 }
 
-export interface LoadedSuite {
+export interface LoadedSuite extends CliManifest {
   readonly path: string;
   readonly packageDir: string;
-  /** The CLI's name, which the Agent types. */
-  readonly cli: string;
-  /** The CLI's entry point, relative to `packageDir`. */
-  readonly entry: string;
-  /** The CLI's Skill folders, relative to `packageDir`. */
-  readonly skills: readonly string[];
   readonly tasks: readonly Task[];
 }
 
@@ -82,12 +78,98 @@ const SuiteModule = z.object({
   }),
 });
 
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const SKILL_FILE = "SKILL.md";
+
+/** A path inside the package: relative, with no `..` step leading out of it. */
+const insidePath = z
+  .string()
+  .min(1)
+  .refine(
+    (path) =>
+      !path.includes("\\") &&
+      !path.includes("\0") &&
+      !posix.isAbsolute(path) &&
+      posix.normalize(path) !== ".." &&
+      !posix.normalize(path).startsWith("../"),
+    { error: (issue) => `${String(issue.input)} must be a path inside the package` },
+  )
+  .transform((path) => posix.normalize(path));
+
+const sharedName = (skills: readonly string[]): string | undefined => {
+  const names = skills.map((skill) => posix.basename(skill));
+  return names.find((name, i) => names.indexOf(name) !== i);
+};
+
 const Manifest = z.object({
-  bin: z.record(z.string(), z.string()).refine((bin) => Object.keys(bin).length === 1, {
-    message: "must name exactly one command",
-  }),
-  agentcli: z.object({ skills: z.array(z.string().min(1)).optional() }).optional(),
+  bin: z
+    .record(z.string(), insidePath)
+    .refine((bin) => Object.keys(bin).length === 1, "must name exactly one command")
+    .refine(
+      (bin) => Object.keys(bin).every((name) => SAFE_NAME.test(name)),
+      "its command must be a plain name of letters, digits, '.', '_' and '-'",
+    ),
+  agentcli: z
+    .object({
+      skills: z
+        .array(insidePath)
+        .refine((skills) => sharedName(skills) === undefined, {
+          error: (issue) =>
+            `two Skills share the folder name ${sharedName(issue.input as readonly string[])}`,
+        })
+        .optional(),
+    })
+    .optional(),
 });
+
+/** What a CLI's `package.json` says the eval needs: its command, its entry point and its Skill folders, both relative to the package. */
+export interface CliManifest {
+  readonly cli: string;
+  readonly entry: string;
+  readonly skills: readonly string[];
+}
+
+export type ManifestRead =
+  | { readonly kind: "ok"; readonly manifest: CliManifest }
+  | { readonly kind: "invalid"; readonly problem: string };
+
+/** Reads a CLI's parsed `package.json`, checking its shape but not the files it names. */
+export function manifestOf(json: unknown): ManifestRead {
+  const declared = Manifest.safeParse(json);
+  if (!declared.success) return { kind: "invalid", problem: z.prettifyError(declared.error) };
+  const [[cli, entry] = ["", ""]] = Object.entries(declared.data.bin);
+  return { kind: "ok", manifest: { cli, entry, skills: declared.data.agentcli?.skills ?? [] } };
+}
+
+const MISSING = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+
+const realOrNull = (path: string): Promise<string | null> =>
+  realpath(path).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && MISSING.has(String(error.code))) return null;
+    throw error;
+  });
+
+const isRegularFile = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (s) => s.isFile(),
+    () => false,
+  );
+
+/** Why the files `manifest` names are not there in `packageDir`, or null when they are. */
+async function filesProblem(packageDir: string, manifest: CliManifest): Promise<string | null> {
+  const root = await realpath(packageDir);
+  const entry = await realOrNull(join(root, manifest.entry));
+  if (entry === null || !entry.startsWith(root + sep)) {
+    return `its bin entry ${manifest.entry} is not a file inside the package`;
+  }
+  if (!(await isRegularFile(entry))) return `its bin entry ${manifest.entry} is not a regular file`;
+  for (const skill of manifest.skills) {
+    if (!(await isRegularFile(join(root, skill, SKILL_FILE)))) {
+      return `its Skill ${skill} has no ${SKILL_FILE}`;
+    }
+  }
+  return null;
+}
 
 export type SuiteLoaded =
   | { readonly kind: "ok"; readonly suite: LoadedSuite }
@@ -110,25 +192,22 @@ export async function loadSuite(path: string): Promise<SuiteLoaded> {
   const exported = SuiteModule.safeParse(module);
   if (!exported.success) return invalid(z.prettifyError(exported.error));
   const { packageDir, tasks } = exported.data.default;
-  let manifest: unknown;
+  let json: unknown;
   try {
-    manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
+    json = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
   } catch (error) {
     return invalid(`its packageDir's package.json cannot be read: ${messageOf(error)}`);
   }
-  const declared = Manifest.safeParse(manifest);
-  if (!declared.success) {
-    return invalid(`its packageDir's package.json: ${z.prettifyError(declared.error)}`);
-  }
-  const [[cli, entry] = ["", ""]] = Object.entries(declared.data.bin);
+  const read = manifestOf(json);
+  if (read.kind === "invalid") return invalid(`its packageDir's package.json: ${read.problem}`);
+  const problem = await filesProblem(packageDir, read.manifest);
+  if (problem !== null) return invalid(`its packageDir's package.json: ${problem}`);
   return {
     kind: "ok",
     suite: {
       path: absolute,
       packageDir,
-      cli,
-      entry,
-      skills: declared.data.agentcli?.skills ?? [],
+      ...read.manifest,
       tasks,
     },
   };

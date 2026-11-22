@@ -118,6 +118,8 @@ export type StopReason = "timeout" | "cancelled" | InitProblem;
 export interface Spawned {
   readonly lines: readonly string[];
   readonly exitCode: number | null;
+  /** The signal that ended the process, or null when it exited. */
+  readonly signal: NodeJS.Signals | null;
   /** Why the harness stopped the run, or null when it ended by itself. */
   readonly stopped: StopReason | null;
 }
@@ -163,7 +165,7 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
   });
   return new Promise((resolvePromise, reject) => {
     let settled = false;
-    const settle = (exitCode: number | null) => {
+    const settle = (exitCode: number | null, endedBy: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
       timer.abort();
@@ -171,11 +173,11 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
       const pid = child.pid;
       if (killing === null && pid !== undefined) signal(-pid, "SIGKILL");
       (killing ?? Promise.resolve()).then(
-        () => resolvePromise({ lines, exitCode, stopped }),
+        () => resolvePromise({ lines, exitCode, signal: endedBy, stopped }),
         reject,
       );
     };
-    child.on("error", () => settle(null));
+    child.on("error", () => settle(null, null));
     child.on("close", settle);
   });
 }

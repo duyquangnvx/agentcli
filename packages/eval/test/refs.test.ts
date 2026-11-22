@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, test } from "vitest";
@@ -134,7 +143,7 @@ test(
       expect(r.exitCode).toBe(2);
       expect(r.error?.code).toBe("REF_UNSUPPORTED");
       expect(r.error?.message).toContain(PRE_REWRITE);
-      expect(r.error?.message).toContain("examples/todo/todo.ts");
+      expect(r.error?.message).toContain("examples/todo/package.json");
     }
     expect(await fake.started()).toEqual([]);
     expect(agentcliWorktrees()).toEqual(before);
@@ -344,7 +353,7 @@ test(
 );
 
 test(
-  "a batch cancelled during its runs, or stopped by a run the harness cannot score, removes the worktrees",
+  "a batch cancelled during its runs, or ended with a run the harness cannot score, removes the worktrees",
   async () => {
     const before = agentcliWorktrees();
     const abort = new AbortController();
@@ -371,7 +380,7 @@ test(
       ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--ref", "HEAD", "--runs", "1"],
       { env, path },
     );
-    expect(broken.result.error?.code).toBe("INTERNAL");
+    expect(broken.result.data).toMatchObject({ runs: 1, errors: 1 });
     const [run] = await broken.fake.started();
     expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
     expect(agentcliWorktrees()).toEqual(before);
@@ -418,7 +427,7 @@ test(
 );
 
 test(
-  "a batch of 0 planned runs builds nothing and needs neither pnpm nor claude, and its report names the ref without the Skill",
+  "--mode with-skill on refs none of which has the Skill fails NO_SKILL before anything is built",
   async () => {
     await withClone(async (clone) => {
       const noSkill = await clone.commit(withoutSkill);
@@ -434,13 +443,76 @@ test(
         "--ref",
         noSkill,
       ];
-      const dry = await cli.run([...argv, "--dry-run"], { env });
-      expect(dry.data).toMatchObject({ runs: 0 });
-      const r = await cli.run([...argv, "--runs", "0"], { env });
-      expect(r.error).toBeUndefined();
-      expect(r.data).toMatchObject({ runs: 0 });
-      const report = await readFile((r.data as { report: string }).report, "utf8");
-      expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
+      for (const extra of [["--dry-run"], ["--runs", "0"]]) {
+        const r = await cli.run([...argv, ...extra], { env });
+        expect(r.exitCode).toBe(2);
+        expect(r.error?.code).toBe("NO_SKILL");
+      }
+      expect(clone.worktrees()).toEqual([]);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const NOTES_SUITE = new URL("./fixtures/notes/eval.ts", import.meta.url).pathname;
+const NOTES = "packages/eval/test/fixtures/notes";
+
+test(
+  "each ref's CLI is read from its own package.json: a ref that moved its entry point and added a Skill runs both",
+  async () => {
+    await withClone(async (clone) => {
+      const moved = await clone.commit(async (tree) => {
+        const dir = join(tree, NOTES);
+        await rename(join(dir, "notes.ts"), join(dir, "main.ts"));
+        await mkdir(join(dir, "skills/notes"), { recursive: true });
+        await writeFile(
+          join(dir, "skills/notes/SKILL.md"),
+          "---\nname: notes\ndescription: Notes.\n---\n",
+        );
+        const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+        await writeFile(
+          join(dir, "package.json"),
+          JSON.stringify({
+            ...manifest,
+            bin: { notes: "./main.ts" },
+            agentcli: { skills: ["skills/notes"] },
+          }),
+        );
+      });
+      const argv = [
+        "--suite",
+        NOTES_SUITE,
+        "--task",
+        "1",
+        "--mode",
+        "with-skill",
+        "--repeats",
+        "1",
+        "--ref",
+        moved,
+      ];
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const dry = await cli.run(["run", ...argv, "--dry-run"], { env });
+      expect(dry.error).toBeUndefined();
+      expect(dry.data).toMatchObject({
+        refs: [
+          {
+            name: moved,
+            skill: true,
+            cli: { cli: "notes", entry: "main.ts", skills: ["skills/notes"] },
+          },
+        ],
+        runs: 1,
+      });
+      const { fake, result } = await batch(["notesAdd"], [...argv, "--runs", "1"], {
+        env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+        path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
+      const [run] = await fake.started();
+      expect(run?.shim).toMatch(new RegExp(`agentcli-eval-ref-[^']*/tree/${NOTES}/main\\.ts'`));
+      expect(run?.installed).toEqual(["notes"]);
       expect(clone.worktrees()).toEqual([]);
     });
   },

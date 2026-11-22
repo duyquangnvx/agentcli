@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
@@ -14,6 +13,7 @@ import {
   runOne,
   SYSTEM_PATH,
   WITH_SKILL,
+  WITHOUT_SKILL,
 } from "./batch.ts";
 import { DEFAULT_MODEL, versionOf } from "./claude.ts";
 import {
@@ -30,8 +30,8 @@ import {
 import { redact } from "./redact.ts";
 import {
   buildRefs,
-  type CliPaths,
   findBuilder,
+  type RefsResolved,
   removeWorktrees,
   resolveRefs,
   type Worktree,
@@ -39,14 +39,13 @@ import {
 import { batchStem, latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
 import { checkSkill, type SkillSource, skillNameOf } from "./skill.ts";
 import { validVersion } from "./stream.ts";
-import { type LoadedSuite, loadSuite, type Task } from "./suite.ts";
+import { type CliManifest, type LoadedSuite, loadSuite, type Task } from "./suite.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
 
 export const DEFAULT_PARALLEL = 3;
 export const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
 const DEFAULT_SUITE = fileURLToPath(new URL("./todo-suite.ts", import.meta.url));
-const SKILL_FILE = "SKILL.md";
 const ESTIMATE_GUESS = "guess";
 
 const env = z.object({
@@ -81,16 +80,10 @@ const summaryOf = (r: RunRecord): string => {
 
 interface Batch {
   readonly tasks: readonly number[];
-  readonly refs: readonly RefMeta[];
+  readonly refs: readonly RefPlan[];
   readonly modes: readonly Mode[];
   readonly repeats: number;
 }
-
-const isFile = (path: string): Promise<boolean> =>
-  stat(path).then(
-    (s) => s.isFile(),
-    () => false,
-  );
 
 /** The suite's package folder relative to this repo, so a ref's worktree holds it at the same place; null when outside. */
 const inRepo = (suite: LoadedSuite): string | null => {
@@ -98,16 +91,16 @@ const inRepo = (suite: LoadedSuite): string | null => {
   return rel.startsWith("..") || isAbsolute(rel) ? null : rel;
 };
 
-const cliPaths = (suite: LoadedSuite, rel: string): CliPaths => ({
-  entry: join(rel, suite.entry),
-  skills: suite.skills.map((folder) => join(rel, folder, SKILL_FILE)),
-});
+/** A planned ref: the CLI it runs as its own `package.json` declares it. */
+interface RefPlan extends RefMeta {
+  readonly cli: CliManifest;
+}
 
-const hasSkills = async (suite: LoadedSuite): Promise<boolean> =>
-  suite.skills.length > 0 &&
-  (await Promise.all(suite.skills.map((f) => isFile(join(suite.packageDir, f, SKILL_FILE))))).every(
-    Boolean,
-  );
+/** How the suite is named in its reports: its path in this repo, or its absolute path outside it. */
+const suiteIdOf = (path: string): string => {
+  const rel = relative(CHECKOUT, path);
+  return rel.startsWith("..") || isAbsolute(rel) ? path : rel;
+};
 
 /** The suite's package folder in the ref's worktree, or the suite's own for the checkout. */
 const packageDirOf = (suite: LoadedSuite, tree: string | undefined): string => {
@@ -115,10 +108,10 @@ const packageDirOf = (suite: LoadedSuite, tree: string | undefined): string => {
   return tree === undefined || rel === null ? suite.packageDir : join(tree, rel);
 };
 
-const runCliOf = (suite: LoadedSuite, packageDir: string): RunCli => ({
-  name: suite.cli,
-  entry: join(packageDir, suite.entry),
-  skills: suite.skills.map(skillNameOf),
+const runCliOf = (cli: CliManifest, packageDir: string): RunCli => ({
+  name: cli.cli,
+  entry: join(packageDir, cli.entry),
+  skills: cli.skills.map(skillNameOf),
 });
 
 type Picked =
@@ -130,11 +123,75 @@ type Picked =
     }
   | {
       readonly kind: "refused";
-      readonly code: "SUITE_INVALID" | "UNKNOWN_TASK" | "REF_UNSUPPORTED";
+      readonly code:
+        | "SUITE_INVALID"
+        | "UNKNOWN_TASK"
+        | "REF_UNSUPPORTED"
+        | "DUPLICATE_REF"
+        | "TOOL_NOT_FOUND"
+        | "UNKNOWN_REF";
       readonly message: string;
       readonly hint: string;
       readonly details?: Readonly<Record<string, unknown>>;
     };
+
+type Refused = Extract<Picked, { readonly kind: "refused" }>;
+
+/** Why the refs cannot be planned; `rel` is the CLI's package folder in the repo. */
+function refusalOf(resolved: Exclude<RefsResolved, { kind: "ok" }>, rel: string): Refused {
+  const refused = (code: Refused["code"], message: string, hint: string): Refused => ({
+    kind: "refused",
+    code,
+    message,
+    hint,
+  });
+  switch (resolved.kind) {
+    case "duplicate":
+      return refused(
+        "DUPLICATE_REF",
+        `--ref ${resolved.ref} is given twice.`,
+        "Give each ref once.",
+      );
+    case "no-git":
+      return refused(
+        "TOOL_NOT_FOUND",
+        "No `git` on PATH to resolve --ref.",
+        "Put the folder holding `git` on PATH, or run without --ref.",
+      );
+    case "unsupported":
+      return refused(
+        "REF_UNSUPPORTED",
+        `Ref ${resolved.ref} cannot run: ${resolved.reason}.`,
+        `Pass a ref whose ${join(rel, "package.json")} names the CLI's command and entry point in bin.`,
+      );
+    default:
+      return refused(
+        "UNKNOWN_REF",
+        `Ref ${resolved.ref} names no commit of this repo.`,
+        "Pass a branch, tag or commit that `git rev-parse` reads in this checkout.",
+      );
+  }
+}
+
+/** The refs a batch runs, each with the CLI its own `package.json` declares: the checkout's when no ref is given. */
+async function refsOf(
+  vars: z.infer<typeof env>,
+  given: readonly string[],
+  suite: LoadedSuite,
+  rel: string,
+): Promise<{ readonly kind: "ok"; readonly refs: readonly RefPlan[] } | Refused> {
+  if (given.length === 0) {
+    const cli: CliManifest = { cli: suite.cli, entry: suite.entry, skills: suite.skills };
+    return {
+      kind: "ok",
+      refs: [{ name: "checkout", commit: null, skill: cli.skills.length > 0, cli }],
+    };
+  }
+  const resolved = await resolveRefs(vars, resolve(vars.EVAL_REPO), given, rel);
+  return resolved.kind === "ok"
+    ? { kind: "ok", refs: resolved.variants }
+    : refusalOf(resolved, rel);
+}
 
 /** Loads the suite at `path` and picks its tasks, all of them when `task` is undefined. */
 async function pickSuite(
@@ -187,12 +244,12 @@ function runSpecs(
     .filter((t): t is Task => t !== undefined);
   const repeats = Array.from({ length: batch.repeats }, (_, i) => i + 1);
   return repeats.flatMap((repeat) =>
-    batch.refs.flatMap(({ name, skill }) =>
+    batch.refs.flatMap(({ name, skill, cli }) =>
       modesOf(skill, batch.modes).flatMap((mode) =>
         tasks.map((task) => ({
           task,
           ref: name,
-          cli: runCliOf(suite, packageDirOf(suite, trees.get(name))),
+          cli: runCliOf(cli, packageDirOf(suite, trees.get(name))),
           mode,
           skill: mode === WITH_SKILL ? (skills.get(name) ?? null) : null,
           repeat,
@@ -209,14 +266,14 @@ type SkillsChecked =
 /** Checks the Skills of each ref that runs with them, from its built CLI, before any run. */
 async function checkedSkills(
   modes: readonly Mode[],
-  refs: readonly RefMeta[],
+  refs: readonly RefPlan[],
   suite: LoadedSuite,
   trees: ReadonlyMap<string, string>,
 ): Promise<SkillsChecked> {
   const sources = new Map<string, SkillSource>();
   if (!modes.includes(WITH_SKILL)) return { kind: "ok", sources };
   for (const ref of refs.filter((r) => r.skill)) {
-    const checked = await checkSkill(packageDirOf(suite, trees.get(ref.name)), suite.skills);
+    const checked = await checkSkill(packageDirOf(suite, trees.get(ref.name)), ref.cli.skills);
     if (checked.kind === "unsafe") return { kind: "unsafe", ref: ref.name, reason: checked.reason };
     sources.set(ref.name, checked.source);
   }
@@ -246,9 +303,9 @@ export const run = defineCommand({
     mode: z
       .array(z.enum(MODES))
       .min(1)
-      .default([...MODES])
+      .optional()
       .describe(
-        "Mode to run: with-skill installs the example's Skill as a project Skill, without-skill does not; repeat the flag for both (default both)",
+        "Mode to run: with-skill installs the CLI's Skills as project Skills, without-skill does not; repeat the flag for both (default both, or without-skill alone when no ref has the Skill)",
       ),
     model: z.string().default(DEFAULT_MODEL).describe("Full model id each run uses"),
     parallel: z.number().int().min(1).default(DEFAULT_PARALLEL).describe("Runs alive at once"),
@@ -267,15 +324,20 @@ export const run = defineCommand({
     SUITE_INVALID: {
       exit: "usage",
       description:
-        "--suite names no module whose default export is a suite, or its CLI's package.json does not name one command in bin.",
+        "--suite names no module whose default export is a suite; or its CLI's package.json does not name one command, with a plain name, in bin; or the bin entry is not a regular file inside the package; or two declared Skills share a folder name, or one has no SKILL.md.",
     },
     UNKNOWN_TASK: { exit: "usage", description: "--task names no task of the suite." },
+    NO_SKILL: {
+      exit: "usage",
+      description:
+        "--mode with-skill is chosen but neither the checkout nor any --ref has the CLI's Skill, so that mode would plan no run.",
+    },
     UNKNOWN_REF: { exit: "usage", description: "--ref names no commit of this repo." },
     DUPLICATE_REF: { exit: "usage", description: "The same --ref is given twice." },
     REF_UNSUPPORTED: {
       exit: "usage",
       description:
-        "--ref names a commit whose CLI entry point is missing, as before the kernel rewrite, or not a regular file; or the suite's CLI lies outside this repo; or, in the with-skill mode, the CLI's Skills, its docs or a link in them lead outside its package.",
+        "--ref names a commit whose CLI package.json is missing or does not name one command in bin, or whose bin entry is missing or not a regular file; or the suite's CLI lies outside this repo; or, in the with-skill mode, the CLI's Skills, its docs or a link in them lead outside its package.",
     },
     TOOL_NOT_FOUND: {
       exit: "failure",
@@ -305,44 +367,28 @@ export const run = defineCommand({
     }
     const { suite, tasks, rel } = picked;
     const results = ctx.env.EVAL_RESULTS_DIR;
-    const resolved =
-      input.ref.length === 0
-        ? null
-        : await resolveRefs(
-            ctx.env,
-            resolve(ctx.env.EVAL_REPO),
-            input.ref,
-            cliPaths(suite, rel ?? ""),
-          );
-    if (resolved?.kind === "duplicate") {
-      throw ctx.fail("DUPLICATE_REF", `--ref ${resolved.ref} is given twice.`, {
-        hint: "Give each ref once.",
-      });
+    const planned = await refsOf(ctx.env, input.ref, suite, rel ?? "");
+    if (planned.kind === "refused") {
+      throw ctx.fail(planned.code, planned.message, { hint: planned.hint });
     }
-    if (resolved?.kind === "no-git") {
-      throw ctx.fail("TOOL_NOT_FOUND", "No `git` on PATH to resolve --ref.", {
-        hint: "Put the folder holding `git` on PATH, or run without --ref.",
-      });
+    const { refs } = planned;
+    const anySkill = refs.some((ref) => ref.skill);
+    const chosen = input.mode ?? (anySkill ? MODES : [WITHOUT_SKILL]);
+    const modes = MODES.filter((mode) => chosen.includes(mode));
+    if (modes.includes(WITH_SKILL) && !anySkill) {
+      throw ctx.fail(
+        "NO_SKILL",
+        "--mode with-skill would plan no run: no ref has the CLI's Skill.",
+        {
+          hint: "Drop --mode with-skill, or declare the CLI's Skills in its package.json's agentcli.skills.",
+        },
+      );
     }
-    if (resolved?.kind === "unsupported") {
-      throw ctx.fail("REF_UNSUPPORTED", `Ref ${resolved.ref} cannot run: ${resolved.reason}.`, {
-        hint: `Pass a ref from after the CLI moved to ${cliPaths(suite, rel ?? "").entry}.`,
-      });
-    }
-    if (resolved?.kind === "unknown") {
-      throw ctx.fail("UNKNOWN_REF", `Ref ${resolved.ref} names no commit of this repo.`, {
-        hint: "Pass a branch, tag or commit that `git rev-parse` reads in this checkout.",
-      });
-    }
-    const refs: readonly RefMeta[] = resolved?.variants ?? [
-      { name: "checkout", commit: null, skill: await hasSkills(suite) },
-    ];
-    const modes = MODES.filter((mode) => input.mode.includes(mode));
     const runs =
       tasks.length *
       input.repeats *
       refs.reduce((sum, ref) => sum + modesOf(ref.skill, modes).length, 0);
-    const latest = await latestTokens(results).catch((error: unknown) => {
+    const latest = await latestTokens(results, suiteIdOf(suite.path)).catch((error: unknown) => {
       throw ctx.fail("RESULTS_DIR_UNUSABLE", `Cannot read ${results}: ${codeOf(error)}.`, {
         hint: "Point EVAL_RESULTS_DIR at a folder, or remove what stands in its place.",
       });
@@ -405,6 +451,8 @@ export const run = defineCommand({
       startedAt: Date,
     ) => {
       const meta = {
+        suite: suiteIdOf(plan.suite),
+        cli: plan.cli,
         model: plan.model,
         version,
         refs: plan.refs,
@@ -418,12 +466,11 @@ export const run = defineCommand({
       );
       return { ...tallyOf(records), report: path };
     };
-    if (plan.runs === 0) return report([], null, new Date(ctx.clock.now()));
     const claude = await claudeOnPath(ctx.env.PATH);
     if (typeof claude !== "string") throw refuse(claude);
     const running = plan.refs.filter((ref) => modesOf(ref.skill, plan.modes).length > 0);
     const variants = running.flatMap((ref) =>
-      ref.commit === null ? [] : [{ name: ref.name, commit: ref.commit, skill: ref.skill }],
+      ref.commit === null ? [] : [{ ...ref, commit: ref.commit }],
     );
     const builder = await findBuilder(ctx.env, resolve(ctx.env.EVAL_REPO), variants);
     if (builder.kind === "missing") {
@@ -439,8 +486,8 @@ export const run = defineCommand({
     const worktrees: Worktree[] = [];
     try {
       const keep = (worktree: Worktree) => worktrees.push(worktree);
-      const entry = cliPaths(suite, inRepo(suite) ?? "").entry;
-      const built = await buildRefs(builder, variants, tempBase, ctx.signal, keep, log, entry);
+      const rel = inRepo(suite) ?? "";
+      const built = await buildRefs(builder, variants, tempBase, ctx.signal, keep, log, rel);
       if (built.kind === "cancelled") throw cancelled();
       if (built.kind === "failed") {
         throw ctx.fail("REF_BUILD_FAILED", `Cannot build ref ${built.ref}: ${built.step} failed.`, {

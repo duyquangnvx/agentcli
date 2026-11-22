@@ -13,6 +13,9 @@ export interface RefMeta {
 }
 
 export interface ReportMeta {
+  /** The suite's path in this repo, or its absolute path outside it. */
+  readonly suite: string;
+  readonly cli: string;
   readonly model: string;
   readonly version: string | null;
   readonly refs: readonly RefMeta[];
@@ -22,6 +25,9 @@ export interface ReportMeta {
 
 const NONE = "–";
 const STARTED = /^- Started: (\S+)$/m;
+const SUITE = /^- Suite: (.+)$/m;
+/** Reports from before suites had no Suite line; each of them ran the example todo CLI's tasks. */
+const TODO_SUITE = "packages/eval/src/todo-suite.ts";
 const SCORED = /^- Scored runs: (\d+)$/m;
 const MEAN_TOKENS =
   /^- Mean tokens per run: input (\d+), cache writes (\d+), cache reads (\d+), output (\d+)$/m;
@@ -192,8 +198,10 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
   const mean = meanTokens(scored);
   const refs = meta.refs.map((ref) => ref.name);
   return [
-    "# Eval report",
+    `# Eval report: ${meta.cli}`,
     "",
+    `- Suite: ${meta.suite}`,
+    `- CLI: ${meta.cli}`,
     `- Model: ${meta.model}`,
     `- Claude Code: ${meta.version ?? "unknown"}`,
     `- Refs: ${meta.refs.map(refLine).join(", ")}`,
@@ -298,7 +306,8 @@ export interface LatestTokens {
   readonly perRun: Tokens;
 }
 
-export async function latestTokens(dir: string): Promise<LatestTokens | null> {
+/** The mean tokens per run of the report of `suite` in `dir` that started last with a scored run. */
+export async function latestTokens(dir: string, suite: string): Promise<LatestTokens | null> {
   let names: string[];
   try {
     names = (await readdir(dir)).filter((name) => name.endsWith(".md"));
@@ -312,7 +321,8 @@ export async function latestTokens(dir: string): Promise<LatestTokens | null> {
       const started = STARTED.exec(text)?.[1];
       const mean = MEAN_TOKENS.exec(text);
       const scored = Number(SCORED.exec(text)?.[1] ?? 0);
-      if (started === undefined || mean === null || scored === 0) return null;
+      const sameSuite = (SUITE.exec(text)?.[1] ?? TODO_SUITE) === suite;
+      if (!sameSuite || started === undefined || mean === null || scored === 0) return null;
       const [, input, cacheWrites, cacheReads, output] = mean.map(Number);
       return {
         file,

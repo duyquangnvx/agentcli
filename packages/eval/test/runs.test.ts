@@ -226,6 +226,31 @@ test(
 );
 
 test(
+  "a run whose result succeeded but whose process then exits non-zero or dies by a signal is an error, never scored",
+  async () => {
+    const { result, report } = await batch(
+      ["passExit", "passKilled"],
+      [
+        "--task",
+        "2",
+        "--mode",
+        "without-skill",
+        "--repeats",
+        "2",
+        "--runs",
+        "2",
+        "--parallel",
+        "1",
+      ],
+    );
+    expect(result.data).toMatchObject({ passed: 0, failed: 0, errors: 2 });
+    expect(report).toContain("| error | exit-1 |");
+    expect(report).toContain("| error | signal-SIGKILL |");
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
   "a token a run echoes in its version, stderr or result text appears in no output, log or report",
   async () => {
     const { result, report } = await batch(
@@ -342,31 +367,26 @@ test(
 );
 
 test(
-  "a run the harness cannot score stops the batch: the runs in flight are killed and removed, and no report is written",
+  "a run whose store the task cannot read is an error, score-threw, and the batch goes on to write its report",
   async () => {
-    const { fake, result, results } = await batch(
-      ["breakStore", "hang"],
+    const { result, report } = await batch(
+      ["breakStore", "pass"],
       [
         "--task",
         "2",
         "--mode",
         "without-skill",
         "--repeats",
-        "4",
-        "--runs",
-        "4",
-        "--parallel",
         "2",
+        "--runs",
+        "2",
+        "--parallel",
+        "1",
       ],
     );
-    expect(result.error?.code).toBe("INTERNAL");
-    const started = await fake.started();
-    expect(started.length).toBeLessThanOrEqual(2);
-    for (const run of await fake.hanging()) {
-      expect([isRunning(run.child), isRunning(run.grandchild)]).toEqual([false, false]);
-    }
-    for (const run of started) expect(existsSync(run.cwd)).toBe(false);
-    expect(await readdir(results)).toEqual([]);
+    expect(result.error).toBeUndefined();
+    expect(result.data).toMatchObject({ runs: 2, passed: 1, errors: 1 });
+    expect(report).toContain("| error | score-threw |");
   },
   TEST_TIMEOUT_MS,
 );

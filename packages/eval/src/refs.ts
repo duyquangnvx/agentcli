@@ -1,14 +1,10 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import { findOnPath, killTree } from "./claude.ts";
+import { type CliManifest, manifestOf, SKILL_FILE } from "./suite.ts";
 
-/** Where a ref's CLI is, relative to the repo: its entry point and each Skill's `SKILL.md`. */
-export interface CliPaths {
-  readonly entry: string;
-  readonly skills: readonly string[];
-}
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
 const GIT_TIMEOUT_MS = 60_000;
@@ -113,14 +109,44 @@ export interface Variant {
   readonly name: string;
   readonly commit: string;
   readonly skill: boolean;
+  /** The CLI as the ref's own `package.json` declares it. */
+  readonly cli: CliManifest;
 }
 
 type Resolved =
-  | { readonly kind: "ok"; readonly commit: string; readonly skill: boolean }
+  | {
+      readonly kind: "ok";
+      readonly commit: string;
+      readonly skill: boolean;
+      readonly cli: CliManifest;
+    }
   | { readonly kind: "unknown" }
   | { readonly kind: "unsupported"; readonly reason: string };
 
-async function resolveRef(tools: Tools, ref: string, paths: CliPaths): Promise<Resolved> {
+type ManifestAt =
+  | { readonly kind: "ok"; readonly manifest: CliManifest }
+  | { readonly kind: "unsupported"; readonly reason: string };
+
+/** Reads the CLI's `package.json` at `commit`, from the package folder `rel` of the repo. */
+async function manifestAt(tools: Tools, commit: string, rel: string): Promise<ManifestAt> {
+  const path = posix.join(rel, "package.json");
+  const shown = await git(tools, ["show", `${commit}:${path}`]);
+  if (shown.code !== 0) {
+    return { kind: "unsupported", reason: `it has no ${path}, so it predates the CLI's package` };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(shown.output);
+  } catch {
+    return { kind: "unsupported", reason: `its ${path} is not JSON` };
+  }
+  const read = manifestOf(json);
+  return read.kind === "ok"
+    ? read
+    : { kind: "unsupported", reason: `its ${path}: ${read.problem}` };
+}
+
+async function resolveRef(tools: Tools, ref: string, rel: string): Promise<Resolved> {
   const parsed = await git(tools, [
     "rev-parse",
     "--verify",
@@ -130,23 +156,25 @@ async function resolveRef(tools: Tools, ref: string, paths: CliPaths): Promise<R
   ]);
   const commit = parsed.output.trim();
   if (parsed.code !== 0 || !/^[0-9a-f]+$/.test(commit)) return { kind: "unknown" };
-  const entry = await regularFile(tools, commit, paths.entry);
-  const { mode } = entry;
+  const read = await manifestAt(tools, commit, rel);
+  if (read.kind === "unsupported") return read;
+  const cli = read.manifest;
+  const entryPath = posix.join(rel, cli.entry);
+  const entry = await regularFile(tools, commit, entryPath);
   if (entry.kind === "missing") {
-    return {
-      kind: "unsupported",
-      reason: `it has no ${paths.entry}, so it predates the kernel rewrite`,
-    };
+    return { kind: "unsupported", reason: `it has no ${entryPath}, its bin entry` };
   }
   if (entry.kind === "other") {
     return {
       kind: "unsupported",
-      reason: `its ${paths.entry} is not a regular file (mode ${mode})`,
+      reason: `its ${entryPath} is not a regular file (mode ${entry.mode})`,
     };
   }
-  const skills = await Promise.all(paths.skills.map((file) => regularFile(tools, commit, file)));
+  const skills = await Promise.all(
+    cli.skills.map((folder) => regularFile(tools, commit, posix.join(rel, folder, SKILL_FILE))),
+  );
   const skill = skills.length > 0 && skills.every((found) => found.kind === "file");
-  return { kind: "ok", commit, skill };
+  return { kind: "ok", commit, skill, cli };
 }
 
 type Entry = Readonly<{ kind: "file" | "other" | "missing"; mode: string }>;
@@ -172,19 +200,19 @@ export async function resolveRefs(
   env: ToolEnv,
   repo: string,
   refs: readonly string[],
-  paths: CliPaths,
+  rel: string,
 ): Promise<RefsResolved> {
   const twice = refs.find((ref, i) => refs.indexOf(ref) !== i);
   if (twice !== undefined) return { kind: "duplicate", ref: twice };
   const tools = await findGit(env, repo);
   if (tools === null) return { kind: "no-git" };
-  const resolved = await Promise.all(refs.map((ref) => resolveRef(tools, ref, paths)));
+  const resolved = await Promise.all(refs.map((ref) => resolveRef(tools, ref, rel)));
   const variants: Variant[] = [];
   for (const [i, ref] of refs.entries()) {
     const found = resolved[i];
     if (found?.kind === "unsupported") return { kind: "unsupported", ref, reason: found.reason };
     if (found?.kind !== "ok") return { kind: "unknown", ref };
-    variants.push({ name: ref, commit: found.commit, skill: found.skill });
+    variants.push({ name: ref, commit: found.commit, skill: found.skill, cli: found.cli });
   }
   return { kind: "ok", variants };
 }
@@ -300,7 +328,7 @@ export async function buildRefs(
   signal: AbortSignal,
   keep: (worktree: Worktree) => void,
   log: (message: string) => void,
-  entry: string,
+  rel: string,
 ): Promise<RefsBuilt> {
   const trees = new Map<string, string>();
   if (builder.kind === "none") return { kind: "built", trees };
@@ -309,6 +337,7 @@ export async function buildRefs(
     const worktree = await newWorktree(tempBase);
     keep(worktree);
     log(`building ${ref.name} (${ref.commit}) in ${worktree.tree}`);
+    const entry = join(rel, ref.cli.entry);
     const built = await buildWorktree(builder, worktree, ref.commit, signal, entry);
     if (signal.aborted) return { kind: "cancelled" };
     if (!built.ok) return { kind: "failed", ref: ref.name, ...built };

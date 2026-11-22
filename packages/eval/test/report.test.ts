@@ -12,6 +12,8 @@ const meta = (
   repeats: number,
   withoutSkill: readonly string[] = [],
 ): ReportMeta => ({
+  suite: "packages/eval/test/fixtures/notes/eval.ts",
+  cli: "notes",
   model: "claude-opus-5-5",
   version: "9.9.9",
   refs: refs.map((name) => ({
@@ -289,4 +291,39 @@ test("a task passes the gate when it completes in at least 4 of 5 scored runs, p
   expect(gate).toContain("| 1 | main | without-skill | 4/5 | pass |");
   expect(gate).toContain("| 2 | main | without-skill | 3/5 | fail |");
   expect(gate).toContain("| 3 | main | without-skill | 4/4 | too few scored runs |");
+});
+
+test("the report's header names the suite and its CLI", () => {
+  const report = renderReport(meta(["main"], 1), [record({ ref: "main", repeat: 1 })]);
+  expect(report.split("\n").slice(0, 5)).toEqual([
+    "# Eval report: notes",
+    "",
+    "- Suite: packages/eval/test/fixtures/notes/eval.ts",
+    "- CLI: notes",
+    "- Model: claude-opus-5-5",
+  ]);
+});
+
+test("the Gate table judges each task, ref and mode apart, over all of its scored runs", () => {
+  const outcomes = (passed: number, failed: number, errors: number): Outcome["kind"][] => [
+    ...Array.from({ length: passed }, () => "passed" as const),
+    ...Array.from({ length: failed }, () => "failed" as const),
+    ...Array.from({ length: errors }, () => "error" as const),
+  ];
+  const runs = (ref: string, mode: Mode, kinds: readonly Outcome["kind"][]) =>
+    kinds.map((outcome, i) => record({ ref, mode, repeat: i + 1, task: 1, outcome }));
+  const report = renderReport(meta(["main", "dev"], 10), [
+    ...runs("main", "with-skill", outcomes(8, 2, 0)),
+    ...runs("main", "without-skill", outcomes(7, 3, 0)),
+    ...runs("dev", "with-skill", outcomes(5, 1, 4)),
+    ...runs("dev", "without-skill", outcomes(4, 0, 6)),
+  ]);
+  const gate = report.split("## Gate")[1]?.split("\n## ")[0] ?? "";
+  const rows = gate.split("\n").filter((line) => line.startsWith("| 1 |"));
+  expect(rows).toEqual([
+    "| 1 | main | with-skill | 8/10 | pass |",
+    "| 1 | dev | with-skill | 5/6 | pass |",
+    "| 1 | main | without-skill | 7/10 | fail |",
+    "| 1 | dev | without-skill | 4/4 | too few scored runs |",
+  ]);
 });

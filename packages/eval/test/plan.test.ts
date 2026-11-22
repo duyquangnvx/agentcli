@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test } from "vitest";
@@ -126,8 +126,10 @@ test("an unknown --task fails UNKNOWN_TASK, exit 2, listing the tasks", async ()
   expect(r.error?.hint).toMatch(/\b2\b/);
 });
 
-const reportStarted = (started: string, input: number, scored = 1) =>
-  `# Eval report\n\n- Model: claude-opus-5-5\n- Started: ${started}\n- Scored runs: ${scored}\n- Mean tokens per run: input ${input}, cache writes 0, cache reads 0, output 0\n`;
+const TODO_SUITE_ID = "packages/eval/src/todo-suite.ts";
+
+const reportStarted = (started: string, input: number, scored = 1, suite = TODO_SUITE_ID) =>
+  `# Eval report\n\n- Suite: ${suite}\n- Model: claude-opus-5-5\n- Started: ${started}\n- Scored runs: ${scored}\n- Mean tokens per run: input ${input}, cache writes 0, cache reads 0, output 0\n`;
 
 test("the estimate uses the mean tokens per run of the report that started last with a scored run", async () => {
   const results = env.EVAL_RESULTS_DIR ?? "";
@@ -258,6 +260,7 @@ test("--task naming no task of the suite fails UNKNOWN_TASK, listing the suite's
 test("--ref with a suite whose CLI lies outside this repo fails REF_UNSUPPORTED", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eval-suite-"));
   await writeFile(join(dir, "package.json"), JSON.stringify({ bin: { far: "./far.ts" } }));
+  await writeFile(join(dir, "far.ts"), "");
   const suite = join(dir, "eval.ts");
   await writeFile(
     suite,
@@ -266,4 +269,113 @@ test("--ref with a suite whose CLI lies outside this repo fails REF_UNSUPPORTED"
   const r = await cli.run(["run", "--suite", suite, "--ref", "HEAD", "--dry-run"], { env });
   expect(r.exitCode).toBe(2);
   expect(r.error).toMatchObject({ code: "REF_UNSUPPORTED" });
+});
+
+interface PackageShape {
+  readonly bin?: Readonly<Record<string, string>>;
+  readonly skills?: readonly string[];
+  readonly files?: Readonly<Record<string, string>>;
+  readonly folders?: readonly string[];
+}
+
+/** A suite module in a scratch folder whose CLI package has the given `package.json` and files. */
+async function scratchSuite(shape: PackageShape): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  const dir = join(root, "cli");
+  await mkdir(dir);
+  for (const folder of shape.folders ?? []) await mkdir(join(dir, folder), { recursive: true });
+  for (const [path, text] of Object.entries(shape.files ?? { "cli.ts": "" })) {
+    await mkdir(join(dir, path, ".."), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+  await writeFile(
+    join(dir, "package.json"),
+    JSON.stringify({
+      bin: shape.bin ?? { far: "./cli.ts" },
+      ...(shape.skills === undefined ? {} : { agentcli: { skills: shape.skills } }),
+    }),
+  );
+  const suite = join(root, "eval.ts");
+  await writeFile(
+    suite,
+    `export default { packageDir: ${JSON.stringify(dir)}, tasks: [{ id: 1, prompt: "Use far.", setup: async () => ({}), score: async () => ({ passed: true }) }] };\n`,
+  );
+  return suite;
+}
+
+const planOf = (suite: string, ...argv: string[]) =>
+  cli.run(["run", "--suite", suite, ...argv, "--dry-run"], { env });
+
+test.each([
+  ["a command name that is no safe file name", { bin: { "../far": "./cli.ts" } }, "command"],
+  ["a bin entry that does not exist", { bin: { far: "./missing.ts" } }, "missing.ts"],
+  ["a bin entry that is a folder", { bin: { far: "./lib" }, folders: ["lib"] }, "lib"],
+  ["a bin entry outside the package", { bin: { far: "../eval.ts" } }, "../eval.ts"],
+  [
+    "two Skills with the same folder name",
+    {
+      skills: ["a/far", "b/far"],
+      files: { "cli.ts": "", "a/far/SKILL.md": "", "b/far/SKILL.md": "" },
+    },
+    "far",
+  ],
+  [
+    "a declared Skill without a SKILL.md",
+    { skills: ["skills/far"], folders: ["skills/far"] },
+    "SKILL.md",
+  ],
+] as const)(
+  "a suite whose CLI declares %s fails SUITE_INVALID, exit 2, before any plan",
+  async (_, shape, named) => {
+    const r = await planOf(await scratchSuite(shape));
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({ code: "SUITE_INVALID" });
+    expect(String((r.error?.details as { problem?: unknown } | undefined)?.problem)).toContain(
+      named,
+    );
+  },
+);
+
+test("a bin entry that links outside the package fails SUITE_INVALID", async () => {
+  const suite = await scratchSuite({ bin: { far: "./cli.ts" }, files: {} });
+  const outside = join(suite, "..", "outside.ts");
+  await writeFile(outside, "");
+  await symlink(outside, join(suite, "..", "cli", "cli.ts"));
+  const r = await planOf(suite);
+  expect(r.error).toMatchObject({ code: "SUITE_INVALID" });
+});
+
+test("a suite whose CLI declares no Skill plans the without-skill mode alone by default, and --mode with-skill fails NO_SKILL before any plan", async () => {
+  const suite = await scratchSuite({});
+  const both = await planOf(suite);
+  expect(both.data).toMatchObject({ refs: [{ skill: false }], modes: ["without-skill"], runs: 5 });
+  const withSkill = await planOf(suite, "--mode", "with-skill");
+  expect(withSkill.exitCode).toBe(2);
+  expect(withSkill.error).toMatchObject({ code: "NO_SKILL" });
+});
+
+test("a suite whose CLI declares a Skill with a SKILL.md plans both modes", async () => {
+  const suite = await scratchSuite({
+    skills: ["skills/far"],
+    files: { "cli.ts": "", "skills/far/SKILL.md": "" },
+  });
+  const r = await planOf(suite);
+  expect(r.data).toMatchObject({ refs: [{ skill: true }], runs: 10 });
+});
+
+test("the estimate takes its baseline only from reports of the same suite, a report without a Suite line being the todo example's", async () => {
+  const results = env.EVAL_RESULTS_DIR ?? "";
+  await writeFile(join(results, "a.md"), reportStarted("2026-11-21T08:00:00.000Z", 700));
+  await writeFile(
+    join(results, "b.md"),
+    reportStarted("2026-11-21T09:00:00.000Z", 300, 1, "packages/eval/test/fixtures/notes/eval.ts"),
+  );
+  await writeFile(
+    join(results, "c.md"),
+    reportStarted("2026-11-21T10:00:00.000Z", 900).replace(`- Suite: ${TODO_SUITE_ID}\n`, ""),
+  );
+  const todo = await cli.run(["run", "--task", "2", "--dry-run"], { env });
+  expect(todo.data).toMatchObject({ estimate: { source: "c.md" } });
+  const notes = await planOf(NOTES_SUITE, "--mode", "without-skill");
+  expect(notes.data).toMatchObject({ estimate: { source: "b.md" } });
 });

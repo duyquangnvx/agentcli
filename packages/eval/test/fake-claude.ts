@@ -11,7 +11,7 @@ import { z } from "zod";
  * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
  * when the prompt names milk, else answers with the titles `todo list --tag q4` prints; `leak` puts the token in its version and
  * stderr and ends without a result; `leakResult` passes with the token in its result text; `breakStore` puts a
- * folder where the store was; `probeRemove` records the exit code of `todo remove --help`, then passes. A behaviour
+ * folder where the store was; `passExit` passes, then exits 1, and `passKilled` passes, then dies by SIGKILL; `probeRemove` records the exit code of `todo remove --help`, then passes. A behaviour
  * named in `SCRIPTS` runs each of its commands with `/bin/sh -c`, reporting each as a Bash tool use followed by its
  * tool result, `is_error` when it exits non-zero as Claude Code's Bash tool does, then ends with its answer. A
  * behaviour named in `CANNED` reports each of its Bash calls with the tool result given, or none when it is null, without
@@ -33,6 +33,8 @@ export type Behaviour =
   | "leakResult"
   | "breakStore"
   | "probeRemove"
+  | "passExit"
+  | "passKilled"
   | ScriptName
   | CannedName;
 
@@ -177,6 +179,7 @@ const Started = z.object({
   shim: z.string().nullable(),
   kernel: z.string().nullable(),
   skill: z.record(z.string(), z.string()).nullable(),
+  installed: z.array(z.string()),
 });
 const Ended = z.object({ event: z.literal("end"), n: z.number(), at: z.number() });
 const Hanging = z.object({
@@ -247,7 +250,10 @@ if (realpathSync(process.cwd()) !== realpathSync(process.env.HOME)) try { instal
 const filesUnder = (root) => Object.fromEntries(readdirSync(root, { recursive: true }).filter((p) => statSync(join(root, p)).isFile()).map((p) => [p, readFileSync(join(root, p), "utf8")]));
 const skill = installed.includes("todo") ? filesUnder(join(skillsDir, "todo")) : null;
 const readOrNull = (path) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
-const shim = readOrNull(process.env.PATH.split(":")[0] + "/todo");
+const binDir = process.env.PATH.split(":")[0];
+let shims = [];
+try { shims = readdirSync(binDir); } catch {}
+const shim = shims.length === 1 ? readOrNull(join(binDir, shims[0])) : null;
 const kernelFrom = (example) => {
   for (let at = dirname(example); at !== dirname(at); at = dirname(at)) {
     try { return realpathSync(join(at, "node_modules/@duyquangnvx/agentcli")); } catch {}
@@ -256,7 +262,7 @@ const kernelFrom = (example) => {
 };
 const example = shim === null ? null : /'([^']*\\.ts)'/.exec(shim);
 const kernel = example ? kernelFrom(example[1]) : null;
-log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: process.env.TODO_FILE === undefined ? null : readOrNull(process.env.TODO_FILE), shim, kernel, skill });
+log({ event: "start", argv, cwd: process.cwd(), env: process.env, files, store: process.env.TODO_FILE === undefined ? null : readOrNull(process.env.TODO_FILE), shim, kernel, skill, installed });
 mkdirSync(dir + "/started/" + n);
 writeFileSync("marker-" + n, "");
 const behaviour = behaviours[(n - 1) % behaviours.length];
@@ -347,7 +353,8 @@ if (behaviour === "hang") {
     const text = behaviour === "leakResult" ? "Used " + token + "\\nANSWER: " + id : "Done.\\nANSWER: " + id;
     emit({ type: "result", subtype: "success", is_error: false, result: text, usage });
   }
-  finish(0);
+  if (behaviour === "passKilled") { log({ event: "end" }); process.kill(process.pid, "SIGKILL"); }
+  finish(behaviour === "passExit" ? 1 : 0);
 }
 `;
 
