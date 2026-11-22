@@ -46,7 +46,7 @@ It reads `--schema` first, then runs `--help`, two usage errors, and each comman
 - **A `write` or `destructive` command** runs only with `--dry-run`. A destructive example also runs once without it, in the temporary folder with only `PATH` from your `env`, to prove the guard refuses it; an example that carries `--confirm` fails and is never run.
 - **A Job Command** gets `--wait 0` on every call, so it checks once and hands back `next`.
 - **A List Command** runs its first example once more with `--limit 1`.
-- **A slow call**, an example whose own call took 3 s or more, runs once more and gets SIGTERM 2 s after it starts, so the binary must handle SIGTERM within 2 s of starting. A call that ends before the signal gets no verdict. That call is killed 3 s after the signal.
+- **A slow call**, an example whose own call took 3 s or more, runs once more and gets SIGTERM 2 s after it starts, so the binary must handle SIGTERM within 2 s of starting. A call that ends before the signal gets no verdict. That call gets SIGKILL 5 s after the signal: the 2 s grace, one Resource's 2 s `dispose` grace and 1 s of slack.
 
 The flags it adds go right after the command path, as in `tracker remove --dry-run 3`, so an example ending in a flag that takes a value cannot swallow them. Where it adds `--limit 1` or `--wait 0`, it drops the example's own `--limit` or `--wait` before any `--`, so each call carries one value, its own. A `write` or `destructive` example that carries `--dry-run` or `--no-dry-run` in any form before `--` fails `schema` and is never run, since it could turn the dry run off. It never runs a confirmed destructive call, a `next.command` or a `dryRun.command`.
 
@@ -70,7 +70,7 @@ The flags it adds go right after the command path, as in `tracker remove --dry-r
 | `destructive-guard` | it runs without `--confirm`, or its dry run's `dryRun.command` lacks `--confirm <target>` |
 | `job-wait` | a Job Command call other than its stdin one runs past 40 s, which fails `stdin-closed` instead, or its own call ends stderr with a Next Line whose `next.command` is not a string or names no read job |
 | `framework-line-first` | under `2>&1` its `next` or `dryRun` line comes after the data |
-| `sigterm-grace` | its own call exits 143; or, sent SIGTERM, it dies by the signal instead of exiting, runs on more than 2.5 s and then exits with another code than 143 or with a Framework Line on any line of stderr, exits 143 sooner with a Framework Line on any line, or is still running 3 s after the signal |
+| `sigterm-grace` | its own call exits 143; or, sent SIGTERM, it dies by the signal instead of exiting, runs on more than 2.5 s and then exits with another code than 143 or with a Framework Line on any line of stderr, exits 143 sooner with a Framework Line on any line, or is still running 5 s after the signal |
 
 `framework-line-first` runs a call again with stdout and stderr on one pipe, for each call whose own run succeeded with a `next` or `dryRun` line: a dry run, a List Command's page with more to come, and a job still running. A binary whose `--schema` is not agentcli-shaped gets only `help` and `usage-exit`.
 

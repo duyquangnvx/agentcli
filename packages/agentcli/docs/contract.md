@@ -137,8 +137,10 @@ Shown by `sigterm-grace` for SIGTERM, on an example whose own call takes 3 s or 
 | After SIGTERM | The call passes when it |
 |---|---|
 | up to 2.5 s | exits with any code, but not 143 together with a Framework Line |
-| 2.5 s to 3 s | exits 143 with no Framework Line on any line of stderr |
-| past 3 s | never: it is killed and fails |
+| 2.5 s to 5 s | exits 143 with no Framework Line on any line of stderr |
+| past 5 s | never: it gets SIGKILL and fails |
+
+The 5 s are the 2 s grace, one Resource's 2 s `dispose` grace and 1 s of slack, counted from when the signal was sent. A call whose Resources take more than 2 s together to dispose can run past 5 s and fail. So can a command that ends on its own within the grace but whose disposing takes the call past 2.5 s, since from outside it looks like a call that ignored the grace.
 
  Shown in full by the kernel's `process.test.ts` ("a first SIGINT to a command ignoring it exits 130 after the grace, its resources disposed, with no Error Line", "SIGTERM exits 143 after the grace", "a second SIGINT exits 130 at once, skipping dispose", "a second signal exits at once with its own code, whatever the first was"), `cancellation.test.ts` ("a command that ends on its own within the grace keeps its outcome"), `job-way-back.test.ts` ("after apply started the job, a check ignoring the signal past the grace ends 143 with an Error Line naming the status command") and `job-command.test.ts` ("a signal before any status was seen ends as the check's failure; one during apply starts no check and names the status command"). [ADR 0011](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0011-resources-declared-per-command.md).
 

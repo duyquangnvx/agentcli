@@ -31,6 +31,8 @@ export interface CallOptions {
   readonly deadlineMs?: number;
   /** Sends SIGTERM to the call's process group this long after the start, unless its process has exited or the group is gone. */
   readonly sigtermAfterMs?: number;
+  /** Once SIGTERM is sent, replaces `deadlineMs`: the group gets SIGKILL this long after the signal. */
+  readonly killAfterSigtermMs?: number;
 }
 
 export type Call =
@@ -85,12 +87,18 @@ interface Exit {
 type Ending =
   | { readonly kind: "closed" }
   | { readonly kind: "deadline" }
+  | { readonly kind: "deadline-after-sigterm" }
   | { readonly kind: "overflowed"; readonly stream: Stream };
 
 export async function call(
   spawner: Spawner,
   argv: readonly string[],
-  { condition, deadlineMs = CALL_DEADLINE_MS, sigtermAfterMs }: CallOptions = {},
+  {
+    condition,
+    deadlineMs = CALL_DEADLINE_MS,
+    sigtermAfterMs,
+    killAfterSigtermMs = KILL_GRACE_MS,
+  }: CallOptions = {},
 ): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
@@ -153,16 +161,28 @@ export async function call(
       resolve({ kind: "closed" });
     });
   });
-  const sigterm = sigtermLater(group, sigtermAfterMs, () => exit !== undefined);
-  const deadline = new AbortController();
+  let timedOut: (ending: Ending) => void = () => undefined;
+  const timeout = new Promise<Ending>((resolve) => {
+    timedOut = resolve;
+  });
+  let timer = setTimeout(() => timedOut({ kind: "deadline" }), deadlineMs);
+  const sigterm = sigtermLater(
+    group,
+    sigtermAfterMs,
+    () => exit !== undefined,
+    () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => timedOut({ kind: "deadline-after-sigterm" }), killAfterSigtermMs);
+    },
+  );
   const ending = await Promise.race([
     closing,
-    sleep(deadlineMs, { kind: "deadline" } as const, { signal: deadline.signal }),
+    timeout,
     Promise.race([stdout.overflowed, stderr.overflowed]).then(
       (stream): Ending => ({ kind: "overflowed", stream }),
     ),
   ]).finally(() => {
-    deadline.abort();
+    clearTimeout(timer);
     sigterm.cancel();
   });
   const gone = async (budgetMs: number) => closed && !(await groupAlive(group, budgetMs));
@@ -177,6 +197,9 @@ export async function call(
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
+        return { kind: "killed", argv };
+      case "deadline-after-sigterm":
+        await stopGroup(group, gone);
         return { kind: "killed", argv };
       case "overflowed":
         await stopGroup(group, gone);
@@ -220,6 +243,7 @@ function sigtermLater(
   group: number,
   afterMs: number | undefined,
   hasExited: () => boolean,
+  onSent: () => void,
 ): SigtermTimer {
   let sentAt: number | undefined;
   const timer =
@@ -228,7 +252,9 @@ function sigtermLater(
       : setTimeout(() => {
           if (hasExited()) return;
           const at = performance.now();
-          if (signalGroup(group, "SIGTERM")) sentAt = at;
+          if (!signalGroup(group, "SIGTERM")) return;
+          sentAt = at;
+          onSent();
         }, afterMs);
   return { cancel: () => clearTimeout(timer), sentAt: () => sentAt };
 }

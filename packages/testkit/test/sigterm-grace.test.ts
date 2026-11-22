@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,15 +18,20 @@ const Trace = z.object({
   exitCode: z.number(),
 });
 
-test(
-  "a CLI on the kernel, ready before SIGTERM and ignoring it past the grace, exits 143 and passes sigterm-grace",
-  async () => {
+const SLOW_DISPOSE_MS = 1_300;
+
+test.each([
+  ["", 0],
+  [`, its Resource taking ${SLOW_DISPOSE_MS} ms to dispose,`, SLOW_DISPOSE_MS],
+])(
+  "a CLI on the kernel, ready before SIGTERM and ignoring it past the grace%s exits 143 and passes sigterm-grace",
+  async (_, disposeMs) => {
     const dir = await mkdtemp(join(tmpdir(), "testkit-slow-"));
     try {
       const traceFile = join(dir, "trace.ndjson");
       const { ran, failures } = await checkConformance({
         command: [process.execPath, "--conditions=source", slowCli],
-        env: { SLOW_CLI_TRACE: traceFile },
+        env: { SLOW_CLI_TRACE: traceFile, SLOW_CLI_DISPOSE_MS: String(disposeMs) },
       });
       expect(failures).toEqual([]);
       expect(ran).toContain("sigterm-grace");
@@ -37,7 +43,7 @@ test(
         .map((line) => Trace.parse(line));
       const [{ readyAt, sigtermAt, exitAt, exitCode }] = z.tuple([Trace]).parse(signalled);
       expect(readyAt).toBeLessThan(sigtermAt);
-      expect(exitAt - sigtermAt).toBeGreaterThanOrEqual(CANCEL_GRACE_MS);
+      expect(exitAt - sigtermAt).toBeGreaterThanOrEqual(CANCEL_GRACE_MS + disposeMs);
       expect(exitCode).toBe(143);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -140,14 +146,14 @@ process.on("SIGTERM", () => {
 );
 
 test(
-  "a call still running 3000 ms after SIGTERM is killed and fails sigterm-grace, whatever it would print",
+  "a call still running 5000 ms after SIGTERM is killed and fails sigterm-grace, whatever it would print",
   async ({ at }) => {
     const { failures } = await check(
       at,
       `const done = setTimeout(() => out("{}"), 3500);
 process.on("SIGTERM", () => {
   clearTimeout(done);
-  setTimeout(() => process.exit(143), 4500);
+  setTimeout(() => process.exit(143), 6500);
 });`,
       { schema: SHOW_ONLY },
     );
@@ -155,7 +161,7 @@ process.on("SIGTERM", () => {
       {
         check: "sigterm-grace",
         argv: SHOW,
-        expected: "exits within 3000 ms after SIGTERM",
+        expected: "exits within 5000 ms after SIGTERM",
         actual: "still running; killed",
       },
     ]);
@@ -194,6 +200,101 @@ setTimeout(() => out("{}"), shows === 1 ? 3200 : 1500);`,
     );
     expect(failures).toEqual([]);
     expect(ran).not.toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "a CRLF Error Line before a log line, then exit 143 past the grace, fails sigterm-grace",
+  async ({ at }) => {
+    const { failures } = await check(
+      at,
+      `const done = setTimeout(() => out("{}"), 3500);
+process.on("SIGTERM", () => {
+  clearTimeout(done);
+  process.stderr.write(${JSON.stringify(`${ERROR_LINE}\r\n`)});
+  err("shutting down");
+  setTimeout(() => process.exit(143), 2700);
+});`,
+      { schema: SHOW_ONLY },
+    );
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: SHOW,
+        expected: "exit code 143 with no Framework Line, once 2000 ms pass after SIGTERM",
+        actual: expect.stringMatching(/^exit code 143 after \d+ ms: shutting down$/),
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
+const BLOCKED_MS = 3_500;
+const POLL_MS = 10;
+
+test(
+  "a call that exits 143 2150 ms after SIGTERM passes sigterm-grace though the testkit's event loop was blocked across the deadline",
+  async ({ at }) => {
+    const marker = join(at.dir, "sigterm");
+    const watch = setInterval(() => {
+      if (!existsSync(marker)) return;
+      clearInterval(watch);
+      const end = performance.now() + BLOCKED_MS;
+      while (performance.now() < end) {
+        // Keeps the testkit's event loop busy, as a loaded machine would.
+      }
+    }, POLL_MS);
+    try {
+      const { ran, failures } = await check(
+        at,
+        `const done = setTimeout(() => out("{}"), 3500);
+process.on("SIGTERM", () => {
+  clearTimeout(done);
+  appendFileSync(${JSON.stringify(marker)}, "");
+  setTimeout(() => process.exit(143), 2150);
+});`,
+        { schema: SHOW_ONLY },
+      );
+      expect(failures).toEqual([]);
+      expect(ran).toContain("sigterm-grace");
+    } finally {
+      clearInterval(watch);
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
+const KILL_AFTER_SIGTERM_MS = 5_000;
+const KILL_SETTLE_MS = 1_500;
+
+test(
+  "a call deaf to SIGTERM gets SIGKILL 5000 ms after the signal, with no second SIGTERM and wait",
+  async ({ at }) => {
+    const marker = join(at.dir, "sigterm");
+    const { failures } = await check(
+      at,
+      `const done = setTimeout(() => out("{}"), 3500);
+process.on("SIGTERM", () => {
+  clearTimeout(done);
+  appendFileSync(${JSON.stringify(marker)}, "x");
+  setInterval(() => {}, 1000);
+});`,
+      { schema: SHOW_ONLY },
+    );
+    const ended = Date.now();
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: SHOW,
+        expected: "exits within 5000 ms after SIGTERM",
+        actual: "still running; killed",
+      },
+    ]);
+    expect(await readFile(marker, "utf8")).toBe("x");
+    expect(ended - (await stat(marker)).mtimeMs).toBeLessThan(
+      KILL_AFTER_SIGTERM_MS + KILL_SETTLE_MS,
+    );
   },
   SPAWN_TEST_MS,
 );

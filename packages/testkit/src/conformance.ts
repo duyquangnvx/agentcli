@@ -31,9 +31,9 @@ import {
 import { shellWords } from "./shell-words.ts";
 import {
   afterSigterm,
+  KILL_AFTER_SIGTERM_MS,
   outlivesSigterm,
   SIGTERM_AFTER_MS,
-  SIGTERM_DEADLINE_MS,
   stillRunning,
 } from "./sigterm-grace.ts";
 
@@ -253,8 +253,8 @@ async function afterExample(
 
 async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
   const c = await call(spawner, own.argv, {
-    deadlineMs: SIGTERM_DEADLINE_MS,
     sigtermAfterMs: SIGTERM_AFTER_MS,
+    killAfterSigtermMs: KILL_AFTER_SIGTERM_MS,
   });
   switch (c.kind) {
     case "exited":

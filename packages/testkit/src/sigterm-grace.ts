@@ -4,14 +4,14 @@ import { hasKey, lastLine, parseJson } from "./framework-line.ts";
 export const SIGTERM_AFTER_MS = 2_000;
 const CANDIDATE_MS = 3_000;
 const CANCEL_GRACE_MS = 2_000;
+const DISPOSE_GRACE_MS = 2_000;
 const GRACE_SLACK_MS = 500;
 const EXIT_SLACK_MS = 1_000;
 const SIGTERM_EXIT_CODE = 143;
 const FRAMEWORK_LINE_KEYS = ["error", "next", "dryRun"] as const;
-const CR = "\r";
 
-/** How long the call that gets SIGTERM may run, from its start. */
-export const SIGTERM_DEADLINE_MS: number = SIGTERM_AFTER_MS + CANCEL_GRACE_MS + EXIT_SLACK_MS;
+/** How long the call may run after SIGTERM: the kernel's grace, then one `dispose`'s grace, then slack. */
+export const KILL_AFTER_SIGTERM_MS: number = CANCEL_GRACE_MS + DISPOSE_GRACE_MS + EXIT_SLACK_MS;
 
 interface SigtermFinding {
   readonly check: "sigterm-grace";
@@ -25,14 +25,13 @@ export const outlivesSigterm = (c: Call): c is Exited =>
 
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",
-  expected: `exits within ${CANCEL_GRACE_MS + EXIT_SLACK_MS} ms after SIGTERM`,
+  expected: `exits within ${KILL_AFTER_SIGTERM_MS} ms after SIGTERM`,
   actual: "still running; killed",
 });
 
 const hasFrameworkLine = (stderr: string): boolean =>
   stderr
-    .split("\n")
-    .filter((line) => !line.includes(CR))
+    .split(/\r?\n/)
     .map(parseJson)
     .some((value) => FRAMEWORK_LINE_KEYS.some((key) => hasKey(value, key)));
 
@@ -55,7 +54,7 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
     );
   }
   const actual = `exit code ${signalled.exitCode} after ${afterMs} ms: ${lastLine(signalled.stderr)}`;
-  if (afterMs > CANCEL_GRACE_MS + EXIT_SLACK_MS) return fail(stillRunning().expected, actual);
+  if (afterMs > KILL_AFTER_SIGTERM_MS) return fail(stillRunning().expected, actual);
   const frameworkLine = hasFrameworkLine(signalled.stderr);
   if (afterMs > CANCEL_GRACE_MS + GRACE_SLACK_MS) {
     return signalled.exitCode === SIGTERM_EXIT_CODE && !frameworkLine
