@@ -48,7 +48,7 @@ Operator-facing:
 ## Gate
 
 - Two real CLIs on agentcli pass `checkConformance` and the eval: the ztask-cli branch that replaces agent-cli with agentcli, and `gh-agent` (`examples/github`), which signs in to GitHub with `@duyquangnvx/agentcli-auth` ([sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md#answer)).
-- Passing the eval means each of the CLI's own tasks completes in at least 4 of 5 runs.
+- Passing the eval means each of the CLI's own tasks completes in at least 4 of 5 scored runs in the with-Skill mode (decided 2026-11-22): `setup` always installs the Skill, so that is how agents meet the CLI. The report's Gate table also shows without-Skill, which does not count.
 - The testkit runs `setup --dry-run`, whose plan asks the registry, so the gate needs network access.
 
 ## Out of scope
