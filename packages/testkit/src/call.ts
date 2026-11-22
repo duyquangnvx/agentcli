@@ -29,6 +29,8 @@ export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merg
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
+  /** Sends SIGTERM to the call's process group this long after the start, unless it has ended. */
+  readonly sigtermAfterMs?: number;
 }
 
 export type Call =
@@ -38,6 +40,10 @@ export type Call =
       readonly exitCode: number;
       readonly stdout: string;
       readonly stderr: string;
+      /** From the start until the call ended. */
+      readonly ms: number;
+      /** From SIGTERM until the call ended; absent when no SIGTERM was sent. */
+      readonly afterSigtermMs?: number;
     }
   | { readonly kind: "killed"; readonly argv: readonly string[] }
   | { readonly kind: "overflowed"; readonly argv: readonly string[]; readonly stream: Stream };
@@ -80,7 +86,7 @@ type Ending =
 export async function call(
   spawner: Spawner,
   argv: readonly string[],
-  { condition, deadlineMs = CALL_DEADLINE_MS }: CallOptions = {},
+  { condition, deadlineMs = CALL_DEADLINE_MS, sigtermAfterMs }: CallOptions = {},
 ): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
@@ -138,6 +144,16 @@ export async function call(
       resolve({ kind: "closed", code, signal });
     });
   });
+  const startedAt = Date.now();
+  let sigtermAt: number | undefined;
+  const sigterm =
+    sigtermAfterMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          if (closed) return;
+          sigtermAt = Date.now();
+          signalGroup(group, "SIGTERM");
+        }, sigtermAfterMs);
   const deadline = new AbortController();
   const ending = await Promise.race([
     closing,
@@ -145,7 +161,11 @@ export async function call(
     Promise.race([stdout.overflowed, stderr.overflowed]).then(
       (stream): Ending => ({ kind: "overflowed", stream }),
     ),
-  ]).finally(() => deadline.abort());
+  ]).finally(() => {
+    deadline.abort();
+    clearTimeout(sigterm);
+  });
+  const endedAt = Date.now();
   const gone = async (budgetMs: number) => closed && !(await groupAlive(group, budgetMs));
   try {
     switch (ending.kind) {
@@ -157,6 +177,8 @@ export async function call(
           exitCode: ending.code ?? SIGNAL_EXIT_BASE + signalNumber(ending.signal),
           stdout: stdout.text(),
           stderr: stderr.text(),
+          ms: endedAt - startedAt,
+          ...(sigtermAt === undefined ? {} : { afterSigtermMs: endedAt - sigtermAt }),
         };
       case "deadline":
         signalGroup(group, "SIGTERM");

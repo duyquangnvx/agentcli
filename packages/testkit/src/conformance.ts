@@ -3,6 +3,14 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  CONFIRM,
+  carriesConfirm,
+  carriesDryRun,
+  confirmsWithValue,
+  DRY_RUN,
+  withFlags,
+} from "./argv-flags.ts";
+import {
   CALL_DEADLINE_MS,
   type Call,
   call,
@@ -21,6 +29,7 @@ import {
   parseJson,
 } from "./framework-line.ts";
 import { shellWords } from "./shell-words.ts";
+import { afterSigterm, outlivesSigterm, SIGTERM_AFTER_MS } from "./sigterm-grace.ts";
 
 const CHECKS = [
   "deadline",
@@ -39,6 +48,7 @@ const CHECKS = [
   "destructive-guard",
   "job-wait",
   "framework-line-first",
+  "sigterm-grace",
 ] as const;
 export type CheckId = (typeof CHECKS)[number];
 
@@ -87,9 +97,7 @@ const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
 const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
 const USAGE_EXIT_CODE = 2;
 const LIST_LIMIT = ["--limit", "1"];
-const DRY_RUN = "--dry-run";
 const NO_WAIT = ["--wait", "0"];
-const CONFIRM = "--confirm";
 const CONFIRMATION_REQUIRED = "CONFIRMATION_REQUIRED";
 const STACK_FRAME = /^\s+at \S/m;
 const FAILURE_CLASS_CODES: ReadonlySet<string> = new Set([
@@ -174,18 +182,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
           const c = await call(spawner, example.argv, { deadlineMs: deadline.ms });
           return [
             judgeExample(c, example.errors, deadline),
-            ...(c.kind === "exited"
-              ? [
-                  ...(example.command.effect === "destructive"
-                    ? [judgeOwn("destructive-guard", c, dryRunLine(schema, example.command))]
-                    : []),
-                  ...(example.command.job === undefined
-                    ? []
-                    : [judgeOwn("job-wait", c, jobNext(schema))]),
-                  ...(await frameworkLineFirst(spawner, c, deadline)),
-                  ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
-                ]
-              : []),
+            ...(c.kind === "exited" ? await afterExample(spawner, schema, example, c) : []),
           ];
         }),
         ...examples
@@ -228,6 +225,38 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+}
+
+async function afterExample(
+  spawner: Spawner,
+  schema: CliSchema,
+  example: Example,
+  c: Exited,
+): Promise<Judged[]> {
+  const { command, deadline } = example;
+  return [
+    ...(command.effect === "destructive"
+      ? [judgeOwn("destructive-guard", c, dryRunLine(schema, command))]
+      : []),
+    ...(command.job === undefined ? [] : [judgeOwn("job-wait", c, jobNext(schema))]),
+    ...(await frameworkLineFirst(spawner, c, deadline)),
+    ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
+    ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c.argv, deadline)] : []),
+  ];
+}
+
+async function sigtermGrace(
+  spawner: Spawner,
+  argv: readonly string[],
+  deadline: Deadline,
+): Promise<Judged> {
+  const c = await call(spawner, argv, {
+    deadlineMs: deadline.ms,
+    sigtermAfterMs: SIGTERM_AFTER_MS,
+  });
+  return c.kind === "exited" && c.afterSigtermMs === undefined
+    ? { ran: [], failures: [] }
+    : judgeOwn("sigterm-grace", c, afterSigterm, deadline);
 }
 
 function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {
@@ -394,56 +423,6 @@ function examplesOf(
   };
 }
 
-const END_OF_FLAGS = "--";
-
-const flagWords = (argv: readonly string[]): readonly string[] => {
-  const end = argv.indexOf(END_OF_FLAGS);
-  return end === -1 ? argv : argv.slice(0, end);
-};
-
-const carriesConfirm = (argv: readonly string[]): boolean =>
-  flagWords(argv).some((word) => word === CONFIRM || word.startsWith(`${CONFIRM}=`));
-
-const NO_DRY_RUN = "--no-dry-run";
-
-const carriesDryRun = (argv: readonly string[]): boolean =>
-  flagWords(argv).some((word) =>
-    [DRY_RUN, NO_DRY_RUN].some((flag) => word === flag || word.startsWith(`${flag}=`)),
-  );
-
-const confirmsWithValue = (argv: readonly string[]): boolean => {
-  const words = flagWords(argv);
-  return words.some(
-    (word, i) =>
-      (word === CONFIRM && i + 1 < words.length) ||
-      (word.startsWith(`${CONFIRM}=`) && word.length > CONFIRM.length + 1),
-  );
-};
-
-const withFlags = (
-  command: PublishedCommand,
-  argv: readonly string[],
-  flags: readonly string[],
-): string[] => {
-  const depth = command.command.split(" ").length;
-  const replaced = new Set(flags.filter((flag) => VALUED_FLAGS.has(flag)));
-  return [...argv.slice(0, depth), ...flags, ...without(replaced, argv.slice(depth))];
-};
-
-const VALUED_FLAGS: ReadonlySet<string> = new Set(["--limit", "--wait"]);
-
-function without(names: ReadonlySet<string>, words: readonly string[]): string[] {
-  const end = words.indexOf(END_OF_FLAGS);
-  const flags = end === -1 ? words : words.slice(0, end);
-  const kept: string[] = [];
-  for (let i = 0; i < flags.length; i++) {
-    const word = flags[i] ?? "";
-    if (names.has(word)) i++;
-    else if (![...names].some((name) => word.startsWith(`${name}=`))) kept.push(word);
-  }
-  return [...kept, ...(end === -1 ? [] : words.slice(end))];
-}
-
 function commandRunBy(schema: CliSchema, argv: readonly string[]): string | undefined {
   return schema.commands
     .map((command) => command.command.split(" "))
@@ -492,12 +471,17 @@ const killed = (deadline: Deadline = CALL): Omit<Finding, "check"> => ({
   actual: "still running; killed",
 });
 
-function judgeOwn(check: CheckId, c: Call, findings: (c: Exited) => Finding[]): Judged {
+function judgeOwn(
+  check: CheckId,
+  c: Call,
+  findings: (c: Exited) => Finding[],
+  deadline: Deadline = CALL,
+): Judged {
   switch (c.kind) {
     case "exited":
       return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
     case "killed":
-      return { ran: [check], failures: [{ check, argv: c.argv, ...killed() }] };
+      return { ran: [check], failures: [{ check, argv: c.argv, ...killed(deadline) }] };
     case "overflowed":
       return { ran: ["output-limit"], failures: judgeLimits(c).failures };
   }

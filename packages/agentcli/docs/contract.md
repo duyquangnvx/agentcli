@@ -85,7 +85,7 @@ Shown by `job-wait`. Guaranteed by `DEFAULT_WAIT_S`. [ADR 0012](https://github.c
 
 SIGINT or SIGTERM cancels a call. One that ends within 2 s keeps its own outcome and Framework Line. One still running 2 s after the signal exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line; a second SIGINT exits 130 at once.
 
-Guaranteed by [ADR 0011](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0011-resources-declared-per-command.md) and the kernel's `process.test.ts`.
+Shown by `sigterm-grace` for SIGTERM. [ADR 0011](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0011-resources-declared-per-command.md); SIGINT and the second signal are guaranteed by the kernel's `process.test.ts`.
 
 ### No prompts, and closed pipes
 
