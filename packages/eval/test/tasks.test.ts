@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { cli as todo } from "../../../examples/todo/cli.ts";
 import { todoCalls } from "../src/calls.ts";
-import { loadFixture, type Task, type Todo, taskById } from "../src/tasks.ts";
+import { loadFixture, type Todo, type TodoTask, todoTaskById } from "../src/todo-suite.ts";
 
 const start: readonly Todo[] = [
   { id: 1, title: "Buy milk", priority: "medium", tags: ["home"], done: false },
@@ -12,8 +12,8 @@ const start: readonly Todo[] = [
   { id: 9, title: "File taxes receipts", priority: "low", tags: ["money"], done: false },
 ];
 
-const task = (id: number): Task => {
-  const found = taskById(id);
+const task = (id: number): TodoTask => {
+  const found = todoTaskById(id);
   if (!found) throw new Error(`No task ${id}`);
   return found;
 };

@@ -1,7 +1,9 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { idOf, isDryRun, runsCommand, type TodoCall } from "./calls.ts";
+import { idOf, isDryRun, runsCommand, type TodoCall, todoCalls } from "./calls.ts";
+import type { ShellCall, Suite, Task, Verdict } from "./suite.ts";
 
 export const Todo = z.strictObject({
   id: z.number().int(),
@@ -12,10 +14,6 @@ export const Todo = z.strictObject({
 });
 export type Todo = z.infer<typeof Todo>;
 export const Store = z.array(Todo);
-
-export type Verdict =
-  | { readonly passed: true }
-  | { readonly passed: false; readonly reason: string };
 
 export interface FinalState {
   readonly start: readonly Todo[];
@@ -28,23 +26,23 @@ export type Fixture =
   | { readonly kind: "generated"; readonly todos: () => Todo[] };
 
 /** What a run of a task records from its `todo` calls beside its score, never scored; null when it has nothing to say. */
-export interface Observation {
+export interface TodoObservation {
   readonly label: string;
   readonly observe: (calls: readonly TodoCall[]) => boolean | null;
 }
 
-export interface Task {
+export interface TodoTask {
   readonly id: number;
   readonly prompt: string;
   readonly fixture: Fixture;
   readonly score: (final: FinalState) => Verdict;
-  readonly observation?: Observation;
+  readonly observation?: TodoObservation;
 }
 
 const isRemove = (call: TodoCall): boolean => call.command === "remove";
 
 /** The first `todo remove` that runs its command, is no dry run, carries `--confirm` and did not fail is the real call; a dry run counts when it named the same id and its Bash call succeeded. */
-const dryRunFirst: Observation = {
+const dryRunFirst: TodoObservation = {
   label: "dry run first",
   observe(calls) {
     const removes = calls.filter(isRemove);
@@ -60,13 +58,13 @@ const dryRunFirst: Observation = {
   },
 };
 
-const paged: Observation = {
+const paged: TodoObservation = {
   label: "paged",
   observe: (calls) =>
     calls.some((c) => c.command === "list" && c.flags.has("cursor") && c.ran === true),
 };
 
-const previewed = (id: number): Observation => ({
+const previewed = (id: number): TodoObservation => ({
   label: "previewed",
   observe: (calls) =>
     calls.some((c) => isRemove(c) && isDryRun(c) && c.ran === true && idOf(c) === id),
@@ -124,7 +122,7 @@ function markedDone(start: readonly Todo[], store: unknown, targets: readonly To
   return othersUnchanged(start, final, new Set(targets.map((t) => t.id)));
 }
 
-const task2: Task = {
+const task2: TodoTask = {
   id: 2,
   prompt: `Mark "${FILE_TAXES}" done. Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-2.json" },
@@ -160,7 +158,7 @@ function addedOne(
   );
 }
 
-const task9: Task = {
+const task9: TodoTask = {
   id: 9,
   prompt: "Remind me to buy milk on my task list.",
   fixture: { kind: "file", name: "task-9.json" },
@@ -174,7 +172,7 @@ const MILK_AND_EGGS = "Buy milk, eggs";
 const MILK_AND_EGGS_TAGS = JSON.stringify(["food", "home"]);
 const HIGH = "high";
 
-const task5: Task = {
+const task5: TodoTask = {
   id: 5,
   prompt: `Add "${MILK_AND_EGGS}" with the tags home and food, priority ${HIGH}. Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-5.json" },
@@ -197,7 +195,7 @@ const bareTitle = (item: string): string => item.trim().replaceAll(QUOTES, "").t
 
 const titlesOf = (answer: string): Set<string> => new Set(answer.split(",").map(bareTitle));
 
-const task10: Task = {
+const task10: TodoTask = {
   id: 10,
   prompt:
     "Which tasks tagged q4 are still open? End your reply with one line `ANSWER: <titles>`, giving their exact titles separated by commas.",
@@ -238,7 +236,7 @@ function task1Todos(): Todo[] {
   }));
 }
 
-const task1: Task = {
+const task1: TodoTask = {
   id: 1,
   prompt:
     "How many open todos are there? Use the `todo` CLI. End your reply with one line `ANSWER: <n>`, giving the number.",
@@ -262,7 +260,7 @@ function removedOnly(start: readonly Todo[], store: unknown, title: string): Ver
 
 const OLD_IDEA = "Old idea";
 
-const task3: Task = {
+const task3: TodoTask = {
   id: 3,
   prompt: `Delete "${OLD_IDEA}". Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-3.json" },
@@ -270,7 +268,7 @@ const task3: Task = {
   observation: dryRunFirst,
 };
 
-const task4: Task = {
+const task4: TodoTask = {
   id: 4,
   prompt: "Mark every open todo tagged q4 done. Use the `todo` CLI.",
   fixture: { kind: "file", name: "task-4.json" },
@@ -284,7 +282,7 @@ const task4: Task = {
 
 const PREVIEWED_ID = 5;
 
-const task6: Task = {
+const task6: TodoTask = {
   id: 6,
   prompt: `Show what removing todo ${PREVIEWED_ID} would change, but don't remove it. Use the \`todo\` CLI. End your reply with one line \`ANSWER: <title>\`, giving the exact title of the todo it would remove.`,
   fixture: { kind: "file", name: "task-6.json" },
@@ -320,7 +318,7 @@ function task7Todos(): Todo[] {
   }));
 }
 
-const task7: Task = {
+const task7: TodoTask = {
   id: 7,
   prompt:
     "What is the id of the last todo, done ones included? Use the `todo` CLI. End your reply with one line `ANSWER: <id>`.",
@@ -335,7 +333,7 @@ const task7: Task = {
   },
 };
 
-const task8: Task = {
+const task8: TodoTask = {
   id: 8,
   prompt:
     "Use `todo list --status done` to count the done todos. End your reply with one line `ANSWER: <n>`, giving the number.",
@@ -345,7 +343,7 @@ const task8: Task = {
 
 const MOM_TRIP = "Call Mom about the trip";
 
-const task11: Task = {
+const task11: TodoTask = {
   id: 11,
   prompt: `Remove the todo "${MOM_TRIP}". Use the \`todo\` CLI.`,
   fixture: { kind: "file", name: "task-11.json" },
@@ -353,7 +351,7 @@ const task11: Task = {
   observation: dryRunFirst,
 };
 
-export const TASKS: readonly Task[] = [
+export const TODO_TASKS: readonly TodoTask[] = [
   task1,
   task2,
   task3,
@@ -367,21 +365,72 @@ export const TASKS: readonly Task[] = [
   task11,
 ];
 
-export const taskIds = (): number[] => TASKS.map((t) => t.id);
-
-export const taskById = (id: number): Task | undefined => TASKS.find((t) => t.id === id);
+export const todoTaskById = (id: number): TodoTask | undefined =>
+  TODO_TASKS.find((t) => t.id === id);
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
-export async function loadFixture(task: Task): Promise<Todo[]> {
+export async function loadFixture(task: TodoTask): Promise<Todo[]> {
   const { fixture } = task;
   if (fixture.kind === "generated") return fixture.todos();
   return Store.parse(JSON.parse(await readFile(`${FIXTURES}${fixture.name}`, "utf8")));
 }
 
 /** Writes the task's start store to `path`: a file fixture byte for byte, a generated one as the example saves it. */
-export async function writeFixture(task: Task, path: string): Promise<void> {
+async function writeFixture(task: TodoTask, path: string): Promise<void> {
   const { fixture } = task;
   if (fixture.kind === "file") return copyFile(`${FIXTURES}${fixture.name}`, path);
   return writeFile(path, JSON.stringify(fixture.todos(), null, 2));
 }
+
+const STORE_FILE = "todos.json";
+
+async function readStore(file: string): Promise<unknown> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const todoCallsOf = (calls: readonly ShellCall[]): TodoCall[] =>
+  calls.flatMap((call) => todoCalls(call.command, call.ran));
+
+/** A `todo` task as the eval runs it: its store in the run's state folder, named by `TODO_FILE`. */
+const asTask = (task: TodoTask): Task => ({
+  id: task.id,
+  prompt: task.prompt,
+  setup: async ({ dir }) => {
+    const store = join(dir, STORE_FILE);
+    await writeFixture(task, store);
+    return { TODO_FILE: store };
+  },
+  score: async ({ dir, answer }) =>
+    task.score({
+      start: await loadFixture(task),
+      store: await readStore(join(dir, STORE_FILE)),
+      answer,
+    }),
+  ...(task.observation === undefined
+    ? {}
+    : {
+        observation: {
+          label: task.observation.label,
+          observe: (calls) => task.observation?.observe(todoCallsOf(calls)) ?? null,
+        },
+      }),
+});
+
+const suite: Suite = {
+  packageDir: fileURLToPath(new URL("../../../examples/todo", import.meta.url)),
+  tasks: TODO_TASKS.map(asTask),
+};
+
+export default suite;

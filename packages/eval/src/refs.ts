@@ -3,9 +3,12 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { findOnPath, killTree } from "./claude.ts";
-import { SKILL_FILE } from "./skill.ts";
 
-export const EXAMPLE_PATH = "examples/todo/todo.ts";
+/** Where a ref's CLI is, relative to the repo: its entry point and each Skill's `SKILL.md`. */
+export interface CliPaths {
+  readonly entry: string;
+  readonly skills: readonly string[];
+}
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
 const GIT_TIMEOUT_MS = 60_000;
@@ -117,7 +120,7 @@ type Resolved =
   | { readonly kind: "unknown" }
   | { readonly kind: "unsupported"; readonly reason: string };
 
-async function resolveRef(tools: Tools, ref: string): Promise<Resolved> {
+async function resolveRef(tools: Tools, ref: string, paths: CliPaths): Promise<Resolved> {
   const parsed = await git(tools, [
     "rev-parse",
     "--verify",
@@ -127,22 +130,23 @@ async function resolveRef(tools: Tools, ref: string): Promise<Resolved> {
   ]);
   const commit = parsed.output.trim();
   if (parsed.code !== 0 || !/^[0-9a-f]+$/.test(commit)) return { kind: "unknown" };
-  const entry = await regularFile(tools, commit, EXAMPLE_PATH);
+  const entry = await regularFile(tools, commit, paths.entry);
   const { mode } = entry;
   if (entry.kind === "missing") {
     return {
       kind: "unsupported",
-      reason: `it has no ${EXAMPLE_PATH}, so it predates the kernel rewrite`,
+      reason: `it has no ${paths.entry}, so it predates the kernel rewrite`,
     };
   }
   if (entry.kind === "other") {
     return {
       kind: "unsupported",
-      reason: `its ${EXAMPLE_PATH} is not a regular file (mode ${mode})`,
+      reason: `its ${paths.entry} is not a regular file (mode ${mode})`,
     };
   }
-  const skill = await regularFile(tools, commit, SKILL_FILE);
-  return { kind: "ok", commit, skill: skill.kind === "file" };
+  const skills = await Promise.all(paths.skills.map((file) => regularFile(tools, commit, file)));
+  const skill = skills.length > 0 && skills.every((found) => found.kind === "file");
+  return { kind: "ok", commit, skill };
 }
 
 type Entry = Readonly<{ kind: "file" | "other" | "missing"; mode: string }>;
@@ -168,12 +172,13 @@ export async function resolveRefs(
   env: ToolEnv,
   repo: string,
   refs: readonly string[],
+  paths: CliPaths,
 ): Promise<RefsResolved> {
   const twice = refs.find((ref, i) => refs.indexOf(ref) !== i);
   if (twice !== undefined) return { kind: "duplicate", ref: twice };
   const tools = await findGit(env, repo);
   if (tools === null) return { kind: "no-git" };
-  const resolved = await Promise.all(refs.map((ref) => resolveRef(tools, ref)));
+  const resolved = await Promise.all(refs.map((ref) => resolveRef(tools, ref, paths)));
   const variants: Variant[] = [];
   for (const [i, ref] of refs.entries()) {
     const found = resolved[i];
@@ -234,14 +239,14 @@ async function kernelOf(tree: string, example: string): Promise<string | null> {
   return null;
 }
 
-async function checkBuilt(worktree: Worktree): Promise<Step> {
-  const example = join(worktree.tree, EXAMPLE_PATH);
+async function checkBuilt(worktree: Worktree, entry: string): Promise<Step> {
+  const example = join(worktree.tree, entry);
   const realExample = await realOrNull(example);
   if (realExample === null || !inside(realExample, worktree.tree)) {
     return {
       ok: false,
       step: "checking the example",
-      output: `${EXAMPLE_PATH} resolves to ${realExample ?? "nothing"}, outside the worktree`,
+      output: `${entry} resolves to ${realExample ?? "nothing"}, outside the worktree`,
     };
   }
   const kernel = await kernelOf(worktree.tree, realExample);
@@ -260,6 +265,7 @@ async function buildWorktree(
   worktree: Worktree,
   commit: string,
   signal: AbortSignal,
+  entry: string,
 ): Promise<Step> {
   const { tools, pnpm } = builder;
   const added = await git(tools, ["worktree", "add", "--detach", worktree.tree, commit], signal);
@@ -273,11 +279,11 @@ async function buildWorktree(
   if (install.code !== 0) {
     return { ok: false, step: `pnpm ${INSTALL_ARGS.join(" ")}`, output: tail(install) };
   }
-  return checkBuilt(worktree);
+  return checkBuilt(worktree, entry);
 }
 
 export type RefsBuilt =
-  | { readonly kind: "built"; readonly examples: ReadonlyMap<string, string> }
+  | { readonly kind: "built"; readonly trees: ReadonlyMap<string, string> }
   | {
       readonly kind: "failed";
       readonly ref: string;
@@ -294,20 +300,21 @@ export async function buildRefs(
   signal: AbortSignal,
   keep: (worktree: Worktree) => void,
   log: (message: string) => void,
+  entry: string,
 ): Promise<RefsBuilt> {
-  const examples = new Map<string, string>();
-  if (builder.kind === "none") return { kind: "built", examples };
+  const trees = new Map<string, string>();
+  if (builder.kind === "none") return { kind: "built", trees };
   for (const ref of variants) {
     if (signal.aborted) return { kind: "cancelled" };
     const worktree = await newWorktree(tempBase);
     keep(worktree);
     log(`building ${ref.name} (${ref.commit}) in ${worktree.tree}`);
-    const built = await buildWorktree(builder, worktree, ref.commit, signal);
+    const built = await buildWorktree(builder, worktree, ref.commit, signal, entry);
     if (signal.aborted) return { kind: "cancelled" };
     if (!built.ok) return { kind: "failed", ref: ref.name, ...built };
-    examples.set(ref.name, join(worktree.tree, EXAMPLE_PATH));
+    trees.set(ref.name, worktree.tree);
   }
-  return { kind: "built", examples };
+  return { kind: "built", trees };
 }
 
 async function adminDirsOf(tools: Tools, tree: string): Promise<string[]> {

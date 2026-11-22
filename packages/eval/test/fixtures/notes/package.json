@@ -1,0 +1,9 @@
+{
+  "name": "notes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "notes": "./notes.ts"
+  }
+}

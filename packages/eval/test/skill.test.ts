@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { checkSkill, installSkill } from "../src/skill.ts";
+
+const TODO_SKILLS = ["skills/todo"];
 
 interface Layout {
   readonly docs?: string;
@@ -38,7 +40,7 @@ test("a Skill and docs inside the example install with the docs as the Skill's d
     files: { "docs/shared/notes.md": "notes\n" },
     links: { "skills/todo/notes.md": "../../docs/shared/notes.md" },
   });
-  const checked = await checkSkill(entry);
+  const checked = await checkSkill(dirname(entry), TODO_SKILLS);
   if (checked.kind !== "ok") throw new Error(checked.reason);
   const work = await mkdtemp(join(tmpdir(), "eval-work-"));
   await installSkill(checked.source, work);
@@ -54,7 +56,10 @@ test("docs declared outside the example, absolute, or not a folder are refused",
     ["docs/store.md", 'its docs folder "docs/store.md" is not a folder'],
     ["missing", 'its docs folder "missing" is not a folder'],
   ] as const) {
-    expect(await checkSkill(await example({ docs }))).toEqual({ kind: "unsafe", reason });
+    expect(await checkSkill(dirname(await example({ docs })), TODO_SKILLS)).toEqual({
+      kind: "unsafe",
+      reason,
+    });
   }
 });
 
@@ -64,7 +69,7 @@ test("a docs folder that is a link leading outside the example is refused", asyn
     files: { "../shelf/a.md": "a\n" },
     links: { linked: "../shelf" },
   });
-  expect(await checkSkill(entry)).toEqual({
+  expect(await checkSkill(dirname(entry), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: 'its docs folder "linked" is not a folder inside the example after following links',
   });
@@ -74,12 +79,12 @@ test("a link anywhere in the Skill or the docs whose target leaves the example i
   const inSkill = await example({
     links: { "skills/todo/deep/leak.md": "../../../../outside.md" },
   });
-  expect(await checkSkill(inSkill)).toEqual({
+  expect(await checkSkill(dirname(inSkill), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: "skills/todo/deep/leak.md links outside the example",
   });
   const inDocs = await example({ links: { "docs/leak": "../.." } });
-  expect(await checkSkill(inDocs)).toEqual({
+  expect(await checkSkill(dirname(inDocs), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: "docs/leak links outside the example",
   });
@@ -87,12 +92,12 @@ test("a link anywhere in the Skill or the docs whose target leaves the example i
 
 test("a link inside the example to a folder holding it, or to nothing, is refused", async () => {
   const loop = await example({ links: { "skills/todo/loop": ".." } });
-  expect(await checkSkill(loop)).toEqual({
+  expect(await checkSkill(dirname(loop), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: "skills/todo/loop links to a folder holding it",
   });
   const dangling = await example({ links: { "skills/todo/gone.md": "nowhere.md" } });
-  expect(await checkSkill(dangling)).toEqual({
+  expect(await checkSkill(dirname(dangling), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: "skills/todo/gone.md links to nothing",
   });
@@ -103,7 +108,10 @@ test("a Skill folder that is itself a link is refused", async () => {
   const skillDir = join(entry, "..", "skills", "todo");
   await rm(skillDir, { recursive: true });
   await symlink("../../../alt", skillDir);
-  expect(await checkSkill(entry)).toEqual({ kind: "unsafe", reason: "its skills/todo is a link" });
+  expect(await checkSkill(dirname(entry), TODO_SKILLS)).toEqual({
+    kind: "unsafe",
+    reason: "its skills/todo is a link",
+  });
 });
 
 test("a Skill reached through a skills/ link leading outside the example is refused", async () => {
@@ -111,7 +119,7 @@ test("a Skill reached through a skills/ link leading outside the example is refu
   const skills = join(entry, "..", "skills");
   await rm(skills, { recursive: true });
   await symlink("../shelf", skills);
-  expect(await checkSkill(entry)).toEqual({
+  expect(await checkSkill(dirname(entry), TODO_SKILLS)).toEqual({
     kind: "unsafe",
     reason: "its skills/todo is not a folder inside the example after following links",
   });

@@ -1,18 +1,17 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Clock } from "@duyquangnvx/agentcli";
+import { z } from "zod";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
 import { installSkill, type SkillSource } from "./skill.ts";
 import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
-import { loadFixture, type Task, writeFixture } from "./tasks.ts";
+import type { Task } from "./suite.ts";
 import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
-export const CHECKOUT_EXAMPLE = fileURLToPath(
-  new URL("../../../examples/todo/todo.ts", import.meta.url),
-);
+const RESERVED_ENV: ReadonlySet<string> = new Set(["PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN"]);
+const TaskEnv = z.record(z.string(), z.string());
 
 export const MODES = ["with-skill", "without-skill"] as const;
 export type Mode = (typeof MODES)[number];
@@ -22,10 +21,17 @@ export const WITHOUT_SKILL: Mode = "without-skill";
 export const modesOf = (skill: boolean, modes: readonly Mode[]): Mode[] =>
   modes.filter((mode) => mode === WITHOUT_SKILL || skill);
 
+/** The CLI a run puts on PATH: its name, its entry point, and the names of its Skills. */
+export interface RunCli {
+  readonly name: string;
+  readonly entry: string;
+  readonly skills: readonly string[];
+}
+
 export interface RunSpec {
   readonly task: Task;
   readonly ref: string;
-  readonly example: string;
+  readonly cli: RunCli;
   readonly mode: Mode;
   /** The checked Skill a with-skill run installs; null without it. */
   readonly skill: SkillSource | null;
@@ -47,7 +53,7 @@ export interface RunRecord {
   readonly read: number;
   readonly tokens: Tokens;
   readonly version: string | null;
-  /** What the task's observation recorded from the run's `todo` calls; null for a task without one. */
+  /** What the task's observation recorded from the run's Bash calls; null for a task without one. */
   readonly recorded: Recorded | null;
 }
 
@@ -68,23 +74,8 @@ export interface RunContext {
 
 const shellQuoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
-const todoShim = (example: string): string =>
-  `#!/bin/sh\nexec ${shellQuoted(process.execPath)} --conditions=source ${shellQuoted(example)} "$@"\n`;
-
-async function readStore(file: string): Promise<unknown> {
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-    throw error;
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
+const shim = (entry: string): string =>
+  `#!/bin/sh\nexec ${shellQuoted(process.execPath)} --conditions=source ${shellQuoted(entry)} "$@"\n`;
 
 function recordedOf(task: Task, trace: Trace | undefined): Recorded | null {
   if (task.observation === undefined) return null;
@@ -100,7 +91,8 @@ export interface RunFolder {
   readonly home: string;
   /** First on the run's PATH. */
   readonly bin: string;
-  readonly store: string;
+  /** Where the task keeps the state it scores, outside the working directory. */
+  readonly state: string;
 }
 
 /** Makes a run's folder in `tempBase`, hands it to `use`, and removes it afterwards, whatever happened. */
@@ -114,13 +106,13 @@ export async function inRunFolder<T>(
       work: join(root, "work"),
       home: join(root, "home"),
       bin: join(root, "bin"),
-      store: join(root, "store", "todos.json"),
+      state: join(root, "store"),
     };
     await Promise.all([
       mkdir(folder.work),
       mkdir(folder.home),
       mkdir(folder.bin),
-      mkdir(join(root, "store")),
+      mkdir(folder.state),
     ]);
     return await use(folder);
   } finally {
@@ -132,9 +124,15 @@ export const runPath = (folder: RunFolder): string => `${folder.bin}:${SYSTEM_PA
 
 export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
   return inRunFolder(context.tempBase, async (folder) => {
-    const { work, home, bin, store } = folder;
-    await writeFixture(spec.task, store);
-    await writeFile(join(bin, "todo"), todoShim(spec.example), { mode: 0o755 });
+    const { work, home, bin, state } = folder;
+    const taskEnv = TaskEnv.parse(await spec.task.setup({ dir: state }));
+    const reserved = Object.keys(taskEnv).filter((name) => RESERVED_ENV.has(name));
+    if (reserved.length > 0) {
+      throw new Error(
+        `Task ${spec.task.id}'s setup sets ${reserved.join(", ")}, which the eval sets.`,
+      );
+    }
+    await writeFile(join(bin, spec.cli.name), shim(spec.cli.entry), { mode: 0o755 });
     if (spec.skill !== null) await installSkill(spec.skill, work);
     const record = (outcome: Outcome, trace?: Trace): RunRecord => ({
       task: spec.task.id,
@@ -154,17 +152,17 @@ export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
       args: claudeArgs(context.model, spec.task.prompt),
       cwd: work,
       env: {
+        ...taskEnv,
         PATH: runPath(folder),
         HOME: home,
-        TODO_FILE: store,
         CLAUDE_CODE_OAUTH_TOKEN: context.token,
       },
       clock: context.clock,
       signal: context.signal,
-      watch: initProblemOfLine(spec.mode),
+      watch: initProblemOfLine(spec.mode, spec.cli.skills),
     });
-    const trace = readStream(spawned.lines, spec.mode);
-    return record(await outcomeOf(spec.task, spawned, trace, store), trace);
+    const trace = readStream(spawned.lines, spec.mode, spec.cli.skills);
+    return record(await outcomeOf(spec.task, spawned, trace, state), trace);
   });
 }
 
@@ -172,7 +170,7 @@ async function outcomeOf(
   task: Task,
   spawned: Spawned,
   trace: Trace,
-  store: string,
+  state: string,
 ): Promise<Outcome> {
   if (spawned.stopped === "timeout") return { kind: "failed", reason: "timeout" };
   if (spawned.stopped !== null) return { kind: "error", reason: spawned.stopped };
@@ -181,11 +179,7 @@ async function outcomeOf(
   if (trace.initProblem !== null) return { kind: "error", reason: trace.initProblem };
   if (!trace.finished) return { kind: "error", reason: "no-result" };
   if (trace.resultError) return { kind: "error", reason: "result-error" };
-  const verdict = task.score({
-    start: await loadFixture(task),
-    store: await readStore(store),
-    answer: trace.answer,
-  });
+  const verdict = await task.score({ dir: state, answer: trace.answer });
   return verdict.passed ? { kind: "passed" } : { kind: "failed", reason: verdict.reason };
 }
 

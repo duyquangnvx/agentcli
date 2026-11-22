@@ -23,6 +23,8 @@ import {
   validVersion,
 } from "./stream.ts";
 
+// The probe runs no CLI, so no Skill of one may be listed or missing.
+const NO_SKILLS: readonly string[] = [];
 const PROBE_RUNS = 1;
 const BARE = "sh -c 'echo out; echo err >&2; exit 3'";
 const PIPED_INTO_HEAD = /^[ \t]*\|[ \t]*head(?:[ \t]+(?:-n[ \t]*\d+|-\d+))?$/;
@@ -185,7 +187,7 @@ export const probe = defineCommand({
         env: { PATH: runPath(folder), HOME: folder.home, CLAUDE_CODE_OAUTH_TOKEN: token },
         clock: ctx.clock,
         signal: ctx.signal,
-        watch: initProblemOfLine(WITHOUT_SKILL),
+        watch: initProblemOfLine(WITHOUT_SKILL, NO_SKILLS),
       });
     });
     const inconclusive = (reason: StopReason, details: Readonly<Record<string, string>>) =>
@@ -195,7 +197,7 @@ export const probe = defineCommand({
       });
     if (spawned.stopped === "cancelled") throw cancelled();
     if (spawned.stopped !== null) throw inconclusive(spawned.stopped, { reason: spawned.stopped });
-    const trace = readStream(spawned.lines, WITHOUT_SKILL);
+    const trace = readStream(spawned.lines, WITHOUT_SKILL, NO_SKILLS);
     if (trace.initProblem !== null) {
       throw inconclusive(trace.initProblem, { reason: trace.initProblem });
     }

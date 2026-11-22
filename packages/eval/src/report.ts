@@ -56,15 +56,45 @@ const yesNo = (recorded: Recorded | null): string => {
 
 const groupKey = (r: RunRecord): string => `${r.task}\u0000${r.ref}\u0000${r.mode}`;
 
-function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[] {
+/** The runs of each task, ref and mode, tasks in order, then modes, then refs in the order given. */
+function groupsOf(runs: readonly RunRecord[], refs: readonly string[]): RunRecord[][] {
   const groups = new Map<string, RunRecord[]>();
   for (const r of runs) groups.set(groupKey(r), [...(groups.get(groupKey(r)) ?? []), r]);
   const sideBySide = (x: RunRecord, y: RunRecord) =>
     x.task - y.task || x.mode.localeCompare(y.mode) || refs.indexOf(x.ref) - refs.indexOf(y.ref);
-  const ordered = [...groups.values()].toSorted((x, y) =>
+  return [...groups.values()].toSorted((x, y) =>
     x[0] !== undefined && y[0] !== undefined ? sideBySide(x[0], y[0]) : 0,
   );
-  return ordered.flatMap((group) => {
+}
+
+const GATE_PASSED = 4;
+const GATE_RUNS = 5;
+
+function gateOf(passed: number, scored: number): string {
+  if (scored < GATE_RUNS) return "too few scored runs";
+  return passed * GATE_RUNS >= scored * GATE_PASSED ? "pass" : "fail";
+}
+
+function gateRows(runs: readonly RunRecord[], refs: readonly string[]): string[] {
+  return groupsOf(runs, refs).flatMap((group) => {
+    const first = group[0];
+    if (first === undefined) return [];
+    const scored = group.filter((r) => r.outcome.kind !== "error");
+    const passed = scored.filter((r) => r.outcome.kind === "passed").length;
+    return [
+      tableRow([
+        first.task,
+        first.ref,
+        first.mode,
+        `${passed}/${scored.length}`,
+        gateOf(passed, scored.length),
+      ]),
+    ];
+  });
+}
+
+function taskRows(runs: readonly RunRecord[], refs: readonly string[]): string[] {
+  return groupsOf(runs, refs).flatMap((group) => {
     const first = group[0];
     if (first === undefined) return [];
     const scored = group.filter((r) => r.outcome.kind !== "error");
@@ -172,13 +202,21 @@ export function renderReport(meta: ReportMeta, runs: readonly RunRecord[]): stri
     `- Scored runs: ${scored.length}`,
     `- Mean tokens per run: input ${mean.input}, cache writes ${mean.cacheWrites}, cache reads ${mean.cacheReads}, output ${mean.output}`,
     "",
-    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart. Recorded is what a task notes from the run's `todo` calls, never scored: task 1 whether it followed a cursor (paged), task 6 whether todo 5's dry run ran (previewed), tasks 3 and 11 whether a dry run of the same todo ran before the confirmed `todo remove` (dry run first), counted over the scored runs it applies to.",
+    "Passed counts runs scored; an error, such as a rate limit, is left out of it and counted apart. Recorded is what a task notes from the run's Bash calls, never scored, counted over the scored runs it applies to. The example todo CLI's tasks record whether task 1 followed a cursor (paged), whether task 6's dry run of todo 5 ran (previewed), and whether tasks 3 and 11 ran a dry run of the same todo before the confirmed `todo remove` (dry run first).",
     "",
     "## Tasks",
     "",
     "| Task | Ref | Mode | Passed | Errors | Bash calls | Read calls | Tokens | Recorded |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...taskRows(runs, refs),
+    "",
+    "## Gate",
+    "",
+    `A task passes the gate when it completes in at least ${GATE_PASSED} of ${GATE_RUNS} runs: at least that share of its scored runs, and at least ${GATE_RUNS} of them.`,
+    "",
+    "| Task | Ref | Mode | Passed | Gate |",
+    "| --- | --- | --- | --- | --- |",
+    ...gateRows(runs, refs),
     "",
     "## Tasks passed per repeat",
     "",

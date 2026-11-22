@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Mode } from "./batch.ts";
-import { type TodoCall, todoCalls } from "./calls.ts";
-import { SKILL_NAME } from "./skill.ts";
+import type { ShellCall } from "./suite.ts";
 import { NO_TOKENS, sumTokens, type Tokens } from "./tokens.ts";
 
 // Claude Code's stream-json events, read only for the fields the eval needs; every other field passes.
@@ -104,8 +103,8 @@ export interface Trace {
   readonly apiError: string | null;
   readonly resultError: boolean;
   readonly finished: boolean;
-  /** The `todo` calls in the run's Bash commands, in order. */
-  readonly calls: readonly TodoCall[];
+  /** The run's Bash commands, in order. */
+  readonly calls: readonly ShellCall[];
 }
 
 const tokensOf = (usage: Usage): Tokens => ({
@@ -115,22 +114,22 @@ const tokensOf = (usage: Usage): Tokens => ({
   output: usage.output_tokens,
 });
 
-// Claude Code lists its bundled Skills in `skills` too, so only the example's Skill tells the modes apart.
-function initProblemOf(init: Init, mode: Mode): InitProblem | null {
+// Claude Code lists its bundled Skills in `skills` too, so only the CLI's own Skills tell the modes apart.
+function initProblemOf(init: Init, mode: Mode, skills: readonly string[]): InitProblem | null {
   if (init.tools.some((tool) => !ALLOWED_TOOLS.has(tool))) return "init-tools";
   if (init.mcp_servers.length > 0) return "init-mcp";
-  const listed = init.skills.includes(SKILL_NAME);
-  if (mode === "with-skill" && !listed) return "init-skill-missing";
-  if (mode === "without-skill" && listed) return "init-skill";
+  const listed = skills.filter((name) => init.skills.includes(name));
+  if (mode === "with-skill" && listed.length < skills.length) return "init-skill-missing";
+  if (mode === "without-skill" && listed.length > 0) return "init-skill";
   return null;
 }
 
-/** Reads each line for an init event of a run in `mode`, returning its problem as soon as it arrives; null for any other line. */
+/** Reads each line for an init event of a run in `mode` of a CLI with `skills`, returning its problem as soon as it arrives; null for any other line. */
 export const initProblemOfLine =
-  (mode: Mode) =>
+  (mode: Mode, skills: readonly string[]) =>
   (line: string): InitProblem | null => {
     const event = parseEvent(line);
-    return event?.type === "system" ? initProblemOf(event, mode) : null;
+    return event?.type === "system" ? initProblemOf(event, mode, skills) : null;
   };
 
 export const validVersion = (version: string | null | undefined): string | null =>
@@ -180,13 +179,13 @@ function toolOutcomes(users: readonly User[]): Map<string, boolean> {
 function bashCalls(
   uses: readonly ContentBlock[],
   outcomes: ReadonlyMap<string, boolean>,
-): TodoCall[] {
+): ShellCall[] {
   return uses
     .filter((use) => use.name === "Bash")
     .flatMap((use) => {
       const input = BashInput.safeParse(use.input);
       const ran = use.id === undefined ? null : (outcomes.get(use.id) ?? null);
-      return input.success ? todoCalls(input.data.command, ran) : [];
+      return input.success ? [{ command: input.data.command, ran }] : [];
     });
 }
 
@@ -194,7 +193,7 @@ function bashCalls(
  * Reads a run's stream-json lines. Tokens are the result event's `usage`, which Claude Code sums over the main
  * loop's turns; a run cut off before its result is summed from its assistant messages instead.
  */
-export function readStream(lines: readonly string[], mode: Mode): Trace {
+export function readStream(lines: readonly string[], mode: Mode, skills: readonly string[]): Trace {
   const events = lines.map(parseEvent).filter((event) => event !== null);
   const init = events.find(ofType<Init>("system")) ?? null;
   const messages = events.filter(ofType<Assistant>("assistant"));
@@ -208,7 +207,7 @@ export function readStream(lines: readonly string[], mode: Mode): Trace {
   const names = uses.map((use) => use.name);
   return {
     version: validVersion(init?.claude_code_version),
-    initProblem: init === null ? "no-init" : initProblemOf(init, mode),
+    initProblem: init === null ? "no-init" : initProblemOf(init, mode, skills),
     bash: names.filter((name) => name === "Bash").length,
     read: names.filter((name) => name === "Read").length,
     tokens: result?.usage ? tokensOf(result.usage) : assistantTokens(messages),

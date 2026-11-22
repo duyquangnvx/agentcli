@@ -15,6 +15,11 @@ import {
 } from "../src/refs.ts";
 import { eventually, TEST_TIMEOUT_MS } from "./eval-batch.ts";
 
+const TODO_PATHS = {
+  entry: "examples/todo/todo.ts",
+  skills: ["examples/todo/skills/todo/SKILL.md"],
+};
+
 const SYSTEM_PATH = "/usr/bin:/bin";
 const KERNEL = "node_modules/@duyquangnvx/agentcli";
 
@@ -84,7 +89,7 @@ interface Setup {
 
 async function setup(repo: string, pnpmBin: string, refs = ["HEAD"]): Promise<Setup> {
   const env = { PATH: `${pnpmBin}:${SYSTEM_PATH}`, HOME: process.env.HOME ?? "" };
-  const resolved = await resolveRefs(env, repo, refs);
+  const resolved = await resolveRefs(env, repo, refs, TODO_PATHS);
   if (resolved.kind !== "ok") throw new Error(`refs not resolved: ${resolved.kind}`);
   const builder = await findBuilder(env, repo, resolved.variants);
   if (builder.kind === "missing") throw new Error(`missing ${builder.tool}`);
@@ -101,6 +106,7 @@ async function build(s: Setup, signal = new AbortController().signal) {
     signal,
     (w) => kept.push(w),
     () => {},
+    TODO_PATHS.entry,
   );
   return { built, kept };
 }
@@ -179,7 +185,7 @@ test(
     });
     const env = { PATH: SYSTEM_PATH };
     for (const repo of [linked, folder]) {
-      expect(await resolveRefs(env, repo, ["HEAD"])).toMatchObject({
+      expect(await resolveRefs(env, repo, ["HEAD"], TODO_PATHS)).toMatchObject({
         kind: "unsupported",
         ref: "HEAD",
       });

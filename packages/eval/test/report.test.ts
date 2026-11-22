@@ -275,3 +275,18 @@ test("a ref without the Skill is reported as without-skill only, with no with-sk
     "| all | with-skill | old vs main | tasks passed per repeat | – vs – over 0 repeats | no verdict: old has no with-skill runs |",
   );
 });
+
+test("a task passes the gate when it completes in at least 4 of 5 scored runs, per ref and mode", () => {
+  const runs = (task: number, outcomes: readonly Outcome["kind"][]) =>
+    outcomes.map((outcome, i) => record({ ref: "main", repeat: i + 1, task, outcome }));
+  const report = renderReport(meta(["main"], 5), [
+    ...runs(1, ["passed", "passed", "failed", "passed", "passed"]),
+    ...runs(2, ["passed", "failed", "failed", "passed", "passed"]),
+    ...runs(3, ["passed", "passed", "error", "passed", "passed"]),
+  ]);
+  const gate = report.split("## Gate")[1]?.split("\n## ")[0] ?? "";
+  expect(gate).toContain("| Task | Ref | Mode | Passed | Gate |");
+  expect(gate).toContain("| 1 | main | without-skill | 4/5 | pass |");
+  expect(gate).toContain("| 2 | main | without-skill | 3/5 | fail |");
+  expect(gate).toContain("| 3 | main | without-skill | 4/4 | too few scored runs |");
+});

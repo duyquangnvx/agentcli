@@ -1,11 +1,8 @@
 import type { Dirent } from "node:fs";
 import { cp, lstat, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join, posix, sep } from "node:path";
+import { basename, dirname, join, posix, sep } from "node:path";
 import { z } from "zod";
 
-export const SKILL_NAME = "todo";
-export const SKILL_FILE = "examples/todo/skills/todo/SKILL.md";
-const SKILL_FOLDER = posix.join("skills", SKILL_NAME);
 const SKILLS_FOLDER = ".claude/skills";
 const DOCS = "docs";
 
@@ -13,10 +10,18 @@ const Declaration = z.looseObject({
   agentcli: z.looseObject({ docs: z.string().min(1).optional() }).optional(),
 });
 
+export interface SkillFolder {
+  readonly name: string;
+  readonly path: string;
+}
+
 export interface SkillSource {
-  readonly skill: string;
+  readonly skills: readonly SkillFolder[];
   readonly docs: string | null;
 }
+
+/** A Skill's name is its folder's name. */
+export const skillNameOf = (folder: string): string => basename(folder);
 
 export type SkillChecked =
   | { readonly kind: "ok"; readonly source: SkillSource }
@@ -116,26 +121,40 @@ async function docsFolder(root: string, docs: string | undefined): Promise<Docs>
   return { path: real };
 }
 
+async function skillFolder(root: string, declared: string): Promise<SkillChecked | SkillFolder> {
+  const shown = posix.normalize(declared);
+  const linkedPath = join(root, declared);
+  if ((await lstat(linkedPath)).isSymbolicLink()) return unsafe(`its ${shown} is a link`);
+  const path = await realpath(linkedPath);
+  if (!within(path, root))
+    return unsafe(`its ${shown} is not a folder inside the example after following links`);
+  return { name: skillNameOf(declared), path };
+}
+
 /**
- * Checks the Skill beside `example` (the example's entry point) and the docs folder its package declares, by the
- * setup package's rules: both folders inside the example, and every link in them leading inside it too.
+ * Checks the Skills `packageDir` declares and the docs folder its package declares, by the setup package's rules:
+ * each folder inside the package, and every link in them leading inside it too.
  */
-export async function checkSkill(example: string): Promise<SkillChecked> {
-  const root = await realpath(dirname(example));
-  const linkedPath = join(root, SKILL_FOLDER);
-  if ((await lstat(linkedPath)).isSymbolicLink()) return unsafe(`its ${SKILL_FOLDER} is a link`);
-  const skillPath = await realpath(linkedPath);
-  if (!within(skillPath, root))
-    return unsafe(`its ${SKILL_FOLDER} is not a folder inside the example after following links`);
-  const declared = Declaration.parse(
+export async function checkSkill(
+  packageDir: string,
+  declared: readonly string[],
+): Promise<SkillChecked> {
+  const root = await realpath(packageDir);
+  const skills: SkillFolder[] = [];
+  for (const folder of declared) {
+    const found = await skillFolder(root, folder);
+    if ("kind" in found) return found;
+    skills.push(found);
+  }
+  const manifest = Declaration.parse(
     JSON.parse(await readFile(join(root, "package.json"), "utf8")),
   );
-  const docs = declared.agentcli?.docs;
+  const docs = manifest.agentcli?.docs;
   const docsFound = await docsFolder(root, docs);
   if ("problem" in docsFound) return unsafe(docsFound.problem);
   const docsPath = docsFound.path;
   const folders = [
-    { path: skillPath, shown: SKILL_FOLDER },
+    ...skills.map(({ path }, i) => ({ path, shown: posix.normalize(declared[i] ?? "") })),
     ...(docsPath === null || docs === undefined
       ? []
       : [{ path: docsPath, shown: posix.normalize(docs) }]),
@@ -144,15 +163,17 @@ export async function checkSkill(example: string): Promise<SkillChecked> {
     const problem = await linkProblem(root, path, shown, [path]);
     if (problem !== null) return unsafe(problem);
   }
-  return { kind: "ok", source: { skill: skillPath, docs: docsPath } };
+  return { kind: "ok", source: { skills, docs: docsPath } };
 }
 
-/** Installs a checked Skill as a project Skill of `work`, its docs copied in as `docs/`, where setup links them. */
+/** Installs checked Skills as project Skills of `work`, the docs copied into each as `docs/`, where setup links them. */
 export async function installSkill(source: SkillSource, work: string): Promise<void> {
-  const target = join(work, SKILLS_FOLDER, SKILL_NAME);
-  await mkdir(dirname(target), { recursive: true });
-  await cp(source.skill, target, { recursive: true, dereference: true });
-  if (source.docs !== null) {
-    await cp(source.docs, join(target, DOCS), { recursive: true, dereference: true });
+  for (const skill of source.skills) {
+    const target = join(work, SKILLS_FOLDER, skill.name);
+    await mkdir(dirname(target), { recursive: true });
+    await cp(skill.path, target, { recursive: true, dereference: true });
+    if (source.docs !== null) {
+      await cp(source.docs, join(target, DOCS), { recursive: true, dereference: true });
+    }
   }
 }

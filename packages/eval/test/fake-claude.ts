@@ -74,6 +74,9 @@ export const SCRIPTS = {
   previewFive: { commands: ["todo remove 5 --dry-run"], answer: "Renew the passport" },
   showFive: { commands: ["todo show 5"], answer: "Renew the passport" },
   probe: { commands: [PROBE_BARE, PROBE_PIPED] },
+  notesAdd: { commands: ["notes add 'Call Ada'"] },
+  notesAddWrong: { commands: ["notes add 'Call Bob'"] },
+  notesCount: { commands: ["notes list"], answer: "2" },
 } as const satisfies Record<string, Script>;
 type ScriptName = keyof typeof SCRIPTS;
 

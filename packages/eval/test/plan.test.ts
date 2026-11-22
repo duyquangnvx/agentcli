@@ -216,3 +216,54 @@ test("probe without CLAUDE_CODE_OAUTH_TOKEN fails MISSING_ENV", async () => {
   const r = await cli.run(["probe", "--dry-run"], { env: rest });
   expect(r.error).toMatchObject({ code: "MISSING_ENV" });
 });
+
+const NOTES_SUITE = new URL("./fixtures/notes/eval.ts", import.meta.url).pathname;
+
+test("--suite plans another CLI's own tasks, all of them by default, and the dry run's command names it", async () => {
+  const r = await cli.run(
+    ["run", "--suite", NOTES_SUITE, "--mode", "without-skill", "--repeats", "5", "--dry-run"],
+    { env },
+  );
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject({
+    suite: NOTES_SUITE,
+    cli: "notes",
+    tasks: [1, 2],
+    refs: [{ name: "checkout", commit: null, skill: false }],
+    runs: 10,
+    command: `pnpm eval run --suite ${NOTES_SUITE} --task 1 --task 2 --mode without-skill --model claude-opus-5-5 --parallel 3 --repeats 5 --runs 10`,
+  });
+});
+
+test("a --suite that is no suite fails SUITE_INVALID, exit 2, naming the problem", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  const missing = join(dir, "missing.ts");
+  const empty = join(dir, "empty.ts");
+  await writeFile(empty, "export const tasks = [];\n");
+  for (const path of [missing, empty]) {
+    const r = await cli.run(["run", "--suite", path, "--dry-run"], { env });
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "SUITE_INVALID",
+      details: { problem: expect.any(String) },
+    });
+  }
+});
+
+test("--task naming no task of the suite fails UNKNOWN_TASK, listing the suite's tasks", async () => {
+  const r = await cli.run(["run", "--suite", NOTES_SUITE, "--task", "3", "--dry-run"], { env });
+  expect(r.error).toMatchObject({ code: "UNKNOWN_TASK", hint: "Tasks: 1, 2." });
+});
+
+test("--ref with a suite whose CLI lies outside this repo fails REF_UNSUPPORTED", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ bin: { far: "./far.ts" } }));
+  const suite = join(dir, "eval.ts");
+  await writeFile(
+    suite,
+    `export default { packageDir: ${JSON.stringify(dir)}, tasks: [{ id: 1, prompt: "Use far.", setup: async () => ({}), score: async () => ({ passed: true }) }] };\n`,
+  );
+  const r = await cli.run(["run", "--suite", suite, "--ref", "HEAD", "--dry-run"], { env });
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({ code: "REF_UNSUPPORTED" });
+});
