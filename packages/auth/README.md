@@ -2,7 +2,7 @@
 
 Sign-in for a CLI built on [`@duyquangnvx/agentcli`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/README.md) that calls an API on the Operator's behalf. `oauth()` gives the CLI `login`, `logout` and `status` commands and an `auth` Resource that hands API commands the Operator's token. The Token Set lives in the CLI's config folder, at mode 0600, behind a lock.
 
-Sign-in takes two calls: the first `login` returns a code for the Operator, and the call its `next` names waits for their approval. No real provider has been tried yet; the package is tested against a fake server that follows RFC 8628, RFC 6749, RFC 6750 and RFC 7009. The how-to [Sign in to an API](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/how-to/sign-in-to-an-api.md), which also ships in the kernel package, covers the whole API and what an agent sees at each step.
+Sign-in takes two calls: the first `login` returns a code for the Operator, and the call its `next` names waits for their approval. It was checked against GitHub's device flow on 2026-11-22 with [`examples/github`](https://github.com/duyquangnvx/agentcli/tree/main/examples/github), and is tested against a fake server that follows RFC 8628, RFC 6749, RFC 6750 and RFC 7009. The how-to [Sign in to an API](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/how-to/sign-in-to-an-api.md), which also ships in the kernel package, covers the whole API and what an agent sees at each step.
 
 ```sh
 npm install @duyquangnvx/agentcli @duyquangnvx/agentcli-auth zod

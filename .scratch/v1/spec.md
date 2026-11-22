@@ -47,7 +47,7 @@ Operator-facing:
 
 ## Gate
 
-- Two real CLIs on agentcli pass the testkit and the eval: the ztask-cli branch that replaces agent-cli with agentcli, and any CLI that signs in with a real OAuth provider. Needs-info until the second exists.
+- Two real CLIs on agentcli pass the testkit and the eval: the ztask-cli branch that replaces agent-cli with agentcli, and `gh-agent` (`examples/github`), which signs in to GitHub with `@duyquangnvx/agentcli-auth` ([sign-in issue 06](../sign-in/issues/06-check-a-real-provider.md#answer)).
 - Passing the eval means each of the CLI's own tasks completes in at least 4 of 5 runs.
 - The testkit runs `setup --dry-run`, whose plan asks the registry, so the gate needs network access.
 
