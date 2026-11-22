@@ -135,6 +135,17 @@ test("a second SIGINT exits 130 at once, skipping dispose", async () => {
   expect(stderr).toBe("ready\naborted\n");
 });
 
+test("a second signal exits at once with its own code, whatever the first was", async () => {
+  const call = run(["wait"]);
+  await call.logged("ready");
+  call.child.kill("SIGINT");
+  await call.logged("aborted");
+  call.child.kill("SIGTERM");
+  const { exitCode, stderr } = await call.ended;
+  expect(exitCode).toBe(143);
+  expect(stderr).toBe("ready\naborted\n");
+});
+
 test("SIGTERM while a job waits ends at once with its latest status, next and exit 0, its resources disposed", async () => {
   const call = run(["pending"]);
   await call.logged("checked");

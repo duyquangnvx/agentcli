@@ -1,37 +1,39 @@
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
+import { codesOf, contractCodes } from "../../agentcli/test/contract-codes.ts";
 import { oauth } from "../src/index.ts";
 
-const CONTRACT = fileURLToPath(new URL("../../agentcli/docs/contract.md", import.meta.url));
-
-test("the kernel's docs/contract.md names every Error Code login, logout, status and the auth Resource declare", async () => {
-  const contract = await readFile(CONTRACT, "utf8");
-  const { login, logout, status, auth } = oauth({
-    clientId: "acme-cli",
-    metadata: {
-      tokenEndpoint: "https://id.example.com/token",
-      deviceAuthorizationEndpoint: "https://id.example.com/device",
-    },
-    tokenEnv: "ACME_TOKEN",
-  });
-  const whoami = defineCommand({
-    description: "Show the token.",
-    input: z.object({}),
-    uses: { auth },
-    run: async (_input, ctx) => ctx.auth.token(),
-  });
-  const cli = createCli({
-    name: "acme",
-    version: "1.0.0",
-    commands: { login, logout, status, whoami },
-  });
-
-  const codes = cli.schema().commands.flatMap((command) => Object.keys(command.errors ?? {}));
-  const missing = [...new Set(codes)].filter((code) => !contract.includes(`\`${code}\``));
-
-  expect(codes).toContain("LOGIN_DENIED");
-  expect(missing).toEqual([]);
+const { login, logout, status, auth } = oauth({
+  clientId: "acme-cli",
+  metadata: {
+    tokenEndpoint: "https://id.example.com/token",
+    deviceAuthorizationEndpoint: "https://id.example.com/device",
+  },
+  tokenEnv: "ACME_TOKEN",
 });
+const usesAuth = defineCommand({
+  description: "Show the token.",
+  input: z.object({}),
+  uses: { auth },
+  run: async (_input, ctx) => ctx.auth.token(),
+});
+const cli = createCli({
+  name: "acme",
+  version: "1.0.0",
+  commands: { login, logout, status, "uses-auth": usesAuth },
+});
+
+test.each([
+  ["login", "login"],
+  ["logout", "logout"],
+  ["status", "status"],
+  ["auth", "uses-auth"],
+])(
+  "the kernel's contract gives %s exactly the codes and Exit Classes it declares",
+  async (declarer, name) => {
+    const command = cli.schema().commands.find((each) => each.command === name);
+
+    expect((await contractCodes()).get(declarer)).toEqual(codesOf(command?.errors));
+  },
+);

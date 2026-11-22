@@ -3,22 +3,27 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
+import { codesOf, contractCodes, contractGlobalFlags } from "./contract-codes.ts";
 
-const CONTRACT = fileURLToPath(new URL("../docs/contract.md", import.meta.url));
 const README = fileURLToPath(new URL("../README.md", import.meta.url));
 
 const ping = defineCommand({ description: "Answer pong.", input: z.object({}), run: () => "pong" });
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { ping } });
 
-test("docs/contract.md names every framework Error Code and global flag --schema publishes", async () => {
-  const contract = await readFile(CONTRACT, "utf8");
-  const { errors, globalFlags } = cli.schema();
+test("the contract's code table gives the framework exactly the codes and Exit Classes --schema publishes", async () => {
+  expect((await contractCodes()).get("framework")).toEqual(codesOf(cli.schema().errors));
+});
 
-  const missing = [...Object.keys(errors), ...Object.keys(globalFlags)].filter(
-    (name) => !contract.includes(`\`${name}\``),
+test("the contract's code table names only the framework and the library commands and Resource", async () => {
+  expect([...(await contractCodes()).keys()].sort()).toEqual(
+    ["auth", "framework", "login", "logout", "setup", "status", "update"].sort(),
   );
+});
 
-  expect(missing).toEqual([]);
+test("the contract's Command Line section names exactly the global flags --schema publishes", async () => {
+  expect((await contractGlobalFlags()).sort()).toEqual(
+    Object.keys(cli.schema().globalFlags).sort(),
+  );
 });
 
 test("the README links docs/contract.md", async () => {
