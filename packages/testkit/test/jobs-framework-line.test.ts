@@ -83,7 +83,8 @@ else out("{}");`;
 test.concurrent(
   "a Job Command call may run past the 10 s deadline of other calls",
   async ({ at }) => {
-    const body = `if (argv[0] === "start" && stdin === "eof") setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});
+    const body = `process.on("SIGTERM", () => process.exit(143));
+if (argv[0] === "start" && stdin === "eof") setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});
 else out("{}");`;
     const started = Date.now();
     const { failures } = await check(at, body, { schema: JOB_SCHEMA });

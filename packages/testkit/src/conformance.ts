@@ -29,7 +29,13 @@ import {
   parseJson,
 } from "./framework-line.ts";
 import { shellWords } from "./shell-words.ts";
-import { afterSigterm, outlivesSigterm, SIGTERM_AFTER_MS } from "./sigterm-grace.ts";
+import {
+  afterSigterm,
+  outlivesSigterm,
+  SIGTERM_AFTER_MS,
+  SIGTERM_DEADLINE_MS,
+  stillRunning,
+} from "./sigterm-grace.ts";
 
 const CHECKS = [
   "deadline",
@@ -241,22 +247,25 @@ async function afterExample(
     ...(command.job === undefined ? [] : [judgeOwn("job-wait", c, jobNext(schema))]),
     ...(await frameworkLineFirst(spawner, c, deadline)),
     ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
-    ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c.argv, deadline)] : []),
+    ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c)] : []),
   ];
 }
 
-async function sigtermGrace(
-  spawner: Spawner,
-  argv: readonly string[],
-  deadline: Deadline,
-): Promise<Judged> {
-  const c = await call(spawner, argv, {
-    deadlineMs: deadline.ms,
+async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
+  const c = await call(spawner, own.argv, {
+    deadlineMs: SIGTERM_DEADLINE_MS,
     sigtermAfterMs: SIGTERM_AFTER_MS,
   });
-  return c.kind === "exited" && c.afterSigtermMs === undefined
-    ? { ran: [], failures: [] }
-    : judgeOwn("sigterm-grace", c, afterSigterm, deadline);
+  switch (c.kind) {
+    case "exited":
+      return c.afterSigtermMs === undefined
+        ? { ran: [], failures: [] }
+        : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
+    case "killed":
+      return { ran: ["sigterm-grace"], failures: [{ ...stillRunning(), argv: c.argv }] };
+    case "overflowed":
+      return judgeLimits(c);
+  }
 }
 
 function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {

@@ -29,7 +29,7 @@ export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merg
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
-  /** Sends SIGTERM to the call's process group this long after the start, unless it has ended. */
+  /** Sends SIGTERM to the call's process group this long after the start, unless its process has exited or the group is gone. */
   readonly sigtermAfterMs?: number;
 }
 
@@ -40,9 +40,11 @@ export type Call =
       readonly exitCode: number;
       readonly stdout: string;
       readonly stderr: string;
-      /** From the start until the call ended. */
+      /** The signal that ended the process, whose `exitCode` is then 128 plus its number; absent when it exited on its own. */
+      readonly signal?: NodeJS.Signals;
+      /** From the start until the process exited, on a monotonic clock. */
       readonly ms: number;
-      /** From SIGTERM until the call ended; absent when no SIGTERM was sent. */
+      /** From SIGTERM until the process exited; absent when no SIGTERM was sent. */
       readonly afterSigtermMs?: number;
     }
   | { readonly kind: "killed"; readonly argv: readonly string[] }
@@ -74,12 +76,14 @@ function capture(stream: Readable, name: Stream): Captured {
   return { text: () => Buffer.concat(chunks).toString("utf8"), overflowed };
 }
 
+interface Exit {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly at: number;
+}
+
 type Ending =
-  | {
-      readonly kind: "closed";
-      readonly code: number | null;
-      readonly signal: NodeJS.Signals | null;
-    }
+  | { readonly kind: "closed" }
   | { readonly kind: "deadline" }
   | { readonly kind: "overflowed"; readonly stream: Stream };
 
@@ -137,23 +141,19 @@ export async function call(
   if (closes) child.stdin?.destroy();
   const stdout = capture(child.stdout, "stdout");
   const stderr = capture(child.stderr, "stderr");
+  const startedAt = performance.now();
+  let exit: Exit | undefined;
+  child.on("exit", (code, signal) => {
+    exit = { code, signal, at: performance.now() };
+  });
   let closed = false;
   const closing = new Promise<Ending>((resolve) => {
-    child.on("close", (code, signal) => {
+    child.on("close", () => {
       closed = true;
-      resolve({ kind: "closed", code, signal });
+      resolve({ kind: "closed" });
     });
   });
-  const startedAt = Date.now();
-  let sigtermAt: number | undefined;
-  const sigterm =
-    sigtermAfterMs === undefined
-      ? undefined
-      : setTimeout(() => {
-          if (closed) return;
-          sigtermAt = Date.now();
-          signalGroup(group, "SIGTERM");
-        }, sigtermAfterMs);
+  const sigterm = sigtermLater(group, sigtermAfterMs, () => exit !== undefined);
   const deadline = new AbortController();
   const ending = await Promise.race([
     closing,
@@ -163,23 +163,17 @@ export async function call(
     ),
   ]).finally(() => {
     deadline.abort();
-    clearTimeout(sigterm);
+    sigterm.cancel();
   });
-  const endedAt = Date.now();
   const gone = async (budgetMs: number) => closed && !(await groupAlive(group, budgetMs));
   try {
     switch (ending.kind) {
-      case "closed":
+      case "closed": {
         await stopGroup(group, gone);
-        return {
-          kind: "exited",
-          argv,
-          exitCode: ending.code ?? SIGNAL_EXIT_BASE + signalNumber(ending.signal),
-          stdout: stdout.text(),
-          stderr: stderr.text(),
-          ms: endedAt - startedAt,
-          ...(sigtermAt === undefined ? {} : { afterSigtermMs: endedAt - sigtermAt }),
-        };
+        // A ChildProcess emits `exit` before `close`.
+        if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
+        return exited(argv, exit, stdout.text(), stderr.text(), startedAt, sigterm.sentAt());
+      }
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
@@ -194,6 +188,49 @@ export async function call(
   } finally {
     release(child.stdin, child.stdout, child.stderr);
   }
+}
+
+function exited(
+  argv: readonly string[],
+  { code, signal, at }: Exit,
+  stdout: string,
+  stderr: string,
+  startedAt: number,
+  sigtermAt: number | undefined,
+): Exited {
+  return {
+    kind: "exited",
+    argv,
+    exitCode: code ?? SIGNAL_EXIT_BASE + signalNumber(signal),
+    stdout,
+    stderr,
+    ...(signal === null ? {} : { signal }),
+    ms: at - startedAt,
+    ...(sigtermAt === undefined ? {} : { afterSigtermMs: at - sigtermAt }),
+  };
+}
+
+interface SigtermTimer {
+  readonly cancel: () => void;
+  /** When SIGTERM reached the group; undefined while none did. */
+  readonly sentAt: () => number | undefined;
+}
+
+function sigtermLater(
+  group: number,
+  afterMs: number | undefined,
+  hasExited: () => boolean,
+): SigtermTimer {
+  let sentAt: number | undefined;
+  const timer =
+    afterMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          if (hasExited()) return;
+          const at = performance.now();
+          if (signalGroup(group, "SIGTERM")) sentAt = at;
+        }, afterMs);
+  return { cancel: () => clearTimeout(timer), sentAt: () => sentAt };
 }
 
 const PATH_SEPARATOR = ":";
@@ -249,11 +286,14 @@ const signalNumber = (signal: NodeJS.Signals | null): number =>
 const codeOf = (error: unknown): unknown =>
   error instanceof Error && "code" in error ? error.code : undefined;
 
-function signalGroup(group: number, signal: NodeJS.Signals): void {
+/** Whether the group still existed to take the signal. */
+function signalGroup(group: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(-group, signal);
+    return true;
   } catch (error) {
     if (codeOf(error) !== "ESRCH") throw error;
+    return false;
   }
 }
 
