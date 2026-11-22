@@ -30,7 +30,7 @@ export const show = defineCommand({
 - **`positionals`** lists the input keys a caller may also pass by position, in order: `bookmarks show https://example.com`.
 - **`examples`** is optional; each is a typed input. Help already lists every flag with its type, values, default and position, so write an example where a call combines flags or a value has a format its type does not show, such as a date or a URL; a command without input, or with one obvious flag, needs none. Help renders each example as a Command Line, so one that no longer fits the schema fails the type check and `createCli`. Without examples, help and `--schema` leave them out.
 - **`output`**, when set, checks the result: a result that fails it becomes `OUTPUT_INVALID` instead of reaching the caller. `--schema` publishes it, and `--fields` can only name its paths.
-- **`effect`** defaults to `read`, which defines `run(input, ctx)`. `ctx.log` writes to stderr, never into the result.
+- **`effect`** defaults to `read`, which defines `run(input, ctx)`. `ctx.log` writes to stderr, never into the result, as given: keep colour and other ANSI escapes out of it, since piped output must hold none and `ctx` does not say whether a terminal is attached.
 
 ## A command that changes state
 

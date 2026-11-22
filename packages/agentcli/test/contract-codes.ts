@@ -14,14 +14,24 @@ const declarersOf = (cell: string): string[] => [
   ...[...cell.matchAll(NAMED)].map((match) => match[1] ?? ""),
 ];
 
+export interface CodeRow {
+  readonly declarer: string;
+  readonly code: string;
+  readonly exit: number;
+}
+
 /** The contract's code table: each row is `` | `CODE` | exit | declarers | ``, the framework or `` `name` `` for a command or Resource. */
-export async function contractCodes(): Promise<Declared> {
-  const rows = (await readFile(CONTRACT, "utf8")).split("\n").flatMap((line) => {
+export async function contractRows(): Promise<CodeRow[]> {
+  return (await readFile(CONTRACT, "utf8")).split("\n").flatMap((line) => {
     const match = ROW.exec(line);
     if (!match) return [];
     const [, code = "", exit = "", cell = ""] = match;
     return declarersOf(cell).map((declarer) => ({ declarer, code, exit: Number(exit) }));
   });
+}
+
+export async function contractCodes(): Promise<Declared> {
+  const rows = await contractRows();
   const declarers = [...new Set(rows.map((row) => row.declarer))];
   return new Map(
     declarers.map((declarer) => [
