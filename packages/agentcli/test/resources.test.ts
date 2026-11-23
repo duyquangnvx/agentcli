@@ -1,13 +1,17 @@
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import {
+  type AgainContext,
   CliError,
   createCli,
   defineCommand,
   defineResource,
+  type ListContext,
   type Resource,
+  type ResumeContext,
   replace,
 } from "../src/index.ts";
+import type { RESERVED_KEYS } from "../src/resource.ts";
 
 interface Db {
   query(sql: string): string[];
@@ -99,6 +103,14 @@ test("ctx carries only the resources a command lists, typed from create", () => 
       return null;
     },
   });
+});
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+test("the reserved uses keys are exactly the fields of the Contexts a command receives", () => {
+  type ContextKeys = keyof (ListContext & ResumeContext<z.ZodObject> & AgainContext<z.ZodType>);
+  const same: Same<ContextKeys, (typeof RESERVED_KEYS)[number]> = true;
+  expect(same).toBe(true);
 });
 
 test("a uses key naming a Context field is a type error and a createCli issue", () => {

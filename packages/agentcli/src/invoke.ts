@@ -9,13 +9,12 @@ import {
   handBack,
   type Parsed,
 } from "./command-line.ts";
-import { CONFIRM, type Compiled, type EnvValues, type Shape, type Used, WAIT } from "./compile.ts";
+import { CONFIRM, type Compiled, type EnvValues, type Shape, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError, type WayBack } from "./errors.ts";
-import { createFetch, readOnly } from "./fetch.ts";
+import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
-import { openFile } from "./files.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import { type Clock, poll } from "./job.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
@@ -167,8 +166,6 @@ interface Call {
   readonly given: Readonly<Record<string, unknown>>;
   readonly input: z.output<z.ZodObject>;
   readonly ctx: Context<ErrorCodes, EnvValues>;
-  /** The Context of a command with these `uses`, as a write job's status command gets it. */
-  readonly ctxFor: (uses: readonly Used[]) => Context<ErrorCodes, EnvValues>;
   readonly paths: readonly string[] | undefined;
   readonly switches: Parsed["switches"];
   readonly scope: Scope;
@@ -210,7 +207,7 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
   if (shape.kind !== "readJob") {
     throw new Error("A job was followed with a command that is not a read job.");
   }
-  const ctx = call.ctxFor(status.uses);
+  const ctx = call.scope.context(status.uses);
   const check = async (): Promise<unknown> =>
     conform(status, await shape.run(input, ctx), call.label);
   const { runtime } = call;
@@ -250,9 +247,7 @@ async function planned(
     ? { command: lineOf(handBack(call.command, call.given, { kind: "dryRun" }, carriedOf(call))) }
     : undefined;
   call.scope.proceed();
-  const changes: unknown = await call.scope.planning(async () =>
-    plan(input, { ...ctx, fetch: readOnly(ctx.fetch) }),
-  );
+  const changes: unknown = await call.scope.planning(async () => plan(input, ctx));
   return dryRun
     ? {
         kind: "preview",
@@ -377,7 +372,6 @@ export async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
     runtime.signal,
   );
-  const fetch = createFetch(runtime.fetch, runtime.signal);
   const fail: Context<ErrorCodes, EnvValues>["fail"] = (
     code,
     message,
@@ -408,29 +402,17 @@ export async function invoke(
       resources,
       replaced: runtime.replaced,
       env,
-      fetch,
-      signal: runtime.signal,
-      clock: runtime.clock,
-      cli: runtime.cli,
-      fail,
-      log: runtime.log,
+      shared: {
+        log: runtime.log,
+        fetch: createFetch(runtime.fetch, runtime.signal),
+        signal: runtime.signal,
+        clock: runtime.clock,
+        cli: runtime.cli,
+        fail,
+      },
       cancellation: runtime.cancellation,
     },
     (scope) => {
-      const base: Context<ErrorCodes, EnvValues> = {
-        env: Object.assign({}, ...env.values()),
-        log: runtime.log,
-        fetch,
-        openFile,
-        cli: runtime.cli,
-        signal: runtime.signal,
-        clock: runtime.clock,
-        fail,
-      };
-      const ctxFor = (uses: readonly Used[]): Context<ErrorCodes, EnvValues> => ({
-        ...scope.values(uses),
-        ...base,
-      });
       const call: Call = {
         command,
         label,
@@ -438,8 +420,7 @@ export async function invoke(
         startedAt,
         given,
         input,
-        ctx: ctxFor(command.uses),
-        ctxFor,
+        ctx: scope.context(command.uses),
         paths,
         switches,
         scope,
