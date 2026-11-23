@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** setup, auth and the testkit are subpaths of `@duyquangnvx/agentcli` instead of their own packages: import `@duyquangnvx/agentcli/setup`, `@duyquangnvx/agentcli/auth` and `@duyquangnvx/agentcli/testkit`, and remove `@duyquangnvx/agentcli-setup`, `@duyquangnvx/agentcli-auth` and `@duyquangnvx/agentcli-testkit` from `package.json`. Their exports are unchanged, and every entry shares one copy of the kernel. The package's files are now `dist/index.mjs`, `dist/setup.mjs`, `dist/auth.mjs` and `dist/testkit.mjs` with `.d.mts` types, built by tsdown; a deep import into `dist/` breaks.
+
 ## v0.2.0 (2026-11-23)
 
 ### Added

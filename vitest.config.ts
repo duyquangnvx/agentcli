@@ -3,12 +3,12 @@ import { configDefaults, defineConfig } from "vitest/config";
 const SOURCE_CONDITION = "source";
 const SPAWNED_SUITE_WORKERS = 2;
 const SPAWNED_SUITES = [
-  "packages/testkit/test/**/*.test.ts",
+  "packages/agentcli/test/testkit/**/*.test.ts",
   "examples/todo/test/conformance.test.ts",
   "examples/github/test/conformance.test.ts",
-  "packages/auth/test/conformance.test.ts",
-  "packages/setup/test/real-npm.test.ts",
-  "packages/setup/test/cancel.test.ts",
+  "packages/agentcli/test/auth/conformance.test.ts",
+  "packages/agentcli/test/setup/real-npm.test.ts",
+  "packages/agentcli/test/setup/cancel.test.ts",
   "packages/agentcli/test/process.test.ts",
 ];
 // The eval's runs each start the example CLI from source, so they run after the spawned suites rather than beside them.

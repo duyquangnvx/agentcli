@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replace } from "@duyquangnvx/agentcli";
-import { type NpmRun, npm, setupLineOf, skillIssues } from "@duyquangnvx/agentcli-setup";
+import { type NpmRun, npm, setupLineOf, skillIssues } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 import { cli } from "../cli.ts";
 

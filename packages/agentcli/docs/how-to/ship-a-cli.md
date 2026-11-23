@@ -1,6 +1,6 @@
 # Ship a CLI
 
-A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and docs in the package. `createCli` and `@duyquangnvx/agentcli-setup` read the version, the registry, the Skills and the docs folder from that package's `package.json`, so each is declared once. An Operator installs the CLI and its Skills by pasting one line, the Setup Line, and upgrades both with `<cli> update`.
+A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and docs in the package. `createCli` and `@duyquangnvx/agentcli/setup` read the version, the registry, the Skills and the docs folder from that package's `package.json`, so each is declared once. An Operator installs the CLI and its Skills by pasting one line, the Setup Line, and upgrades both with `<cli> update`.
 
 ## The package
 
@@ -14,8 +14,7 @@ A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and
   "agentcli": { "skills": ["skills/tracker"], "docs": "docs" },
   "publishConfig": { "registry": "https://npm.acme.dev/" },
   "dependencies": {
-    "@duyquangnvx/agentcli": "^0.1.3",
-    "@duyquangnvx/agentcli-setup": "^0.1.3",
+    "@duyquangnvx/agentcli": "^0.3.0",
     "zod": "^4.0.0"
   }
 }
@@ -25,7 +24,7 @@ A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and
 - **`agentcli.docs`** is one folder of reference docs, optional. Root `--help` and `--schema` name it and its files, and each installed Skill gets a `docs` link to it.
 - **`files`** ships the Skill folders and the docs folder. `createCli` fails on a docs folder that does not exist or that `files` does not cover, so a published CLI never points to docs it lacks. It fails too on a `package.json` without a `version` or with an `agentcli.docs` that is not a path, listing these with its other issues.
 - **`publishConfig.registry`** is where the package publishes, and where `setup` and `update` install it from. Without it they use npm's configured registry.
-- **One version for all.** The kernel, `@duyquangnvx/agentcli-setup` and `@duyquangnvx/agentcli-testkit` are released together under one version; setup and the testkit take the kernel and `zod` as peer dependencies, so the CLI runs on exactly one kernel.
+- **One dependency.** Setup, auth and the testkit are subpaths of `@duyquangnvx/agentcli`, `@duyquangnvx/agentcli/setup` and the like, so they always match the kernel and the CLI runs on exactly one kernel.
 
 ## The CLI and the bin
 
@@ -34,7 +33,7 @@ A CLI ships as an npm package whose `bin` runs `cli.main()`, with its Skills and
 ```ts
 import { fileURLToPath } from "node:url";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { globalSetup } from "@duyquangnvx/agentcli-setup";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { z } from "zod";
 
 const status = defineCommand({
@@ -120,7 +119,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { setupLineOf, skillIssues } from "@duyquangnvx/agentcli-setup";
+import { setupLineOf, skillIssues } from "@duyquangnvx/agentcli/setup";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 
@@ -138,7 +137,7 @@ test("the README and the Skill hold the Setup Line", async () => {
 
 ## Check the binary
 
-`checkConformance` from `@duyquangnvx/agentcli-testkit`, a devDependency, runs the built `bin` as a real process and judges every example's calls against the contract. Put `setup` and `update` in its `skip`, since even their dry run asks the registry. [Check a CLI from outside](check-conformance.md) covers it.
+`checkConformance` from `@duyquangnvx/agentcli/testkit` runs the built `bin` as a real process and judges every example's calls against the contract. Put `setup` and `update` in its `skip`, since even their dry run asks the registry. [Check a CLI from outside](check-conformance.md) covers it.
 
 ## Test setup and update
 
@@ -153,7 +152,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { replace } from "@duyquangnvx/agentcli";
-import { type NpmRun, npm } from "@duyquangnvx/agentcli-setup";
+import { type NpmRun, npm } from "@duyquangnvx/agentcli/setup";
 import { cli } from "../src/cli.ts";
 
 const fakeNpm =

@@ -5,7 +5,7 @@
   "scripts": {
     "lint": "biome check --error-on-warnings",
     "format": "biome check --write",
-    "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json --noEmit && tsc -p packages/setup/tsconfig.build.json --noEmit && tsc -p packages/auth/tsconfig.build.json --noEmit && tsc -p packages/testkit/tsconfig.build.json --noEmit",
+    "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json",
     "test": "vitest run",
     "test:pack": "node scripts/test-pack.ts",
     "example": "node --conditions=source examples/todo/todo.ts",
@@ -21,6 +21,7 @@
     "@duyquangnvx/release": "^0.11.1",
     "@types/node": "^22.0.0",
     "lefthook": "^2.2.2",
+    "tsdown": "^0.23.7",
     "typescript": "^5.6.0",
     "vitest": "^5.1.0",
     "zod": "^4.0.0"

@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkConformance } from "@duyquangnvx/agentcli-testkit";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 import { expect, test } from "vitest";
 
 const todo = fileURLToPath(new URL("../todo.ts", import.meta.url));

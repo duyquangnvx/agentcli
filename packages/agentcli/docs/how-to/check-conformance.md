@@ -1,12 +1,8 @@
 # Check a CLI from outside
 
-`cli.run` tests a command in-process, as in [Test a CLI](test-a-cli.md). Some of what a caller relies on shows only in a real process: the real exit code, a call that never ends, stdin left open, a pipe closed early, and the order of stderr and stdout under `2>&1`. `checkConformance` from `@duyquangnvx/agentcli-testkit` spawns your binary for each example and judges every call against [the runtime contract](../contract.md), which names the check behind each rule it shows.
+`cli.run` tests a command in-process, as in [Test a CLI](test-a-cli.md). Some of what a caller relies on shows only in a real process: the real exit code, a call that never ends, stdin left open, a pipe closed early, and the order of stderr and stdout under `2>&1`. `checkConformance` from `@duyquangnvx/agentcli/testkit` spawns your binary for each example and judges every call against [the runtime contract](../contract.md), which names the check behind each rule it shows.
 
-```sh
-npm install --save-dev @duyquangnvx/agentcli-testkit
-```
-
-Install the same version as the kernel: the two are released together, and the testkit takes the kernel and `zod` as peer dependencies.
+The testkit is the `@duyquangnvx/agentcli/testkit` subpath of the kernel package, so a CLI built on agentcli already has it, at the same version as its kernel.
 
 ## The test
 
@@ -16,7 +12,7 @@ Install the same version as the kernel: the two are released together, and the t
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkConformance } from "@duyquangnvx/agentcli-testkit";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
 
@@ -32,7 +28,7 @@ test("the CLI keeps the contract", { timeout: 120_000 }, async () => {
 ```
 
 - **`command`** is the argv that starts the binary. Its first word is found once, through `PATH` and against `cwd`, and every call runs that same file; a script path among the other words is used as it is, so it must be absolute. Each call appends its own words to it.
-- **`skip`** lists command paths, as `--schema` names them, that get no call at all. Put `setup` and `update` from `@duyquangnvx/agentcli-setup` in it: even their dry run asks the npm registry for the latest version. A path that is not a command in `--schema` makes `checkConformance` reject, so a typo never skips nothing.
+- **`skip`** lists command paths, as `--schema` names them, that get no call at all. Put `setup` and `update` from `@duyquangnvx/agentcli/setup` in it: even their dry run asks the npm registry for the latest version. A path that is not a command in `--schema` makes `checkConformance` reject, so a typo never skips nothing.
 - **`env`** is added to the environment of every call but the destructive guard's, which keeps only its `PATH`: a variable your commands declare, a scratch data file, or, as here, a server URL where nothing listens, so an example that calls the server fails fast as `UNAVAILABLE` instead of reaching it. A call otherwise sees only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`, so your own tokens and env file never reach it.
 - **`cwd`** is where the calls run, by default a temporary folder that is removed afterwards. The destructive guard's call always runs in that temporary folder.
 

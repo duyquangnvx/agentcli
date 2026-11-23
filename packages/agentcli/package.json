@@ -3,14 +3,24 @@
   "version": "0.2.0",
   "description": "TypeScript framework for CLIs that agents write and agents call",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+      "default": "./dist/index.mjs"
+    },
+    "./auth": {
+      "source": "./src/auth/index.ts",
+      "default": "./dist/auth.mjs"
+    },
+    "./setup": {
+      "source": "./src/setup/index.ts",
+      "default": "./dist/setup.mjs"
+    },
+    "./testkit": {
+      "source": "./src/testkit/index.ts",
+      "default": "./dist/testkit.mjs"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -18,7 +28,7 @@
     "docs/contract.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsdown",
     "prepack": "pnpm build"
   },
   "peerDependencies": {
@@ -32,10 +42,11 @@
     "registry": "https://registry.npmjs.org/",
     "access": "public",
     "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
+      ".": "./dist/index.mjs",
+      "./auth": "./dist/auth.mjs",
+      "./setup": "./dist/setup.mjs",
+      "./testkit": "./dist/testkit.mjs",
+      "./package.json": "./package.json"
     }
   }
 }
