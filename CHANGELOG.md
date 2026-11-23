@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.4.0 (2026-11-23)
+
 ### Added
 
 - `skillHeaderOf(packageDir, { bin?, start?, registry? })` from `/setup` returns the Skill Header as `{ frontmatter, body }`: an `allowed-tools` line that lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/`, and text that runs `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` `` when the Skill loads, sends the agent to the docs folder it names, starting at `README.md` or `start`, and gives the Setup Line, with what to do when a sandbox refuses it and under nvm, for when the CLI is missing. It throws on a package with no `bin`, an unknown `bin`, several bins without `bin`, or no `agentcli.docs`. Paste it into each `SKILL.md`, move the workflows into the docs folder, and assert the header in a test; see `docs/guides/ship-a-cli.md`.
