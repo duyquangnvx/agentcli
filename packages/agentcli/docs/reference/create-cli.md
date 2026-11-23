@@ -1,0 +1,122 @@
+---
+title: createCli
+description: Assemble commands into a CLI, run it as a bin or in-process, and read its version, docs folder and env file.
+type: reference
+version: 0.3.x
+prerequisites: [index]
+related: [define-command, contract, test-a-cli]
+---
+
+# createCli
+
+`createCli(config)` checks every command definition and returns a `Cli`. Use `cli.main()` as the bin's entry point, `cli.run(argv, options)` to call the CLI in-process from tests, and `cli.schema()` to get what `--schema` prints. This page assumes the [setup](../index.md#install).
+
+```ts
+// cli.ts
+import { fileURLToPath } from "node:url";
+import { createCli } from "@duyquangnvx/agentcli";
+import { add, list, remove } from "./commands.ts";
+import { deploy, status } from "./deploy.ts";
+
+export const cli = createCli({
+  name: "acme",
+  description: "Manage Acme notes and deploys.",
+  packageDir: fileURLToPath(new URL(".", import.meta.url)),
+  commands: { add, list, remove, deploy: { start: deploy, status } },
+});
+```
+
+```ts
+// acme.ts, the file package.json's "bin" names
+import { cli } from "./cli.ts";
+
+await cli.main();
+```
+
+`acme deploy status d-42` calls `status`. `acme --help` lists the commands, and `acme deploy --help` lists the group.
+
+## Config
+
+- **`name`**: the command a caller types. It starts every rendered Command Line and names the [config folder](#the-config-folder).
+- **`commands`**: the Command Tree, a nested object of commands from [`defineCommand`](define-command.md). Every key is a command or group name, and each must be one lowercase kebab-case word. `help <command>` works like `<command> --help` unless the tree has its own `help` command.
+- **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
+- **`version`** or **`packageDir`**, exactly one of the two:
+  - `version: "1.2.0"` sets the version directly.
+  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with the docs folder it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
+
+`createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`.
+
+## The docs folder
+
+`"agentcli": { "docs": "docs" }` in `package.json` declares one folder of Markdown that callers can read. The folder must exist inside the package and be shipped by `"files"`, or `createCli` reports it.
+
+- Root `--help` ends with `Docs: <absolute path>`, followed by one line per `.md` file directly in the folder, with the file's first heading.
+- Root `--schema` adds `docs: { path, files: [{ path, title }] }`.
+- `ctx.cli.docs` holds the absolute path.
+- [`setup`](setup.md) links the folder into each installed Skill as `docs/`.
+
+Put reference material there, such as a file format or the meaning of a field. Put the CLI's workflows in its Skill.
+
+## cli.main
+
+`cli.main(argv = process.argv.slice(2))` runs one call against the real process. It writes stdout and stderr, then exits with the call's exit code. Never call it from a module that tests import.
+
+- Output is JSON when stdout is not a terminal or `--json` is given. Otherwise it is text for a person.
+- It reads the process environment, plus the [env file](#the-env-file).
+- `--input -` reads piped stdin. When stdin is a terminal, it fails as `STDIN_IS_TTY` instead of waiting.
+- SIGINT or SIGTERM aborts `ctx.signal`. A call that ends within 2 s keeps its own outcome. After that, its resources are disposed and it exits 130 (SIGINT) or 143 (SIGTERM). A second signal exits at once.
+- A reader that closes the pipe early, as `| head` does, does not crash the call.
+
+## cli.run
+
+`await cli.run(argv, options)` runs one call in-process without touching `process`, and returns `{ exitCode, stdout, stderr, data?, error?, next?, dryRun? }`. `data`, `error`, `next` and `dryRun` are the parsed JSON of stdout and of the Framework Line. They are set only in JSON mode, which is the default.
+
+| Option | Default | What it does |
+|---|---|---|
+| `env` | `{}` | The environment the call sees. Nothing leaks in from `process.env`. |
+| `envFile` | unset | A path to an env file to read under `env`. When unset, no file is read, and hints do not name one. |
+| `stdin` | unset | What `--input -` reads. When unset, `--input -` fails as `STDIN_IS_TTY`. |
+| `isTTY` | `false` | `true` produces the text a person sees instead of JSON. |
+| `fetch` | global `fetch` | What `ctx.fetch` sends with. Pass a function to fake the server. |
+| `resources` | `[]` | `[replace(resource, fake)]` swaps Resources for fakes. See [defineResource](define-resource.md#replace-in-tests). |
+| `clock` | the system clock | `{ now(), sleep(ms, signal) }`. A fake clock makes a Job Command's wait finish instantly. |
+| `signal` | never aborts | Cancels the call as `main` does on a signal. Abort it with `"SIGINT"` or `"SIGTERM"` as the reason. |
+
+```ts
+import { cli } from "./cli.ts";
+
+const { exitCode, data, error } = await cli.run(["remove", "3", "--confirm", "3"], {
+  env: { NOTES_FILE: "/tmp/notes.json" },
+});
+```
+
+[Test a CLI](../guides/test-a-cli.md) shows complete tests.
+
+## cli.schema
+
+`cli.schema()` returns the `CliDescription` that root `--schema` prints: `name`, `version`, `description`, `globalFlags`, the framework's `errors`, every command with its JSON Schemas, env, errors, examples and effect, and `docs` when a docs folder is declared.
+
+## The config folder
+
+`configDir({ name }, env)` returns the CLI's config folder. That is `$XDG_CONFIG_HOME/<name>` when `XDG_CONFIG_HOME` is set and not empty, else `$HOME/.config/<name>`, using the user's home folder when `HOME` is unset or empty. The env file, the [auth](auth.md) token store and the [setup](setup.md) record live there.
+
+A command that keeps its own files there declares the variables `configDir` reads by spreading `ConfigDirEnv`:
+
+```ts
+import { ConfigDirEnv, configDir, defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+export const where = defineCommand({
+  description: "Print the folder this CLI keeps its files in.",
+  input: z.object({}),
+  output: z.string(),
+  env: ConfigDirEnv,
+  run: (_input, ctx) => configDir(ctx.cli, ctx.env),
+});
+```
+
+## The env file
+
+Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
+
+The env file is where an Operator puts settings and secrets once, so that an agent does not have to pass them on every call. A Target never comes from it.

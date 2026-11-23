@@ -1,0 +1,79 @@
+---
+title: testkit
+description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance.
+type: reference
+version: 0.3.x
+prerequisites: [index]
+related: [contract, test-a-cli]
+---
+
+# testkit
+
+`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. This page assumes the [setup](../index.md#install).
+
+```ts
+// test/conformance.test.ts
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
+import { expect, test } from "vitest";
+
+const bin = fileURLToPath(new URL("../notes.ts", import.meta.url));
+const fixture = fileURLToPath(new URL("./fixtures/notes.json", import.meta.url));
+
+test("the CLI keeps the agentcli Contract", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "notes-conformance-"));
+  try {
+    const store = join(dir, "notes.json");
+    await copyFile(fixture, store);
+    const { failures } = await checkConformance({
+      command: [process.execPath, bin],
+      env: { NOTES_FILE: store },
+      skip: ["setup", "update"],
+    });
+    expect(failures).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+```
+
+It resolves to `{ ran, failures }`. `ran` lists each check that judged at least one call, so a check missing from it found nothing to judge, such as `destructive-guard` in a CLI with no destructive command. Each failure is `{ check, argv, expected, actual }`. It needs POSIX process groups and signals, so it throws on Windows. To run a `.ts` bin, use Node 23.6 or later, or put `tsx` in `command`, as in `["npx", "tsx", bin]`.
+
+## Options
+
+- **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
+- **`env`**: added to each call's minimal environment, which holds only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`. Give it what your examples need, such as a scratch store.
+- **`cwd`**: where calls run. The default is the temporary folder.
+- **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
+
+## What it calls
+
+- Each example of each command, or a bare call when a command has no examples. Read commands run for real, so their examples must succeed against the `env` you pass. Write and destructive examples run with `--dry-run`, and Job Commands with `--wait 0`.
+- The first example of each List Command again, with `--limit 1`.
+- Each destructive example again, without `--dry-run`, to see it refused.
+- An example that already has `--dry-run`, or `--confirm` on a destructive command, is reported, because the testkit adds those flags itself.
+
+## Checks
+
+| Check | Fails when |
+|---|---|
+| `deadline` | A call does not exit within 10 s. |
+| `output-limit` | A call writes more than 4 MiB to a stream. |
+| `schema` | `--schema` is not a valid description, or an example does not run its own command. |
+| `help` | `--help` does not exit 0 with text on stdout. |
+| `stdout-json` | A successful call's stdout is not one JSON value. |
+| `error-line` | A failed call does not end stderr with a valid Error Line, or its exit code does not match the code's Exit Class. |
+| `internal-error` | A call fails as `INTERNAL`. |
+| `undeclared-code` | A call fails with a code that neither the framework nor the command publishes. |
+| `no-ansi` | Piped output holds ANSI escapes. |
+| `usage-exit` | An unknown command or flag does not exit 2. |
+| `stdin-closed` | A call does not exit within its deadline when stdin is an open pipe that nobody writes to. |
+| `pipe-closed` | A call misbehaves or hangs when its stdout or its stderr is closed early. |
+| `list-limit` | `--limit 1` returns more than one item, or a `next` whose command runs no command in `--schema`. |
+| `destructive-guard` | A dry run lacks its `dryRun` line, or a destructive call without `--confirm` is not refused with `CONFIRMATION_REQUIRED`. |
+| `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
+| `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
+| `sigterm-grace` | A call that runs for 3 s or more is sent SIGTERM after 2 s. It fails when it is killed by the signal instead of exiting on its own, or when it is still running 5 s later. |

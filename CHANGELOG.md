@@ -6,6 +6,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
+- **Breaking:** the docs shipped in the package are rewritten for coding agents and moved. Start at `docs/index.md`, which covers setup, a first CLI and the page list. The reference pages are `docs/reference/` (`define-command.md`, `create-cli.md`, `define-resource.md`, `contract.md`, `auth.md`, `setup.md` and `testkit.md`), and the guides are `docs/guides/ship-a-cli.md` and `docs/guides/test-a-cli.md`. `docs/contract.md` is now `docs/reference/contract.md`, and `docs/how-to/` is gone. The README has an `AGENTS.md` snippet that points a project's agent at the installed docs.
 - **Breaking:** setup, auth and the testkit are subpaths of `@duyquangnvx/agentcli` instead of their own packages: import `@duyquangnvx/agentcli/setup`, `@duyquangnvx/agentcli/auth` and `@duyquangnvx/agentcli/testkit`, and remove `@duyquangnvx/agentcli-setup`, `@duyquangnvx/agentcli-auth` and `@duyquangnvx/agentcli-testkit` from `package.json`. Their exports are unchanged, and every entry shares one copy of the kernel. The package's files are now `dist/index.mjs`, `dist/setup.mjs`, `dist/auth.mjs` and `dist/testkit.mjs` with `.d.mts` types, built by tsdown; a deep import into `dist/` breaks.
 
 ## v0.2.0 (2026-11-23)

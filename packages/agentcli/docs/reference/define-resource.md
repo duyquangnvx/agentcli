@@ -1,0 +1,84 @@
+---
+title: defineResource
+description: Share a client, connection or lock between commands, created once per call and always released, and replace it with a fake in tests.
+type: reference
+version: 0.3.x
+prerequisites: [index]
+related: [define-command, create-cli, test-a-cli]
+---
+
+# defineResource
+
+`defineResource({ env, errors, uses, create, dispose })` defines a value that commands share and must release, such as a database client or an API client. A command lists the Resources it needs in `uses`, and each one appears on `ctx` under its key, typed from what `create` returns. This page assumes the [setup](../index.md#install).
+
+```ts
+// db.ts
+import { DatabaseSync } from "node:sqlite";
+import { defineCommand, defineResource } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+export interface NotesDb {
+  count(): number;
+}
+
+export const db = defineResource({
+  env: z.object({ NOTES_DB: z.string().describe("Path to the SQLite database") }),
+  create: (ctx): { notes: NotesDb; close(): void } => {
+    ctx.log(`opening ${ctx.env.NOTES_DB}`);
+    const database = new DatabaseSync(ctx.env.NOTES_DB);
+    database.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)");
+    const counted = database.prepare("SELECT count(*) AS count FROM notes");
+    return {
+      notes: { count: () => Number(counted.get()?.count) },
+      close: () => database.close(),
+    };
+  },
+  dispose: (value) => value.close(),
+});
+
+export const count = defineCommand({
+  description: "Count the notes.",
+  input: z.object({}),
+  output: z.object({ count: z.number() }),
+  uses: { db },
+  run: (_input, ctx) => ({ count: ctx.db.notes.count() }),
+});
+```
+
+`NOTES_DB=/tmp/notes.db acme count` prints `{"count":0}`. stderr shows `opening /tmp/notes.db` before it. Without `NOTES_DB` the call fails as `MISSING_ENV` before `create` runs. `count` does not declare `NOTES_DB` itself.
+
+## Lifecycle
+
+1. The framework checks the environment of the command and of every Resource it reaches.
+2. It runs `create` once per call for each Resource the command uses, directly or through other Resources. Each runs after the Resources it uses, and a Resource used twice is still created once. All of this happens before `plan` or `run`.
+3. The command runs.
+4. Once the call ends, however it ends (success, failure, a throw or a signal), the framework runs each `dispose` in reverse order. Each `dispose` gets 2 s. A `dispose` that throws or overruns is logged to stderr and never changes the call's outcome.
+
+A Resource that throws in `create` fails the call. Resources created before it are still disposed. To fail with a declared code, `throw ctx.fail(code, message)`.
+
+## What a Resource declares
+
+- **`env`**: the variables `create` reads. They join the `env` of every command that uses the Resource, including through other Resources. So `MISSING_ENV`, `ctx.env`, help and `--schema` all cover them.
+- **`errors`**: Error Codes the Resource fails with. They join every command that uses it, so the command's `ctx.fail` can throw them too, and `--schema` publishes them on the command.
+- **`uses`**: other Resources that `create` needs, put on its `ctx` under their keys.
+- **`create(ctx)`**: returns the value, or a promise of it. Its `ctx` has `env`, `log`, `fetch`, `signal`, `clock`, `cli` and `fail`, as described in [the ctx](define-command.md#the-ctx). While a command's `plan` runs, its `fetch` may only read.
+- **`dispose(value, ctx)`**: optional. Its `ctx` has `log` and a `signal` that aborts when the 2 s grace runs out.
+
+A `uses` key cannot be the name of a field the Context already has: `env`, `log`, `fetch`, `openFile`, `signal`, `fail`, `cli`, `page`, `resume`, `again` or `clock`. A Resource that is `undefined` at `createCli` time, which usually means a circular import, is reported.
+
+## Replace in tests
+
+`replace(resource, fake)` swaps a Resource for a value in `cli.run`. `fake` is type-checked against what `create` returns. A replaced Resource, and any Resource that only it uses, is neither created nor disposed, and none of their variables are required.
+
+```ts
+import { replace } from "@duyquangnvx/agentcli";
+import { cli } from "./cli.ts";
+import { db } from "./db.ts";
+
+const result = await cli.run(["count"], {
+  resources: [replace(db, { notes: { count: () => 7 }, close: () => {} })],
+});
+// result.exitCode is 0 and result.data is { count: 7 }; NOTES_DB was not needed.
+```
+
+Have `create` return a small interface of your own, as `db` does above, rather than the raw client. Then a fake is a plain object, with no cast.
