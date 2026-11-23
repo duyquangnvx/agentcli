@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { createCli, defineCommand } from "../src/index.ts";
+import { type CtxFetch, createCli, defineCommand } from "../src/index.ts";
 
 const URL_BASE = "https://api.example.com";
 
@@ -333,6 +333,35 @@ test("a GET from plan and a POST from apply are sent", async () => {
   const r = await publishing("GET").run(["publish"], { fetch: recording(sent) });
   expect(r.exitCode).toBe(0);
   expect(sent).toEqual(["GET /plan", "POST /apply"]);
+});
+
+test("a ctx.fetch kept from plan POSTs when apply calls it, as apply's phase allows", async () => {
+  const sent: string[] = [];
+  let kept: CtxFetch | undefined;
+  const keeping = createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      publish: defineCommand({
+        description: "Publish a post.",
+        input: z.object({}),
+        output: z.null(),
+        effect: "write",
+        examples: [{ input: {} }],
+        plan(_input, ctx) {
+          kept = ctx.fetch;
+          return {};
+        },
+        async apply() {
+          await kept?.(`${URL_BASE}/apply`, { method: "POST" });
+          return null;
+        },
+      }),
+    },
+  });
+  const r = await keeping.run(["publish"], { fetch: recording(sent) });
+  expect(r.exitCode).toBe(0);
+  expect(sent).toEqual(["POST /apply"]);
 });
 
 const DISCARD_PORT = 9;

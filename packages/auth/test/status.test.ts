@@ -17,6 +17,16 @@ test("status reads signedIn: false when signed out, and also with only a pending
   expect((await cli.run(["auth", "status"], { env })).data).toEqual({ signedIn: false });
 });
 
+test("status and logout read a config folder under a file as signed out", async () => {
+  const home = await scratch();
+  await writeFile(join(home, "file"), "");
+  const env = { XDG_CONFIG_HOME: join(home, "file", "config") };
+  const status = await cli.run(["auth", "status"], { env });
+  const logout = await cli.run(["auth", "logout"], { env, fetch: noServer().fetch });
+  expect(logout.data).toEqual({ cleared: false, revoked: false });
+  expect(status.data).toEqual({ signedIn: false });
+});
+
 test("status reads source: store with expiresAt for a stored Token Set, also once it is past expiresAt", async () => {
   const home = await scratch();
   await storeTokens(home, {

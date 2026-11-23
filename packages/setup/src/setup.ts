@@ -8,7 +8,7 @@ import {
   defineCommand,
 } from "@duyquangnvx/agentcli";
 import { z } from "zod";
-import { declarationIssues } from "./declared.ts";
+import { declaredSkillIssues } from "./declared.ts";
 import {
   isDenied,
   notGlobalInstall,
@@ -120,7 +120,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
 
 const registrySkills = async (calls: PackageNpm, name: string, version: string) => {
   const skills = await calls.skillsOf(version);
-  const issues = declarationIssues(skills);
+  const issues = declaredSkillIssues(skills);
   if (issues.length > 0) throw skillInvalid(issues, `${name}@${version} on the registry`);
   return skills;
 };

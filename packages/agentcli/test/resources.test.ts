@@ -1,13 +1,17 @@
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import {
+  type AgainContext,
   CliError,
   createCli,
   defineCommand,
   defineResource,
+  type ListContext,
   type Resource,
+  type ResumeContext,
   replace,
 } from "../src/index.ts";
+import type { RESERVED_KEYS } from "../src/resource.ts";
 
 interface Db {
   query(sql: string): string[];
@@ -99,6 +103,14 @@ test("ctx carries only the resources a command lists, typed from create", () => 
       return null;
     },
   });
+});
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+test("the reserved uses keys are exactly the fields of the Contexts a command receives", () => {
+  type ContextKeys = keyof (ListContext & ResumeContext<z.ZodObject> & AgainContext<z.ZodType>);
+  const same: Same<ContextKeys, (typeof RESERVED_KEYS)[number]> = true;
+  expect(same).toBe(true);
 });
 
 test("a uses key naming a Context field is a type error and a createCli issue", () => {
@@ -645,7 +657,7 @@ test("a resource's fail with run puts Run: and that command's real path in the h
   expect(r.error?.hint).toBe("Sign in first. Run: x account login --scope 'repo read'");
 });
 
-test("a resource's fail with run naming a command outside the CLI fails as INTERNAL, naming a fail's run", async () => {
+test("a resource's fail with run naming a command outside the CLI fails as OUTPUT_INVALID, naming a fail's run", async () => {
   const login = defineCommand({
     description: "Sign in.",
     input: z.object({}),
@@ -667,7 +679,7 @@ test("a resource's fail with run naming a command outside the CLI fails as INTER
   });
   const r = await createCli({ name: "x", version: "1.0.0", commands: { show } }).run(["show"]);
   expect(r.exitCode).toBe(1);
-  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
   expect(r.error?.message).toMatch(/A fail's run names a command that is not in this CLI/);
   expect(r.error?.message).not.toMatch(/ctx\.fail/);
 });
@@ -682,4 +694,40 @@ test("a resource's create gets ctx.cli, the CLI's name and version, as a command
   });
   const cli = createCli({ name: "acme", version: "2.1.0", commands: { show } });
   expect((await cli.run(["show"])).data).toBe("acme@2.1.0");
+});
+
+test("a dry run or a read job whose call no shell argument can carry fails before creating a resource", async () => {
+  const events: string[] = [];
+  const db = recordingDb(events);
+  const input = z.object({ id: z.string().describe("Id") });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      add: defineCommand({
+        description: "Add.",
+        input,
+        output: z.null(),
+        effect: "write",
+        uses: { db },
+        examples: [{ input: { id: "a" } }],
+        plan: () => ({}),
+        apply: () => null,
+      }),
+      poll: defineCommand({
+        description: "Poll.",
+        input,
+        output: z.string(),
+        uses: { db },
+        job: { done: () => true },
+        examples: [{ input: { id: "a" } }],
+        run: () => "done",
+      }),
+    },
+  });
+  const options = { env: DB_ENV, stdin: '{"id":"a\\u0000b"}' };
+  const dryRun = await cli.run(["add", "--input", "-", "--dry-run"], options);
+  const polled = await cli.run(["poll", "--input", "-"], options);
+  expect([dryRun.error?.code, polled.error?.code]).toEqual(["INVALID_INPUT", "INVALID_INPUT"]);
+  expect(events).toEqual([]);
 });

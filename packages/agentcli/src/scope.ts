@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { Context } from "./command.ts";
 import {
   type Compiled,
   type CompiledEnv,
@@ -9,9 +10,8 @@ import {
 } from "./compile.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
-import type { Clock } from "./job.ts";
+import { openFile } from "./files.ts";
 import type { Outcome, SignalName } from "./output.ts";
-import type { CliInfo } from "./package.ts";
 import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
@@ -46,26 +46,28 @@ export function activeResources(
 export const activeEnv = (command: Compiled, resources: readonly CompiledResource[]): CompiledEnv =>
   envOf([...command.ownEnv, ...resources.flatMap(({ env }) => (env ? [env] : []))]);
 
+/** The Context fields a command and its resources share. */
+export type Shared = Pick<
+  ResourceContext<ErrorCodes, EnvValues>,
+  "log" | "fetch" | "signal" | "clock" | "cli" | "fail"
+>;
+
 export interface ScopeOptions {
   /** In creation order. */
   readonly resources: readonly CompiledResource[];
   readonly replaced: ReadonlyMap<Resource, unknown>;
   /** Each declaration's parsed variables. */
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
-  readonly fetch: CtxFetch;
-  readonly signal: AbortSignal;
-  readonly clock: Clock;
-  readonly cli: CliInfo;
-  readonly fail: ResourceContext<ErrorCodes, EnvValues>["fail"];
-  readonly log: (message: string) => void;
+  /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
+  readonly shared: Shared;
   readonly cancellation: Pick<Cancellation, "adopt">;
 }
 
 /** What the command's runner gets from the scope. */
 export interface Scope {
-  /** The values of `uses`, as Context fields. */
-  values(uses: readonly Used[]): Readonly<Record<string, unknown>>;
-  /** Runs `plan`, with every resource's `fetch` read-only meanwhile. */
+  /** The Context of a command with these `uses`, their values among its fields. */
+  context(uses: readonly Used[]): Context<ErrorCodes, EnvValues>;
+  /** Runs `plan`, with every `fetch` of the call read-only meanwhile. */
   planning<T>(plan: () => Promise<T>): Promise<T>;
   /** Throws `Cancelled` once the call is cancelled or the scope is closing; called right before `run`, `plan`, `apply` or the first check starts. */
   proceed(): void;
@@ -173,17 +175,23 @@ export async function inScope(
   options: ScopeOptions,
   work: (scope: Scope) => Promise<Outcome>,
 ): Promise<Outcome> {
-  const { signal, log } = options;
+  const { signal, log } = options.shared;
   const values = new Map<Resource, unknown>(options.replaced);
   let created: readonly Created[] = [];
   let closing: Promise<void> | undefined;
   let planning = false;
   const fetch: CtxFetch = (input, init) =>
-    (planning ? readOnly(options.fetch) : options.fetch)(input, init);
+    (planning ? readOnly(options.shared.fetch) : options.shared.fetch)(input, init);
+  const shared: Shared = { ...options.shared, fetch };
   const valuesOf = (uses: readonly Used[]): Readonly<Record<string, unknown>> =>
     Object.fromEntries(uses.map(([key, resource]) => [key, values.get(resource)]));
   const scope: Scope = {
-    values: valuesOf,
+    context: (uses) => ({
+      ...valuesOf(uses),
+      ...shared,
+      env: Object.assign({}, ...options.env.values()),
+      openFile,
+    }),
     proceed() {
       if (signal.aborted || closing) throw new Cancelled(signalOf(signal));
     },
@@ -209,13 +217,8 @@ export async function inScope(
       if (signal.aborted || closing) return { kind: "cancelled", signal: signalOf(signal) };
       const value = await resource.create({
         ...valuesOf(resource.uses),
+        ...shared,
         env: (resource.env && options.env.get(resource.env)) ?? {},
-        log,
-        fetch,
-        signal,
-        clock: options.clock,
-        cli: options.cli,
-        fail: options.fail,
       });
       if (closing) {
         // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.

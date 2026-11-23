@@ -656,10 +656,10 @@ test("on the system clock a wait leaves no timer or signal listener behind, whet
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("a read job whose call no shell argument can carry fails as INVALID_INPUT rather than hand back a broken next", async () => {
+test("a read job whose call no shell argument can carry fails as INVALID_INPUT before its first check", async () => {
   const { clock } = fakeClock();
-  const { fetch } = server(["running"]);
-  const r = await deploys().cli.run(["deploy", "status", "--input", "-", "--wait", "0"], {
+  const { fetch, requests } = server(["running"]);
+  const r = await deploys().cli.run(["deploy", "status", "--input", "-", "--wait", "5"], {
     fetch,
     clock,
     env,
@@ -667,8 +667,9 @@ test("a read job whose call no shell argument can carry fails as INVALID_INPUT r
   });
   expect([r.exitCode, r.error?.code]).toEqual([2, "INVALID_INPUT"]);
   expect(r.error?.message).toBe(
-    "A job still running hands back its call as a Command Line, but this one does not survive its command line: --id holds a NUL character, which a shell argument cannot carry.",
+    "A read job hands back its call as a Command Line when its wait ends, but this one does not survive its command line: --id holds a NUL character, which a shell argument cannot carry.",
   );
+  expect(requests).toEqual([]);
 });
 
 test("no check starts at or after the deadline, even when a sleep ends late", async () => {

@@ -4,8 +4,8 @@ import type { Clock } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
 import { installSkill, type SkillSource } from "./skill.ts";
-import { initProblemOfLine, readStream, type Trace } from "./stream.ts";
-import type { Task } from "./suite.ts";
+import { type BashCall, initProblemOfLine, readStream, type Trace } from "./stream.ts";
+import type { ShellCall, Task } from "./suite.ts";
 import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -113,12 +113,17 @@ const shim = (entry: string): string =>
 const unobserved = (task: Task): Recorded | null =>
   task.observation === undefined ? null : { label: task.observation.label, value: null };
 
+const shellCallOf = ({ command, result }: BashCall): ShellCall => ({
+  command,
+  ran: result.kind === "result" ? !result.isError : null,
+});
+
 type Observation = { readonly recorded: Recorded | null } | { readonly problem: Outcome };
 
 async function observationOf(task: Task, trace: Trace): Promise<Observation> {
   const { observation } = task;
   if (observation === undefined) return { recorded: null };
-  const observed = await called(Observed, () => observation.observe(trace.calls));
+  const observed = await called(Observed, () => observation.observe(trace.calls.map(shellCallOf)));
   if (observed.kind !== "ok") {
     return { problem: { kind: "error", reason: `observation-${observed.kind}` } };
   }

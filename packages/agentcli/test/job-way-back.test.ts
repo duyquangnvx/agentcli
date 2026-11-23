@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { BUG_HINT } from "../src/errors.ts";
 import { CliError, type Clock, createCli, defineCommand } from "../src/index.ts";
 
 // Once a write job's apply has returned ctx.resume, every way the call ends leads back to the job.
@@ -170,7 +171,7 @@ test("a status call apply resumes with that its command rejects fails as OUTPUT_
     code: "OUTPUT_INVALID",
     message:
       '"x start" started a job, but the status call it resumes with fails the input schema: id: Too small: expected string to have >=2 characters',
-    hint: 'The job was started; check on it with "x status" and the input in details.job.',
+    hint: `${BUG_HINT} The job was started; check on it with "x status" and the input in details.job.`,
     details: { job: { command: "x status", input: { id: "a" } } },
     retryable: false,
   });
@@ -290,3 +291,35 @@ test.each([1, 2, 3, 4, 5])(
     expect([r.exitCode, r.error?.code]).toEqual([130, "CANCELLED"]);
   },
 );
+
+test("a status command rejecting ctx.resume's input fails with the way back as its hint and no usage line", async () => {
+  const status = defineCommand({
+    description: "Show.",
+    input: z.object({ id: z.string().describe("Id") }),
+    output: z.string(),
+    errors: { UNKNOWN_ID: { exit: "usage", description: "No job has that id." } },
+    job: { done: () => true },
+    examples: [{ input: { id: "d7" } }],
+    run: () => {
+      throw new CliError("UNKNOWN_ID", "No job d7.");
+    },
+  });
+  const start = defineCommand({
+    description: "Start.",
+    input: z.object({}),
+    effect: "write",
+    job: { resume: status },
+    examples: [{ input: {} }],
+    plan: () => ({}),
+    apply: (_changes, ctx) => ctx.resume({ id: "d7" }),
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { start, status } });
+  const r = await cli.run(["start"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toEqual({
+    code: "UNKNOWN_ID",
+    message: "No job d7.",
+    hint: BACK,
+    retryable: false,
+  });
+});

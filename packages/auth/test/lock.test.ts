@@ -22,11 +22,11 @@ import {
   type LockContext,
   type LockStep,
   withLock,
-  writeTokenSet,
-} from "../src/store.ts";
+} from "../src/lock.ts";
+import { openStore, type TokenSet } from "../src/store.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 
-// Nothing public writes the store or takes its lock until login and refresh land, so these lines test the store at its own interface.
+// Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.
 
 const MODE_BITS = 0o777;
 const MS_PER_S = 1000;
@@ -89,6 +89,12 @@ const steppedClock = () => {
   return { clock, pass: (ms: number) => (now += ms), nextSleep };
 };
 
+const storeIn = (dir: string) =>
+  openStore(dir, { unreadable, busy }, { clock: fakeClock().clock, signal: never });
+
+const writeTokens = (dir: string, set: TokenSet): Promise<void> =>
+  storeIn(dir).locked((writer) => writer.writeTokens(set));
+
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
   clock,
   signal: never,
@@ -110,22 +116,14 @@ const stopAt = (step: LockStep, reached: () => void, resume: Promise<void>) => {
 
 test("auth/ is made 0700, also when it already existed as 0755, and tokens.json is 0600", async () => {
   const fresh = await scratch();
-  await writeTokenSet(
-    authDir(fresh),
-    { accessToken: "a-1", id: "set-1", afterRejection: false },
-    unreadable,
-  );
+  await writeTokens(authDir(fresh), { accessToken: "a-1", id: "set-1", afterRejection: false });
   expect(await modeOf(authDir(fresh))).toBe(0o700);
   expect(await modeOf(join(authDir(fresh), "tokens.json"))).toBe(0o600);
 
   const loose = await scratch();
   await mkdir(authDir(loose), { recursive: true });
   await chmod(authDir(loose), 0o755);
-  await writeTokenSet(
-    authDir(loose),
-    { accessToken: "a-1", id: "set-1", afterRejection: false },
-    unreadable,
-  );
+  await writeTokens(authDir(loose), { accessToken: "a-1", id: "set-1", afterRejection: false });
   expect(await modeOf(authDir(loose))).toBe(0o700);
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
     token: "a-1",
@@ -137,11 +135,7 @@ test("tokens.json is 0600 even under a umask that takes the owner's write bit", 
   await mkdir(authDir(home), { recursive: true });
   const before = process.umask(0o277);
   try {
-    await writeTokenSet(
-      authDir(home),
-      { accessToken: "a-1", id: "set-1", afterRejection: false },
-      unreadable,
-    );
+    await writeTokens(authDir(home), { accessToken: "a-1", id: "set-1", afterRejection: false });
   } finally {
     process.umask(before);
   }
@@ -164,11 +158,7 @@ test("an auth/ that is a symlink fails writes and the lock as unreadable, and it
   await mkdir(join(authDir(home), ".."), { recursive: true });
   await symlink(target, authDir(home));
   await expect(
-    writeTokenSet(
-      authDir(home),
-      { accessToken: "a-1", id: "set-1", afterRejection: false },
-      unreadable,
-    ),
+    writeTokens(authDir(home), { accessToken: "a-1", id: "set-1", afterRejection: false }),
   ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
   await expect(
     withLock(authDir(home), lockCtx(fakeClock().clock), async () => {}),
@@ -184,7 +174,9 @@ test("concurrent writes each use a temporary name of their own: one whole file i
     id: "set-1",
     afterRejection: false,
   }));
-  await Promise.all(sets.map((set) => writeTokenSet(authDir(home), set, unreadable)));
+  await storeIn(authDir(home)).locked(async (writer) => {
+    await Promise.all(sets.map((set) => writer.writeTokens(set)));
+  });
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
   const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } });
   expect(sets.map((set) => set.accessToken)).toContain(
@@ -196,11 +188,7 @@ test("a write whose rename fails leaves no temporary file behind", async () => {
   const home = await scratch();
   await mkdir(join(authDir(home), "tokens.json"), { recursive: true });
   await expect(
-    writeTokenSet(
-      authDir(home),
-      { accessToken: "a-1", id: "set-1", afterRejection: false },
-      unreadable,
-    ),
+    writeTokens(authDir(home), { accessToken: "a-1", id: "set-1", afterRejection: false }),
   ).rejects.toThrow();
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
 });
@@ -418,4 +406,43 @@ test("a call cancelled, or past its wait, as it takes the lock releases it and f
     expect(ran).toBe(false);
     expect(existsSync(lockPath(dir))).toBe(false);
   }
+});
+
+// The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
+test("the store writes and clears a token set or device flow only inside locked", async () => {
+  const store = storeIn(authDir(await scratch()));
+  // @ts-expect-error writing exists only on what locked hands its work
+  store.writeTokens;
+  // @ts-expect-error clearing exists only on what locked hands its work
+  store.clearTokens;
+  // @ts-expect-error writing exists only on what locked hands its work
+  store.writeDevice;
+  // @ts-expect-error clearing exists only on what locked hands its work
+  store.clearDevice;
+  const set = { accessToken: "a-1", id: "set-1", afterRejection: false };
+  await store.locked((writer) => writer.writeTokens(set));
+  expect(await store.tokens()).toEqual(set);
+  await store.locked((writer) => writer.clearTokens());
+  expect(await store.tokens()).toBeNull();
+});
+
+test("a writer kept past its locked work refuses to write or clear", async () => {
+  const store = storeIn(authDir(await scratch()));
+  const kept = await store.locked(async (writer) => writer);
+  const set = { accessToken: "a-1", id: "set-1", afterRejection: false };
+  await expect(kept.writeTokens(set)).rejects.toThrow(/lock/);
+  await expect(kept.clearDevice()).rejects.toThrow(/lock/);
+  expect(await store.tokens()).toBeNull();
+});
+
+test("inspect reads a store whose folder's parent is a file as absent, without throwing", async () => {
+  const home = await scratch();
+  await writeFile(join(home, "config"), "");
+  const store = storeIn(join(home, "config", "auth"));
+  expect(await store.inspect()).toEqual({
+    folder: "absent",
+    tokens: { kind: "absent" },
+    device: { kind: "absent" },
+    lockDamaged: false,
+  });
 });

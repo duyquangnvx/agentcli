@@ -1,17 +1,10 @@
 import { text } from "node:stream/consumers";
-import { type Command, type CommandTree, isCommand } from "./command.ts";
-import {
-  GROUP_GRAMMAR,
-  hasHelpAlias,
-  offeredLine,
-  parse,
-  resolve,
-  wantsJson,
-} from "./command-line.ts";
+import { type CommandTree, isCommand } from "./command.ts";
+import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
-import { classify, errnoOf, type Failure, JobStarted, type WayBack } from "./errors.ts";
+import { classify, errnoOf, type WayBack } from "./errors.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -36,7 +29,7 @@ import {
 import { type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
-import { commandIssues, commandLineIssue } from "./validate.ts";
+import { commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
 export type CliConfig = {
@@ -116,6 +109,8 @@ interface Reply {
 }
 
 interface Called extends Reply {
+  /** The words that named a command or group, as far as they resolved. */
+  readonly path: readonly string[];
   /** The command the words named, when they named one. */
   readonly command: Compiled | undefined;
 }
@@ -128,7 +123,6 @@ interface Started {
 
 interface JobWatch {
   start(command: Compiled, way: WayBack): void;
-  started(): Started | undefined;
 }
 
 /** A CLI given a `version` has no package to read. */
@@ -211,32 +205,9 @@ export function createCli(config: CliConfig): Cli {
     return undefined;
   }
 
-  const lineOf = (definition: Command, input: Readonly<Record<string, unknown>>): string => {
-    const named = tree.of(definition);
-    if (!named) throw new Error("A fail's run names a command that is not in this CLI.");
-    const issue = commandLineIssue(named, input, labelOf(named.path));
-    if (issue) throw new Error(`A fail's run input for "${labelOf(named.path)}" ${issue}`);
-    return offeredLine(config.name, named, input);
-  };
-
-  /** A thrown value as the failure the caller sees; a usage failure without a hint is told how to call the command. */
-  function failureOf(
-    error: unknown,
-    path: readonly string[],
-    command?: Compiled,
-    way?: WayBack,
-  ): Failure {
-    // Once a write job's apply started a job, a failure points back at it, never at the write.
-    const failed = way ? new JobStarted(error, way) : error;
-    const failure = classify(failed, command?.errors ?? {}, labelOf(path));
-    return failure.exit === "usage" && failure.hint === undefined
-      ? { ...failure, hint: usageHint(cli, path, command) }
-      : failure;
-  }
-
   async function call(
     argv: readonly string[],
-    context: Omit<Runtime, "commandLine" | "cli" | "onStarted">,
+    context: Omit<Runtime, "compiledOf" | "cli" | "onStarted">,
     job: JobWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
@@ -248,27 +219,27 @@ export function createCli(config: CliConfig): Cli {
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
       const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
-      if (!command) return { ...groupReply(path, parsed.switches, context.envFile), command };
+      if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
       const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
-      if (reply) return { ...reply, command };
+      if (reply) return { ...reply, path, command };
       return {
         outcome: await invoke(command, parsed, label, {
           ...context,
           cli,
-          commandLine: lineOf,
+          compiledOf: (definition) => tree.of(definition),
           onStarted: (way) => job.start(called, way),
         }),
+        path,
         command,
         render: parsed.options.fields === undefined ? command.render : undefined,
       };
     } catch (error) {
       if (error instanceof Cancelled) {
-        const started = job.started()?.way;
-        return { outcome: { kind: "cancelled", signal: error.signal, started }, command };
+        return { outcome: { kind: "cancelled", signal: error.signal }, path, command };
       }
-      const failure = failureOf(error, path, command, job.started()?.way);
-      return { outcome: { kind: "failed", failure }, command };
+      const failure = classify(error, command?.errors ?? {}, labelOf(path));
+      return { outcome: { kind: "failed", failure }, path, command };
     }
   }
 
@@ -286,7 +257,6 @@ export function createCli(config: CliConfig): Cli {
       start: (command, way) => {
         started = { command, way };
       },
-      started: () => started,
     };
     const called = await Promise.race([
       call(
@@ -308,18 +278,19 @@ export function createCli(config: CliConfig): Cli {
       cancellation.expired.then(
         (cancelled): Called =>
           started
-            ? { outcome: { ...cancelled, started: started.way }, command: started.command }
-            : { outcome: cancelled, command: undefined },
+            ? { outcome: cancelled, path: started.command.path, command: started.command }
+            : { outcome: cancelled, path: [], command: undefined },
       ),
     ]);
     cancellation.stop();
     ended = true;
-    const { outcome, command, render } = called;
+    const { outcome, path, command, render } = called;
     const { stdout, stderr, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
       label: command ? labelOf(command.path) : config.name,
+      usage: usageHint(cli, path, command),
       started: started?.way,
     });
     stderr.forEach(io.err);

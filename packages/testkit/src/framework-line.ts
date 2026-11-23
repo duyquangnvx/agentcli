@@ -16,7 +16,7 @@ const ErrorLine = z.strictObject({
 const JsonObject = z.record(z.string(), z.unknown());
 const NamesACommand = z.object({ command: z.string() });
 
-export type CommandLine =
+export type NamedCall =
   | { readonly kind: "none" }
   | { readonly kind: "malformed"; readonly line: string }
   | { readonly kind: "command"; readonly command: string };
@@ -46,7 +46,7 @@ export function errorCodeOf(stderr: string): string | undefined {
   return line.success ? line.data.error.code : undefined;
 }
 
-export function commandLineOf(stderr: string, key: "next" | "dryRun"): CommandLine {
+export function commandLineOf(stderr: string, key: "next" | "dryRun"): NamedCall {
   const last = JsonObject.safeParse(lastJson(stderr));
   if (!last.success || !Object.hasOwn(last.data, key)) return { kind: "none" };
   const named = NamesACommand.safeParse(last.data[key]);

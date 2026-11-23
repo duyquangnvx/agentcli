@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { Mode } from "./batch.ts";
-import type { ShellCall } from "./suite.ts";
 import { NO_TOKENS, sumTokens, type Tokens } from "./tokens.ts";
 
 // Claude Code's stream-json events, read only for the fields the eval needs; every other field passes.
@@ -103,8 +102,8 @@ export interface Trace {
   readonly apiError: string | null;
   readonly resultError: boolean;
   readonly finished: boolean;
-  /** The run's Bash commands, in order. */
-  readonly calls: readonly ShellCall[];
+  /** The run's Bash calls, in stream order, once per id. */
+  readonly calls: readonly BashCall[];
 }
 
 const tokensOf = (usage: Usage): Tokens => ({
@@ -164,31 +163,6 @@ function toolUses(messages: readonly Assistant[]): ContentBlock[] {
   return [...byId.values()];
 }
 
-/** Whether each tool use succeeded, by id: Claude Code's Bash tool marks a result `is_error` when its command exits non-zero. */
-function toolOutcomes(users: readonly User[]): Map<string, boolean> {
-  return new Map(
-    users
-      .flatMap((u) => (typeof u.message.content === "string" ? [] : u.message.content))
-      .flatMap((block): [string, boolean][] => {
-        const result = ToolResult.safeParse(block);
-        return result.success ? [[result.data.tool_use_id, result.data.is_error !== true]] : [];
-      }),
-  );
-}
-
-function bashCalls(
-  uses: readonly ContentBlock[],
-  outcomes: ReadonlyMap<string, boolean>,
-): ShellCall[] {
-  return uses
-    .filter((use) => use.name === "Bash")
-    .flatMap((use) => {
-      const input = BashInput.safeParse(use.input);
-      const ran = use.id === undefined ? null : (outcomes.get(use.id) ?? null);
-      return input.success ? [{ command: input.data.command, ran }] : [];
-    });
-}
-
 /**
  * Reads a run's stream-json lines. Tokens are the result event's `usage`, which Claude Code sums over the main
  * loop's turns; a run cut off before its result is summed from its assistant messages instead.
@@ -218,7 +192,7 @@ export function readStream(lines: readonly string[], mode: Mode, skills: readonl
       (errors.some((error) => error !== RATE_LIMIT_ERROR) ? "unknown" : null),
     resultError: result !== undefined && (result.is_error === true || result.subtype !== SUCCESS),
     finished: result !== undefined,
-    calls: bashCalls(uses, toolOutcomes(events.filter(ofType<User>("user")))),
+    calls: bashCalls(uses, bashResults(events.filter(ofType<User>("user")))),
   };
 }
 
@@ -240,19 +214,23 @@ function bashResultOf(block: z.infer<typeof ToolResult>): BashResult {
   return { kind: "result", isError: block.is_error === true, text };
 }
 
-/** Each Bash tool use in stream order, once per id, with its tool result as Claude Code returned it. */
-export function bashCallsOf(lines: readonly string[]): BashCall[] {
-  const events = lines.map(parseEvent).filter((event) => event !== null);
-  const results = new Map(
-    events
-      .filter(ofType<User>("user"))
+/** Each Bash tool result by its tool use's id, as Claude Code returned it. */
+function bashResults(users: readonly User[]): Map<string, BashResult> {
+  return new Map(
+    users
       .flatMap((u) => (typeof u.message.content === "string" ? [] : u.message.content))
       .flatMap((block): [string, BashResult][] => {
         const result = ToolResult.safeParse(block);
         return result.success ? [[result.data.tool_use_id, bashResultOf(result.data)]] : [];
       }),
   );
-  return toolUses(events.filter(ofType<Assistant>("assistant")))
+}
+
+function bashCalls(
+  uses: readonly ContentBlock[],
+  results: ReadonlyMap<string, BashResult>,
+): BashCall[] {
+  return uses
     .filter((use) => use.name === "Bash")
     .flatMap((use) => {
       const input = BashInput.safeParse(use.input);

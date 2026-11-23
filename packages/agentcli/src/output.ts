@@ -6,7 +6,6 @@ import {
   ExitCode,
   type Failure,
   frameworkError,
-  JobStarted,
   startedFailure,
   type WayBack,
 } from "./errors.ts";
@@ -63,12 +62,7 @@ export type Outcome =
   | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
   | { readonly kind: "help"; readonly text: string }
   | { readonly kind: "failed"; readonly failure: Failure }
-  | {
-      readonly kind: "cancelled";
-      readonly signal: SignalName;
-      /** Set once a write job's `apply` started a job, which the call must not lose. */
-      readonly started?: WayBack | undefined;
-    };
+  | { readonly kind: "cancelled"; readonly signal: SignalName };
 
 export interface ErrorBody {
   /** Stable machine-readable code, e.g. `NOT_FOUND`. */
@@ -88,7 +82,9 @@ export interface Mode {
   /** Name the command and classify a failure in printing, such as one thrown from `render`. */
   readonly label: string;
   readonly errors: ErrorCodes;
-  /** Set once a write job's `apply` started a job: a failure in printing still points at it. */
+  /** How to call the command: the hint of a usage failure that carries none. */
+  readonly usage: string;
+  /** Set once a write job's `apply` started a job: every failure and cancellation points back at it. */
   readonly started?: WayBack | undefined;
 }
 
@@ -129,6 +125,13 @@ function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
     const { details: _, ...kept } = body;
     return { line: JSON.stringify({ error: kept }), body: kept };
   }
+}
+
+function hinted(failure: Failure, mode: Mode): Failure {
+  if (mode.started) return startedFailure(failure, mode.started);
+  return failure.exit === "usage" && failure.hint === undefined
+    ? { ...failure, hint: mode.usage }
+    : failure;
 }
 
 function printFailure(failure: Failure, json: boolean): Printed {
@@ -173,8 +176,7 @@ function printData(data: unknown, mode: Mode): Printed {
     const text = mode.render ? mode.render(data) : serialized(data, mode.label, 2);
     return { stdout: [text], stderr: [], exitCode: ExitCode.ok };
   } catch (error) {
-    const failed = mode.started ? new JobStarted(error, mode.started) : error;
-    return printFailure(classify(failed, mode.errors, mode.label), mode.json);
+    return printFailure(hinted(classify(error, mode.errors, mode.label), mode), mode.json);
   }
 }
 
@@ -198,16 +200,16 @@ function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
 }
 
 /** No Framework Line, unless the call started a job: then an Error Line names the way back to it. */
-function printCancelled(signal: SignalName, started: WayBack | undefined, mode: Mode): Printed {
+function printCancelled(signal: SignalName, mode: Mode): Printed {
   const exitCode = SIGNAL_EXIT[signal];
-  if (!started) return { stdout: [], stderr: [], exitCode };
-  const failure = startedFailure(
+  if (!mode.started) return { stdout: [], stderr: [], exitCode };
+  const failure = hinted(
     {
       code: CANCELLED,
       message: `"${mode.label}" was cancelled by ${signal} after it started a job.`,
       exit: "failure",
     },
-    started,
+    mode,
   );
   return { ...printFailure(failure, mode.json), exitCode };
 }
@@ -221,8 +223,8 @@ export function print(outcome: Outcome, mode: Mode): Printed {
     case "help":
       return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":
-      return printFailure(outcome.failure, mode.json);
+      return printFailure(hinted(outcome.failure, mode), mode.json);
     case "cancelled":
-      return printCancelled(outcome.signal, outcome.started, mode);
+      return printCancelled(outcome.signal, mode);
   }
 }

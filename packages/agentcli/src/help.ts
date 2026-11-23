@@ -1,16 +1,9 @@
-import {
-  argvOf,
-  commandLine,
-  confirmedField,
-  confirmForm,
-  offeredLine,
-  spelledFlag,
-  usage,
-} from "./command-line.ts";
+import { exampleCall, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
   type CompiledEnv,
+  confirmForm,
   type Effect,
   GLOBAL_FLAGS,
   type GlobalName,
@@ -101,7 +94,7 @@ function presence(field: FieldSpec): string {
 }
 
 function flagRow(field: FieldSpec, command: Compiled): [string, string] {
-  const target = field.key === CONFIRM ? confirmedField(command) : undefined;
+  const target = field.key === CONFIRM ? command.confirm?.target : undefined;
   const at = command.positionals.indexOf(field.key);
   const notes = [
     target ? "required without --dry-run" : presence(field),
@@ -171,9 +164,9 @@ function environment(
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const examples = (command.examples ?? []).map(
     (example) =>
-      `${example.description ? `  # ${example.description}\n` : ""}  ${offeredLine(cli.name, command, example.input)}`,
+      `${example.description ? `  # ${example.description}\n` : ""}  ${exampleCall(cli.name, command, example.input).offered}`,
   );
-  const target = confirmedField(command);
+  const target = command.confirm?.target;
   return [
     `Usage: ${usage(cli.name, command)}`,
     target
@@ -289,10 +282,10 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
     ...(command.examples?.length
       ? {
-          examples: command.examples.map((example) => ({
-            line: commandLine(cli.name, command, example.input),
-            argv: argvOf(command, example.input),
-          })),
+          examples: command.examples.map((example) => {
+            const { line, argv } = exampleCall(cli.name, command, example.input);
+            return { line, argv };
+          }),
         }
       : {}),
   };

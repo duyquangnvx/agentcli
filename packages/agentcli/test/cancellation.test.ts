@@ -339,13 +339,13 @@ test.each(["save", "start"])(
   },
 );
 
-test("a signal while a dry run's input is checked, after the resources exist, starts no plan", async () => {
+test("a signal while a dry run's Command Line is checked creates no resource and starts no plan", async () => {
   const cancel = new AbortController();
   const events: string[] = [];
-  let created = false;
+  let parsed = 0;
   const conn = defineResource({
     create: () => {
-      created = true;
+      events.push("create");
       return "conn";
     },
     dispose: () => {
@@ -358,7 +358,9 @@ test("a signal while a dry run's input is checked, after the resources exist, st
       name: z
         .string()
         .transform((name) => {
-          if (created) cancel.abort("SIGTERM");
+          parsed += 1;
+          // The first parse reads the call's input; the next checks its Command Line.
+          if (parsed === 2) cancel.abort("SIGTERM");
           return name;
         })
         .describe("Name"),
@@ -376,5 +378,5 @@ test("a signal while a dry run's input is checked, after the resources exist, st
   const cli = createCli({ name: "x", version: "1.0.0", commands: { save } });
   const r = await cli.run(["save", "--name", "a", "--dry-run"], { signal: cancel.signal });
   expect([r.exitCode, r.stderr]).toEqual([143, ""]);
-  expect(events).toEqual(["dispose"]);
+  expect(events).toEqual([]);
 });

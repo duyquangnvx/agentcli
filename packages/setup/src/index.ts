@@ -1,3 +1,5 @@
+export type { SkillFileKind } from "./declared.ts";
+export { declaredSkillIssues, skillFileProblem } from "./declared.ts";
 export type { GlobalSetup, GlobalSetupOptions } from "./global.ts";
 export { globalSetup } from "./global.ts";
 export type { NpmOutcome, NpmRun } from "./npm.ts";

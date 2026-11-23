@@ -1,3 +1,5 @@
+import { inspect, isDeepStrictEqual } from "node:util";
+import type { z } from "zod";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
   CONFIRM,
@@ -9,7 +11,7 @@ import {
   type Refusal,
   type SwitchName,
 } from "./compile.ts";
-import { type CliError, frameworkError } from "./errors.ts";
+import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 
 const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
@@ -464,7 +466,7 @@ function renderFields(
 }
 
 /** The flags and positionals that parse back to `input`, each field it holds and none it lacks. Never `--confirm`, so no rendered call is ready to delete. */
-export const render = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] =>
+const render = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] =>
   renderFields(
     command,
     input,
@@ -472,10 +474,8 @@ export const render = (command: Compiled, input: Readonly<Record<string, unknown
   );
 
 /** Every field `input` holds, `--confirm` included: what a dry run hands back, and what the round trip checks. */
-export const renderConfirmed = (
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-): string[] => renderFields(command, input, command.fields);
+const renderConfirmed = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] =>
+  renderFields(command, input, command.fields);
 
 const negated = (field: FieldSpec): string => `--no-${field.flag.slice(2)}`;
 
@@ -495,15 +495,17 @@ export function usage(cliName: string, command: Compiled): string {
 }
 
 /** The words after the CLI name that call `command` with `input`. */
-export function argvOf(command: Compiled, input: Readonly<Record<string, unknown>>): string[] {
-  return [...command.path, ...render(command, input)];
-}
+const argvOf = (command: Compiled, input: Readonly<Record<string, unknown>>): string[] => [
+  ...command.path,
+  ...render(command, input),
+];
 
 const shellQuote = (word: string): string =>
   /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 
-/** The global flags a continuing call keeps, so it reads like the call it continues. */
+/** What a handed-back call keeps of the call it continues: the CLI's name and the global flags, so it reads like that call. */
 export interface Carried {
+  readonly cliName: string;
   /** The `--fields` paths, joined by commas. */
   readonly fields: string | undefined;
   /** Whether the call asked for `--json` itself. */
@@ -517,40 +519,207 @@ const carriedWords = (carried: Carried): string[] => [
 
 const shellLine = (words: readonly string[]): string => words.map(shellQuote).join(" ");
 
-/** The call a dry run hands back, `--confirm` included for a destructive command. */
-export const confirmedLine = (
-  cliName: string,
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-): string => shellLine([cliName, ...command.path, ...renderConfirmed(command, input)]);
-
 /** The call as help or a hint offers it: a destructive one as its dry run, so none is ready to delete. */
-export const offeredLine = (
+const offeredLine = (cliName: string, command: Compiled, argv: readonly string[]): string =>
+  shellLine([cliName, ...argv, ...(command.effect === "destructive" ? ["--dry-run"] : [])]);
+
+/** An example's call: as `--schema` lists it, as help offers it, and as the words after the CLI name. */
+export interface ExampleCall {
+  readonly line: string;
+  readonly offered: string;
+  readonly argv: readonly string[];
+}
+
+/** An example's call, which cannot fail: `createCli` checked every example survives its Command Line. */
+export const exampleCall = (
   cliName: string,
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
-): string =>
-  command.effect === "destructive"
-    ? shellLine([cliName, ...argvOf(command, input), "--dry-run"])
-    : commandLine(cliName, command, input);
+): ExampleCall => {
+  const argv = argvOf(command, input);
+  return {
+    line: shellLine([cliName, ...argv]),
+    offered: offeredLine(cliName, command, argv),
+    argv,
+  };
+};
 
-/** The input field `--confirm` repeats, on a destructive command. */
-export const confirmedField = (command: Compiled): FieldSpec | undefined =>
-  command.effect === "destructive"
-    ? command.fields.find((field) => field.key === command.target)
-    : undefined;
+// A shell argument is a C string of bytes: NUL ends it, and a lone surrogate has no UTF-8 encoding.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-/** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
-export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
+/** What in `word` no shell argument carries byte for byte, if anything. */
+function uncarried(word: string): string | undefined {
+  if (word.includes("\u0000")) return "a NUL character";
+  if (LONE_SURROGATE.test(word)) return "a lone surrogate";
+  return undefined;
+}
 
-/** The call as a caller pastes it into a shell. */
-export function commandLine(
-  cliName: string,
+/** Why a rendered word of `input` cannot be a shell argument, naming the field it renders. */
+function shellIssue(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
-  carried: Carried = { fields: undefined, json: false },
+): string | undefined {
+  for (const field of command.fields) {
+    if (input[field.key] === undefined) continue;
+    const words = renderConfirmed(command, { [field.key]: input[field.key] });
+    const what = words.map(uncarried).find((found) => found !== undefined);
+    if (what) return `${field.flag} holds ${what}, which a shell argument cannot carry`;
+  }
+  return undefined;
+}
+
+/** A field's value through the field's own schema, so a coercion or transform reads the same on both sides. */
+const fieldValue = (
+  command: Compiled,
+  key: string,
+  value: unknown,
+): { readonly ok: true; readonly data: unknown } | { readonly ok: false } => {
+  const result = command.input.shape[key]?.safeParse(value);
+  return result?.success ? { ok: true, data: result.data } : { ok: false };
+};
+
+const firstIssue = (error: z.ZodError): string => {
+  const first = error.issues[0];
+  return `${first?.path.join(".")}: ${first?.message}`;
+};
+
+// JSON.stringify throws a TypeError on a cyclic value or a BigInt.
+function renderIssue(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string | undefined {
+  try {
+    renderConfirmed(command, input);
+    return undefined;
+  } catch (error) {
+    if (error instanceof TypeError) return `cannot be rendered: ${error.message}`;
+    throw error;
+  }
+}
+
+/** Why `input` does not come back from its own Command Line, or undefined when it does. Only the fields `input` holds are compared, so a default computed per call never differs. */
+function roundTrip(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  label: string,
+): string | undefined {
+  const unrenderable = renderIssue(command, input);
+  if (unrenderable) return unrenderable;
+  const uncarriable = shellIssue(command, input);
+  if (uncarriable) return uncarriable;
+  let values: Readonly<Record<string, unknown>>;
+  try {
+    values = parse(command, renderConfirmed(command, input), label).values;
+  } catch (error) {
+    if (error instanceof CliError) return error.message;
+    throw error;
+  }
+  const result = command.input.safeParse(values);
+  if (!result.success) return firstIssue(result.error);
+  const changed = command.fields.find(
+    (field) =>
+      Object.hasOwn(input, field.key) &&
+      !isDeepStrictEqual(
+        fieldValue(command, field.key, values[field.key]),
+        fieldValue(command, field.key, input[field.key]),
+      ),
+  );
+  return changed ? `${changed.flag} parses back as ${inspect(values[changed.key])}` : undefined;
+}
+
+/** Why `input` cannot be handed to a caller as a Command Line of `command`, or undefined when it can. */
+export function commandLineIssue(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  label: string,
+): string | undefined {
+  const result = command.input.safeParse(input);
+  if (!result.success) return `fails the input schema: ${firstIssue(result.error)}`;
+  const broken = roundTrip(command, input, label);
+  return broken ? `does not survive its command line: ${broken}` : undefined;
+}
+
+/** Why a Command Line is handed back. The author's code made the input of `next`, `resume` and `failRun`; the caller gave that of `dryRun`, `wait` and `again`. */
+export type Purpose =
+  | { readonly kind: "next" }
+  | { readonly kind: "resume"; readonly by: string }
+  | { readonly kind: "failRun" }
+  | { readonly kind: "dryRun" }
+  | { readonly kind: "wait" }
+  | { readonly kind: "again" };
+
+export type HandedBack = { readonly line: string } | { readonly failure: CliError };
+
+const authorBug = (message: string): CliError =>
+  frameworkError("OUTPUT_INVALID", message, { hint: BUG_HINT });
+
+function failureOf(purpose: Purpose, label: string, issue: string): CliError {
+  switch (purpose.kind) {
+    case "next":
+      return authorBug(`"${label}" returned a next page whose call ${issue}`);
+    case "resume":
+      return authorBug(
+        `"${purpose.by}" started a job, but the status call it resumes with ${issue}`,
+      );
+    case "failRun":
+      return authorBug(`A fail's run input for "${label}" ${issue}`);
+    case "dryRun":
+      return frameworkError(
+        "INVALID_INPUT",
+        `A dry run hands back its call as a Command Line, but this one ${issue}.`,
+      );
+    case "wait":
+      return frameworkError(
+        "INVALID_INPUT",
+        `A read job hands back its call as a Command Line when its wait ends, but this one ${issue}.`,
+      );
+    case "again":
+      return frameworkError(
+        "INVALID_INPUT",
+        `"${label}" is still waiting; repeat it with the same input through --input, since its call ${issue}.`,
+      );
+  }
+}
+
+function lineFor(
+  purpose: Purpose,
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  carried: Carried,
 ): string {
-  return shellLine([cliName, ...argvOf(command, input), ...carriedWords(carried)]);
+  switch (purpose.kind) {
+    case "failRun":
+      return offeredLine(carried.cliName, command, argvOf(command, input));
+    case "dryRun":
+      return shellLine([carried.cliName, ...command.path, ...renderConfirmed(command, input)]);
+    default:
+      return shellLine([carried.cliName, ...argvOf(command, input), ...carriedWords(carried)]);
+  }
+}
+
+/** A dry run's call repeats a destructive command's Target in `--confirm`. */
+function handedInput(
+  purpose: Purpose,
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const target = purpose.kind === "dryRun" ? command.confirm?.target : undefined;
+  return target ? { ...input, [CONFIRM]: input[target.key] } : input;
+}
+
+/** The Command Line that calls `command` with `input`, checked to parse back to it, or the failure `purpose` makes of an input that does not. */
+export function handBack(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+  purpose: Purpose,
+  carried: Carried,
+): HandedBack {
+  const label = [carried.cliName, ...command.path].join(" ");
+  const handed = handedInput(purpose, command, input);
+  const issue = commandLineIssue(command, handed, label);
+  return issue
+    ? { failure: failureOf(purpose, label, issue) }
+    : { line: lineFor(purpose, command, handed, carried) };
 }
 
 function itemAt<T>(items: readonly T[], index: number): T {

@@ -103,15 +103,18 @@ test("a link inside the example to a folder holding it, or to nothing, is refuse
   });
 });
 
-test("a Skill folder that is itself a link is refused", async () => {
-  const entry = await example({ files: { "../alt/SKILL.md": "---\nname: todo\n---\n" } });
+test("a Skill folder that is a link inside the example installs under its declared name, as setup's checks of a published package are not eval's", async () => {
+  const entry = await example({ files: { "alt/SKILL.md": "---\nname: todo\n---\n" } });
   const skillDir = join(entry, "..", "skills", "todo");
   await rm(skillDir, { recursive: true });
-  await symlink("../../../alt", skillDir);
-  expect(await checkSkill(dirname(entry), TODO_SKILLS)).toEqual({
-    kind: "unsafe",
-    reason: "its skills/todo is a link",
-  });
+  await symlink("../alt", skillDir);
+  const checked = await checkSkill(dirname(entry), TODO_SKILLS);
+  if (checked.kind !== "ok") throw new Error(checked.reason);
+  const work = await mkdtemp(join(tmpdir(), "eval-work-"));
+  await installSkill(checked.source, work);
+  expect(await readFile(join(work, ".claude", "skills", "todo", "SKILL.md"), "utf8")).toBe(
+    "---\nname: todo\n---\n",
+  );
 });
 
 test("a Skill reached through a skills/ link leading outside the example is refused", async () => {
