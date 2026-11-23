@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.3.0 (2026-11-23)
+
 ### Changed
 
 - **Breaking:** the docs shipped in the package are rewritten for coding agents and moved. Start at `docs/index.md`, which covers setup, a first CLI and the page list. The reference pages are `docs/reference/` (`define-command.md`, `create-cli.md`, `define-resource.md`, `contract.md`, `auth.md`, `setup.md` and `testkit.md`), and the guides are `docs/guides/ship-a-cli.md` and `docs/guides/test-a-cli.md`. `docs/contract.md` is now `docs/reference/contract.md`, and `docs/how-to/` is gone. The README has an `AGENTS.md` snippet that points a project's agent at the installed docs.
