@@ -165,7 +165,7 @@ test("the README gives the Setup Line", async () => {
 test("the Skill holds the Skill Header of this agentcli", async () => {
   const { frontmatter, body } = skillHeaderOf(packageDir);
   const skill = await readFile(new URL("../skills/notes/SKILL.md", import.meta.url), "utf8");
-  expect(skill).toContain(frontmatter);
+  expect(skill).toContain(`\n${frontmatter}\n---\n`);
   expect(skill).toContain(body);
 });
 ```
