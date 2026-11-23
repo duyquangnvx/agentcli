@@ -10,7 +10,7 @@ import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
-import { HttpsUrl, readTokenSet } from "./store.ts";
+import { HttpsUrl, openStore } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
@@ -146,9 +146,17 @@ export function oauth({ clientId, metadata, scope, tokenEnv }: OAuthOptions): OA
     errors: { TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE },
     run: async (_input, ctx): Promise<z.input<typeof Status>> => {
       if (variableIn(ctx.env, tokenEnv) !== undefined) return { signedIn: true, source: "env" };
-      const stored = await readTokenSet(storeDir(ctx.cli, ctx.env), () =>
-        ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
+      const store = openStore(
+        storeDir(ctx.cli, ctx.env),
+        {
+          unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
+          busy: () => {
+            throw new Error("status reads the store and never takes its lock.");
+          },
+        },
+        ctx,
       );
+      const stored = await store.tokens();
       if (stored === null) return { signedIn: false };
       return {
         signedIn: true,

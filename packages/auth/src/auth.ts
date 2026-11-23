@@ -1,5 +1,5 @@
 import { CliError, type Clock, type CtxFetch } from "@duyquangnvx/agentcli";
-import { clearTokenSet, readTokenSet, type TokenSet, withLock, writeTokenSet } from "./store.ts";
+import { openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import { type RefreshClient, refreshTokenSet } from "./token-endpoint.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
@@ -47,9 +47,7 @@ export async function storedAuth({
   fail,
 }: StoredAuthOptions): Promise<Auth> {
   const provider = { fetch, clock, invalid: fail.invalid };
-  const read = () => readTokenSet(dir, fail.unreadable);
-  const locked = <T>(work: () => Promise<T>): Promise<T> =>
-    withLock(dir, { clock, signal, busy: fail.busy, unreadable: fail.unreadable }, work);
+  const store = openStore(dir, fail, { clock, signal });
   // A token that lives less than twice the margin is refreshed halfway, not on every call.
   const marginOf = ({ expiresAt, issuedAt }: TokenSet & { expiresAt: number }): number =>
     issuedAt === undefined
@@ -61,9 +59,9 @@ export async function storedAuth({
   const expired = (set: TokenSet): boolean =>
     set.expiresAt !== undefined && clock.now() >= set.expiresAt;
 
-  /** Clears the set, so that the `login` the error names starts a new flow. Call it under the lock. */
-  const signOut = async (): Promise<CliError> => {
-    await clearTokenSet(dir, fail.unreadable);
+  /** Clears the set, so that the `login` the error names starts a new flow. */
+  const signOut = async (writer: StoreWriter): Promise<CliError> => {
+    await writer.clearTokens();
     return fail.signInAgain();
   };
 
@@ -74,11 +72,12 @@ export async function storedAuth({
   const refreshed = async (
     refreshToken: string,
     afterRejection: boolean,
-    end: () => Promise<CliError>,
+    writer: StoreWriter,
+    end: (writer: StoreWriter) => Promise<CliError>,
   ): Promise<TokenSet> => {
     const answer = await refreshTokenSet(provider, client, refreshToken, afterRejection);
-    if (answer.kind === "invalid-grant") throw await end();
-    await writeTokenSet(dir, answer.set, fail.unreadable);
+    if (answer.kind === "invalid-grant") throw await end(writer);
+    await writer.writeTokens(answer.set);
     return answer.set;
   };
 
@@ -86,10 +85,11 @@ export async function storedAuth({
   const renewed = async (
     stored: TokenSet,
     refreshToken: string,
-    end: () => Promise<CliError>,
+    writer: StoreWriter,
+    end: (writer: StoreWriter) => Promise<CliError>,
   ): Promise<TokenSet> => {
     try {
-      return await refreshed(refreshToken, false, end);
+      return await refreshed(refreshToken, false, writer, end);
     } catch (error) {
       if (refusedInPlan(error)) return stored;
       throw error;
@@ -97,17 +97,19 @@ export async function storedAuth({
   };
 
   /** Under the lock, after reading the set again: one that is not near expiry, refreshed when it must be. */
-  const fresh = (end: () => Promise<CliError>): Promise<TokenSet> =>
-    locked(async () => {
-      const stored = await read();
+  const fresh = (end: (writer: StoreWriter) => Promise<CliError>): Promise<TokenSet> =>
+    store.locked(async (writer) => {
+      const stored = await store.tokens();
       if (stored === null) throw fail.signedOut();
       if (!nearExpiry(stored)) return stored;
-      if (stored.refreshToken !== undefined) return renewed(stored, stored.refreshToken, end);
-      if (expired(stored)) throw await end();
+      if (stored.refreshToken !== undefined) {
+        return renewed(stored, stored.refreshToken, writer, end);
+      }
+      if (expired(stored)) throw await end(writer);
       return stored;
     });
 
-  const first = await read();
+  const first = await store.tokens();
   if (first === null) throw fail.signedOut();
   let current = nearExpiry(first) ? await fresh(signOut) : first;
   // The set each token this call handed out came from, so a rejection is judged against that set, not whichever is current.
@@ -125,13 +127,13 @@ export async function storedAuth({
           "rejected() was given a token that ctx.auth.token() did not return in this call.",
         );
       }
-      return locked(async () => {
-        const stored = await read();
+      return store.locked(async (writer) => {
+        const stored = await store.tokens();
         if (stored === null) return fail.signedOut();
         if (stored.id !== sentFrom) return fail.rejected();
         // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
-        if (stored.afterRejection || stored.refreshToken === undefined) return signOut();
-        current = await refreshed(stored.refreshToken, true, signOut);
+        if (stored.afterRejection || stored.refreshToken === undefined) return signOut(writer);
+        current = await refreshed(stored.refreshToken, true, writer, signOut);
         return fail.rejected();
       });
     },
