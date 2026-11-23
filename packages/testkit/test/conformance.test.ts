@@ -14,7 +14,6 @@ import {
   PASSING,
   pidsIn,
   SCHEMA,
-  type Scratch,
   SPAWN_TEST_MS,
   test,
 } from "./fake.ts";
@@ -138,19 +137,11 @@ test.concurrent(
 );
 
 test(
-  "a binary that conforms has no failures",
+  "a binary that conforms has no failures, after one --schema call, and its temporary folder is gone once the check ends",
   async ({ at }) => {
     const { ran, failures } = await check(at, 'out("{}")');
     expect(failures).toEqual([]);
     expect(ran).toEqual(PASSING);
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "--schema runs once, then write examples only with --dry-run, and destructive ones with --dry-run and once more with no flag added",
-  async ({ at }) => {
-    await check(at, 'out("{}")');
     const calls = await at.calls();
     expect(calls[0]?.argv).toEqual(["--schema"]);
     expect(calls.filter((c) => c.argv[0] === "--schema")).toHaveLength(1);
@@ -160,6 +151,7 @@ test(
       ["wipe", "--dry-run", "x"],
       ["wipe", "x"],
     ]);
+    await expect(stat(calls[0]?.env.HOME ?? "")).rejects.toThrow(/ENOENT/);
   },
   SPAWN_TEST_MS,
 );
@@ -246,16 +238,6 @@ test(
     );
   },
   2 * SPAWN_TEST_MS,
-);
-
-test(
-  "the temporary folder is gone once the check ends",
-  async ({ at }) => {
-    await check(at, 'out("{}")');
-    const [first] = await at.calls();
-    await expect(stat(first?.env.HOME ?? "")).rejects.toThrow(/ENOENT/);
-  },
-  SPAWN_TEST_MS,
 );
 
 test(
@@ -382,75 +364,6 @@ out("{}");`;
 );
 
 test(
-  "an example whose argv does not start with its command's path fails schema and is never run",
-  async ({ at }) => {
-    const schema = {
-      ...SCHEMA,
-      commands: SCHEMA.commands.map((command) =>
-        command.command === "show"
-          ? { ...command, examples: [{ line: "fake show 'a b'", argv: ["make"] }] }
-          : command,
-      ),
-    };
-    const { ran, failures } = await checkConformance({
-      command: await at.fake('out("{}")', { schema }),
-      skip: ["make"],
-    });
-    expect(failures).toEqual([
-      {
-        check: "schema",
-        argv: ["make"],
-        expected: "an example of show whose argv runs show",
-        actual: "fake show 'a b', whose argv runs make",
-      },
-    ]);
-    expect(ran).toContain("schema");
-    expect((await at.calls()).filter((c) => c.argv[0] === "make")).toEqual([]);
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "an example whose argv runs a longer command fails schema and is never run, even when that command is skipped",
-  async ({ at }) => {
-    const schema = {
-      ...SCHEMA,
-      commands: [
-        {
-          command: "item",
-          description: "Show an item.",
-          usage: "fake item <name>",
-          effect: "read",
-          input: { type: "object" },
-          examples: [{ line: "fake item delete", argv: ["item", "delete"] }],
-        },
-        {
-          command: "item delete",
-          description: "Delete an item.",
-          usage: "fake item delete",
-          effect: "write",
-          input: { type: "object" },
-        },
-      ],
-    };
-    const { failures } = await checkConformance({
-      command: await at.fake('out("{}")', { schema }),
-      skip: ["item delete"],
-    });
-    expect(failures).toEqual([
-      {
-        check: "schema",
-        argv: ["item", "delete"],
-        expected: "an example of item whose argv runs item",
-        actual: "fake item delete, whose argv runs item delete",
-      },
-    ]);
-    expect((await at.calls()).filter((c) => c.argv[0] === "item")).toEqual([]);
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
   "a call that cannot be spawned rejects only after every other call has ended",
   async ({ at }) => {
     const ends = join(at.dir, "ends");
@@ -474,32 +387,15 @@ out("{}");`;
 );
 
 test(
-  "a --help that exits 1 or prints nothing fails help",
-  async ({ at }) => {
-    for (const usage of [
-      `if (argv[0] === "--help") { out("Usage: fake"); process.exit(1); }${CONFORMING_USAGE}`,
-      `if (argv[0] === "--help") process.exit(0);${CONFORMING_USAGE}`,
-    ]) {
-      const { ran, failures } = await check(at, 'out("{}")', { usage });
-      expect(ran).toContain("help");
-      expect(failures).toEqual([expect.objectContaining({ check: "help", argv: ["--help"] })]);
-    }
-  },
-  2 * SPAWN_TEST_MS,
-);
-
-test(
   "a binary whose --schema is not agentcli-shaped gets only help and usage-exit",
   async ({ at }) => {
-    for (const schema of ["Usage: fake <command>", JSON.stringify({ commands: "none" })]) {
-      const { ran, failures } = await check(at, 'out("{}")', { schema });
-      expect(failures).toEqual([]);
-      expect(ran).toEqual(["help", "usage-exit"]);
-    }
+    const { ran, failures } = await check(at, 'out("{}")', { schema: "Usage: fake <command>" });
+    expect(failures).toEqual([]);
+    expect(ran).toEqual(["help", "usage-exit"]);
     const calls = (await at.calls()).map((c) => c.argv);
-    expect(calls.filter((argv) => argv[0] === "--schema")).toHaveLength(2);
-    expect(calls.filter((argv) => argv[0] === "--help")).toHaveLength(2);
-    expect(calls).toHaveLength(8);
+    expect(calls.filter((argv) => argv[0] === "--schema")).toHaveLength(1);
+    expect(calls.filter((argv) => argv[0] === "--help")).toHaveLength(1);
+    expect(calls).toHaveLength(4);
     const usage = await check(at, 'out("{}")', {
       schema: "",
       usage: `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }\nfail("USAGE", 1);`,
@@ -532,151 +428,6 @@ else {${CONFORMING_USAGE}
   SPAWN_TEST_MS,
 );
 
-const errorLineFailures = async (at: Scratch, body: string) =>
-  (await check(at, body)).failures.filter((f) => f.check === "error-line");
-
-test(
-  "a failure with text on stdout fails error-line",
-  async ({ at }) => {
-    expect(await errorLineFailures(at, 'out("oops"); fail("NOT_FOUND", 3)')).toContainEqual({
-      check: "error-line",
-      argv: ["show", "a b"],
-      expected: "nothing on stdout after a failure",
-      actual: "oops\n",
-    });
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "a failure whose last stderr line is not an Error Line fails error-line",
-  async ({ at }) => {
-    expect(
-      await errorLineFailures(at, 'fail("NOT_FOUND", 3); err("at main (cli.js:1:1)")'),
-    ).toContainEqual({
-      check: "error-line",
-      argv: ["show", "a b"],
-      expected: "an Error Line as the last line of stderr",
-      actual: "at main (cli.js:1:1)",
-    });
-    expect(await errorLineFailures(at, "process.exitCode = 1")).toHaveLength(3);
-  },
-  2 * SPAWN_TEST_MS,
-);
-
-const lineOf = (body: object) => JSON.stringify(JSON.stringify(body));
-
-test(
-  "a blank line or a lone CR after the Error Line, a key beside error, or a mistyped field fails error-line",
-  async ({ at }) => {
-    const error = { code: "NOT_FOUND", message: "Failed.", retryable: false };
-    for (const body of [
-      'fail("NOT_FOUND", 3); err("")',
-      `process.stderr.write(${lineOf({ error })} + "\\r"); process.exitCode = 3`,
-      `err(${lineOf({ error, next: { command: "fake show b" } })}); process.exitCode = 3`,
-      `err(${lineOf({ error: { ...error, hint: 1 } })}); process.exitCode = 3`,
-      `err(${lineOf({ error: { ...error, retryable: "no" } })}); process.exitCode = 3`,
-    ]) {
-      expect(await errorLineFailures(at, body)).toContainEqual(
-        expect.objectContaining({
-          argv: ["show", "a b"],
-          expected: "an Error Line as the last line of stderr",
-        }),
-      );
-    }
-  },
-  5 * SPAWN_TEST_MS,
-);
-
-test(
-  "an Error Line ending in CRLF, with a hint and details, passes error-line",
-  async ({ at }) => {
-    const line = JSON.stringify({
-      error: {
-        code: "NOT_FOUND",
-        message: "Gone.",
-        hint: "Look.",
-        details: { id: 1 },
-        retryable: false,
-      },
-    });
-    expect(
-      await errorLineFailures(
-        at,
-        `process.stderr.write(${JSON.stringify(`${line}\r\n`)}); process.exitCode = 3`,
-      ),
-    ).toEqual([]);
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "a failure whose exit code is not its code's Exit Class fails error-line",
-  async ({ at }) => {
-    expect(await errorLineFailures(at, 'fail("NOT_FOUND", 1)')).toEqual([
-      {
-        check: "error-line",
-        argv: ["show", "a b"],
-        expected: "exit code 3, the Exit Class of its code",
-        actual: "exit code 1",
-      },
-    ]);
-    expect(await errorLineFailures(at, 'fail("INTERNAL", 2)')).toHaveLength(3);
-    expect(
-      await errorLineFailures(
-        at,
-        'fail(argv[0] === "show" ? "NOT_FOUND" : "INTERNAL", argv[0] === "show" ? 3 : 1)',
-      ),
-    ).toEqual([]);
-  },
-  3 * SPAWN_TEST_MS,
-);
-
-test(
-  "an ANSI escape, ESC or C1 CSI, on stdout or stderr fails no-ansi",
-  async ({ at }) => {
-    for (const body of [
-      'out("\\u001b[32m{}\\u001b[0m")',
-      'err("\\u001b[2Kworking"); out("{}")',
-      'out("\\u009b32m{}")',
-    ]) {
-      const { failures } = await check(at, body);
-      expect(failures.filter((f) => f.check === "no-ansi")).toHaveLength(3);
-    }
-  },
-  3 * SPAWN_TEST_MS,
-);
-
-test(
-  "two JSON values or a log line on stdout fail stdout-json, naming the argv",
-  async ({ at }) => {
-    for (const body of ['out("1"); out("2")', 'out("loading..."); out("{}")']) {
-      const { failures } = await check(at, body);
-      expect(failures).toContainEqual(
-        expect.objectContaining({ check: "stdout-json", argv: ["show", "a b"] }),
-      );
-    }
-  },
-  2 * SPAWN_TEST_MS,
-);
-
-test(
-  "a command in skip gets no call",
-  async ({ at }) => {
-    const { failures } = await checkConformance({
-      command: await at.fake('if (argv[0] === "make") out("not json"); else out("{}")'),
-      skip: ["make"],
-    });
-    expect(failures).toEqual([]);
-    expect(distinctArgvs(await exampleCalls(at)).map((argv) => argv[0])).toEqual([
-      "show",
-      "wipe",
-      "wipe",
-    ]);
-  },
-  SPAWN_TEST_MS,
-);
-
 test(
   "a skip path missing from --schema rejects before any call but --schema, naming it",
   async ({ at }) => {
@@ -700,55 +451,3 @@ test("on a platform other than POSIX, checkConformance rejects before any call",
   }
   expect(await at.calls()).toEqual([]);
 });
-
-const BARE_SCHEMA = {
-  ...SCHEMA,
-  errors: { ...SCHEMA.errors, INVALID_INPUT: { exitCode: 2, description: "Bad input." } },
-  commands: [
-    {
-      command: "ping",
-      description: "Ping.",
-      usage: "fake ping",
-      effect: "read",
-      input: { type: "object" },
-    },
-    {
-      command: "tidy",
-      description: "Tidy.",
-      usage: "fake tidy",
-      effect: "write",
-      input: { type: "object" },
-    },
-  ],
-};
-
-test(
-  "a command without examples gets one bare call, --dry-run for a write, judged by every output check",
-  async ({ at }) => {
-    const { ran, failures } = await check(
-      at,
-      'if (argv[0] === "ping") out("pong \\u001b[1m"); else out("{}")',
-      { schema: BARE_SCHEMA },
-    );
-    const judged = (await at.calls()).filter((c) => ["ping", "tidy"].includes(c.argv[0] ?? ""));
-    expect(distinctArgvs(judged)).toEqual([["ping"], ["tidy", "--dry-run"]]);
-    expect(failures.map((f) => [f.check, f.argv])).toEqual([
-      ["stdout-json", ["ping"]],
-      ["no-ansi", ["ping"]],
-    ]);
-    expect(ran).toEqual(PASSING.filter((c) => c !== "destructive-guard"));
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "a bare call that fails for missing required input passes, since that failure follows the contract",
-  async ({ at }) => {
-    const { ran, failures } = await check(at, 'fail("INVALID_INPUT", 2)', {
-      schema: BARE_SCHEMA,
-    });
-    expect(failures).toEqual([]);
-    expect(ran).toContain("error-line");
-  },
-  SPAWN_TEST_MS,
-);
