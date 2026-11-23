@@ -1,17 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
-import { z } from "zod";
 import {
-  CONFIRM,
-  carriesConfirm,
-  carriesDryRun,
-  confirmsWithValue,
-  DRY_RUN,
-  withFlags,
-} from "./argv-flags.ts";
-import {
-  CALL_DEADLINE_MS,
   type Call,
   call,
   type Exited,
@@ -20,21 +10,19 @@ import {
   type Spawner,
   type Stream,
 } from "./call.ts";
+import { LINES_BEFORE_DATA } from "./contract.ts";
+import { CHECKS, type CheckId, type Failure, type Finding } from "./findings.ts";
+import { hasKey, lastJson, parseJson } from "./framework-line.ts";
+import { judge, type PureCheck } from "./judge.ts";
 import {
-  CONFIRMATION_REQUIRED,
-  FAILURE_CLASS_CODES,
-  LINES_BEFORE_DATA,
-  USAGE_EXIT_CODE,
-} from "./contract.ts";
-import {
-  commandLineOf,
-  errorCodeOf,
-  hasKey,
-  lastJson,
-  lastLine,
-  parseJson,
-} from "./framework-line.ts";
-import { shellWords } from "./shell-words.ts";
+  CALL,
+  type CliSchema,
+  cliSchemaOf,
+  type Deadline,
+  type Example,
+  plan,
+  usageArgvs,
+} from "./plan.ts";
 import {
   afterSigterm,
   KILL_AFTER_SIGTERM_MS,
@@ -43,33 +31,7 @@ import {
   stillRunning,
 } from "./sigterm-grace.ts";
 
-const CHECKS = [
-  "deadline",
-  "output-limit",
-  "schema",
-  "help",
-  "stdout-json",
-  "error-line",
-  "internal-error",
-  "undeclared-code",
-  "no-ansi",
-  "usage-exit",
-  "stdin-closed",
-  "pipe-closed",
-  "list-limit",
-  "destructive-guard",
-  "job-wait",
-  "framework-line-first",
-  "sigterm-grace",
-] as const;
-export type CheckId = (typeof CHECKS)[number];
-
-export interface Failure {
-  readonly check: CheckId;
-  readonly argv: readonly string[];
-  readonly expected: string;
-  readonly actual: string;
-}
+export type { CheckId, Failure } from "./findings.ts";
 
 export interface ConformanceOptions {
   /** The argv prefix that starts the binary, used verbatim: a script path in it must be absolute. */
@@ -93,44 +55,10 @@ interface Judged {
   readonly failures: readonly Failure[];
 }
 
-type Finding = Omit<Failure, "argv">;
-
-interface Deadline {
-  readonly check: Extract<CheckId, "deadline" | "job-wait">;
-  readonly ms: number;
-}
-
-const JOB_WAIT_DEADLINE_MS = 40_000;
-const CALL: Deadline = { check: "deadline", ms: CALL_DEADLINE_MS };
-const JOB: Deadline = { check: "job-wait", ms: JOB_WAIT_DEADLINE_MS };
-
 const MAX_PARALLEL_CALLS = availableParallelism();
-const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
-const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
-const LIST_LIMIT = ["--limit", "1"];
-const NO_WAIT = ["--wait", "0"];
 const STACK_FRAME = /^\s+at \S/m;
-
-const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
-type PublishedErrors = z.infer<typeof PublishedErrors>;
-
-const PublishedCommand = z.object({
-  command: z.string(),
-  effect: z.enum(["read", "write", "destructive"]),
-  list: z.object({ limit: z.number() }).optional(),
-  target: z.string().optional(),
-  job: z.object({ resume: z.string() }).optional(),
-  errors: PublishedErrors.optional(),
-  examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })).optional(),
-});
-type PublishedCommand = z.infer<typeof PublishedCommand>;
-
-const CliSchema = z.object({
-  globalFlags: z.record(z.string(), z.unknown()).optional(),
-  errors: PublishedErrors,
-  commands: z.array(PublishedCommand),
-});
-type CliSchema = z.infer<typeof CliSchema>;
+const SUCCEEDED: readonly PureCheck[] = ["stdout-json", "no-ansi"];
+const FAILED: readonly PureCheck[] = ["error-line", "internal-error", "undeclared-code", "no-ansi"];
 
 /** Spawns the binary for each call and judges what it does against the agentcli Contract. */
 export async function checkConformance(options: ConformanceOptions): Promise<Conformance> {
@@ -166,7 +94,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
     if (schema === undefined) {
       const [helpCall, ...usageCalls] = await settleAll(
-        [["--help"], ...usageArgvs(new Set())].map((argv) => () => call(spawner, argv)),
+        [["--help"], ...usageArgvs()].map((argv) => () => call(spawner, argv)),
         MAX_PARALLEL_CALLS,
       );
       return summarize([
@@ -175,33 +103,39 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
         ...usageCalls.map((c) => judgeOwn("usage-exit", c, usageExit)),
       ]);
     }
-    const { examples, problems } = examplesOf(schema, skip);
+    const { usage, examples, problems } = plan(schema, skip);
     const judged = await settleAll(
       [
         async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
-        ...usageArgvs(namesIn(schema)).map(
+        ...usage.map(
           (argv) => async () => judgeWithLimits("usage-exit", await call(spawner, argv), usageExit),
         ),
         ...examples.map((example) => async () => {
-          const { deadline } = example;
-          const c = await call(spawner, example.argv, { deadlineMs: deadline.ms });
+          const c = await call(spawner, example.argv, { deadlineMs: example.deadline.ms });
           return [
-            judgeExample(c, example.errors, deadline),
-            ...(c.kind === "exited" ? await afterExample(spawner, schema, example, c) : []),
+            judgeExample(c, example),
+            ...(c.kind === "exited" ? await afterExample(spawner, example, c) : []),
           ];
         }),
-        ...examples
-          .filter((example) => example.pagesWithLimit)
-          .map((example) => async () => {
-            const { deadline } = example;
-            const argv = withFlags(example.command, example.argv, LIST_LIMIT);
-            const c = await call(spawner, argv, { deadlineMs: deadline.ms });
-            return [
-              ...judgeWithLimits("list-limit", c, listLimit(schema, example.errors), deadline),
-              ...(c.kind === "exited" ? await frameworkLineFirst(spawner, c, deadline) : []),
-            ];
-          }),
-        ...examples.flatMap(({ unconfirmed, deadline }) =>
+        ...examples.flatMap(({ published, limited, deadline }) =>
+          limited === undefined
+            ? []
+            : [
+                async () => {
+                  const c = await call(spawner, limited, { deadlineMs: deadline.ms });
+                  return [
+                    ...judgeWithLimits(
+                      "list-limit",
+                      c,
+                      (e) => judge("list-limit", e, published),
+                      deadline,
+                    ),
+                    ...(c.kind === "exited" ? await frameworkLineFirst(spawner, c, deadline) : []),
+                  ];
+                },
+              ],
+        ),
+        ...examples.flatMap(({ published, unconfirmed, deadline }) =>
           unconfirmed === undefined
             ? []
             : [
@@ -209,7 +143,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
                   judgeWithLimits(
                     "destructive-guard",
                     await call(isolated, unconfirmed, { deadlineMs: deadline.ms }),
-                    guarded,
+                    (e) => judge("destructive-guard", e, published),
                     deadline,
                   ),
               ],
@@ -226,24 +160,28 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
       ],
       MAX_PARALLEL_CALLS,
     );
-    return summarize([judgeLimits(schemaCall), ...problems, ...judged.flat()]);
+    return summarize([
+      judgeLimits(schemaCall),
+      { ran: ["schema", ...problems.map((p) => p.check)], failures: problems },
+      ...judged.flat(),
+    ]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
 }
 
-async function afterExample(
-  spawner: Spawner,
-  schema: CliSchema,
-  example: Example,
-  c: Exited,
-): Promise<Judged[]> {
-  const { command, deadline } = example;
+const help = (c: Exited): Finding[] => judge("help", c);
+const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
+
+async function afterExample(spawner: Spawner, example: Example, c: Exited): Promise<Judged[]> {
+  const { published, deadline } = example;
   return [
-    ...(command.effect === "destructive"
-      ? [judgeOwn("destructive-guard", c, dryRunLine(schema, command))]
+    ...(published.command.effect === "destructive"
+      ? [judgeOwn("destructive-guard", c, (e) => judge("destructive-guard", e, published))]
       : []),
-    ...(command.job === undefined ? [] : [judgeOwn("job-wait", c, jobNext(schema))]),
+    ...(published.command.job === undefined
+      ? []
+      : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published))]),
     ...(await frameworkLineFirst(spawner, c, deadline)),
     ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
     ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c)] : []),
@@ -293,22 +231,6 @@ async function settleAll<T>(tasks: readonly (() => Promise<T>)[], limit: number)
   return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 }
 
-function namesIn(schema: CliSchema): Set<string> {
-  return new Set([
-    ...Object.keys(schema.globalFlags ?? {}),
-    ...schema.commands.map((c) => c.command.split(" ")[0] ?? ""),
-  ]);
-}
-
-function usageArgvs(taken: ReadonlySet<string>): string[][] {
-  const unused = (name: string): string => {
-    let candidate = name;
-    for (let n = 2; taken.has(candidate); n++) candidate = `${name}-${n}`;
-    return candidate;
-  };
-  return [[unused(UNKNOWN_COMMAND)], [unused(UNKNOWN_FLAG)]];
-}
-
 function judgeWithLimits(
   check: CheckId,
   c: Call,
@@ -333,120 +255,6 @@ function distinct(failures: readonly Failure[]): Failure[] {
     seen.add(key);
     return true;
   });
-}
-
-function cliSchemaOf(text: string): CliSchema | undefined {
-  const parsed = CliSchema.safeParse(parseJson(text));
-  return parsed.success ? parsed.data : undefined;
-}
-
-interface Example {
-  readonly command: PublishedCommand;
-  readonly argv: readonly string[];
-  readonly authored: readonly string[];
-  readonly errors: PublishedErrors;
-  readonly read: boolean;
-  readonly pagesWithLimit: boolean;
-  readonly unconfirmed: readonly string[] | undefined;
-  readonly deadline: Deadline;
-}
-
-function examplesOf(
-  schema: CliSchema,
-  skip: ReadonlySet<string>,
-): { examples: Example[]; problems: Judged[] } {
-  const authored = schema.commands
-    .filter((command) => !skip.has(command.command))
-    .flatMap((command) =>
-      argvsOrBareCall(command).map(({ argv, line }) => ({
-        command,
-        argv,
-        line,
-        runs: commandRunBy(schema, argv),
-      })),
-    );
-  const confirming = (a: (typeof authored)[number]): boolean =>
-    a.command.effect === "destructive" && carriesConfirm(a.argv);
-  const dryRunning = (a: (typeof authored)[number]): boolean =>
-    a.command.effect !== "read" && carriesDryRun(a.argv);
-  const runnable = authored.filter(
-    (a) => a.runs === a.command.command && !confirming(a) && !dryRunning(a),
-  );
-  return {
-    examples: runnable.map(({ command, argv }, index) => {
-      const read = command.effect === "read";
-      const first = runnable.findIndex((a) => a.command === command) === index;
-      const noWait = command.job === undefined ? [] : NO_WAIT;
-      return {
-        command,
-        argv: withFlags(command, argv, [...(read ? [] : [DRY_RUN]), ...noWait]),
-        authored: argv,
-        errors: { ...schema.errors, ...command.errors },
-        read,
-        pagesWithLimit: read && first && command.list !== undefined,
-        unconfirmed:
-          command.effect === "destructive" ? withFlags(command, argv, noWait) : undefined,
-        deadline: command.job === undefined ? CALL : JOB,
-      };
-    }),
-    problems: [
-      {
-        ran: ["schema"],
-        failures: authored
-          .filter((a) => a.runs !== a.command.command)
-          .map(({ command, argv, line, runs }) => ({
-            check: "schema",
-            argv,
-            expected: `an example of ${command.command} whose argv runs ${command.command}`,
-            actual: `${line}, whose argv runs ${runs ?? "no command"}`,
-          })),
-      },
-      {
-        ran: ["schema"],
-        failures: authored
-          .filter((a) => a.runs === a.command.command && dryRunning(a))
-          .map(({ command, argv, line }) => ({
-            check: "schema",
-            argv,
-            expected: `an example of ${command.command} without ${DRY_RUN}, which the testkit adds`,
-            actual: line,
-          })),
-      },
-      ...authored
-        .filter((a) => a.runs === a.command.command && confirming(a))
-        .map(
-          ({ argv, line }): Judged => ({
-            ran: ["destructive-guard"],
-            failures: [
-              {
-                check: "destructive-guard",
-                argv,
-                expected: `a destructive example without ${CONFIRM}`,
-                actual: line,
-              },
-            ],
-          }),
-        ),
-    ],
-  };
-}
-
-function commandRunBy(schema: CliSchema, argv: readonly string[]): string | undefined {
-  return schema.commands
-    .map((command) => command.command.split(" "))
-    .filter((path) => path.every((word, i) => argv[i] === word))
-    .reduce<string[] | undefined>(
-      (longest, path) => (path.length > (longest?.length ?? 0) ? path : longest),
-      undefined,
-    )
-    ?.join(" ");
-}
-
-function argvsOrBareCall(command: PublishedCommand): { argv: string[]; line: string }[] {
-  const examples = command.examples ?? [];
-  return examples.length > 0
-    ? examples
-    : [{ argv: command.command.split(" "), line: command.command }];
 }
 
 function judgeLimits(c: Call, deadline: Deadline = CALL): Judged {
@@ -495,30 +303,14 @@ function judgeOwn(
   }
 }
 
-function judgeExample(c: Call, errors: PublishedErrors, deadline: Deadline): Judged {
+function judgeExample(c: Call, { published, deadline }: Example): Judged {
   if (c.kind !== "exited") return judgeLimits(c, deadline);
-  if (c.exitCode === 0) {
-    return {
-      ran: [deadline.check, "output-limit", "stdout-json", "no-ansi"],
-      failures: [...stdoutJson(c), ...noAnsi(c)].map((f) => ({ ...f, argv: c.argv })),
-    };
-  }
-  const code = errorCodeOf(c.stderr);
+  const checks = c.exitCode === 0 ? SUCCEEDED : FAILED;
   return {
-    ran: [
-      deadline.check,
-      "output-limit",
-      "error-line",
-      "internal-error",
-      "undeclared-code",
-      "no-ansi",
-    ],
-    failures: [
-      ...errorLine(c, code, errors),
-      ...internalError(code),
-      ...undeclaredCode(code, errors),
-      ...noAnsi(c),
-    ].map((f) => ({ ...f, argv: c.argv })),
+    ran: [deadline.check, "output-limit", ...checks],
+    failures: checks
+      .flatMap((check) => judge(check, c, published))
+      .map((f) => ({ ...f, argv: c.argv })),
   };
 }
 
@@ -574,92 +366,6 @@ function judgePipeClosed(c: Call, stream: Stream, open: Exited, deadline: Deadli
   };
 }
 
-function help(c: Exited): Finding[] {
-  if (c.exitCode === 0 && c.stdout.trim() !== "") return [];
-  return [
-    {
-      check: "help",
-      expected: "exit code 0 and text on stdout",
-      actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
-    },
-  ];
-}
-
-function usageExit(c: Exited): Finding[] {
-  if (c.exitCode === USAGE_EXIT_CODE) return [];
-  return [
-    {
-      check: "usage-exit",
-      expected: `exit code ${USAGE_EXIT_CODE}`,
-      actual: `exit code ${c.exitCode}`,
-    },
-  ];
-}
-
-const listLimit =
-  (schema: CliSchema, errors: PublishedErrors) =>
-  (c: Exited): Finding[] => {
-    if (c.exitCode !== 0) {
-      const code = errorCodeOf(c.stderr);
-      return [
-        ...errorLine(c, code, errors),
-        ...internalError(code),
-        ...undeclaredCode(code, errors),
-      ].map((f) => ({ ...f, check: "list-limit" }));
-    }
-    return firstPage(schema, c);
-  };
-
-function firstPage(schema: CliSchema, c: Exited): Finding[] {
-  const fail = (expected: string, actual: string): Finding => ({
-    check: "list-limit",
-    expected,
-    actual,
-  });
-  const items = parseJson(c.stdout);
-  const next = commandLineOf(c.stderr, "next");
-  return [
-    ...(Array.isArray(items) && items.length <= 1
-      ? []
-      : [fail("at most one item with --limit 1", c.stdout)]),
-    ...(next.kind === "malformed" ? [fail(MALFORMED_NEXT, next.line)] : []),
-    ...(next.kind !== "command" || commandRunBy(schema, afterCliName(next.command)) !== undefined
-      ? []
-      : [
-          fail(
-            "a next.command whose words after the CLI name run a command in --schema",
-            next.command,
-          ),
-        ]),
-  ];
-}
-
-const MALFORMED_NEXT = "a Next Line whose next.command is a string";
-
-const jobNext =
-  (schema: CliSchema) =>
-  (c: Exited): Finding[] => {
-    const next = commandLineOf(c.stderr, "next");
-    switch (next.kind) {
-      case "none":
-        return [];
-      case "malformed":
-        return [{ check: "job-wait", expected: MALFORMED_NEXT, actual: next.line }];
-      case "command": {
-        const runs = commandRunBy(schema, afterCliName(next.command));
-        const named = schema.commands.find((command) => command.command === runs);
-        if (named?.effect === "read" && named.job?.resume === named.command) return [];
-        return [
-          {
-            check: "job-wait",
-            expected: "a next.command whose words after the CLI name run a read job in --schema",
-            actual: next.command,
-          },
-        ];
-      }
-    }
-  };
-
 async function frameworkLineFirst(
   spawner: Spawner,
   open: Exited,
@@ -688,98 +394,3 @@ const lineBeforeData =
       },
     ];
   };
-
-const dryRunLine =
-  (schema: CliSchema, command: PublishedCommand) =>
-  (c: Exited): Finding[] => {
-    const fail = (expected: string, actual: string): Finding => ({
-      check: "destructive-guard",
-      expected,
-      actual,
-    });
-    const line = commandLineOf(c.stderr, "dryRun");
-    if (line.kind === "none") return [];
-    if (line.kind === "malformed") {
-      return [fail("a dryRun line whose dryRun.command is a string", line.line)];
-    }
-    const confirmed = line.command;
-    const words = afterCliName(confirmed);
-    const confirm = command.target === undefined ? CONFIRM : `${CONFIRM} <${command.target}>`;
-    return [
-      ...(commandRunBy(schema, words) === command.command
-        ? []
-        : [
-            fail(
-              `a dryRun.command whose words after the CLI name run ${command.command}`,
-              confirmed,
-            ),
-          ]),
-      ...(confirmsWithValue(words)
-        ? []
-        : [fail(`a dryRun.command carrying ${confirm}`, confirmed)]),
-    ];
-  };
-
-const afterCliName = (line: string): string[] => shellWords(line)?.slice(1) ?? [];
-
-function guarded(c: Exited): Finding[] {
-  if (c.exitCode === USAGE_EXIT_CODE && errorCodeOf(c.stderr) === CONFIRMATION_REQUIRED) return [];
-  return [
-    {
-      check: "destructive-guard",
-      expected: `exit code ${USAGE_EXIT_CODE} with ${CONFIRMATION_REQUIRED}`,
-      actual: `exit code ${c.exitCode}: ${lastLine(c.stderr) || c.stdout}`,
-    },
-  ];
-}
-
-function stdoutJson(c: Exited): Finding[] {
-  if (parseJson(c.stdout) !== undefined) return [];
-  return [{ check: "stdout-json", expected: "exactly one JSON value on stdout", actual: c.stdout }];
-}
-
-function errorLine(c: Exited, code: string | undefined, errors: PublishedErrors): Finding[] {
-  const fail = (expected: string, actual: string): Finding => ({
-    check: "error-line",
-    expected,
-    actual,
-  });
-  const exitCode = code === undefined ? undefined : errors[code]?.exitCode;
-  return [
-    ...(c.stdout === "" ? [] : [fail("nothing on stdout after a failure", c.stdout)]),
-    ...(code === undefined
-      ? [fail("an Error Line as the last line of stderr", lastLine(c.stderr))]
-      : []),
-    ...(exitCode === undefined || exitCode === c.exitCode
-      ? []
-      : [fail(`exit code ${exitCode}, the Exit Class of its code`, `exit code ${c.exitCode}`)]),
-  ];
-}
-
-function internalError(code: string | undefined): Finding[] {
-  if (code === undefined || !FAILURE_CLASS_CODES.has(code)) return [];
-  return [{ check: "internal-error", expected: "no framework failure-class code", actual: code }];
-}
-
-function undeclaredCode(code: string | undefined, errors: PublishedErrors): Finding[] {
-  if (code === undefined || Object.hasOwn(errors, code)) return [];
-  return [
-    {
-      check: "undeclared-code",
-      expected: "a code in the command's errors or the framework's codes in --schema",
-      actual: code,
-    },
-  ];
-}
-
-const ANSI_ESCAPES = ["\u001b", "\u009b"];
-
-function noAnsi(c: Exited): Finding[] {
-  const line = `${c.stdout}\n${c.stderr}`
-    .split("\n")
-    .find((l) => ANSI_ESCAPES.some((mark) => l.includes(mark)));
-  if (line === undefined) return [];
-  return [
-    { check: "no-ansi", expected: "no ANSI escape when piped", actual: JSON.stringify(line) },
-  ];
-}
