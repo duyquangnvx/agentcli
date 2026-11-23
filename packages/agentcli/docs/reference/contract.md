@@ -1,0 +1,114 @@
+---
+title: Contract
+description: What every agentcli CLI promises its callers, from streams and exit codes to global flags, Command Line grammar and Error Codes.
+type: reference
+version: 0.3.x
+related: [define-command, create-cli, testkit]
+---
+
+# Contract
+
+The Contract is the behaviour that every CLI built with agentcli shows its callers, whatever its commands do. A calling agent can rely on it without reading the CLI's code. A CLI author needs it to know what their `errors` and output turn into. The package's semver versions the Contract, and [`checkConformance`](testkit.md) checks it. Each CLI states the short form at the end of its own root `--help`.
+
+## Streams
+
+A call writes as follows when stdout is not a terminal, or when `--json` is given:
+
+| Outcome | stdout | Last line of stderr | Exit |
+|---|---|---|---|
+| Success | The data as one JSON value, or `null` when there is none | Nothing from the framework | 0 |
+| Success, with more to come | The data | `{"next":{"command":"...","cursor":"..."}}` | 0 |
+| Dry run | What would change | `{"dryRun":{"command":"..."}}` | 0 |
+| Failure | Nothing | `{"error":{"code","message","hint"?,"details"?,"retryable"}}` | 1–5 |
+
+- That last line is the Framework Line: a JSON object keyed `error`, `next` or `dryRun`, last on stderr. Everything the command logs with `ctx.log` comes before it.
+- The Framework Line is written before the data, so under `2>&1` it comes first.
+- `next` continues a result. For a List Command it is the next page, and `cursor` is set. For a Job Command whose wait ended, it is the check that waits again. For a write that is still waiting (`ctx.again`), it is the same call, which the caller repeats. A caller runs `next.command` as it is.
+- `dryRun.command` is the call that makes the change. For a destructive command it already includes `--confirm`.
+- `retryable` is `true` exactly when the Exit Class is `retryable`. In that case the same call may succeed later without changes.
+- A failure that is a bug in the CLI (`INTERNAL`) puts the stack trace on stderr before the Error Line.
+
+On a terminal, without `--json`, the same outcomes print as text for a person. The data goes through the command's `render`, or else is pretty JSON. A failure prints `error [CODE]: message` followed by `  hint: ...`. `next` reads `more: <call>`, `still running: <call>` or `waiting: <call>`. A dry run reads `dry run: nothing was changed` followed by `run: <call>`.
+
+## Exit Classes
+
+| Exit | Class | Means | What a caller does |
+|---|---|---|---|
+| 0 | ok | Success | Read stdout. |
+| 1 | failure | It failed, and re-running as it is will not help | Read the hint. |
+| 2 | usage | Called wrongly: a flag, input value or variable | Fix the call as the hint says. |
+| 3 | not found | What the call names does not exist | Check the name or id. |
+| 4 | retryable | A temporary failure | Re-run the same call, after `details.retryAt` when it is set. |
+| 5 | permission | Not allowed, or not signed in | Fix access, or ask the Operator. |
+| 130, 143 | — | Cancelled by a signal; see [Cancelling a call](#cancelling-a-call) | — |
+
+`INTERNAL`, `OUTPUT_INVALID` and `UNSAFE_METHOD_IN_PLAN` mean a bug in the CLI, not in how it was called.
+
+## Cancelling a call
+
+SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, each `dispose` given its own 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once.
+
+## The Command Line
+
+- A call is the CLI's name, the command path (`acme deploy status`), then the command's flags and positionals, in any order.
+- The global flags are `--help`, `--schema`, `--json`, `--input`, `--fields`, `--dry-run` and `--version`.
+- `--help` on the root, a group or a command prints help. `help <command>` reads as `<command> --help`.
+- `--schema` prints JSON Schema for the input and output of the CLI or of one command, along with env, Error Codes, effect, Target, examples and the docs folder.
+- `--input <json|@file|->` gives the whole input as JSON, and flags override its fields. `--input -` reads piped stdin and fails as `STDIN_IS_TTY` on a terminal.
+- `--fields a,b.c` keeps only those dot-paths of the result. Arrays are projected item by item. A path the output schema rules out fails as `UNKNOWN_FIELD` before the command runs.
+- `--dry-run` runs only `plan` on a write or destructive command. On a read command it fails as `DRY_RUN_UNSUPPORTED`.
+- Commands add flags of their own: `--confirm`, which repeats the Target, on a destructive command; `--limit` and `--cursor` on a List Command; and `--wait`, in seconds, on a Job Command.
+- Each input field is `--kebab-case` of its key. Write `--name value` or `--name=value`. A boolean is a switch, `--name` or `--no-name`. An array flag repeats, splits on commas, or takes a JSON array. An object field takes JSON. A number is written plainly, and a negative number may be a positional.
+- There are no short flags. `-x` fails as `UNKNOWN_FLAG`. Put a value that starts with a dash after `--`.
+- An unknown command or flag fails with a "did you mean" hint when a close name exists.
+- Every input has exactly one shortest Command Line, and parsing it gives back that input. That is the form the framework uses whenever it hands back a call in `next`, `dryRun` or a hint.
+
+## Environment
+
+A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file).
+
+## Error Codes
+
+These are the codes the framework raises for every command, and the codes the subpaths' commands and Resource declare. A CLI's own codes appear in its `--schema` and in each command's help. A CLI cannot declare a code that the framework uses, nor `CANCELLED`.
+
+| Code | Exit | Declared by | Meaning |
+|---|---|---|---|
+| `INTERNAL` | 1 | framework | The command crashed; a bug in the CLI. |
+| `OUTPUT_INVALID` | 1 | framework | The command returned data its output schema rejects or JSON cannot hold; a bug in the CLI. |
+| `UNKNOWN_COMMAND` | 2 | framework | No command has that name. |
+| `UNKNOWN_FLAG` | 2 | framework | A flag the command does not take. |
+| `MISSING_VALUE` | 2 | framework | A flag that takes a value was given none. |
+| `UNEXPECTED_ARGUMENT` | 2 | framework | A positional argument the command does not take. |
+| `INVALID_INPUT` | 2 | framework | The input fails the command's input schema. |
+| `INVALID_JSON` | 2 | framework | A value that must be JSON does not parse. |
+| `STDIN_IS_TTY` | 2 | framework | --input - was given, but stdin is a terminal rather than a pipe. |
+| `UNKNOWN_FIELD` | 2 | framework | A --fields path the output schema rules out. |
+| `DRY_RUN_UNSUPPORTED` | 2 | framework | --dry-run was given to a command that only reads. |
+| `CONFIRMATION_REQUIRED` | 2 | framework | A destructive command was called without --confirm naming its Target. |
+| `CONFIRMATION_MISMATCH` | 2 | framework | --confirm names something other than the destructive command's Target. |
+| `MISSING_ENV` | 2 | framework | A variable the command needs is not set. |
+| `ENV_INVALID` | 2 | framework | A variable the command reads has a malformed value. |
+| `ENV_FILE_UNREADABLE` | 5 | framework | The env file in the CLI's config folder exists but cannot be read. |
+| `UNAVAILABLE` | 4 | framework | The server could not be reached, or turned the request away; re-running the same call is safe. |
+| `UNANSWERED` | 1 | framework | A request that changes data got no answer, so it may have taken effect; check before re-running. |
+| `CONNECTION_NOT_SECURE` | 1 | framework | The server's certificate or TLS handshake failed, so nothing was sent; re-running fails the same way until it is fixed. |
+| `UNSAFE_METHOD_IN_PLAN` | 1 | framework | The command's plan sent a request whose method may change data; a bug in the CLI. |
+| `FILE_NOT_FOUND` | 2 | framework | No file at the given path. |
+| `NOT_A_FILE` | 2 | framework | The given path is a directory or another non-file. |
+| `FILE_ACCESS_DENIED` | 5 | framework | The file exists but cannot be read. |
+| `AUTH_REQUIRED` | 5 | `auth` | No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in. |
+| `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
+| `TOKEN_STORE_UNREADABLE` | 1 | `auth`, `login`, `logout`, `status` | A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it. |
+| `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout` | Another call held the token store's lock past the wait, or the wait was cancelled; re-running the same call is safe. |
+| `AUTH_PROVIDER_INVALID` | 1 | `auth`, `login` | The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one. |
+| `LOGIN_DENIED` | 1 | `login` | The Operator denied the sign-in at the provider; tell them, and run login again only if they ask. |
+| `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |
+| `PACKAGE_NOT_FOUND` | 1 | `setup`, `update` | The registry has no such package; details name the package and the registry. |
+| `WRITE_DENIED` | 5 | `setup`, `update` | The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json. |
+| `SKILL_CONFLICT` | 1 | `setup`, `update` | A Skill's copy or link path is in the way: skills.json does not record it, or a recorded link points elsewhere; details.path names it. |
+| `SKILL_MISSING` | 1 | `setup`, `update` | The installed package lacks a declared Skill's SKILL.md, so the Skills on the machine were left as they were. |
+| `RECORD_INVALID` | 1 | `setup`, `update` | skills.json is not JSON of the record's shape; details.path names it. |
+| `SKILL_INVALID` | 1 | `setup`, `update` | The running package, the registry or the installed package declares Skills or a docs folder that cannot be installed; details.issues lists them. |
+| `NOT_GLOBAL_INSTALL` | 2 | `update` | update was run from something other than an npm global install; the hint is the command that installs one. |
+
+`auth` is the Resource from [`oauth()`](auth.md). Its codes join every command that uses it. `login`, `logout` and `status` are the commands from `oauth()`, and `setup` and `update` come from [`globalSetup()`](setup.md).

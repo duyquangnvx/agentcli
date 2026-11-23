@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-export const CONTRACT = fileURLToPath(new URL("../docs/contract.md", import.meta.url));
+export const CONTRACT = fileURLToPath(new URL("../docs/reference/contract.md", import.meta.url));
 
 export type Declared = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
@@ -48,8 +48,7 @@ export const codesOf = (
 
 export async function contractGlobalFlags(): Promise<string[]> {
   const contract = await readFile(CONTRACT, "utf8");
-  const section =
-    contract.split("\n### ").find((part) => part.startsWith("The Command Line")) ?? "";
+  const section = contract.split("\n## ").find((part) => part.startsWith("The Command Line")) ?? "";
   const bullet =
     section.split("\n").find((line) => line.startsWith("- The global flags are")) ?? "";
   return [...bullet.matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1] ?? "");

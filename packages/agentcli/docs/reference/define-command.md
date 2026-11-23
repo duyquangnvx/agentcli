@@ -1,0 +1,334 @@
+---
+title: defineCommand
+description: Define a command's input, effect, output, environment, Error Codes and what it does, and use everything on its ctx.
+type: reference
+version: 0.3.x
+prerequisites: [index]
+related: [create-cli, define-resource, contract]
+---
+
+# defineCommand
+
+`defineCommand(def)` turns a definition into a Command. Place it in the tree you pass to [`createCli`](create-cli.md). The definition's shape decides what kind of command it is, and TypeScript types `ctx` and each callback from that shape. This page assumes the [setup](../index.md#install).
+
+```ts
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+export const greet = defineCommand({
+  description: "Greet someone by name.",
+  input: z.object({
+    name: z.string().describe("Who to greet"),
+    loud: z.boolean().default(false).describe("Shout the greeting"),
+  }),
+  output: z.object({ greeting: z.string() }),
+  positionals: ["name"],
+  examples: [{ input: { name: "Ada" } }, { description: "Shouting", input: { name: "Ada", loud: true } }],
+  run: ({ name, loud }) => ({ greeting: loud ? `HELLO, ${name.toUpperCase()}!` : `Hello, ${name}.` }),
+  render: ({ greeting }) => greeting,
+});
+```
+
+Piped, `acme greet Ada --loud` prints `{"greeting":"HELLO, ADA!"}` and exits 0. On a terminal it prints `HELLO, ADA!`, the result of `render`.
+
+## Kinds of command
+
+| Kind | Declare | Does its work in |
+|---|---|---|
+| Read | nothing, or `effect: "read"` | `run(input, ctx)` |
+| List Command | `list: { limit }`, an array `output` | `run`, returning `ctx.page(items, cursor)` while more items remain |
+| Read job | `job: { done(status) }`, `output` | `run`, one status check that the framework repeats |
+| Write | `effect: "write"`, `output` | `plan(input, ctx)`, then `apply(changes, ctx)` |
+| Destructive | `effect: "destructive"`, `target`, `output` | `plan`, then `apply`, and only when `--confirm` repeats the Target |
+| Write job | `effect: "write"` or `"destructive"`, `job: { resume: statusCommand }`, no `output` | `plan`, then `apply`, which returns `ctx.resume(statusInput)` |
+
+`createCli` rejects a definition that mixes these up, such as `job` on a List Command or `target` on a read command, and lists every issue in one error.
+
+## Fields every command has
+
+- **`description`** (required): one line that says what the command does and when to use it. It appears in help and in `--schema`.
+- **`input`** (required): a `z.object`. Each key becomes a `--kebab-case` flag. Every field needs `.describe()`, which becomes the flag's help text, and every key must be camelCase. Use `z.object({})` for a command that takes no input.
+- **`positionals`**: input keys that may also be passed by position, in order. A required positional cannot come after an optional one, and an array positional must be last.
+- **`output`**: a zod schema the result is checked against. A result that fails it, or that JSON cannot hold, fails the call as `OUTPUT_INVALID` (exit 1). Every kind except a plain read and a write job requires it. `--fields` uses it to know which paths can be selected.
+- **`examples`**: optional, and recommended. Each is `{ description?, input }`, with `input` typed against the schema. `createCli` checks that every example renders to a Command Line that parses back to the same input. Help and `--schema` show each one as a call; a destructive command's examples are shown as `--dry-run` calls.
+- **`render(data)`**: text for a person on a terminal. Piped output is always JSON. `--fields` turns `render` off.
+- **`env`**, **`errors`**, **`uses`**: see [Environment](#environment), [Errors](#errors) and [defineResource](define-resource.md).
+
+### How flags parse
+
+The framework reads each field's kind from its JSON Schema. It does not coerce through zod.
+
+| Field schema | Command Line | Notes |
+|---|---|---|
+| `z.string()` | `--name Ada`, `--name=Ada` | |
+| `z.number()`, `z.int()` | `--count 3` | The string is turned into a number before validation. Do not use `z.coerce`. A negative number such as `-3` works as a positional. |
+| `z.boolean()` | `--loud`, `--no-loud` | A switch. Give it `.default(false)` so that leaving it out is valid. |
+| `z.enum([...])` | `--state open` | |
+| `z.array(z.string())` | `--tag a,b` or `--tag a --tag b` | A flag splits on commas, a positional does not. `'["a,b"]'` passes a JSON array whole. |
+| `z.object({...})` | `--filter '{"a":1}'` | JSON. A value that does not parse fails as `INVALID_JSON`. |
+
+`--input '{"name":"Ada"}'`, `--input @file.json` and `--input -` (stdin) give the whole input as JSON, and flags given beside it override its fields. The global flags (`help`, `schema`, `json`, `input`, `fields`, `dryRun`, `version`) cannot be field names, and neither can the fields the framework adds (`confirm`, `limit`, `cursor`, `wait`). A field whose name looks like a credential, such as `password`, `apiKey` or `accessToken`, is rejected: read it from [`env`](#environment) instead, so that it stays out of shell history.
+
+## Read commands
+
+`run(input, ctx)` returns the data, or a promise of it. A plain read needs no `output`, though declaring one gives callers a schema. `--dry-run` on a read command fails as `DRY_RUN_UNSUPPORTED`.
+
+## Write and destructive commands
+
+A command that changes state splits its work in two:
+
+- **`plan(input, ctx)`** reads the current state and returns everything `apply` will do. It must not change anything. Requests that `ctx.fetch` sends during `plan` may only use `GET`, `HEAD`, `OPTIONS` or `TRACE`. Any other method fails as `UNSAFE_METHOD_IN_PLAN` before it is sent.
+- **`apply(changes, ctx)`** receives exactly what `plan` returned, makes the change, and returns the data, which is checked against `output`.
+
+`--dry-run` calls only `plan`. It prints `plan`'s return value on stdout and writes `{"dryRun":{"command":"<the call that makes the change>"}}` as the last line of stderr. Callers read that value, so return something meant for them, not internal state such as file handles.
+
+```ts
+import { readFile, writeFile } from "node:fs/promises";
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const Note = z.object({ id: z.number(), text: z.string() });
+const storeEnv = z.object({
+  NOTES_FILE: z.string().describe("Path to the JSON file that holds the notes"),
+});
+
+const load = async (path: string) =>
+  z.array(Note).parse(JSON.parse(await readFile(path, "utf8").catch(() => "[]")));
+
+export const remove = defineCommand({
+  description: "Remove a note by its id.",
+  input: z.object({ id: z.number().int().describe("The note's id, from `notes list`") }),
+  output: Note,
+  positionals: ["id"],
+  env: storeEnv,
+  errors: { NOTE_NOT_FOUND: { exit: "notFound", description: "No note has that id." } },
+  effect: "destructive",
+  target: "id",
+  examples: [{ input: { id: 3 } }],
+  plan: async ({ id }, ctx) => {
+    const note = (await load(ctx.env.NOTES_FILE)).find((n) => n.id === id);
+    if (!note) throw ctx.fail("NOTE_NOT_FOUND", `No note has id ${id}.`);
+    return { remove: note };
+  },
+  apply: async ({ remove: note }, ctx) => {
+    const kept = (await load(ctx.env.NOTES_FILE)).filter((n) => n.id !== note.id);
+    await writeFile(ctx.env.NOTES_FILE, JSON.stringify(kept));
+    return note;
+  },
+});
+```
+
+With notes 1, 2 and 3 in the file:
+
+| Call | Result |
+|---|---|
+| `notes remove 3 --dry-run` | Prints `{"remove":{"id":3,...}}`. The last stderr line is `{"dryRun":{"command":"notes remove 3 --confirm 3"}}`. Exit 0, nothing changed. |
+| `notes remove 3` | `CONFIRMATION_REQUIRED`, exit 2, nothing changed. |
+| `notes remove 3 --confirm 2` | `CONFIRMATION_MISMATCH`, exit 2, nothing changed. |
+| `notes remove 3 --confirm 3` | Prints `{"id":3,...}`, exit 0. The file now holds notes 1 and 2. |
+| `notes remove 9 --confirm 9` | `NOTE_NOT_FOUND`, exit 3. `plan` threw, so `apply` never ran. |
+
+### Target
+
+`target` names the input field that says what the command changes, such as an account or an environment. It must be a required field that is not nullable, an object or JSON. The caller names it on every call, because it never comes from a default or a config file.
+
+- On a **destructive** command `target` is required. The framework adds `--confirm <target>`, which must repeat the Target's value. The value is parsed through the Target field's own schema, so `--confirm 3` matches a numeric `id` of 3. A destructive command's input must not have its own `confirm` field.
+- On a **write** command `target` is optional. It is published in `--schema`, and no `--confirm` is required.
+
+### A write that is still waiting: `ctx.again`
+
+A `write` command that is not a job may return `ctx.again(data)` from `apply` when the change has started but is not finished, such as a sign-in waiting for a person to approve it. `data` is checked against `output` and printed, and the last stderr line is `{"next":{"command":"<the same call>"}}`. The caller repeats that call to go on. A destructive command's `ctx` has no `again`.
+
+## List Commands
+
+`list: { limit }` makes a read command a List Command. The framework adds `--limit` (default `limit`, an integer of at least 1, with no upper bound) and `--cursor` to the input, and `run` receives both. `output` must be an array schema. When more items remain, return `ctx.page(items, cursor)` instead of the items. `cursor` is any string your command can resume from.
+
+```ts
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const ALL = Array.from({ length: 120 }, (_, i) => ({ id: i + 1 }));
+
+export const items = defineCommand({
+  description: "List items, oldest first.",
+  input: z.object({}),
+  output: z.array(z.object({ id: z.number() })),
+  list: { limit: 50 },
+  errors: { INVALID_CURSOR: { exit: "usage", description: "--cursor is not one this command returned." } },
+  run: ({ limit, cursor }, ctx) => {
+    if (cursor !== undefined && !/^\d+$/.test(cursor)) {
+      throw ctx.fail("INVALID_CURSOR", `"${cursor}" is not a cursor this command returned.`);
+    }
+    const start = Number(cursor ?? 0);
+    const page = ALL.slice(start, start + limit);
+    return start + limit < ALL.length ? ctx.page(page, String(start + limit)) : page;
+  },
+});
+```
+
+`acme items --limit 2` prints `[{"id":1},{"id":2}]`, and its last stderr line is `{"next":{"command":"acme items --limit 2 --cursor 2","cursor":"2"}}`. On the last page there is no `next` line. `--schema` marks the command with `list: { limit: 50 }`.
+
+## Job Commands
+
+A Job Command waits on work that goes on outside the call, such as a deploy. It takes `--wait <seconds>`, an integer from 0 to 600 that defaults to 600. `--wait 0` checks once.
+
+**A read job** reports on the work. Declare `output` and `job: { done(status) }`. Each call of `run` makes one check and returns the status. The framework calls it again until `done(status)` is true or the wait ends, sleeping 1 s after the first check and doubling the sleep each time, up to 10 s.
+
+**A write job** starts the work. Declare `job: { resume: statusCommand }` in place of `output`, where `statusCommand` is a read job in the same tree. `apply` starts the work and returns `ctx.resume(statusInput)`, which is typed by the status command's input. The call then continues with the status command's checks, and the output is the status command's.
+
+```ts
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const API = "https://deploy.example.com/v1";
+const Deploy = z.object({ id: z.string(), state: z.enum(["running", "live", "failed"]) });
+
+export const status = defineCommand({
+  description: "Show a deploy's state, waiting until it is live or failed.",
+  input: z.object({ id: z.string().describe("The deploy id, from `acme deploy`") }),
+  output: Deploy,
+  positionals: ["id"],
+  job: { done: (deploy) => deploy.state !== "running" },
+  run: async ({ id }, ctx) => Deploy.parse(await (await ctx.fetch(`${API}/deploys/${id}`)).json()),
+});
+
+export const deploy = defineCommand({
+  description: "Deploy a version to an environment and wait until it is live.",
+  input: z.object({
+    env: z.enum(["staging", "production"]).describe("The environment to deploy to"),
+    release: z.string().describe("The release to deploy, such as 1.4.0"),
+  }),
+  effect: "write",
+  target: "env",
+  job: { resume: status },
+  plan: ({ env, release }) => ({ env, release }),
+  apply: async (changes, ctx) => {
+    const response = await ctx.fetch(`${API}/deploys`, { method: "POST", body: JSON.stringify(changes) });
+    const { id } = z.object({ id: z.string() }).parse(await response.json());
+    return ctx.resume({ id });
+  },
+});
+```
+
+Register both, for example as `commands: { deploy: { start: deploy, status } }`. When the wait ends before the work does, the call prints the latest status, exits 0, and writes `{"next":{"command":"acme deploy status d-42"}}`. That call waits again.
+
+After `apply` has returned `ctx.resume`, every failure of the call adds `The job was started; check on it with: <status call>` to its hint. A failure that would have been retryable exits 1 instead, because re-running the write would start a second job. The status command's `env`, `errors` and `uses` join the write job's.
+
+## Environment
+
+`env` is a `z.object` of the environment variables the command reads. Each name must be UPPER_SNAKE_CASE and have `.describe()`. Each schema must accept a string, so use `z.coerce.number()` or `z.stringbool()` for a variable that is not a string. A variable is optional only when you make it `.optional()` or give it a `.default()`. A variable that several commands or Resources read must have one schema, description included, so declare the `z.object` once, export it, and reuse it. `createCli` reports two different schemas for one name.
+
+Before any work starts, the framework parses the declared variables. A required one that is unset or empty fails as `MISSING_ENV`, and one that fails its schema fails as `ENV_INVALID`. Both exit 2 and name the variables without showing their values. `ctx.env` holds the parsed values and only those: reading an undeclared variable is a type error.
+
+Under `main()`, the variables are also read from the env file at `<configDir>/.env`, and the process environment wins over the file. See [createCli](create-cli.md#the-env-file).
+
+## Errors
+
+`errors` declares the Error Codes the command fails with, each with its Exit Class and a description. They are published in help and in `--schema`, so a caller knows before calling which failures a re-run can fix.
+
+```ts
+import type { ErrorCodes } from "@duyquangnvx/agentcli";
+
+export const weatherErrors = {
+  CITY_NOT_FOUND: { exit: "notFound", description: "No city has that name." },
+  QUOTA_SPENT: { exit: "retryable", description: "The API quota is spent until the next hour." },
+} satisfies ErrorCodes;
+```
+
+Pass it as `errors: weatherErrors`, or spread it with codes of the command's own: `errors: { ...weatherErrors, CITY_AMBIGUOUS: { ... } }`.
+
+The Exit Classes are `failure` (exit 1), `usage` (2), `notFound` (3), `retryable` (4) and `permission` (5).
+
+To fail, `throw ctx.fail(code, message, options)`. `code` is typed as one of the command's declared codes, including those of the Resources it uses. The options are:
+
+- **`hint`**: what the caller should do next.
+- **`details`**: any JSON, such as `{ retryAt }`.
+- **`cause`**: the original error.
+- **`run: { command, input }`**: a command of this CLI with its typed input. It adds `Run: <command line>` to the hint.
+
+A `usage` failure that has no hint gets the command's usage line as its hint.
+
+```ts
+// Illustrative: inside run, where `cities` is another command of this CLI.
+throw ctx.fail("CITY_NOT_FOUND", `No city named "${city}".`, {
+  hint: "Check the spelling, or list the known cities.",
+  run: { command: cities, input: { query: city } },
+});
+```
+
+- A code must not be one the framework uses ([the full list](contract.md#error-codes)). `NOT_FOUND` is free, while `INVALID_INPUT` and `UNAVAILABLE` are taken.
+- A `CliError` with a code the command does not declare, and any other thrown value, fails the call as `INTERNAL` (exit 1) with its stack on stderr. That is a bug in the CLI.
+
+## The ctx
+
+Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds are typed from the definition.
+
+| Field | What it is |
+|---|---|
+| `env` | The declared variables, parsed. |
+| `log(message)` | Progress and diagnostics. It goes to stderr, before the Framework Line, and never into the data. |
+| `fetch(url, init)` | `fetch` with a deadline and failure classification. See [ctx.fetch](#ctxfetch). |
+| `openFile(path)` | A `File` for the path, read only when `fetch` sends it as a body or `FormData` part. A missing path fails as `FILE_NOT_FOUND` (exit 2), a folder as `NOT_A_FILE` (2), and an unreadable file as `FILE_ACCESS_DENIED` (5). Printed data shows a `File` as `{ name, size, type }`. |
+| `signal` | An `AbortSignal` that aborts when SIGINT or SIGTERM cancels the call. `ctx.fetch` already follows it; pass it to anything else that can be cancelled. |
+| `cli` | `{ name, version, packageDir, docs }`. The paths are absolute, or `null` when `createCli` got `version` instead of `packageDir`. |
+| `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
+| `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
+| `page(items, cursor)` | List Commands only. |
+| `again(data)` | Only in `apply` of a `write` command that is not a job. |
+| `resume(input)` | Only in `apply` of a write job. |
+| *your `uses` keys* | The value each Resource's `create` returned. |
+
+### ctx.fetch
+
+`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+
+| What happened | Outcome |
+|---|---|
+| Any status other than those below | Returned to your code. Handle 4xx yourself, for example by turning 404 into your own `notFound` code. |
+| 429 or 503 | `UNAVAILABLE` (exit 4, retryable), with `details.retryAt` from `Retry-After` when the server sent it. |
+| Another 5xx, a timeout, or a lost connection, for `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE` | `UNAVAILABLE` (exit 4): re-sending is safe. |
+| The same for `POST`, `PATCH` or another non-idempotent method | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
+| The connection never opened | `UNAVAILABLE` (exit 4). |
+| The certificate or TLS handshake failed | `CONNECTION_NOT_SECURE` (exit 1). Nothing was sent. |
+| The call was cancelled while the request was in flight | The same as a timeout. |
+
+Give every status your command can get its own declared code, so that no API answer ends as `INTERNAL`:
+
+```ts
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const Weather = z.object({ city: z.string(), tempC: z.number() });
+
+export const current = defineCommand({
+  description: "Show the current temperature in a city.",
+  input: z.object({ city: z.string().describe("The city's name") }),
+  output: Weather,
+  env: z.object({ WEATHER_API_KEY: z.string().describe("API key for api.weather.example") }),
+  errors: {
+    CITY_NOT_FOUND: { exit: "notFound", description: "No city has that name." },
+    KEY_REJECTED: { exit: "permission", description: "The API rejected WEATHER_API_KEY." },
+    API_INVALID: { exit: "failure", description: "The API answered with a status or body this CLI cannot use." },
+  },
+  examples: [{ input: { city: "Hanoi" } }],
+  run: async ({ city }, ctx) => {
+    const url = `https://api.weather.example/v1/current?city=${encodeURIComponent(city)}`;
+    const response = await ctx.fetch(url, { headers: { "x-api-key": ctx.env.WEATHER_API_KEY } });
+    if (response.status === 404) throw ctx.fail("CITY_NOT_FOUND", `No city named "${city}".`);
+    if (response.status === 401 || response.status === 403) {
+      throw ctx.fail("KEY_REJECTED", `The API answered ${response.status} to WEATHER_API_KEY.`, {
+        hint: "Set WEATHER_API_KEY to a valid key.",
+      });
+    }
+    const body = Weather.safeParse(await response.json().catch(() => null));
+    if (!response.ok || !body.success) {
+      throw ctx.fail("API_INVALID", `GET /v1/current answered ${response.status}.`);
+    }
+    return body.data;
+  },
+});
+```
+
+A 429 or 5xx never reaches this code, because `ctx.fetch` has already failed the call with `UNAVAILABLE` or `UNANSWERED`. [Test a CLI](../guides/test-a-cli.md#fake-the-api) shows how to fake the API.
+
+A redirect is followed only for idempotent methods. For any other method the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.

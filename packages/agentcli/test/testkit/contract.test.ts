@@ -16,7 +16,7 @@ import { CONTRACT, contractCodes } from "../contract-codes.ts";
 const contract = readFile(CONTRACT, "utf8");
 
 const sectionOf = async (heading: string): Promise<string> =>
-  (await contract).split("\n### ").find((part) => part.startsWith(heading)) ?? "";
+  (await contract).split("\n## ").find((part) => part.startsWith(heading)) ?? "";
 
 const sentenceWith = (text: string, words: string): string =>
   text.split(/(?<=\.)\s/).find((sentence) => sentence.includes(words)) ?? "";
@@ -28,8 +28,7 @@ const frameworkCodes = async (): Promise<ReadonlyMap<string, number>> =>
   (await contractCodes()).get("framework") ?? new Map();
 
 test("the usage Exit Class is the contract's", async () => {
-  const errors = await sectionOf("The Error Line, Exit Classes and Error Codes");
-  expect(sentenceWith(errors, "exits with an Exit Class")).toContain(`${USAGE_EXIT_CODE} usage`);
+  expect(await sectionOf("Exit Classes")).toContain(`| ${USAGE_EXIT_CODE} | usage |`);
 });
 
 test("CONFIRMATION_REQUIRED is a framework code that exits as a usage error", async () => {
@@ -37,7 +36,7 @@ test("CONFIRMATION_REQUIRED is a framework code that exits as a usage error", as
 });
 
 test("the failure-class codes are exactly the codes the contract says mean a bug in the CLI, each exit 1", async () => {
-  const errors = await sectionOf("The Error Line, Exit Classes and Error Codes");
+  const errors = await sectionOf("Exit Classes");
   const bugCodes = namesIn(sentenceWith(errors, "mean a bug in the CLI"));
   expect([...FAILURE_CLASS_CODES].sort()).toEqual(bugCodes.sort());
   const codes = await frameworkCodes();
@@ -47,7 +46,7 @@ test("the failure-class codes are exactly the codes the contract says mean a bug
 });
 
 test("the Framework Line keys are the contract's, and those other than error are written before the data", async () => {
-  const modes = await sectionOf("Output modes");
+  const modes = await sectionOf("Streams");
   const keyed =
     /the Framework Line: a JSON object keyed (.+?), last on stderr/.exec(modes)?.[1] ?? "";
   expect([...FRAMEWORK_LINE_KEYS].sort()).toEqual(namesIn(keyed).sort());

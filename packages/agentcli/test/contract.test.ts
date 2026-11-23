@@ -31,6 +31,6 @@ test("the contract's Command Line section names exactly the global flags --schem
   );
 });
 
-test("the README links docs/contract.md", async () => {
-  expect(await readFile(README, "utf8")).toContain("](docs/contract.md)");
+test("the README links docs/reference/contract.md", async () => {
+  expect(await readFile(README, "utf8")).toContain("](docs/reference/contract.md)");
 });

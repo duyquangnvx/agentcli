@@ -195,7 +195,7 @@ const assertShipped = (installed: string, manifest: Manifest): void => {
 };
 
 const KERNEL_PACKAGE = "@duyquangnvx/agentcli";
-const CONTRACT = "docs/contract.md";
+const CONTRACT = "docs/reference/contract.md";
 
 const assertContractShipped = (installed: string): void => {
   if (!existsSync(join(installed, CONTRACT))) {
