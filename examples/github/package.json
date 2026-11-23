@@ -4,12 +4,14 @@
   "private": true,
   "type": "module",
   "files": [
-    "skills"
+    "skills",
+    "docs"
   ],
   "agentcli": {
     "skills": [
       "skills/gh-agent"
-    ]
+    ],
+    "docs": "docs"
   },
   "dependencies": {
     "@duyquangnvx/agentcli": "workspace:*",

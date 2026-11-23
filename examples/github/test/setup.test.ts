@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replace } from "@duyquangnvx/agentcli";
-import { type NpmRun, npm, setupLineOf, skillIssues } from "@duyquangnvx/agentcli/setup";
+import {
+  type NpmRun,
+  npm,
+  setupLineOf,
+  skillHeaderOf,
+  skillIssues,
+} from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 import { cli } from "../cli.ts";
 
@@ -69,10 +75,15 @@ test("the declared Skills have no issues", () => {
   expect(skillIssues(packageDir)).toEqual([]);
 });
 
-test("the README and the Skill hold the Setup Line", async () => {
+test("the README holds the Setup Line", async () => {
   const line = setupLineOf(packageDir);
   expect(line).toBe("npx -y gh-agent@latest setup");
-  for (const file of ["README.md", "skills/gh-agent/SKILL.md"]) {
-    expect(await readFile(join(packageDir, file), "utf8")).toContain(line);
-  }
+  expect(await readFile(join(packageDir, "README.md"), "utf8")).toContain(line);
+});
+
+test("the Skill holds the Skill Header", async () => {
+  const { frontmatter, body } = skillHeaderOf(packageDir);
+  const skill = await readFile(join(packageDir, "skills/gh-agent/SKILL.md"), "utf8");
+  expect(skill).toContain(`\n${frontmatter}\n---\n`);
+  expect(skill).toContain(body);
 });
