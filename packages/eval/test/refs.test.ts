@@ -572,6 +572,33 @@ test(
 );
 
 test(
+  "a ref declaring two Skills whose folder names match ignoring case fails REF_UNSUPPORTED, dry run included",
+  async () => {
+    await withClone(async (clone) => {
+      const twins = await clone.commit(async (tree) => {
+        const manifest = join(tree, "examples/todo/package.json");
+        const json = JSON.parse(await readFile(manifest, "utf8"));
+        await writeFile(
+          manifest,
+          JSON.stringify({
+            ...json,
+            agentcli: { ...json.agentcli, skills: ["skills/todo", "more/Todo"] },
+          }),
+        );
+        await mkdir(join(tree, "examples/todo/more/Todo"), { recursive: true });
+        await writeFile(join(tree, "examples/todo/more/Todo/SKILL.md"), "---\nname: Todo\n---\n");
+      });
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const r = await cli.run(["run", "--task", "2", "--ref", twins, "--dry-run"], { env });
+      expect(r.exitCode).toBe(2);
+      expect(r.error?.code).toBe("REF_UNSUPPORTED");
+      expect(r.error?.message).toContain('share the name "todo"');
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
   "a ref whose Skill or docs reach outside its example fails REF_UNSUPPORTED before any run, and its worktree is removed",
   async () => {
     await withClone(async (clone) => {

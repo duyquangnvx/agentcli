@@ -6,6 +6,7 @@
   "type": "module",
   "dependencies": {
     "@duyquangnvx/agentcli": "workspace:*",
+    "@duyquangnvx/agentcli-setup": "workspace:*",
     "zod": "^4.0.0"
   },
   "engines": {

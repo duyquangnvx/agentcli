@@ -1,6 +1,11 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  declaredSkillIssues,
+  type SkillFileKind,
+  skillFileProblem,
+} from "@duyquangnvx/agentcli-setup";
 import { z } from "zod";
 
 export interface Verdict {
@@ -79,20 +84,6 @@ const SuiteModule = z.object({
 });
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-export const SKILL_FILE = "SKILL.md";
-
-/** What a declared Skill's `SKILL.md` is, in the checkout or in a ref's tree. */
-export type SkillFileKind = "file" | "link" | "other" | "missing";
-
-/** Why a declared Skill is broken, or null when its `SKILL.md` is a regular file; a link fails as setup's check does, since npm does not pack it. */
-export function skillFileProblem(skill: string, kind: SkillFileKind): string | null {
-  if (kind === "file") return null;
-  if (kind === "link")
-    return `its Skill ${skill}'s ${SKILL_FILE} is a link, which npm does not pack`;
-  if (kind === "other") return `its Skill ${skill}'s ${SKILL_FILE} is not a regular file`;
-  return `its Skill ${skill} has no ${SKILL_FILE}`;
-}
-
 /** A path inside the package: relative, with no `..` step leading out of it. */
 const insidePath = z
   .string()
@@ -108,11 +99,6 @@ const insidePath = z
   )
   .transform((path) => posix.normalize(path));
 
-const sharedName = (skills: readonly string[]): string | undefined => {
-  const names = skills.map((skill) => posix.basename(skill));
-  return names.find((name, i) => names.indexOf(name) !== i);
-};
-
 const Manifest = z.object({
   bin: z
     .record(z.string(), insidePath)
@@ -124,11 +110,12 @@ const Manifest = z.object({
   agentcli: z
     .object({
       skills: z
-        .array(insidePath)
-        .refine((skills) => sharedName(skills) === undefined, {
-          error: (issue) =>
-            `two Skills share the folder name ${sharedName(issue.input as readonly string[])}`,
+        .array(z.string().min(1))
+        .superRefine((skills, ctx) => {
+          for (const message of declaredSkillIssues(skills))
+            ctx.addIssue({ code: "custom", message });
         })
+        .transform((skills) => skills.map((skill) => posix.normalize(skill)))
         .optional(),
     })
     .optional(),
@@ -183,7 +170,7 @@ async function filesProblem(packageDir: string, manifest: CliManifest): Promise<
   }
   if (!(await isRegularFile(entry))) return `its bin entry ${manifest.entry} is not a regular file`;
   for (const skill of manifest.skills) {
-    const problem = skillFileProblem(skill, await skillFileKind(join(root, skill, SKILL_FILE)));
+    const problem = skillFileProblem(skill, await skillFileKind(join(root, skill, "SKILL.md")));
     if (problem !== null) return problem;
   }
   return null;
