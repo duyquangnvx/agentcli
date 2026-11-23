@@ -30,7 +30,7 @@ export type { Clock } from "./job.ts";
 export { DEFAULT_WAIT_S } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
 export type { CliInfo } from "./package.ts";
-export { DOCS_ENTRY, isShipped, normalizePackagePath } from "./package.ts";
+export { changelogOf, DOCS_ENTRY, isShipped, normalizePackagePath } from "./package.ts";
 export type {
   DisposeContext,
   EnvOf,
