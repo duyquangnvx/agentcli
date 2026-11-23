@@ -44,6 +44,8 @@ const issueLine = (issue: z.core.$ZodIssue): string =>
 
 const normalize = (path: string): string => posix.normalize(path).replace(/\/$/, "");
 
+const DOCS_ENTRY = "README.md";
+
 const GLOB = /[*?[\]{}!]/;
 
 /** Whether npm ships `path`, relative to the package root: a `files` entry is it or a folder above it, any glob counts as covering it unmatched, and no `files` field ships everything. */
@@ -145,9 +147,16 @@ export function readPackage(name: string, givenDir: string): CliPackage {
     const issue = `Docs folder "${declared}" is outside the package, so it cannot ship.`;
     return { kind: "invalid", issues: [issue] };
   }
-  const issues = isShipped(declared, files)
-    ? []
-    : [`"${declared}" is not in "files", so the published package lacks it.`];
+  const issues = [
+    ...(isShipped(declared, files)
+      ? []
+      : [`"${declared}" is not in "files", so the published package lacks it.`]),
+    ...(statSync(join(docs, DOCS_ENTRY), { throwIfNoEntry: false })?.isFile()
+      ? []
+      : [
+          `Docs folder "${declared}" has no ${DOCS_ENTRY}, the file a Skill tells agents to read first.`,
+        ]),
+  ];
   if (issues.length) return { kind: "invalid", issues };
   return { kind: "read", info: { name, version, packageDir, docs }, docs: readDocs(docs) };
 }

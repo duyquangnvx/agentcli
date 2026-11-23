@@ -26,7 +26,7 @@ import {
   SIGNAL_EXIT,
   type SignalName,
 } from "./output.ts";
-import { type CliPackage, readPackage } from "./package.ts";
+import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
 import { commandIssues } from "./validate.ts";
@@ -140,6 +140,11 @@ const issueSection = (title: string, issues: readonly string[]): string[] =>
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
+const versionReply = ({ version, docs }: CliInfo): Reply => ({
+  outcome: { kind: "done", data: { version, docs } },
+  render: () => (docs === null ? version : `${version}\ndocs ${docs}`),
+});
+
 export function createCli(config: CliConfig): Cli {
   const known = knownPackage(config);
   const tree = compileTree(config.commands);
@@ -175,7 +180,7 @@ export function createCli(config: CliConfig): Cli {
     envFile: string | undefined,
   ): Reply {
     if (switches.has("version")) {
-      return { outcome: { kind: "done", data: cli.version }, render: String };
+      return versionReply(cli);
     }
     if (switches.has("schema")) {
       return {
