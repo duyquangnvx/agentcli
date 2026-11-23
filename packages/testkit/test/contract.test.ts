@@ -51,6 +51,7 @@ test("the Framework Line keys are the contract's, and those other than error are
   const keyed =
     /the Framework Line: a JSON object keyed (.+?), last on stderr/.exec(modes)?.[1] ?? "";
   expect([...FRAMEWORK_LINE_KEYS].sort()).toEqual(namesIn(keyed).sort());
+  expect(sentenceWith(modes, "under `2>&1`")).toContain("written before the data");
   expect([...LINES_BEFORE_DATA].sort()).toEqual(
     FRAMEWORK_LINE_KEYS.filter((key) => key !== "error").sort(),
   );
