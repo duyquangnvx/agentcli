@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { rm, symlink } from "node:fs/promises";
+import { readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { z } from "zod";
 import {
   cliOf,
   isInstall,
@@ -18,6 +19,27 @@ const isView = (args: readonly string[]): boolean => args[0] === "view";
 
 const NO_SKILL_CHANGES = { add: [], replace: [], remove: [], kept: [], overwritten: [] };
 
+const CHANGELOG = "CHANGELOG.md";
+
+const Declaring = z.looseObject({
+  files: z.array(z.string()),
+  agentcli: z.record(z.string(), z.unknown()),
+});
+
+const declareChangelog = async (dir: string): Promise<void> => {
+  const path = join(dir, "package.json");
+  const manifest = Declaring.parse(JSON.parse(await readFile(path, "utf8")));
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...manifest,
+      files: [...manifest.files, CHANGELOG],
+      agentcli: { ...manifest.agentcli, changelog: CHANGELOG },
+    }),
+  );
+  await writeFile(join(dir, CHANGELOG), "# Changelog\n");
+};
+
 test("update --dry-run shows what it would install and installs nothing", async () => {
   const m = await machine();
   const r = await runOn(m, ["update", "--dry-run"]);
@@ -31,6 +53,7 @@ test("update --dry-run shows what it would install and installs nothing", async 
     registry: "https://npm.acme.dev/",
     upToDate: false,
     skills: NO_SKILL_CHANGES,
+    changelog: null,
   });
   expect(r.dryRun).toEqual({ command: "tool update" });
   expect(m.calls.some(isInstall)).toBe(false);
@@ -43,6 +66,37 @@ test("update installs the latest version globally from the package's registry", 
   expect(r.exitCode).toBe(0);
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
+});
+
+test("update names the changelog of the version it installs", async () => {
+  const m = await machine({ afterInstall: declareChangelog });
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ latest: "1.1.0", changelog: join(m.packageDir, CHANGELOG) });
+});
+
+test("update names no changelog when the version it installs drops it", async () => {
+  const m = await machine();
+  await declareChangelog(m.packageDir);
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ latest: "1.1.0", changelog: null });
+});
+
+test("update --dry-run names no changelog, since nothing new is on disk", async () => {
+  const m = await machine({ afterInstall: declareChangelog });
+  await declareChangelog(m.packageDir);
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ changelog: null });
+});
+
+test("setup's output names no changelog", async () => {
+  const m = await machine({ afterInstall: declareChangelog });
+  await declareChangelog(m.packageDir);
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).not.toHaveProperty("changelog");
 });
 
 test("update refuses a package that is not the npm global install, with the Setup Line as hint", async () => {

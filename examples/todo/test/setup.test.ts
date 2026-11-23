@@ -72,6 +72,8 @@ test("the Skill holds the Skill Header", async () => {
   const skill = await readFile(join(packageDir, "skills/todo/SKILL.md"), "utf8");
   expect(skill).toContain(`\n${frontmatter}\n---\n`);
   expect(skill).toContain(body);
+  expect(frontmatter).toContain("Read(//**/node_modules/todo/CHANGELOG.md)");
+  expect(body).toContain("the `changelog` field above");
 });
 
 test("update --help names the command and its Error Codes", async () => {

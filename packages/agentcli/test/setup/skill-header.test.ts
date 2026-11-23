@@ -37,6 +37,32 @@ test("the header lets the Skill run --version and read the docs under any node_m
   );
 });
 
+test("the header lets the Skill read a declared changelog under any node_modules install, and ends by telling when to read it", async () => {
+  const dir = await packageWith({
+    name: "@acme/cli",
+    bin: { acme: "./acme.js" },
+    agentcli: { docs: "docs", changelog: "./CHANGELOG.md" },
+  });
+
+  const { frontmatter, body } = skillHeaderOf(dir);
+
+  expect(frontmatter).toBe(
+    "allowed-tools: Bash(acme --version) Read(//**/node_modules/@acme/cli/docs/**) Read(//**/node_modules/@acme/cli/CHANGELOG.md)",
+  );
+  expect(body).toMatch(
+    /When asked what is new in `acme`, or after `acme update`, read the file the `changelog` field above names\.$/,
+  );
+});
+
+test("the header of a package without a changelog neither allows nor mentions one", async () => {
+  const dir = await packageWith({ name: "acme", bin: "./acme.js", agentcli: { docs: "docs" } });
+
+  const { frontmatter, body } = skillHeaderOf(dir);
+
+  expect(frontmatter).not.toContain("CHANGELOG");
+  expect(body).not.toContain("changelog");
+});
+
 test("the header names README.md as the docs file to read first, or the start file given", async () => {
   const dir = await packageWith({ name: "acme", bin: "./acme.js", agentcli: { docs: "docs" } });
 

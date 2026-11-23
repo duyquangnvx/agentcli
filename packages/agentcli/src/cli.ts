@@ -128,7 +128,13 @@ interface JobWatch {
 /** A CLI given a `version` has no package to read. */
 function knownPackage(config: CliConfig): CliPackage {
   if (config.packageDir === undefined) {
-    const info = { name: config.name, version: config.version, packageDir: null, docs: null };
+    const info = {
+      name: config.name,
+      version: config.version,
+      packageDir: null,
+      docs: null,
+      changelog: null,
+    };
     return { kind: "read", info, docs: null };
   }
   return readPackage(config.name, config.packageDir);
@@ -140,9 +146,14 @@ const issueSection = (title: string, issues: readonly string[]): string[] =>
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
-const versionReply = ({ version, docs }: CliInfo): Reply => ({
-  outcome: { kind: "done", data: { version, docs } },
-  render: () => (docs === null ? version : `${version}\ndocs ${docs}`),
+const versionReply = ({ version, docs, changelog }: CliInfo): Reply => ({
+  outcome: { kind: "done", data: { version, docs, changelog } },
+  render: () =>
+    [
+      version,
+      ...(docs === null ? [] : [`docs ${docs}`]),
+      ...(changelog === null ? [] : [`changelog ${changelog}`]),
+    ].join("\n"),
 });
 
 export function createCli(config: CliConfig): Cli {

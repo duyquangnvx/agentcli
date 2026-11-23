@@ -46,6 +46,7 @@ export const cli = createCli({
 
 - **`agentcli.skills`**: a list of Skill folders, each inside the package. Each folder holds a `SKILL.md` that is a regular file, not a symlink, because npm does not pack symlinks. Each folder must be shipped by `files`. No two folder names may match ignoring case.
 - **`agentcli.docs`**: the CLI's [docs folder](create-cli.md#the-docs-folder), which `--version` names and the [Skill Header](#skillheaderof) sends agents to.
+- **`agentcli.changelog`**: optional, the CLI's [changelog](create-cli.md#the-changelog), which `--version` and `update` name and the Skill Header lets agents read.
 - **`publishConfig.registry`**: optional, the registry `setup` installs from. Without it, npm uses its configured registry. For a scoped package the Setup Line passes `--@scope:registry=<url>`, otherwise `--registry=<url>`.
 
 ## setup
@@ -61,6 +62,8 @@ It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` 
 ## update
 
 `update` does what `setup` does, but only from a global npm install of the CLI. Anywhere else it fails as `NOT_GLOBAL_INSTALL`, with the Setup Line as its hint. When the running version is already the latest and the Skills match it, `update` changes nothing and prints `upToDate: true`. To check for a new version without installing it, run `update --dry-run`: it reads the registry and prints `latest`, `upToDate` and the Skill changes an update would make.
+
+`update` also prints `changelog`: the absolute path of the [changelog](create-cli.md#the-changelog) the version now installed declares, or `null` when it declares none. An agent reads it to see what changed since `from`. `update --dry-run` prints `changelog: null`, since nothing new is on disk.
 
 ## Options
 
@@ -79,8 +82,8 @@ It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` 
 
 `skillHeaderOf(packageDir, options)` returns the Skill Header for the package at `packageDir`: the part of a Skill that asks the installed CLI for its docs folder each time the Skill loads.
 
-- **`frontmatter`** is the `allowed-tools` line for the Skill's frontmatter. It lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/` without a prompt.
-- **`body`** goes below the Skill's title. It opens with `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` ``, which Claude Code replaces with its output when the Skill loads. It then tells the agent to read the `docs` folder that output names, starting at `start`, before any other command; to run `<bin> --version` itself when the line shows unrun; and, when the CLI is missing, to run the Setup Line, to ask the user to type it with `!` when a sandbox refuses it, and under nvm to ask which Node their terminal runs.
+- **`frontmatter`** is the `allowed-tools` line for the Skill's frontmatter. It lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/` without a prompt, and the changelog too when the package declares one.
+- **`body`** goes below the Skill's title. It opens with `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` ``, which Claude Code replaces with its output when the Skill loads. It then tells the agent to read the `docs` folder that output names, starting at `start`, before any other command; to run `<bin> --version` itself when the line shows unrun; and, when the CLI is missing, to run the Setup Line, to ask the user to type it with `!` when a sandbox refuses it, and under nvm to ask which Node their terminal runs. When the package declares a changelog, it ends by telling the agent to read the file the `changelog` field names when asked what is new, or after `update`.
 
 Options:
 

@@ -176,6 +176,12 @@ const Updated = Installed.extend({
   latest: z.string().describe("The registry's latest version, which update installs when newer"),
   upToDate: z.boolean().describe("Whether the running version is the latest or newer"),
   skills: SkillChanges.describe("The Skills update adds, replaces, removes and keeps"),
+  changelog: z
+    .string()
+    .nullable()
+    .describe(
+      "The changelog of the version now installed, absolute; null when it declares none, and with --dry-run",
+    ),
 });
 
 const NO_DIRECTORY_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
@@ -228,23 +234,24 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
       if (record === null || (upToDate && record.version === pkg.version)) {
-        return { ...plan, upToDate, skills: NO_SKILL_CHANGES };
+        return { ...plan, upToDate, skills: NO_SKILL_CHANGES, changelog: null };
       }
       const declared = upToDate
         ? installedSkills(packageDir)
         : await registrySkills(calls, pkg.name, latest);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, record);
-      return { ...plan, upToDate, skills };
+      return { ...plan, upToDate, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
       if (!plan.upToDate) await installPlanned(plan, ctx);
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      if (record === null || record.version === readPackage(installedDir).version) {
-        return { ...plan, skills: NO_SKILL_CHANGES };
+      const { version, changelog } = readPackage(installedDir);
+      if (record === null || record.version === version) {
+        return { ...plan, skills: NO_SKILL_CHANGES, changelog };
       }
-      return { ...plan, skills: await sync.installed(installedDir, record, ctx.log) };
+      return { ...plan, skills: await sync.installed(installedDir, record, ctx.log), changelog };
     },
   });
 }

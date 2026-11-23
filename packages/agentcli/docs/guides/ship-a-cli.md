@@ -25,6 +25,7 @@ notes/
 ├── docs/
 │   ├── README.md       # the workflows, read first
 │   └── store.md        # reference callers can read
+├── CHANGELOG.md        # what changed in each version
 └── test/
 ```
 
@@ -55,7 +56,7 @@ import { cli } from "./cli.ts";
 await cli.main();
 ```
 
-`packageDir` is the package root. From `src/cli.ts`, and from `dist/cli.js` once built, that is one folder up. `createCli` reads `version` and `agentcli.docs` from the `package.json` there.
+`packageDir` is the package root. From `src/cli.ts`, and from `dist/cli.js` once built, that is one folder up. `createCli` reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` there.
 
 ## Build
 
@@ -111,7 +112,7 @@ Put `frontmatter` in the Skill's frontmatter and `body` below its title:
 ---
 name: notes
 description: "Keep short notes in a JSON file with the `notes` CLI: add a note, list notes, remove one. Use whenever the user asks to jot down, recall or delete a note."
-allowed-tools: Bash(notes --version) Read(//**/node_modules/notes/docs/**)
+allowed-tools: Bash(notes --version) Read(//**/node_modules/notes/docs/**) Read(//**/node_modules/notes/CHANGELOG.md)
 ---
 
 # notes
@@ -131,15 +132,15 @@ When the Skill loads, Claude Code runs the `!` line, so the agent sees the insta
   "version": "1.0.0",
   "type": "module",
   "bin": { "notes": "./dist/notes.js" },
-  "files": ["dist", "skills", "docs"],
-  "agentcli": { "skills": ["skills/notes"], "docs": "docs" },
+  "files": ["dist", "skills", "docs", "CHANGELOG.md"],
+  "agentcli": { "skills": ["skills/notes"], "docs": "docs", "changelog": "CHANGELOG.md" },
   "engines": { "node": ">=22" },
   "scripts": { "prepack": "tsc -p tsconfig.build.json" },
   "dependencies": { "@duyquangnvx/agentcli": "^0.3.0", "zod": "^4.0.0" }
 }
 ```
 
-The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). `zod` is a dependency of the CLI because it is a peer dependency of agentcli.
+npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). `zod` is a dependency of the CLI because it is a peer dependency of agentcli.
 
 ## Test it before publishing
 
@@ -172,7 +173,7 @@ test("the Skill holds the Skill Header of this agentcli", async () => {
 
 The header test fails when an agentcli upgrade changes the header, which tells you to paste the new one.
 
-`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.js`, `skills/notes/SKILL.md` and `docs/README.md`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
+`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.js`, `skills/notes/SKILL.md`, `docs/README.md` and `CHANGELOG.md`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
 
 ## Publish and install
 
@@ -188,7 +189,7 @@ From then on, on any machine with Node 22 or later:
 $ npx -y notes@latest setup | cat
 {"package":"notes","from":"1.0.0","latest":"1.0.0","prefix":"/usr/local","registry":null,"skills":{...}}
 $ notes --version | cat
-{"version":"1.0.0","docs":"/usr/local/lib/node_modules/notes/docs"}
+{"version":"1.0.0","docs":"/usr/local/lib/node_modules/notes/docs","changelog":"/usr/local/lib/node_modules/notes/CHANGELOG.md"}
 ```
 
-The Skill is now in `~/.agents/skills/notes/`, linked from `~/.claude/skills/notes`. After each later release, `notes update` upgrades the CLI and syncs its Skill.
+The Skill is now in `~/.agents/skills/notes/`, linked from `~/.claude/skills/notes`. After each later release, `notes update` upgrades the CLI, syncs its Skill and prints the new version's `changelog`.
