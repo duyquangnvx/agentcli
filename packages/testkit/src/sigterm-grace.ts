@@ -1,14 +1,16 @@
 import type { Call, Exited } from "./call.ts";
+import {
+  CANCEL_GRACE_MS,
+  DISPOSE_GRACE_MS,
+  FRAMEWORK_LINE_KEYS,
+  SIGTERM_EXIT_CODE,
+} from "./contract.ts";
 import { hasKey, lastLine, parseJson } from "./framework-line.ts";
 
 export const SIGTERM_AFTER_MS = 2_000;
 const CANDIDATE_MS = 3_000;
-const CANCEL_GRACE_MS = 2_000;
-const DISPOSE_GRACE_MS = 2_000;
 const GRACE_SLACK_MS = 500;
 const EXIT_SLACK_MS = 1_000;
-const SIGTERM_EXIT_CODE = 143;
-const FRAMEWORK_LINE_KEYS = ["error", "next", "dryRun"] as const;
 
 /** How long the call may run after SIGTERM: the kernel's grace, then one `dispose`'s grace, then slack. */
 export const KILL_AFTER_SIGTERM_MS: number = CANCEL_GRACE_MS + DISPOSE_GRACE_MS + EXIT_SLACK_MS;

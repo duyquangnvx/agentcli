@@ -7,19 +7,7 @@ import {
 } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
-import {
-  clearDeviceFlow,
-  clearTokenSet,
-  inspectDeviceFlow,
-  inspectTokenSet,
-  lockDamaged,
-  removeStoreFolderEntry,
-  repairLock,
-  type StoreFile,
-  storeFolder,
-  type TokenSet,
-  withLock,
-} from "./store.ts";
+import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 import { form, post } from "./token-endpoint.ts";
 
@@ -65,6 +53,21 @@ const revocable = (
 export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Command {
   type Ctx = Context<LogoutErrors, StoreEnv>;
 
+  const storeOf = (ctx: Ctx) => {
+    const dir = storeDir(ctx.cli, ctx.env);
+    return openStore(
+      dir,
+      {
+        unreadable: (): CliError =>
+          ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+            hint: `Remove what is not a plain file in ${dir} by hand, then run logout again.`,
+          }),
+        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+      },
+      ctx,
+    );
+  };
+
   /** Asks the provider to revoke the refresh token, else the access token (RFC 7009 §2.1); a failure is logged, since clearing the store signs out either way. */
   const revoke = async (ctx: Ctx, endpoint: string, set: TokenSet): Promise<boolean> => {
     const [token, hint] =
@@ -95,52 +98,33 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
     env: ConfigDirEnv,
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
-      const dir = storeDir(ctx.cli, ctx.env);
-      const folder = await storeFolder(dir);
+      const { folder, tokens, device, lockDamaged } = await storeOf(ctx).inspect();
       if (folder !== "folder") return { revoke: false, clear: folder === "other" };
-      const tokens = await inspectTokenSet(dir);
-      const device = await inspectDeviceFlow(dir);
       return {
         revoke: revocationEndpoint !== undefined && revocable(tokens, device) !== undefined,
-        clear: stored(tokens) || stored(device) || (await lockDamaged(dir)),
+        clear: stored(tokens) || stored(device) || lockDamaged,
       };
     },
     apply: async (_plan, ctx): Promise<Logout> => {
-      const dir = storeDir(ctx.cli, ctx.env);
-      const folder = await storeFolder(dir);
+      const store = storeOf(ctx);
+      const { folder, lockDamaged } = await store.inspect();
       if (folder === "absent") return { revoked: false, cleared: false };
-      // Nothing can be read or locked through it, so it is removed itself; its target is never touched.
-      if (folder === "other") {
-        await removeStoreFolderEntry(dir);
-        return { revoked: false, cleared: true };
-      }
-      const unreadable = (): CliError =>
-        ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-          hint: `Remove what is not a plain file in ${dir} by hand, then run logout again.`,
-        });
       const movedAside = (path: string | null): void => {
         if (path !== null) ctx.log(`Moved ${path} aside: it was not a plain file.`);
       };
-      const lock = {
-        clock: ctx.clock,
-        signal: ctx.signal,
-        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-        unreadable,
-      };
-      // A lock entry that is not a regular file is never held, and the lock cannot be taken past it.
-      const lockWasDamaged = await lockDamaged(dir);
-      for (const path of await repairLock(dir, unreadable)) movedAside(path);
-      return withLock(dir, lock, async () => {
-        const tokens = await inspectTokenSet(dir);
-        const device = await inspectDeviceFlow(dir);
+      // A folder entry that is not a folder, or a lock entry that is not a regular file, blocks every read and lock, so it goes first.
+      for (const path of await store.repair()) movedAside(path);
+      if (folder === "other") return { revoked: false, cleared: true };
+      return store.locked(async (writer) => {
+        const { tokens, device } = await store.inspect();
         const set = revocable(tokens, device);
         const revoked =
           set !== undefined && revocationEndpoint !== undefined
             ? await revoke(ctx, revocationEndpoint, set)
             : false;
-        movedAside(await clearTokenSet(dir, unreadable));
-        movedAside(await clearDeviceFlow(dir, unreadable));
-        return { revoked, cleared: stored(tokens) || stored(device) || lockWasDamaged };
+        movedAside(await writer.clearTokens());
+        movedAside(await writer.clearDevice());
+        return { revoked, cleared: stored(tokens) || stored(device) || lockDamaged };
       });
     },
   });

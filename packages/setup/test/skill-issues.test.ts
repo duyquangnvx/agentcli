@@ -32,12 +32,16 @@ test("skillIssues reports an agentcli field of the wrong shape, naming the field
 });
 
 test.each([
-  ["without SKILL.md", ["skills/acme/README.md"]],
-  ["whose SKILL.md is a folder", ["skills/acme/SKILL.md/README.md"]],
-])("skillIssues reports a declared Skill folder %s", async (_, files) => {
+  ["without SKILL.md", ["skills/acme/README.md"], `Skill "skills/acme" has no SKILL.md.`],
+  [
+    "whose SKILL.md is a folder",
+    ["skills/acme/SKILL.md/README.md"],
+    `Skill "skills/acme" has a SKILL.md that is not a regular file.`,
+  ],
+])("skillIssues reports a declared Skill folder %s", async (_, files, issue) => {
   const dir = await packageWith({ manifest: { agentcli: { skills: ["skills/acme"] } }, files });
 
-  expect(skillIssues(dir)).toEqual([`Skill "skills/acme" has no SKILL.md.`]);
+  expect(skillIssues(dir)).toEqual([issue]);
 });
 
 test("skillIssues reports two Skills with one base name", async () => {

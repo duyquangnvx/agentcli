@@ -15,17 +15,7 @@ import {
   startDeviceFlow,
 } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import {
-  clearDeviceFlow,
-  type DeviceFlow,
-  type LockContext,
-  readDeviceFlow,
-  readTokenSet,
-  type TokenSet,
-  withLock,
-  writeDeviceFlow,
-  writeTokenSet,
-} from "./store.ts";
+import { type DeviceFlow, openStore, type TokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
@@ -93,15 +83,14 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
   const signOut = { run: { command: logout, input: {} } };
 
   const store = (ctx: Ctx) => {
-    const dir = storeDir(ctx.cli, ctx.env);
-    const unreadable = (): CliError =>
-      ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut);
-    const lock = (signal: AbortSignal): LockContext => ({
-      clock: ctx.clock,
-      signal,
-      busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-      unreadable,
-    });
+    const tokenStore = openStore(
+      storeDir(ctx.cli, ctx.env),
+      {
+        unreadable: (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
+        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+      },
+      ctx,
+    );
     const provider: ProviderCall = {
       fetch: ctx.fetch,
       clock: ctx.clock,
@@ -112,39 +101,29 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
         }),
     };
     const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;
-    return {
-      provider,
-      expired,
-      tokens: () => readTokenSet(dir, unreadable),
-      device: () => readDeviceFlow(dir, unreadable),
-      locked: <T>(work: () => Promise<T>, signal: AbortSignal = ctx.signal): Promise<T> =>
-        withLock(dir, lock(signal), work),
-      writeTokens: (set: TokenSet) => writeTokenSet(dir, set, unreadable),
-      writeDevice: (flow: DeviceFlow) => writeDeviceFlow(dir, flow, unreadable),
-      clearDevice: () => clearDeviceFlow(dir, unreadable),
-    };
+    return { ...tokenStore, provider, expired };
   };
   type Store = ReturnType<typeof store>;
 
   /** Under the lock: the flow in device.json, unless it is `stale` or expired; else a new one, requested and stored. */
   const flowAfter = async (s: Store, stale: string | undefined): Promise<Settled> =>
-    s.locked(async () => {
+    s.locked(async (writer) => {
       if ((await s.tokens()) !== null) return signedIn;
       const current = await s.device();
       if (current !== null && current.deviceCode !== stale && !s.expired(current)) {
         return { kind: "pending", flow: current };
       }
       const flow = await startDeviceFlow(s.provider, client);
-      await s.writeDevice(flow);
+      await writer.writeDevice(flow);
       return { kind: "pending", flow };
     });
 
   /** Under the lock, keeping a set another call stored first. */
   const keep = async (s: Store, set: TokenSet): Promise<Settled> =>
     s.locked(
-      async () => {
-        if ((await s.tokens()) === null) await s.writeTokens(set);
-        await s.clearDevice();
+      async (writer) => {
+        if ((await s.tokens()) === null) await writer.writeTokens(set);
+        await writer.clearDevice();
         return signedIn;
       },
       // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
@@ -152,9 +131,9 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     );
 
   const deny = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> => {
-    const settled = await s.locked(async (): Promise<Settled | null> => {
+    const settled = await s.locked(async (writer): Promise<Settled | null> => {
       if ((await s.tokens()) !== null) return signedIn;
-      if ((await s.device())?.deviceCode === flow.deviceCode) await s.clearDevice();
+      if ((await s.device())?.deviceCode === flow.deviceCode) await writer.clearDevice();
       return null;
     });
     if (settled !== null) return settled;
@@ -165,13 +144,13 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
 
   /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
   const slowDown = async (s: Store, flow: DeviceFlow): Promise<DeviceFlow> =>
-    s.locked(async () => {
+    s.locked(async (writer) => {
       const stored = await s.device();
       if (stored?.deviceCode !== flow.deviceCode) {
         return { ...flow, interval: flow.interval + SLOW_DOWN_S };
       }
       const slower = { ...stored, interval: stored.interval + SLOW_DOWN_S };
-      await s.writeDevice(slower);
+      await writer.writeDevice(slower);
       return slower;
     });
 
@@ -180,9 +159,9 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
   const settledElsewhere = async (s: Store): Promise<Settled | null> =>
-    s.locked(async () => {
+    s.locked(async (writer) => {
       if ((await s.tokens()) === null) return null;
-      await s.clearDevice();
+      await writer.clearDevice();
       return signedIn;
     });
 
