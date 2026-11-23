@@ -21,6 +21,12 @@ import {
   type Stream,
 } from "./call.ts";
 import {
+  CONFIRMATION_REQUIRED,
+  FAILURE_CLASS_CODES,
+  LINES_BEFORE_DATA,
+  USAGE_EXIT_CODE,
+} from "./contract.ts";
+import {
   commandLineOf,
   errorCodeOf,
   hasKey,
@@ -101,16 +107,9 @@ const JOB: Deadline = { check: "job-wait", ms: JOB_WAIT_DEADLINE_MS };
 const MAX_PARALLEL_CALLS = availableParallelism();
 const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
 const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
-const USAGE_EXIT_CODE = 2;
 const LIST_LIMIT = ["--limit", "1"];
 const NO_WAIT = ["--wait", "0"];
-const CONFIRMATION_REQUIRED = "CONFIRMATION_REQUIRED";
 const STACK_FRAME = /^\s+at \S/m;
-const FAILURE_CLASS_CODES: ReadonlySet<string> = new Set([
-  "INTERNAL",
-  "OUTPUT_INVALID",
-  "UNSAFE_METHOD_IN_PLAN",
-]);
 
 const PublishedErrors = z.record(z.string(), z.object({ exitCode: z.number() }));
 type PublishedErrors = z.infer<typeof PublishedErrors>;
@@ -660,8 +659,6 @@ const jobNext =
       }
     }
   };
-
-const LINES_BEFORE_DATA = ["next", "dryRun"] as const;
 
 async function frameworkLineFirst(
   spawner: Spawner,

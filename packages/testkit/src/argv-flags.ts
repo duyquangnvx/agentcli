@@ -1,3 +1,5 @@
+import { VALUED_FLAGS } from "./contract.ts";
+
 export const DRY_RUN = "--dry-run";
 export const CONFIRM = "--confirm";
 
@@ -36,8 +38,6 @@ export const withFlags = (
   const replaced = new Set(flags.filter((flag) => VALUED_FLAGS.has(flag)));
   return [...argv.slice(0, depth), ...flags, ...without(replaced, argv.slice(depth))];
 };
-
-const VALUED_FLAGS: ReadonlySet<string> = new Set(["--limit", "--wait"]);
 
 function without(names: ReadonlySet<string>, words: readonly string[]): string[] {
   const end = words.indexOf(END_OF_FLAGS);
