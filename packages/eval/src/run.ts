@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -37,7 +37,7 @@ import {
   type Worktree,
 } from "./refs.ts";
 import { batchStem, latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
-import { checkSkill, type SkillSource, skillNameOf } from "./skill.ts";
+import { checkSkill, type SkillSource } from "./skill.ts";
 import { validVersion } from "./stream.ts";
 import { type CliManifest, type LoadedSuite, loadSuite, type Task } from "./suite.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
@@ -111,7 +111,7 @@ const packageDirOf = (suite: LoadedSuite, tree: string | undefined): string => {
 const runCliOf = (cli: CliManifest, packageDir: string): RunCli => ({
   name: cli.cli,
   entry: join(packageDir, cli.entry),
-  skills: cli.skills.map(skillNameOf),
+  skills: cli.skills.map((skill) => posix.basename(skill)),
 });
 
 type Picked =

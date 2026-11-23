@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
+import { skillFileProblem } from "@duyquangnvx/agentcli-setup";
 import { findOnPath, killTree } from "./claude.ts";
-import { type CliManifest, manifestOf, SKILL_FILE, skillFileProblem } from "./suite.ts";
+import { type CliManifest, manifestOf } from "./suite.ts";
 
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
@@ -172,10 +173,10 @@ async function resolveRef(tools: Tools, ref: string, rel: string): Promise<Resol
     };
   }
   for (const folder of cli.skills) {
-    const found = await regularFile(tools, commit, posix.join(rel, folder, SKILL_FILE));
+    const found = await regularFile(tools, commit, posix.join(rel, folder, "SKILL.md"));
     const kind = found.kind === "other" && found.mode === SYMLINK_MODE ? "link" : found.kind;
     const problem = skillFileProblem(folder, kind);
-    if (problem !== null) return { kind: "unsupported", reason: problem };
+    if (problem !== null) return { kind: "unsupported", reason: problem.replace(/\.$/, "") };
   }
   return { kind: "ok", commit, skill: cli.skills.length > 0, cli };
 }

@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { cp, lstat, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, posix, sep } from "node:path";
 import { z } from "zod";
 
@@ -19,9 +19,6 @@ export interface SkillSource {
   readonly skills: readonly SkillFolder[];
   readonly docs: string | null;
 }
-
-/** A Skill's name is its folder's name. */
-export const skillNameOf = (folder: string): string => basename(folder);
 
 export type SkillChecked =
   | { readonly kind: "ok"; readonly source: SkillSource }
@@ -123,12 +120,10 @@ async function docsFolder(root: string, docs: string | undefined): Promise<Docs>
 
 async function skillFolder(root: string, declared: string): Promise<SkillChecked | SkillFolder> {
   const shown = posix.normalize(declared);
-  const linkedPath = join(root, declared);
-  if ((await lstat(linkedPath)).isSymbolicLink()) return unsafe(`its ${shown} is a link`);
-  const path = await realpath(linkedPath);
+  const path = await realpath(join(root, declared));
   if (!within(path, root))
     return unsafe(`its ${shown} is not a folder inside the example after following links`);
-  return { name: skillNameOf(declared), path };
+  return { name: basename(declared), path };
 }
 
 /**

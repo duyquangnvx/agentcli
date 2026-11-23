@@ -70,7 +70,7 @@ export const pathIssue = (skill: string): string | undefined => {
   return undefined;
 };
 
-export const duplicateIssues = (skills: readonly string[]): string[] =>
+const duplicateIssues = (skills: readonly string[]): string[] =>
   skills.flatMap((skill, i) => {
     const name = skillNameOf(skill)?.toLowerCase() ?? null;
     const earlier = skills
@@ -81,7 +81,20 @@ export const duplicateIssues = (skills: readonly string[]): string[] =>
       : [`Skills "${earlier}" and "${skill}" share the name "${name}".`];
   });
 
-export const declarationIssues = (skills: readonly string[]): string[] => [
+/** What is wrong with the folder paths in `agentcli.skills`: each must name a folder inside the package, and no two folder names may match ignoring case. Empty when nothing is. */
+export const declaredSkillIssues = (skills: readonly string[]): string[] => [
   ...skills.flatMap((skill) => pathIssue(skill) ?? []),
   ...duplicateIssues(skills),
 ];
+
+/** What a declared Skill's `SKILL.md` is, as `lstat` or a git tree sees it. */
+export type SkillFileKind = "file" | "link" | "other" | "missing";
+
+/** Why a declared Skill's `SKILL.md` of this kind is wrong, or null when it is a regular file. A link is wrong since npm does not pack it. */
+export const skillFileProblem = (skill: string, kind: SkillFileKind): string | null => {
+  if (kind === "file") return null;
+  if (kind === "link")
+    return `Skill "${skill}" has a SKILL.md that is a symlink, which npm does not pack.`;
+  if (kind === "other") return `Skill "${skill}" has a SKILL.md that is not a regular file.`;
+  return `Skill "${skill}" has no SKILL.md.`;
+};

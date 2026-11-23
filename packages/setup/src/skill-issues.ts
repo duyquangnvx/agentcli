@@ -1,7 +1,13 @@
 import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { isShipped } from "@duyquangnvx/agentcli";
-import { duplicateIssues, pathIssue, readDeclaration } from "./declared.ts";
+import {
+  declaredSkillIssues,
+  pathIssue,
+  readDeclaration,
+  type SkillFileKind,
+  skillFileProblem,
+} from "./declared.ts";
 import { deniedSync, isNothingThere, skillInvalid } from "./errors.ts";
 
 const reachable = <T>(path: string, read: () => T): T | null =>
@@ -17,8 +23,6 @@ const reachable = <T>(path: string, read: () => T): T | null =>
 const statOf = (path: string): Stats | null => reachable(path, () => statSync(path));
 
 const lstatOf = (path: string): Stats | null => reachable(path, () => lstatSync(path));
-
-const isFile = (path: string): boolean => statOf(path)?.isFile() ?? false;
 
 const isFolder = (path: string): boolean => statOf(path)?.isDirectory() ?? false;
 
@@ -46,11 +50,11 @@ const holdsDocs = (packageDir: string, skill: string): string[] =>
     ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]
     : [];
 
-const skillFileIssues = (skill: string, skillFile: string): string[] => {
-  if (isSymlink(skillFile)) {
-    return [`Skill "${skill}" has a SKILL.md that is a symlink, which npm does not pack.`];
-  }
-  return isFile(skillFile) ? [] : [`Skill "${skill}" has no SKILL.md.`];
+const skillFileKind = (skillFile: string): SkillFileKind => {
+  const found = lstatOf(skillFile);
+  if (found === null) return "missing";
+  if (found.isSymbolicLink()) return "link";
+  return found.isFile() ? "file" : "other";
 };
 
 const fileIssues = (
@@ -61,8 +65,9 @@ const fileIssues = (
   const dir = join(packageDir, skill);
   const outside = outsideIssue(packageDir, skill);
   if (outside.length > 0) return outside;
+  const skillFile = skillFileProblem(skill, skillFileKind(join(dir, "SKILL.md")));
   return [
-    ...skillFileIssues(skill, join(dir, "SKILL.md")),
+    ...(skillFile === null ? [] : [skillFile]),
     ...holdsDocs(packageDir, skill),
     ...(isShipped(skill, files)
       ? []
@@ -76,11 +81,10 @@ export function skillIssues(packageDir: string): string[] {
   if (declaration.kind === "invalid") return [...declaration.issues];
   const { skills, files } = declaration;
   return [
-    ...skills.flatMap((skill) => {
-      const issue = pathIssue(skill);
-      return issue === undefined ? fileIssues(packageDir, files, skill) : [issue];
-    }),
-    ...duplicateIssues(skills),
+    ...declaredSkillIssues(skills),
+    ...skills
+      .filter((skill) => pathIssue(skill) === undefined)
+      .flatMap((skill) => fileIssues(packageDir, files, skill)),
   ];
 }
 
@@ -113,14 +117,14 @@ export function installedDeclaration(packageDir: string): InstalledDeclaration {
     throw skillInvalid(declaration.issues, `The installed ${packageDir}`);
   }
   const { skills, docs } = declaration;
-  const skillIssuesOf = (skill: string): string[] => {
-    const issue = pathIssue(skill) ?? outsideIssue(packageDir, skill)[0];
-    if (issue !== undefined) return [issue];
+  const folderIssues = (skill: string): string[] => {
+    const outside = outsideIssue(packageDir, skill);
+    if (outside.length > 0) return outside;
     return docs === undefined ? [] : holdsDocs(packageDir, skill);
   };
   const issues = [
-    ...skills.flatMap(skillIssuesOf),
-    ...duplicateIssues(skills),
+    ...declaredSkillIssues(skills),
+    ...skills.filter((skill) => pathIssue(skill) === undefined).flatMap(folderIssues),
     ...(docs === undefined ? [] : docsIssues(packageDir, docs)),
   ];
   if (issues.length > 0) throw skillInvalid(issues, `The installed ${packageDir}`);
