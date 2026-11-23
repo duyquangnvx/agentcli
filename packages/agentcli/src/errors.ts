@@ -160,17 +160,6 @@ export const wayBackHint = (way: WayBack): string =>
     ? `The job was started; check on it with: ${way.line}`
     : `The job was started; check on it with "${way.command}" and the input in details.job.`;
 
-/** A failure after a write job's `apply` started the job: the caller is pointed at the job, never at the write. */
-export class JobStarted extends Error {
-  readonly way: WayBack;
-
-  constructor(cause: unknown, way: WayBack) {
-    super("The call failed after it started a job.", { cause });
-    this.name = "JobStarted";
-    this.way = way;
-  }
-}
-
 export interface Failure {
   readonly code: string;
   readonly message: string;
@@ -204,8 +193,6 @@ export function startedFailure(failure: Failure, way: WayBack): Failure {
 
 /** A thrown value as the failure a caller sees, judged against the codes the running command declares. */
 export function classify(error: unknown, declared: ErrorCodes, label: string): Failure {
-  if (error instanceof JobStarted)
-    return startedFailure(classify(error.cause, declared, label), error.way);
   if (!(error instanceof CliError)) {
     return {
       code: "INTERNAL",
