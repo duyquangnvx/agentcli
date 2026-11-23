@@ -123,7 +123,6 @@ interface Started {
 
 interface JobWatch {
   start(command: Compiled, way: WayBack): void;
-  started(): Started | undefined;
 }
 
 /** A CLI given a `version` has no package to read. */
@@ -258,7 +257,6 @@ export function createCli(config: CliConfig): Cli {
       start: (command, way) => {
         started = { command, way };
       },
-      started: () => started,
     };
     const called = await Promise.race([
       call(

@@ -67,7 +67,6 @@ function checkLimit(data: unknown, limit: number, label: string): void {
   );
 }
 
-/** The Command Line handed back, or its failure thrown. */
 function lineOf(handed: HandedBack): string {
   if ("failure" in handed) throw handed.failure;
   return handed.line;
@@ -121,6 +120,9 @@ interface Call {
   readonly paths: readonly string[] | undefined;
   readonly switches: Parsed["switches"];
   readonly scope: Scope;
+  readonly carried: Carried;
+  /** The call's own Command Line, checked before any work: a dry run's, or a read job's for when its wait ends. */
+  readonly ownLine: string | undefined;
 }
 
 type ShapeOf<K extends Shape["kind"]> = Extract<Shape, { readonly kind: K }>;
@@ -128,11 +130,20 @@ type ShapeOf<K extends Shape["kind"]> = Extract<Shape, { readonly kind: K }>;
 const projected = (data: unknown, paths: readonly string[] | undefined): unknown =>
   paths ? project(data, paths) : data;
 
-const carriedOf = (call: Call): Carried => ({
-  cliName: call.runtime.cli.name,
-  fields: call.paths?.join(","),
-  json: call.switches.has("json"),
-});
+function ownLineOf(
+  command: Compiled,
+  given: Readonly<Record<string, unknown>>,
+  switches: Parsed["switches"],
+  carried: Carried,
+): string | undefined {
+  if (command.shape.kind === "readJob") {
+    return lineOf(handBack(command, without(given, WAIT), { kind: "wait" }, carried));
+  }
+  // The call a dry run hands back: the input as given, with no global flag.
+  return switches.has("dryRun")
+    ? lineOf(handBack(command, given, { kind: "dryRun" }, carried))
+    : undefined;
+}
 
 /** `--wait`, which the Compiled input of a Job Command parses. */
 function splitWait(input: z.output<z.ZodObject>): {
@@ -178,8 +189,8 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
 
 async function runReadJob(call: Call): Promise<Outcome> {
   const { waitS, rest } = splitWait(call.input);
-  const given = without(call.given, WAIT);
-  const line = lineOf(handBack(call.command, given, { kind: "wait" }, carriedOf(call)));
+  const line = call.ownLine;
+  if (line === undefined) throw new Error("A read job was called without its Command Line.");
   return follow(call, { status: call.command, input: rest, waitS, line });
 }
 
@@ -194,10 +205,8 @@ async function planned(
   input: z.output<z.ZodObject>,
 ): Promise<Planned> {
   const { ctx } = call;
-  // The call a dry run hands back: the input as given, with no global flag.
-  const dryRun: DryRun | undefined = call.switches.has("dryRun")
-    ? { command: lineOf(handBack(call.command, call.given, { kind: "dryRun" }, carriedOf(call))) }
-    : undefined;
+  const dryRun: DryRun | undefined =
+    call.ownLine === undefined ? undefined : { command: call.ownLine };
   call.scope.proceed();
   const changes: unknown = await call.scope.planning(async () => plan(input, ctx));
   return dryRun
@@ -234,7 +243,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     input: resumed.input,
   });
   const given = without(resumed.input, WAIT);
-  const line = lineOf(handBack(status, given, { kind: "resume", by: label }, carriedOf(call)));
+  const line = lineOf(handBack(status, given, { kind: "resume", by: label }, call.carried));
   call.runtime.onStarted({ kind: "line", line });
   return follow(call, {
     status,
@@ -270,7 +279,7 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   );
   if (!continues) return { kind: "done", data };
   // apply already ran, so a call that cannot be rendered still ends with its data.
-  const handed = handBack(call.command, call.given, { kind: "again" }, carriedOf(call));
+  const handed = handBack(call.command, call.given, { kind: "again" }, call.carried);
   if ("failure" in handed) {
     call.runtime.log(handed.failure.message);
     return { kind: "done", data };
@@ -295,7 +304,7 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
     data: projected(conformed, paths),
     continued: page && {
       by: "page",
-      next: nextOf(command, call.given, page.cursor, label, carriedOf(call)),
+      next: nextOf(command, call.given, page.cursor, label, call.carried),
     },
   };
 }
@@ -316,6 +325,12 @@ export async function invoke(
     inputOf(command, parsed, label, runtime.readStdin),
     runtime.signal,
   );
+  const carried: Carried = {
+    cliName: runtime.cli.name,
+    fields: paths?.join(","),
+    json: switches.has("json"),
+  };
+  const ownLine = ownLineOf(command, given, switches, carried);
   const resources = activeResources(command, runtime.replaced);
   const env = await beforeSignal(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
@@ -373,6 +388,8 @@ export async function invoke(
         paths,
         switches,
         scope,
+        carried,
+        ownLine,
       };
       switch (command.shape.kind) {
         case "read":

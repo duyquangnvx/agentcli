@@ -519,21 +519,9 @@ const carriedWords = (carried: Carried): string[] => [
 
 const shellLine = (words: readonly string[]): string => words.map(shellQuote).join(" ");
 
-const plainLine = (
-  cliName: string,
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-): string => shellLine([cliName, ...argvOf(command, input)]);
-
 /** The call as help or a hint offers it: a destructive one as its dry run, so none is ready to delete. */
-const offeredLine = (
-  cliName: string,
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-): string =>
-  command.effect === "destructive"
-    ? shellLine([cliName, ...argvOf(command, input), "--dry-run"])
-    : plainLine(cliName, command, input);
+const offeredLine = (cliName: string, command: Compiled, argv: readonly string[]): string =>
+  shellLine([cliName, ...argv, ...(command.effect === "destructive" ? ["--dry-run"] : [])]);
 
 /** An example's call: as `--schema` lists it, as help offers it, and as the words after the CLI name. */
 export interface ExampleCall {
@@ -547,11 +535,14 @@ export const exampleCall = (
   cliName: string,
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
-): ExampleCall => ({
-  line: plainLine(cliName, command, input),
-  offered: offeredLine(cliName, command, input),
-  argv: argvOf(command, input),
-});
+): ExampleCall => {
+  const argv = argvOf(command, input);
+  return {
+    line: shellLine([cliName, ...argv]),
+    offered: offeredLine(cliName, command, argv),
+    argv,
+  };
+};
 
 // A shell argument is a C string of bytes: NUL ends it, and a lone surrogate has no UTF-8 encoding.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -592,12 +583,28 @@ const firstIssue = (error: z.ZodError): string => {
   return `${first?.path.join(".")}: ${first?.message}`;
 };
 
+// JSON.stringify throws a TypeError on a cyclic value or a BigInt.
+function renderIssue(
+  command: Compiled,
+  input: Readonly<Record<string, unknown>>,
+): string | undefined {
+  try {
+    renderConfirmed(command, input);
+    return undefined;
+  } catch (error) {
+    if (error instanceof TypeError) return `cannot be rendered: ${error.message}`;
+    throw error;
+  }
+}
+
 /** Why `input` does not come back from its own Command Line, or undefined when it does. Only the fields `input` holds are compared, so a default computed per call never differs. */
 function roundTrip(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
   label: string,
 ): string | undefined {
+  const unrenderable = renderIssue(command, input);
+  if (unrenderable) return unrenderable;
   const uncarriable = shellIssue(command, input);
   if (uncarriable) return uncarriable;
   let values: Readonly<Record<string, unknown>>;
@@ -682,7 +689,7 @@ function lineFor(
 ): string {
   switch (purpose.kind) {
     case "failRun":
-      return offeredLine(carried.cliName, command, input);
+      return offeredLine(carried.cliName, command, argvOf(command, input));
     case "dryRun":
       return shellLine([carried.cliName, ...command.path, ...renderConfirmed(command, input)]);
     default:

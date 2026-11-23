@@ -695,3 +695,39 @@ test("a resource's create gets ctx.cli, the CLI's name and version, as a command
   const cli = createCli({ name: "acme", version: "2.1.0", commands: { show } });
   expect((await cli.run(["show"])).data).toBe("acme@2.1.0");
 });
+
+test("a dry run or a read job whose call no shell argument can carry fails before creating a resource", async () => {
+  const events: string[] = [];
+  const db = recordingDb(events);
+  const input = z.object({ id: z.string().describe("Id") });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      add: defineCommand({
+        description: "Add.",
+        input,
+        output: z.null(),
+        effect: "write",
+        uses: { db },
+        examples: [{ input: { id: "a" } }],
+        plan: () => ({}),
+        apply: () => null,
+      }),
+      poll: defineCommand({
+        description: "Poll.",
+        input,
+        output: z.string(),
+        uses: { db },
+        job: { done: () => true },
+        examples: [{ input: { id: "a" } }],
+        run: () => "done",
+      }),
+    },
+  });
+  const options = { env: DB_ENV, stdin: '{"id":"a\\u0000b"}' };
+  const dryRun = await cli.run(["add", "--input", "-", "--dry-run"], options);
+  const polled = await cli.run(["poll", "--input", "-"], options);
+  expect([dryRun.error?.code, polled.error?.code]).toEqual(["INVALID_INPUT", "INVALID_INPUT"]);
+  expect(events).toEqual([]);
+});

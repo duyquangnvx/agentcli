@@ -127,7 +127,6 @@ function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
   }
 }
 
-/** A started job's way back, else the usage line for a usage failure without a hint. */
 function hinted(failure: Failure, mode: Mode): Failure {
   if (mode.started) return startedFailure(failure, mode.started);
   return failure.exit === "usage" && failure.hint === undefined

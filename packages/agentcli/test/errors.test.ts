@@ -300,3 +300,32 @@ test("ctx.fail's run whose input does not survive its Command Line fails as OUTP
   });
   expect(r.error?.message).not.toMatch(/Run: /);
 });
+
+test("ctx.fail's run whose input cannot be rendered fails as OUTPUT_INVALID", async () => {
+  const filtered = defineCommand({
+    description: "Filter items.",
+    input: z.object({ where: z.record(z.string(), z.unknown()).optional().describe("Filter") }),
+    examples: [{ input: {} }],
+    run: () => null,
+  });
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      filter: filtered,
+      go: defineCommand({
+        description: "Fail.",
+        input: z.object({}),
+        errors: { GONE: { exit: "notFound", description: "Gone." } },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          throw ctx.fail("GONE", "No.", { run: { command: filtered, input: { where: cyclic } } });
+        },
+      }),
+    },
+  });
+  const r = await cli.run(["go"]);
+  expect(r.error).toMatchObject({ code: "OUTPUT_INVALID", hint: BUG_HINT });
+});
