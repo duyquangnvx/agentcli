@@ -193,6 +193,27 @@ test("a declared usage code thrown with no hint gets the command's usage line as
   expect((await other.run(["go"])).error).not.toHaveProperty("hint");
 });
 
+test("a declared usage code thrown from render with no hint gets the command's usage line as its hint", async () => {
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Go.",
+        input: z.object({}),
+        output: z.null(),
+        errors: declared("usage"),
+        examples: [{ input: {} }],
+        run: () => null,
+        render: () => {
+          throw new CliError("FAILED", "Bad call.");
+        },
+      }),
+    },
+  });
+  expect((await cli.run(["go"], { isTTY: true })).stderr).toContain(`hint: ${USAGE_HINT}`);
+});
+
 const listing = defineCommand({
   description: "List todos.",
   input: z.object({

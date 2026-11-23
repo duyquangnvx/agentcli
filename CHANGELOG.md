@@ -80,6 +80,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- A usage-class error that a command's `render` throws, without a hint of its own, gets the command's usage line as its hint, as one thrown from `run` does.
+- `@duyquangnvx/agentcli-auth` reads a config folder below a file, such as an `XDG_CONFIG_HOME` under a regular file, as holding no sign-in: `auth status` returns `signedIn: false` and `logout` clears nothing. Both used to fail as `INTERNAL` with `ENOTDIR`.
 - `login` and refresh in `@duyquangnvx/agentcli-auth` read a 200 whose JSON body has an `error` and no `access_token` as that OAuth error, as GitHub sends `authorization_pending`, `slow_down` and the rest. The first poll of a GitHub sign-in used to fail `AUTH_PROVIDER_INVALID`.
 - `@duyquangnvx/agentcli-auth` reads GitHub's own error codes as the registered ones they stand for: `bad_refresh_token` as `invalid_grant`, which clears the stored sign-in and fails `AUTH_REQUIRED`, and `token_expired`, `incorrect_device_code` and `bad_verification_code` as `expired_token`, which starts a new flow; `details.error` names the registered code. `device_flow_disabled` and `incorrect_client_credentials` fail `AUTH_PROVIDER_INVALID` with a hint to check the client ID and that Device Flow is enabled on the app. Each used to fail `AUTH_PROVIDER_INVALID` with no hint.
 - A refresh in `@duyquangnvx/agentcli-auth` answered `incorrect_client_credentials`, as GitHub answers a refresh token already rotated away, clears the stored sign-in and fails `AUTH_REQUIRED` with the hint running `login`, as `invalid_grant` does. It used to fail `AUTH_PROVIDER_INVALID` and keep the dead sign-in, so every call failed the same way.
