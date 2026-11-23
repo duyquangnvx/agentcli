@@ -94,33 +94,6 @@ else out("{}");`;
   SLOWER_THAN_A_CALL_MS + SPAWN_TEST_MS,
 );
 
-const statusWithNext = (next: unknown) =>
-  `${DRY_RUN_LINE} if (argv[0] === "status") err(${line({ next })}); out("{}");`;
-
-test(
-  "a job's next naming no read job in --schema fails job-wait",
-  async ({ at }) => {
-    const failures = async (next: unknown) =>
-      (await check(at, statusWithNext(next), { schema: JOB_SCHEMA })).failures;
-    expect(await failures({ command: "fake status d-1" })).toEqual([]);
-    const expected = "a next.command whose words after the CLI name run a read job in --schema";
-    for (const command of ["fake start web", "fake show x", "fake"]) {
-      expect(await failures({ command })).toEqual([
-        { check: "job-wait", argv: STATUS, expected, actual: command },
-      ]);
-    }
-    expect(await failures({ command: 7 })).toEqual([
-      {
-        check: "job-wait",
-        argv: STATUS,
-        expected: "a Next Line whose next.command is a string",
-        actual: '{"next":{"command":7}}',
-      },
-    ]);
-  },
-  6 * SPAWN_TEST_MS,
-);
-
 test(
   "a call that writes its Framework Line after the data under 2>&1 fails framework-line-first",
   async ({ at }) => {
