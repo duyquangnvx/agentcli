@@ -62,7 +62,9 @@ export const setupLineOf = (packageDir: string, { registry }: SetupLineOptions =
 
 const HeaderManifest = Manifest.extend({
   bin: z.union([z.string().min(1), z.record(z.string(), z.string())]).optional(),
-  agentcli: z.object({ docs: z.string().min(1).optional() }).optional(),
+  agentcli: z
+    .object({ docs: z.string().min(1).optional(), changelog: z.string().min(1).optional() })
+    .optional(),
 });
 
 export interface SkillHeaderOptions extends SetupLineOptions {
@@ -117,15 +119,26 @@ export function skillHeaderOf(packageDir: string, options: SkillHeaderOptions = 
     throw new Error(`${path} declares no "agentcli.docs", so a Skill has no docs to point at.`);
   }
   const docs = normalizePackagePath(agentcli.docs);
+  const changelog =
+    agentcli.changelog === undefined ? null : normalizePackagePath(agentcli.changelog);
   const start = options.start ?? DOCS_ENTRY;
   const setupLine = setupLineFor(
     packageOf(name, version, options.registry ?? publishConfig?.registry ?? null),
   );
   return {
-    frontmatter: `allowed-tools: Bash(${bin} --version) Read(//**/node_modules/${name}/${docs}/**)`,
+    frontmatter: [
+      `allowed-tools: Bash(${bin} --version)`,
+      `Read(//**/node_modules/${name}/${docs}/**)`,
+      ...(changelog === null ? [] : [`Read(//**/node_modules/${name}/${changelog})`]),
+    ].join(" "),
     body: [
       `!\`${bin} --version 2>&1 || echo "${bin}: not installed"\``,
       `Before any other \`${bin}\` command, read the folder the \`docs\` field above names, starting with its \`${start}\`: it holds the steps to follow and what to do on each error. If the line above shows as a command rather than its output, run \`${bin} --version\` yourself.`,
+      ...(changelog === null
+        ? []
+        : [
+            `When asked what is new in \`${bin}\`, or after \`${bin} update\`, read the file the \`changelog\` field above names.`,
+          ]),
       `If that says ${bin} is not installed, or names no docs folder, run \`${setupLine}\`, which installs the CLI and this Skill; a bare \`npx ${bin}\` runs whatever npm package holds the name. When a sandbox refuses it, ask the user to type that line with \`!\`. Under nvm each Node has its own global packages, so when the user says it is installed, ask which Node their terminal runs.`,
     ].join("\n\n"),
   };
