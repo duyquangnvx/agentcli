@@ -1,6 +1,6 @@
 ---
 title: createCli
-description: Assemble commands into a CLI, run it as a bin or in-process, and read its version, docs folder and env file.
+description: Assemble commands into a CLI, run it as a bin or in-process, and read its version, docs folder, changelog and env file.
 type: reference
 version: 0.3.x
 prerequisites: [index]
@@ -42,7 +42,7 @@ await cli.main();
 - **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
 - **`version`** or **`packageDir`**, exactly one of the two:
   - `version: "1.2.0"` sets the version directly.
-  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with the docs folder it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
+  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with the docs folder and changelog it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
 
 `createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`.
 
@@ -52,10 +52,18 @@ await cli.main();
 
 - Root `--help` ends with `Docs: <absolute path>`, followed by one line per `.md` file directly in the folder, with the file's first heading.
 - Root `--schema` adds `docs: { path, files: [{ path, title }] }`.
-- `--version` prints `{ "version", "docs" }` piped, with `docs` the absolute path, or `null` when no folder is declared. On a terminal it prints the version, then `docs <path>` on a second line when there is a folder.
+- `--version` prints `{ "version", "docs", "changelog" }` piped, with `docs` the absolute path, or `null` when no folder is declared. On a terminal it prints the version, then `docs <path>` on a second line when there is a folder.
 - `ctx.cli.docs` holds the absolute path.
 
 Put the CLI's workflows and what to do on each error in `README.md`, and reference material, such as a file format or the meaning of a field, in the files it links. The Skill carries only the description and the Skill Header.
+
+## The changelog
+
+`"agentcli": { "changelog": "CHANGELOG.md" }` in `package.json` declares the file that says what changed in each version, in any format. Like the docs folder, it must exist inside the package and be shipped by `"files"`, or `createCli` reports it. npm ships `README.md` whatever `files` says, but not a changelog, so name it there.
+
+- `--version` prints its absolute path as `changelog`, or `null` when none is declared. On a terminal it prints `changelog <path>` on the line after `docs`.
+- `ctx.cli.changelog` holds the absolute path.
+- [`update`](setup.md#update) prints the changelog of the version it installed, and the [Skill Header](setup.md#skillheaderof) tells agents when to read it.
 
 ## cli.main
 
