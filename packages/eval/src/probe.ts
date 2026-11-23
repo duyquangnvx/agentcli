@@ -15,13 +15,7 @@ import {
 } from "./preflight.ts";
 import { redact } from "./redact.ts";
 import { probeStem, writeReport } from "./report.ts";
-import {
-  type BashCall,
-  bashCallsOf,
-  initProblemOfLine,
-  readStream,
-  validVersion,
-} from "./stream.ts";
+import { type BashCall, initProblemOfLine, readStream, validVersion } from "./stream.ts";
 
 // The probe runs no CLI, so no Skill of one may be listed or missing.
 const NO_SKILLS: readonly string[] = [];
@@ -201,10 +195,9 @@ export const probe = defineCommand({
     if (trace.initProblem !== null) {
       throw inconclusive(trace.initProblem, { reason: trace.initProblem });
     }
-    const calls = bashCallsOf(spawned.lines);
-    const bare = readCall(calls, (command) => command === BARE);
+    const bare = readCall(trace.calls, (command) => command === BARE);
     const piped = readCall(
-      calls,
+      trace.calls,
       (command) => command.startsWith(BARE) && PIPED_INTO_HEAD.test(command.slice(BARE.length)),
     );
     if (bare.kind !== "fact" || piped.kind !== "fact") {
