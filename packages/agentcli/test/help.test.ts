@@ -260,12 +260,12 @@ test("a group's --schema lists only the commands under it", async () => {
   ]);
 });
 
-test("--version of a CLI given a version prints it with no docs folder", async () => {
+test("--version of a CLI given a version prints it with no docs folder or changelog", async () => {
   const piped = await cli.run(["--version"]);
   expect(piped).toMatchObject({
     exitCode: 0,
-    stdout: '{"version":"1.2.3","docs":null}',
-    data: { version: "1.2.3", docs: null },
+    stdout: '{"version":"1.2.3","docs":null,"changelog":null}',
+    data: { version: "1.2.3", docs: null, changelog: null },
   });
   expect((await cli.run(["--version"], { isTTY: true })).stdout).toBe("1.2.3");
 });
@@ -341,7 +341,11 @@ test("help shows a boolean that only takes false in the form the parser accepts"
 });
 
 test("--version is taken at the root or a group, not with a command", async () => {
-  expect((await nested.run(["issue", "--version"])).data).toEqual({ version: "1.0.0", docs: null });
+  expect((await nested.run(["issue", "--version"])).data).toEqual({
+    version: "1.0.0",
+    docs: null,
+    changelog: null,
+  });
   for (const argv of [
     ["list", "--version"],
     ["--version", "list"],

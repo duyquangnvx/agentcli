@@ -41,6 +41,7 @@ test("ctx.cli names the CLI, its version from package.json, its package folder a
     version: "2.3.4",
     packageDir: dir,
     docs: join(dir, "docs"),
+    changelog: null,
   });
 });
 
@@ -65,7 +66,13 @@ test("ctx.cli of a CLI given a version has no package folder and no docs", async
 
   const { data } = await cli.run(["about"]);
 
-  expect(data).toEqual({ name: "acme", version: "1.0.0", packageDir: null, docs: null });
+  expect(data).toEqual({
+    name: "acme",
+    version: "1.0.0",
+    packageDir: null,
+    docs: null,
+    changelog: null,
+  });
 });
 
 test("ctx.cli of a package without agentcli.docs has no docs", async () => {
@@ -74,14 +81,24 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
 
   const { data } = await cli.run(["about"]);
 
-  expect(data).toEqual({ name: "acme", version: "1.0.0", packageDir: dir, docs: null });
+  expect(data).toEqual({
+    name: "acme",
+    version: "1.0.0",
+    packageDir: dir,
+    docs: null,
+    changelog: null,
+  });
 });
 
-test("--version prints the version package.json declares, with no docs when none is declared", async () => {
+test("--version prints the version package.json declares, with no docs or changelog when none is declared", async () => {
   const dir = await packageWith({ manifest: { version: "2.3.4" } });
   const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
 
-  expect((await cli.run(["--version"])).data).toEqual({ version: "2.3.4", docs: null });
+  expect((await cli.run(["--version"])).data).toEqual({
+    version: "2.3.4",
+    docs: null,
+    changelog: null,
+  });
   expect((await cli.run(["--version"], { isTTY: true })).stdout).toBe("2.3.4");
 });
 
@@ -95,8 +112,50 @@ test("--version names the docs folder's absolute path, as JSON piped and as a se
   const piped = await cli.run(["--version"]);
   const tty = await cli.run(["--version"], { isTTY: true });
 
-  expect(piped.stdout).toBe(JSON.stringify({ version: "2.3.4", docs: join(dir, "docs") }));
+  expect(piped.stdout).toBe(
+    JSON.stringify({ version: "2.3.4", docs: join(dir, "docs"), changelog: null }),
+  );
   expect(tty.stdout).toBe(`2.3.4\ndocs ${join(dir, "docs")}`);
+});
+
+test("--version names the changelog's absolute path, as JSON piped and as a line after docs on a TTY", async () => {
+  const dir = await packageWith({
+    manifest: {
+      version: "2.3.4",
+      files: ["docs", "CHANGELOG.md"],
+      agentcli: { docs: "docs", changelog: "./CHANGELOG.md" },
+    },
+    files: { "docs/README.md": "# Acme\n", "CHANGELOG.md": "# Changelog\n" },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const piped = await cli.run(["--version"]);
+  const tty = await cli.run(["--version"], { isTTY: true });
+  const self = await cli.run(["about"]);
+
+  expect(piped.stdout).toBe(
+    JSON.stringify({
+      version: "2.3.4",
+      docs: join(dir, "docs"),
+      changelog: join(dir, "CHANGELOG.md"),
+    }),
+  );
+  expect(tty.stdout).toBe(
+    `2.3.4\ndocs ${join(dir, "docs")}\nchangelog ${join(dir, "CHANGELOG.md")}`,
+  );
+  expect(self.data).toMatchObject({ changelog: join(dir, "CHANGELOG.md") });
+});
+
+test("--version on a TTY names a changelog declared without a docs folder", async () => {
+  const dir = await packageWith({
+    manifest: { version: "2.3.4", agentcli: { changelog: "CHANGES.md" } },
+    files: { "CHANGES.md": "anything at all" },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const tty = await cli.run(["--version"], { isTTY: true });
+
+  expect(tty.stdout).toBe(`2.3.4\nchangelog ${join(dir, "CHANGES.md")}`);
 });
 
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
@@ -201,6 +260,7 @@ test.each([
     version: "1.0.0",
     packageDir: dir,
     docs: join(dir, "docs"),
+    changelog: null,
   });
 });
 
@@ -295,4 +355,89 @@ test.each([
   ["under no entry", "skills/acme", ["dist", "skills/acme-admin"], false],
 ] as const)("isShipped: a path %s is %s", (_, path, files, shipped) => {
   expect(isShipped(path, files)).toBe(shipped);
+});
+
+test("a declared changelog that does not exist fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { changelog: "CHANGELOG.md" } },
+  });
+
+  expect(createFrom(dir)).toThrow(invalidPackage(`Changelog "CHANGELOG.md" does not exist.`));
+});
+
+test("a declared changelog that is a folder fails createCli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { changelog: "changes" } },
+    files: { "changes/1.0.0.md": "" },
+  });
+
+  expect(createFrom(dir)).toThrow(invalidPackage(`Changelog "changes" does not exist.`));
+});
+
+test("a changelog outside the package fails createCli, even when files covers it", async () => {
+  const dir = await packageWith({
+    manifest: {
+      version: "1.0.0",
+      files: ["../CHANGELOG.md"],
+      agentcli: { changelog: "../CHANGELOG.md" },
+    },
+  });
+  await writeFile(join(dir, "../CHANGELOG.md"), "");
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`Changelog "../CHANGELOG.md" is outside the package, so it cannot ship.`),
+  );
+});
+
+test("a changelog linked to a file outside the package fails createCli", async () => {
+  const outside = join(await mkdtemp(join(tmpdir(), "agentcli-outside-")), "CHANGELOG.md");
+  await writeFile(outside, "");
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { changelog: "CHANGELOG.md" } },
+  });
+  await symlink(outside, join(dir, "CHANGELOG.md"));
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(`Changelog "CHANGELOG.md" is outside the package, so it cannot ship.`),
+  );
+});
+
+test("a changelog that package.json files does not ship fails createCli, along with the docs folder's issues", async () => {
+  const dir = await packageWith({
+    manifest: {
+      version: "1.0.0",
+      files: ["dist", "docs"],
+      agentcli: { docs: "docs", changelog: "CHANGELOG.md" },
+    },
+    files: { "docs/guide.md": "", "CHANGELOG.md": "" },
+  });
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(
+      `Docs folder "docs" has no README.md, the file a Skill tells agents to read first.`,
+      `"CHANGELOG.md" is not in "files", so the published package lacks it.`,
+    ),
+  );
+});
+
+test.each([
+  ["a parent folder", ["share"], "share/CHANGES.txt"],
+  ["the path itself", ["./CHANGELOG.md"], "CHANGELOG.md"],
+  ["a glob", ["*.md"], "CHANGELOG.md"],
+  ["no files field", undefined, "./CHANGELOG.md"],
+])("a changelog covered by %s does not fail createCli", async (_, files, changelog) => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", ...(files && { files }), agentcli: { changelog } },
+    files: { "share/CHANGES.txt": "", "CHANGELOG.md": "" },
+  });
+
+  expect(createFrom(dir)).not.toThrow();
+});
+
+test("an agentcli.changelog that is not a path fails createCli, naming the field", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", agentcli: { changelog: ["CHANGELOG.md"] } },
+  });
+
+  expect(createFrom(dir)).toThrow(/^Invalid package\.json:\n {2}.*agentcli\.changelog/);
 });
