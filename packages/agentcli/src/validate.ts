@@ -1,8 +1,8 @@
-import { inspect, isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { parse, renderConfirmed } from "./command-line.ts";
+import { commandLineIssue } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
-import { CANCELLED, CliError, FRAMEWORK_ERRORS } from "./errors.ts";
+import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
@@ -50,11 +50,6 @@ function admitsString(schema: JsonSchema): boolean {
 // Read from the input JSON Schema rather than by parsing a sample, so author transforms and refinements never run in createCli.
 const acceptsStrings = (schema: z.ZodType): boolean =>
   coerces(schema) || admitsString(toJsonSchema(schema, "input"));
-
-const firstIssue = (error: z.ZodError): string => {
-  const first = error.issues[0];
-  return `${first?.path.join(".")}: ${first?.message}`;
-};
 
 /** Why a command is not callable or not self-explanatory to an agent reading only its help, one line each. */
 export function commandIssues(commands: readonly Compiled[]): string[] {
@@ -192,80 +187,6 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
         : []),
     ];
   });
-}
-
-// A shell argument is a C string of bytes: NUL ends it, and a lone surrogate has no UTF-8 encoding.
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-/** What in `word` no shell argument carries byte for byte, if anything. */
-function uncarried(word: string): string | undefined {
-  if (word.includes("\u0000")) return "a NUL character";
-  if (LONE_SURROGATE.test(word)) return "a lone surrogate";
-  return undefined;
-}
-
-/** Why a rendered word of `input` cannot be a shell argument, naming the field it renders. */
-function shellIssue(
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-): string | undefined {
-  for (const field of command.fields) {
-    if (input[field.key] === undefined) continue;
-    const words = renderConfirmed(command, { [field.key]: input[field.key] });
-    const what = words.map(uncarried).find((found) => found !== undefined);
-    if (what) return `${field.flag} holds ${what}, which a shell argument cannot carry`;
-  }
-  return undefined;
-}
-
-/** A field's value through the field's own schema, so a coercion or transform reads the same on both sides. */
-const fieldValue = (
-  command: Compiled,
-  key: string,
-  value: unknown,
-): { readonly ok: true; readonly data: unknown } | { readonly ok: false } => {
-  const result = command.input.shape[key]?.safeParse(value);
-  return result?.success ? { ok: true, data: result.data } : { ok: false };
-};
-
-/** Why `input` does not come back from its own Command Line, or undefined when it does. Only the fields `input` holds are compared, so a default computed per call never differs. */
-function roundTrip(
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-  label: string,
-): string | undefined {
-  const uncarriable = shellIssue(command, input);
-  if (uncarriable) return uncarriable;
-  let values: Readonly<Record<string, unknown>>;
-  try {
-    values = parse(command, renderConfirmed(command, input), label).values;
-  } catch (error) {
-    if (error instanceof CliError) return error.message;
-    throw error;
-  }
-  const result = command.input.safeParse(values);
-  if (!result.success) return firstIssue(result.error);
-  const changed = command.fields.find(
-    (field) =>
-      Object.hasOwn(input, field.key) &&
-      !isDeepStrictEqual(
-        fieldValue(command, field.key, values[field.key]),
-        fieldValue(command, field.key, input[field.key]),
-      ),
-  );
-  return changed ? `${changed.flag} parses back as ${inspect(values[changed.key])}` : undefined;
-}
-
-/** Why `input` cannot be handed to a caller as a Command Line of `command`, or undefined when it can. */
-export function commandLineIssue(
-  command: Compiled,
-  input: Readonly<Record<string, unknown>>,
-  label: string,
-): string | undefined {
-  const result = command.input.safeParse(input);
-  if (!result.success) return `fails the input schema: ${firstIssue(result.error)}`;
-  const broken = roundTrip(command, input, label);
-  return broken ? `does not survive its command line: ${broken}` : undefined;
 }
 
 function exampleIssues(command: Compiled, label: string): string[] {

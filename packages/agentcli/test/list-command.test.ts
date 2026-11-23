@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+import { BUG_HINT } from "../src/errors.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const items = defineCommand({
@@ -462,6 +463,7 @@ test("a cursor holding a NUL character fails as OUTPUT_INVALID, since no shell a
   const r = await pagedWith("a\u0000b").run(["items"]);
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("OUTPUT_INVALID");
+  expect(r.error?.hint).toBe(BUG_HINT);
   expect(r.error?.message).toMatch(/NUL/);
 });
 
@@ -477,7 +479,7 @@ test("an example holding a NUL character is a createCli issue", () => {
   );
 });
 
-test("a run hint holding a NUL character fails the call as INTERNAL instead of printing it", async () => {
+test("a run hint holding a NUL character fails the call as OUTPUT_INVALID instead of printing it", async () => {
   const failing = createCli({
     name: "x",
     version: "1.0.0",
@@ -495,7 +497,7 @@ test("a run hint holding a NUL character fails the call as INTERNAL instead of p
     },
   });
   const r = await failing.run(["get"]);
-  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
   expect(r.error?.message).toMatch(/--tag holds a NUL character/);
 });
 
@@ -532,7 +534,7 @@ test("an example holding a lone surrogate is a createCli issue", () => {
   );
 });
 
-test("a run hint holding a lone surrogate fails the call as INTERNAL", async () => {
+test("a run hint holding a lone surrogate fails the call as OUTPUT_INVALID", async () => {
   const failing = createCli({
     name: "x",
     version: "1.0.0",
@@ -550,7 +552,7 @@ test("a run hint holding a lone surrogate fails the call as INTERNAL", async () 
     },
   });
   const r = await failing.run(["get"]);
-  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.code).toBe("OUTPUT_INVALID");
   expect(r.error?.message).toMatch(/--tag holds a lone surrogate/);
 });
 

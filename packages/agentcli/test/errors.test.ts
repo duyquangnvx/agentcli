@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
-import { classify, frameworkError } from "../src/errors.ts";
+import { BUG_HINT, classify, frameworkError } from "../src/errors.ts";
 import { CliError, createCli, defineCommand, type ErrorCodes } from "../src/index.ts";
 
 const failingWith = (error: unknown, errors: ErrorCodes = {}) =>
@@ -234,7 +234,7 @@ test("ctx.fail's run renders the named command's Command Line into the hint", as
   );
 });
 
-test("ctx.fail's run naming a command outside the CLI fails as INTERNAL", async () => {
+test("ctx.fail's run naming a command outside the CLI fails as OUTPUT_INVALID", async () => {
   const lone = createCli({
     name: "x",
     version: "1.0.0",
@@ -243,8 +243,9 @@ test("ctx.fail's run naming a command outside the CLI fails as INTERNAL", async 
   const r = await lone.run(["show"]);
   expect(r.exitCode).toBe(1);
   expect(r.error).toMatchObject({
-    code: "INTERNAL",
+    code: "OUTPUT_INVALID",
     message: expect.stringMatching(/not in this CLI/),
+    hint: BUG_HINT,
   });
 });
 
@@ -265,7 +266,7 @@ test("ctx.fail's run input is typed by the named command's input", () => {
   });
 });
 
-test("ctx.fail's run whose input does not survive its Command Line fails as INTERNAL naming why", async () => {
+test("ctx.fail's run whose input does not survive its Command Line fails as OUTPUT_INVALID naming why", async () => {
   const moded = defineCommand({
     description: "Set a mode.",
     input: z.object({
@@ -293,8 +294,9 @@ test("ctx.fail's run whose input does not survive its Command Line fails as INTE
   const r = await cli.run(["go"]);
   expect(r.exitCode).toBe(1);
   expect(r.error).toMatchObject({
-    code: "INTERNAL",
+    code: "OUTPUT_INVALID",
     message: expect.stringMatching(/run.*mode/),
+    hint: BUG_HINT,
   });
   expect(r.error?.message).not.toMatch(/Run: /);
 });

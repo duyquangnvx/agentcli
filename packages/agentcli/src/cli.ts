@@ -1,13 +1,6 @@
 import { text } from "node:stream/consumers";
-import { type Command, type CommandTree, isCommand } from "./command.ts";
-import {
-  GROUP_GRAMMAR,
-  hasHelpAlias,
-  offeredLine,
-  parse,
-  resolve,
-  wantsJson,
-} from "./command-line.ts";
+import { type CommandTree, isCommand } from "./command.ts";
+import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
@@ -36,7 +29,7 @@ import {
 import { type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
-import { commandIssues, commandLineIssue } from "./validate.ts";
+import { commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
 export type CliConfig = {
@@ -211,14 +204,6 @@ export function createCli(config: CliConfig): Cli {
     return undefined;
   }
 
-  const lineOf = (definition: Command, input: Readonly<Record<string, unknown>>): string => {
-    const named = tree.of(definition);
-    if (!named) throw new Error("A fail's run names a command that is not in this CLI.");
-    const issue = commandLineIssue(named, input, labelOf(named.path));
-    if (issue) throw new Error(`A fail's run input for "${labelOf(named.path)}" ${issue}`);
-    return offeredLine(config.name, named, input);
-  };
-
   /** A thrown value as the failure the caller sees; a usage failure without a hint is told how to call the command. */
   function failureOf(
     error: unknown,
@@ -236,7 +221,7 @@ export function createCli(config: CliConfig): Cli {
 
   async function call(
     argv: readonly string[],
-    context: Omit<Runtime, "commandLine" | "cli" | "onStarted">,
+    context: Omit<Runtime, "compiledOf" | "cli" | "onStarted">,
     job: JobWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
@@ -256,7 +241,7 @@ export function createCli(config: CliConfig): Cli {
         outcome: await invoke(command, parsed, label, {
           ...context,
           cli,
-          commandLine: lineOf,
+          compiledOf: (definition) => tree.of(definition),
           onStarted: (way) => job.start(called, way),
         }),
         command,

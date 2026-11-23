@@ -3,10 +3,10 @@ import type { z } from "zod";
 import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
 import {
   type Carried,
-  commandLine,
   confirmedField,
-  confirmedLine,
   confirmForm,
+  type HandedBack,
+  handBack,
   type Parsed,
 } from "./command-line.ts";
 import { CONFIRM, type Compiled, type EnvValues, type Shape, type Used, WAIT } from "./compile.ts";
@@ -30,14 +30,13 @@ import {
   inScope,
   type Scope,
 } from "./scope.ts";
-import { commandLineIssue } from "./validate.ts";
 
 export interface Runtime {
   /** What `ctx.cli` holds; its name starts every rendered Command Line. */
   readonly cli: CliInfo;
   readonly log: (message: string) => void;
-  /** The Command Line that calls `command` with `input`, for a hint. */
-  readonly commandLine: (command: Command, input: Readonly<Record<string, unknown>>) => string;
+  /** The Compiled command of a definition in this CLI, as `ctx.fail({ run })` names it. */
+  readonly compiledOf: (definition: Command) => Compiled | undefined;
   readonly readStdin: ReadStdin;
   readonly env: EnvSource;
   /** The env file a command that declares `env` also reads, under the environment. */
@@ -77,13 +76,18 @@ function checkLimit(data: unknown, limit: number, label: string): void {
   );
 }
 
+/** The Command Line handed back, or its failure thrown. */
+function lineOf(handed: HandedBack): string {
+  if ("failure" in handed) throw handed.failure;
+  return handed.line;
+}
+
 /** The call that continues a result with `cursor`, checked to parse back to `given` and the cursor. */
 function nextOf(
   command: Compiled,
   given: Readonly<Record<string, unknown>>,
   cursor: unknown,
   label: string,
-  cliName: string,
   carried: Carried,
 ): Next {
   if (typeof cursor !== "string" || cursor === "") {
@@ -93,33 +97,8 @@ function nextOf(
       { hint: BUG_HINT },
     );
   }
-  const input = { ...given, cursor };
-  const issue = commandLineIssue(command, input, label);
-  if (issue) {
-    throw frameworkError("OUTPUT_INVALID", `"${label}" returned a next page whose call ${issue}`, {
-      hint: BUG_HINT,
-    });
-  }
-  return { command: commandLine(cliName, command, input, carried), cursor };
-}
-
-/** The call a dry run hands back: the input as given, with no global flag and with `--confirm` repeating a destructive command's Target, checked to parse back. */
-function dryRunOf(
-  command: Compiled,
-  given: Readonly<Record<string, unknown>>,
-  label: string,
-  cliName: string,
-): DryRun {
-  const target = confirmedField(command);
-  const call = target ? { ...given, [CONFIRM]: given[target.key] } : given;
-  const issue = commandLineIssue(command, call, label);
-  if (issue) {
-    throw frameworkError(
-      "INVALID_INPUT",
-      `A dry run hands back its call as a Command Line, but this one ${issue}.`,
-    );
-  }
-  return { command: confirmedLine(cliName, command, call) };
+  const line = lineOf(handBack(command, { ...given, cursor }, { kind: "next" }, carried));
+  return { command: line, cursor };
 }
 
 /** The parsed input of a List Command, which its Compiled input gives `limit` and maybe `cursor`. */
@@ -201,6 +180,7 @@ const projected = (data: unknown, paths: readonly string[] | undefined): unknown
   paths ? project(data, paths) : data;
 
 const carriedOf = (call: Call): Carried => ({
+  cliName: call.runtime.cli.name,
   fields: call.paths?.join(","),
   json: call.switches.has("json"),
 });
@@ -253,17 +233,8 @@ async function runReadJob(call: Call): Promise<Outcome> {
     status: call.command,
     input: rest,
     waitS,
-    line: () => {
-      const given = without(call.given, WAIT);
-      const issue = commandLineIssue(call.command, given, call.label);
-      if (issue) {
-        throw frameworkError(
-          "INVALID_INPUT",
-          `A job still running hands back its call as a Command Line, but this one ${issue}.`,
-        );
-      }
-      return commandLine(call.runtime.cli.name, call.command, given, carriedOf(call));
-    },
+    line: () =>
+      lineOf(handBack(call.command, without(call.given, WAIT), { kind: "wait" }, carriedOf(call))),
   });
 }
 
@@ -277,9 +248,10 @@ async function planned(
   plan: ShapeOf<"write">["plan"],
   input: z.output<z.ZodObject>,
 ): Promise<Planned> {
-  const { command, label, ctx } = call;
-  const dryRun = call.switches.has("dryRun")
-    ? dryRunOf(command, call.given, label, call.runtime.cli.name)
+  const { ctx } = call;
+  // The call a dry run hands back: the input as given, with no global flag.
+  const dryRun: DryRun | undefined = call.switches.has("dryRun")
+    ? { command: lineOf(handBack(call.command, call.given, { kind: "dryRun" }, carriedOf(call))) }
     : undefined;
   call.scope.proceed();
   const changes: unknown = await call.scope.planning(async () =>
@@ -319,14 +291,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     input: resumed.input,
   });
   const given = without(resumed.input, WAIT);
-  const issue = commandLineIssue(status, given, label);
-  if (issue) {
-    throw frameworkError(
-      "OUTPUT_INVALID",
-      `"${label}" started a job, but the status call it resumes with ${issue}`,
-    );
-  }
-  const line = commandLine(cliName, status, given, carriedOf(call));
+  const line = lineOf(handBack(status, given, { kind: "resume", by: label }, carriedOf(call)));
   call.runtime.onStarted({ kind: "line", line });
   return follow(call, {
     status,
@@ -362,15 +327,12 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
   );
   if (!continues) return { kind: "done", data };
   // apply already ran, so a call that cannot be rendered still ends with its data.
-  const issue = commandLineIssue(call.command, call.given, call.label);
-  if (issue) {
-    call.runtime.log(
-      `"${call.label}" is still waiting; repeat it with the same input through --input, since its call ${issue}.`,
-    );
+  const handed = handBack(call.command, call.given, { kind: "again" }, carriedOf(call));
+  if ("failure" in handed) {
+    call.runtime.log(handed.failure.message);
     return { kind: "done", data };
   }
-  const command = commandLine(call.runtime.cli.name, call.command, call.given, carriedOf(call));
-  return { kind: "done", data, continued: { by: "again", next: { command } } };
+  return { kind: "done", data, continued: { by: "again", next: { command: handed.line } } };
 }
 
 async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
@@ -390,7 +352,7 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
     data: projected(conformed, paths),
     continued: page && {
       by: "page",
-      next: nextOf(command, call.given, page.cursor, label, call.runtime.cli.name, carriedOf(call)),
+      next: nextOf(command, call.given, page.cursor, label, carriedOf(call)),
     },
   };
 }
@@ -426,7 +388,20 @@ export async function invoke(
     { run, ...failOptions } = {},
   ) => {
     if (!run) return new CliError(code, message, failOptions);
-    const line = `Run: ${runtime.commandLine(run.command, run.input)}`;
+    const named = runtime.compiledOf(run.command);
+    if (!named) {
+      return frameworkError(
+        "OUTPUT_INVALID",
+        "A fail's run names a command that is not in this CLI.",
+        {
+          hint: BUG_HINT,
+        },
+      );
+    }
+    const carried = { cliName: runtime.cli.name, fields: undefined, json: false };
+    const handed = handBack(named, run.input, { kind: "failRun" }, carried);
+    if ("failure" in handed) return handed.failure;
+    const line = `Run: ${handed.line}`;
     return new CliError(code, message, {
       ...failOptions,
       hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,

@@ -1,12 +1,4 @@
-import {
-  argvOf,
-  commandLine,
-  confirmedField,
-  confirmForm,
-  offeredLine,
-  spelledFlag,
-  usage,
-} from "./command-line.ts";
+import { confirmedField, confirmForm, exampleCall, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
@@ -171,7 +163,7 @@ function environment(
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const examples = (command.examples ?? []).map(
     (example) =>
-      `${example.description ? `  # ${example.description}\n` : ""}  ${offeredLine(cli.name, command, example.input)}`,
+      `${example.description ? `  # ${example.description}\n` : ""}  ${exampleCall(cli.name, command, example.input).offered}`,
   );
   const target = confirmedField(command);
   return [
@@ -289,10 +281,10 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
     ...(command.examples?.length
       ? {
-          examples: command.examples.map((example) => ({
-            line: commandLine(cli.name, command, example.input),
-            argv: argvOf(command, example.input),
-          })),
+          examples: command.examples.map((example) => {
+            const { line, argv } = exampleCall(cli.name, command, example.input);
+            return { line, argv };
+          }),
         }
       : {}),
   };

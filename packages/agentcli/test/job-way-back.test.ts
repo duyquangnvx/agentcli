@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { BUG_HINT } from "../src/errors.ts";
 import { CliError, type Clock, createCli, defineCommand } from "../src/index.ts";
 
 // Once a write job's apply has returned ctx.resume, every way the call ends leads back to the job.
@@ -170,7 +171,7 @@ test("a status call apply resumes with that its command rejects fails as OUTPUT_
     code: "OUTPUT_INVALID",
     message:
       '"x start" started a job, but the status call it resumes with fails the input schema: id: Too small: expected string to have >=2 characters',
-    hint: 'The job was started; check on it with "x status" and the input in details.job.',
+    hint: `${BUG_HINT} The job was started; check on it with "x status" and the input in details.job.`,
     details: { job: { command: "x status", input: { id: "a" } } },
     retryable: false,
   });
