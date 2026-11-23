@@ -74,7 +74,6 @@ export function skillIssues(packageDir: string): string[] {
   ];
 }
 
-/** The Skills the installed package in `packageDir` declares, or SKILL_INVALID naming what is wrong with them. */
 export function installedSkills(packageDir: string): readonly string[] {
   const declaration = readDeclaration(packageDir);
   if (declaration.kind === "invalid") {

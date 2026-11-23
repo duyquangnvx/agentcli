@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
+import { DOCS_ENTRY, normalizePackagePath } from "../index.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
 const Manifest = z.object({
@@ -59,13 +60,10 @@ export interface SetupLineOptions {
 export const setupLineOf = (packageDir: string, { registry }: SetupLineOptions = {}): string =>
   setupLineFor(readPackage(packageDir, registry));
 
-const HeaderManifest = z.object({
-  name: z.string().min(1),
+const HeaderManifest = Manifest.extend({
   bin: z.union([z.string().min(1), z.record(z.string(), z.string())]).optional(),
   agentcli: z.object({ docs: z.string().min(1).optional() }).optional(),
 });
-
-const DOCS_START = "README.md";
 
 export interface SkillHeaderOptions extends SetupLineOptions {
   /** The bin the header calls; required when `package.json` `bin` names several. */
@@ -113,14 +111,16 @@ export function skillHeaderOf(packageDir: string, options: SkillHeaderOptions = 
   if (!parsed.success) {
     throw new Error(`${path} cannot give a Skill Header: ${z.prettifyError(parsed.error)}`);
   }
-  const { name, agentcli } = parsed.data;
+  const { name, version, publishConfig, agentcli } = parsed.data;
   const bin = binOf(path, name, parsed.data.bin, options.bin);
   if (agentcli?.docs === undefined) {
     throw new Error(`${path} declares no "agentcli.docs", so a Skill has no docs to point at.`);
   }
-  const docs = posix.normalize(agentcli.docs).replace(/\/$/, "");
-  const start = options.start ?? DOCS_START;
-  const setupLine = setupLineFor(readPackage(packageDir, options.registry));
+  const docs = normalizePackagePath(agentcli.docs);
+  const start = options.start ?? DOCS_ENTRY;
+  const setupLine = setupLineFor(
+    packageOf(name, version, options.registry ?? publishConfig?.registry ?? null),
+  );
   return {
     frontmatter: `allowed-tools: Bash(${bin} --version) Read(//**/node_modules/${name}/${docs}/**)`,
     body: [
