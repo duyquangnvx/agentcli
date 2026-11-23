@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR 0016
 ---
 
 # The kernel is one package; setup, testkit and auth are sibling packages

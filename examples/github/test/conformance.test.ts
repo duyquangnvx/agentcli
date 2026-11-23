@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { checkConformance } from "@duyquangnvx/agentcli-testkit";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 import { expect, test } from "vitest";
 
 const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));

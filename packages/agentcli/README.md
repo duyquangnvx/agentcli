@@ -49,6 +49,20 @@ import { cli } from "./cli.js";
 await cli.main();
 ```
 
+## Subpaths
+
+Each builds only on the main entry's public API, and all of them share one copy of the kernel.
+
+- `@duyquangnvx/agentcli/setup`: `globalSetup()` gives a CLI `setup` and `update` commands. An Operator pastes one line, the Setup Line, and gets the CLI installed globally with the npm beside the running Node and each Skill the CLI declares in `~/.agents/skills`, linked from `~/.claude/skills`; `update` upgrades both together. It also exports `setupLineOf(packageDir)` and `skillIssues(packageDir)` for an Author's tests, and the `npm` Resource to replace in them. See [Ship a CLI](docs/how-to/ship-a-cli.md).
+- `@duyquangnvx/agentcli/auth`: `oauth()` gives a CLI that calls an API on the Operator's behalf `login`, `logout` and `status` commands and an `auth` Resource that hands API commands the Operator's token. Sign-in is the OAuth device flow in two calls; the Token Set lives in the CLI's config folder, at mode 0600, behind a lock. It was checked against GitHub's device flow with [`examples/github`](https://github.com/duyquangnvx/agentcli/tree/main/examples/github), and is tested against a fake server that follows RFC 8628, RFC 6749, RFC 6750 and RFC 7009. See [Sign in to an API](docs/how-to/sign-in-to-an-api.md).
+- `@duyquangnvx/agentcli/testkit`: `checkConformance({ command, skip })` spawns the CLI's binary as a real process for each example and judges the calls against [the runtime contract](docs/contract.md). It runs on POSIX only, since it relies on process groups and signals. See [Check a CLI from outside](docs/how-to/check-conformance.md).
+
+```ts
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
+import { oauth } from "@duyquangnvx/agentcli/auth";
+import { checkConformance } from "@duyquangnvx/agentcli/testkit";
+```
+
 ## Guides
 
 These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the ones for the installed version.
@@ -58,10 +72,10 @@ These ship in the package, so `node_modules/@duyquangnvx/agentcli/` holds the on
 - [Add a long-running command](docs/how-to/add-a-long-running-command.md): a read job with `job: { done }`, a write job returning `ctx.resume`, a failed job as a declared error, `--wait` and `next`, and a fake clock in a test.
 - [Call an API](docs/how-to/call-an-api.md): `ctx.fetch`, `UNAVAILABLE` vs `UNANSWERED`, a cursor holding an API's page token, `ctx.openFile`, and a token from the env file.
 - [Share a resource between commands](docs/how-to/share-a-resource.md): `defineResource` with `env`, `errors` and `dispose`, a resource using another, `uses` on a command, and `replace` in a test.
-- [Sign in to an API](docs/how-to/sign-in-to-an-api.md): `oauth` from `@duyquangnvx/agentcli-auth`, placing `login`, `logout` and `status`, `uses: { auth }`, `ctx.auth.token()` and `ctx.auth.rejected(token)` on a 401, `tokenEnv`, scopes, and what an agent sees at each step of the two-call `login`.
+- [Sign in to an API](docs/how-to/sign-in-to-an-api.md): `oauth` from `@duyquangnvx/agentcli/auth`, placing `login`, `logout` and `status`, `uses: { auth }`, `ctx.auth.token()` and `ctx.auth.rejected(token)` on a 401, `tokenEnv`, scopes, and what an agent sees at each step of the two-call `login`.
 - [Test a CLI](docs/how-to/test-a-cli.md): `cli.run` and what it returns, a fake server, stdin, the environment and the env file.
-- [Check a CLI from outside](docs/how-to/check-conformance.md): `checkConformance` from `@duyquangnvx/agentcli-testkit`, its `command`, `skip`, `env` and `cwd`, what each call sees, and what each check judges.
-- [Ship a CLI](docs/how-to/ship-a-cli.md): the package's `bin`, `files`, `publishConfig.registry`, Skills and docs folder, `createCli`'s `packageDir`, `setup` and `update` from `@duyquangnvx/agentcli-setup`, writing the Skill, and testing the Setup Line, the Skills and `setup`.
+- [Check a CLI from outside](docs/how-to/check-conformance.md): `checkConformance` from `@duyquangnvx/agentcli/testkit`, its `command`, `skip`, `env` and `cwd`, what each call sees, and what each check judges.
+- [Ship a CLI](docs/how-to/ship-a-cli.md): the package's `bin`, `files`, `publishConfig.registry`, Skills and docs folder, `createCli`'s `packageDir`, `setup` and `update` from `@duyquangnvx/agentcli/setup`, writing the Skill, and testing the Setup Line, the Skills and `setup`.
 
 ## What the calling agent gets
 

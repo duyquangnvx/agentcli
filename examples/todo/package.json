@@ -15,13 +15,9 @@
   },
   "dependencies": {
     "@duyquangnvx/agentcli": "workspace:*",
-    "@duyquangnvx/agentcli-setup": "workspace:*",
     "zod": "^4.0.0"
   },
   "bin": {
     "todo": "./todo.ts"
-  },
-  "devDependencies": {
-    "@duyquangnvx/agentcli-testkit": "workspace:*"
   }
 }

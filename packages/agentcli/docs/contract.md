@@ -4,7 +4,7 @@ What every CLI built on agentcli promises the agent that calls it and the Operat
 
 **For CLI authors:** your callers rely on these promises, so an agentcli major that changes one is a major for your CLI too.
 
-Each rule names what shows it: a check of `checkConformance` from `@duyquangnvx/agentcli-testkit` (see [the checks](how-to/check-conformance.md#the-checks)), run against a spawned binary, for the part that check judges; the kernel's or a library's own tests, by file and test name, for the rest; and the exported type or ADR that holds it.
+Each rule names what shows it: a check of `checkConformance` from `@duyquangnvx/agentcli/testkit` (see [the checks](how-to/check-conformance.md#the-checks)), run against a spawned binary, for the part that check judges; the kernel's or a library's own tests, by file and test name, for the rest; and the exported type or ADR that holds it.
 
 ## For the caller
 
@@ -31,7 +31,7 @@ A code exits with the Exit Class the table below or the command's `errors` in `-
 
 Every code a call can fail with is declared in `--schema`, on the command or among the framework's codes at the root, except `CANCELLED`: the code of a call cancelled after it started a job (see [Cancelling a call](#cancelling-a-call)), which no command may declare. Each code below is a stable name.
 
-`INTERNAL`, `OUTPUT_INVALID` and `UNSAFE_METHOD_IN_PLAN` mean a bug in the CLI. `UNAVAILABLE` means re-running the same call is safe; `UNANSWERED` means a request that changes data got no answer and may have taken effect ([ADR 0004](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0004-the-rerun-is-the-retry.md)). The framework's codes are at the root of `--schema`; the others are declared by the commands of `@duyquangnvx/agentcli-setup` and `@duyquangnvx/agentcli-auth`, and by its `auth` Resource on every command that uses it.
+`INTERNAL`, `OUTPUT_INVALID` and `UNSAFE_METHOD_IN_PLAN` mean a bug in the CLI. `UNAVAILABLE` means re-running the same call is safe; `UNANSWERED` means a request that changes data got no answer and may have taken effect ([ADR 0004](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0004-the-rerun-is-the-retry.md)). The framework's codes are at the root of `--schema`; the others are declared by the commands of `@duyquangnvx/agentcli/setup` and `@duyquangnvx/agentcli/auth`, and by its `auth` Resource on every command that uses it.
 
 | Code | Exit | Declared by |
 |---|---|---|

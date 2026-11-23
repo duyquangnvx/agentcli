@@ -21,6 +21,7 @@ const Visibility = z.object({ private: z.boolean().optional() });
 const Manifest = z.object({
   name: z.string(),
   files: z.array(z.string()),
+  exports: z.record(z.string(), z.json()),
   peerDependencies: z.record(z.string(), z.string()).optional(),
 });
 type Manifest = z.infer<typeof Manifest>;
@@ -48,6 +49,13 @@ const publishables = (): Publishable[] =>
     .filter((dir) => !isPrivate(dir))
     .map((dir) => ({ dir, manifest: readManifest(dir) }));
 
+const MANIFEST_EXPORT = "./package.json";
+
+const entriesOf = ({ name, exports }: Manifest): string[] =>
+  Object.keys(exports)
+    .filter((key) => key !== MANIFEST_EXPORT)
+    .map((key) => `${name}${key.slice(1)}`);
+
 const consumerOf = (names: readonly string[]): string =>
   names
     .map(
@@ -56,12 +64,12 @@ const consumerOf = (names: readonly string[]): string =>
     )
     .join("");
 
-const SETUP_PACKAGE = "@duyquangnvx/agentcli-setup";
+const SETUP_ENTRY = "@duyquangnvx/agentcli/setup";
 
-// npm rejects the name before it reaches a registry, so the CliError setup throws shows whether the CLI has one kernel.
+// npm rejects the name before it reaches a registry, so the CliError setup throws shows whether the entries share one kernel.
 const SETUP_CLI = `import { join } from "node:path";
 import { createCli } from "@duyquangnvx/agentcli";
-import { globalSetup } from "${SETUP_PACKAGE}";
+import { globalSetup } from "${SETUP_ENTRY}";
 
 const packageDir = join(import.meta.dirname, "tool");
 const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
@@ -73,11 +81,11 @@ for (const command of ["setup", "update"]) {
 }
 const failed = await cli.run(["setup", "--dry-run"]);
 if (failed.error?.code !== "NPM_FAILED") {
-  throw new Error(\`setup's CliError lost its code, so two kernels ran: \${failed.stderr}\`);
+  throw new Error(\`setup's CliError lost its code, so its entry bundled a second kernel: \${failed.stderr}\`);
 }
 `;
 
-const TESTKIT_PACKAGE = "@duyquangnvx/agentcli-testkit";
+const TESTKIT_ENTRY = "@duyquangnvx/agentcli/testkit";
 
 const SMALL_CLI = `import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -95,7 +103,7 @@ await createCli({ name: "small", version: "1.0.0", commands: { greet, ping } }).
 `;
 
 const TESTKIT_CHECK = `import { join } from "node:path";
-import { checkConformance } from "${TESTKIT_PACKAGE}";
+import { checkConformance } from "${TESTKIT_ENTRY}";
 
 const { ran, failures } = await checkConformance({
   command: [process.execPath, join(import.meta.dirname, "small-cli.ts")],
@@ -105,14 +113,13 @@ if (failures.length > 0 || !ran.includes("stdout-json")) {
 }
 `;
 
-const AUTH_PACKAGE = "@duyquangnvx/agentcli-auth";
+const AUTH_ENTRY = "@duyquangnvx/agentcli/auth";
 
-const AUTH_CLI = `import { mkdtempSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
+const AUTH_CLI = `import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { oauth } from "${AUTH_PACKAGE}";
+import { oauth } from "${AUTH_ENTRY}";
 import { z } from "zod";
 
 const { login, logout, status, auth } = oauth({
@@ -129,12 +136,6 @@ const whoami = defineCommand({
   uses: { auth },
   run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
 });
-const kernelFrom = (from: string): string =>
-  realpathSync(createRequire(from).resolve("@duyquangnvx/agentcli"));
-const authEntry = realpathSync(createRequire(import.meta.url).resolve("${AUTH_PACKAGE}"));
-if (kernelFrom(import.meta.url) !== kernelFrom(join(dirname(authEntry), "index.js"))) {
-  throw new Error("The CLI and the auth package resolve two copies of the kernel.");
-}
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
 const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
 const signedOut = await cli.run(["status"], { env });
@@ -143,7 +144,7 @@ if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false })) {
 }
 const required = await cli.run(["whoami"], { env });
 if (required.error?.code !== "AUTH_REQUIRED" || !required.error.hint?.includes("Run: acme login")) {
-  throw new Error(\`auth's CliError lost its code or hint, so two kernels ran: \${required.stderr}\`);
+  throw new Error(\`auth's CliError lost its code or hint, so its entry bundled a second kernel: \${required.stderr}\`);
 }
 `;
 
@@ -214,22 +215,23 @@ const testPack = (packages: readonly Publishable[]): void => {
   const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
   const dists = packages.map(({ dir }) => join(dir, "dist"));
   const names = new Set(packages.map(({ manifest }) => manifest.name));
+  const entries = new Set(packages.flatMap(({ manifest }) => entriesOf(manifest)));
   try {
     for (const dist of dists) rmSync(dist, { recursive: true, force: true });
     const tarballs = packages.map((publishable) => packInto(work, publishable));
 
     writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
-    writeFileSync(join(work, "consumer.ts"), consumerOf([...names]));
-    if (names.has(SETUP_PACKAGE)) {
+    writeFileSync(join(work, "consumer.ts"), consumerOf([...entries]));
+    if (entries.has(SETUP_ENTRY)) {
       writeFileSync(join(work, "setup-cli.ts"), SETUP_CLI);
       mkdirSync(join(work, "tool"));
       writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
     }
-    if (names.has(TESTKIT_PACKAGE)) {
+    if (entries.has(TESTKIT_ENTRY)) {
       writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
       writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
     }
-    if (names.has(AUTH_PACKAGE)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
+    if (entries.has(AUTH_ENTRY)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
     writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
     const peers = packages
       .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
@@ -245,10 +247,10 @@ const testPack = (packages: readonly Publishable[]): void => {
       assertContractShipped(join(work, "node_modules", KERNEL_PACKAGE));
     execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
-    if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);
-    if (names.has(TESTKIT_PACKAGE)) run(process.execPath, ["testkit-check.ts"], work);
-    if (names.has(AUTH_PACKAGE)) run(process.execPath, ["auth-cli.ts"], work);
-    console.log(`The packed ${[...names].join(" and ")} install side by side, type-check and run.`);
+    if (entries.has(SETUP_ENTRY)) run(process.execPath, ["setup-cli.ts"], work);
+    if (entries.has(TESTKIT_ENTRY)) run(process.execPath, ["testkit-check.ts"], work);
+    if (entries.has(AUTH_ENTRY)) run(process.execPath, ["auth-cli.ts"], work);
+    console.log(`The packed ${[...entries].join(", ")} install, type-check and run.`);
   } finally {
     rmSync(work, { recursive: true, force: true });
     for (const dist of dists) rmSync(dist, { recursive: true, force: true });

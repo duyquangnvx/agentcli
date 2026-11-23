@@ -13,14 +13,9 @@
   },
   "dependencies": {
     "@duyquangnvx/agentcli": "workspace:*",
-    "@duyquangnvx/agentcli-auth": "workspace:*",
-    "@duyquangnvx/agentcli-setup": "workspace:*",
     "zod": "^4.0.0"
   },
   "bin": {
     "gh-agent": "./gh-agent.ts"
-  },
-  "devDependencies": {
-    "@duyquangnvx/agentcli-testkit": "workspace:*"
   }
 }

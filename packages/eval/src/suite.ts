@@ -5,7 +5,7 @@ import {
   declaredSkillIssues,
   type SkillFileKind,
   skillFileProblem,
-} from "@duyquangnvx/agentcli-setup";
+} from "@duyquangnvx/agentcli/setup";
 import { z } from "zod";
 
 export interface Verdict {

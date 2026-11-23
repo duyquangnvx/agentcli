@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
-import { globalSetup } from "@duyquangnvx/agentcli-setup";
+import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { whoami } from "./commands/whoami.ts";
 import { login, logout, status } from "./github.ts";
 
