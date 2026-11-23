@@ -4,6 +4,8 @@ Commands whose effect is `write` or `destructive` define `plan(input, ctx) → c
 
 `ctx.fetch` in `plan` refuses any method that is not safe under RFC 9110 (only GET, HEAD, OPTIONS and TRACE pass) and fails the call as a bug before sending, in a normal run as well, so the author sees it on the first run rather than in a dry run that wrote. A read the server only takes as POST, such as a GraphQL query, cannot run in `plan`.
 
+The same guard covers clients a Resource builds (ADR 0011): `create` receives a `fetch` that refuses unsafe methods while `plan` runs, so a client cannot write during a dry run behind `ctx.fetch`'s back. Work a Resource must do with an unsafe method, such as refreshing a sign-in token (ADR 0013), happens in `create`, before `plan` starts, and runs on a dry run too: a dry run never carries out the command's own effect, while keeping a credential alive is upkeep the next call needs anyway.
+
 ## Considered Options
 
 - `ctx.dryRun` checked inside `run`: rejected, the guarantee rests on every author remembering.

@@ -27,7 +27,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/**"],
+      "includes": ["examples/**"],
       "linter": {
         "rules": {
           "style": {
@@ -36,52 +36,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["../example/**", "../test/**"],
-                    "message": "The framework must not depend on the example or the tests. Move what you need into src/."
-                  },
-                  {
-                    "group": ["**/setup", "**/setup/**"],
-                    "message": "agentcli/setup is an optional entry built on the public API; the rest of src/ must not depend on it."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["src/setup/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": ["**", "!./*", "!../index.ts", "!node:*", "!node:*/**", "!zod"],
-                    "message": "agentcli/setup is built on the public API: import ../index.ts, its own files, zod and node: builtins only, and export from src/index.ts what it needs."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["example/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": ["**/src/**", "!**/src/index.ts"],
-                    "message": "The example uses agentcli as a user would: import from src/index.ts, and export from there what it needs."
+                    "group": ["**/packages/**"],
+                    "message": "An example uses agentcli as a user would: import \"@duyquangnvx/agentcli\", and export from its public entry what it needs."
                   }
                 ]
               }

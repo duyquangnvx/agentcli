@@ -1,0 +1,7 @@
+[
+  { "id": 1, "title": "Buy milk", "priority": "medium", "tags": ["home"], "done": false },
+  { "id": 2, "title": "Call the bank", "priority": "high", "tags": ["money"], "done": false },
+  { "id": 3, "title": "File taxes", "priority": "high", "tags": ["money", "q4"], "done": false },
+  { "id": 4, "title": "Book flights", "priority": "low", "tags": ["travel"], "done": false },
+  { "id": 5, "title": "Renew passport", "priority": "medium", "tags": ["travel"], "done": true }
+]

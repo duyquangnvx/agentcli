@@ -32,6 +32,18 @@ _Avoid_: envelope, error response
 The category of a call's outcome, encoded as its process exit code so a caller can branch before parsing: ok, failure, usage, not found, retryable, permission.
 _Avoid_: status, error type
 
+**Framework Line**:
+The one JSON line the framework writes last on stderr, keyed `error`, `next` or `dryRun`. An Error Line is one kind.
+_Avoid_: meta, envelope, trailer
+
+**Job Command**:
+A command whose work goes on outside the call, such as a deploy. It waits until the work is done or its wait runs out, then continues through `next` at the status command that reports on that work.
+_Avoid_: async command, background task
+
+**Contract**:
+The behaviour every agentcli CLI promises its callers: its streams, Framework Lines, Exit Classes, global flags and Command Line grammar. It is versioned by semver and checked by the testkit.
+_Avoid_: spec, protocol
+
 **Usage Error**:
 A failure caused by how the command was called; the same call with corrected arguments or environment can succeed.
 _Avoid_: validation error, bad request
@@ -39,6 +51,18 @@ _Avoid_: validation error, bad request
 **Dry Run**:
 A call of a `write` or `destructive` command that reports what would change without changing it.
 _Avoid_: preview, simulation, plan mode
+
+**Target**:
+The named thing a `write` or `destructive` command changes, such as an environment or an account. The caller names it on every call; it never comes from a default, a config file or the env file.
+_Avoid_: scope, destination, context
+
+**Resource**:
+A value commands share and must release, such as a database connection, an API client or a lock. A command names the Resources it uses; each is made once per call before the command runs and released after it.
+_Avoid_: context, service, dependency
+
+**Context**:
+What a command receives for one call besides its input: its environment, the logger, the cancellation signal, `fetch`, the way to fail with a declared Error Code, and the Resources it uses.
+_Avoid_: app context, ctx object
 
 **List Command**:
 A command declared to return a bounded page of items by default, with a standard way to ask for more per call and to fetch the rest.
@@ -55,6 +79,22 @@ _Avoid_: failed request, lost request
 **Operator**:
 The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
 _Avoid_: admin, user
+
+**Eval Task**:
+A prompt given to a real agent, the store it starts from, and the rule that says whether the agent's result passed, so that a design choice is settled by how agents behave.
+_Avoid_: test case, benchmark, scenario
+
+**Variant**:
+One version of agentcli, named by a git ref, whose Eval Task results are compared with another's.
+_Avoid_: flag, experiment, arm
+
+**Token Set**:
+What signing in leaves on the machine for one CLI: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+_Avoid_: credentials, session, auth state
+
+**Skill**:
+One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
+_Avoid_: manual, prompt, agent docs
 
 **Setup Line**:
 The one command, `npx -y <registry flag> <name>@latest setup`, that takes a machine with nothing installed to a working CLI with its skill.

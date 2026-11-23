@@ -1,0 +1,206 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { CliError, Clock } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+import {
+  ensureDir,
+  isStoreDir,
+  type Regular,
+  readRegular,
+  removeEntry,
+  replaceWith,
+  type StoreFolder,
+  storeFolder,
+} from "./files.ts";
+import { parseJson } from "./json.ts";
+import { lockDamaged, repairLock, withLock } from "./lock.ts";
+
+const TOKENS_FILE = "tokens.json";
+const DEVICE_FILE = "device.json";
+// The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
+export const MAX_DATE_MS = 8_640_000_000_000_000;
+
+export interface TokenSet {
+  /** Unique to each set stored, so a call can tell whether the stored set is the one it sent a token from. */
+  readonly id: string;
+  readonly accessToken: string;
+  readonly expiresAt?: number | undefined;
+  /** When the provider issued it, so a lifetime shorter than the refresh margin can be told apart. */
+  readonly issuedAt?: number | undefined;
+  readonly refreshToken?: string | undefined;
+  readonly afterRejection: boolean;
+}
+
+// isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
+// RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry.
+export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+/** An absolute `https://` URL, the only scheme the device code, tokens and the Operator's sign-in page travel over. */
+export const HttpsUrl: z.ZodType<string> = z
+  .string()
+  .refine((url) => URL.canParse(url) && new URL(url).protocol === "https:");
+
+const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
+
+const TokenSetSchema: z.ZodType<TokenSet> = z.object({
+  id: z.string().min(1),
+  accessToken: z.string().regex(BEARER_TOKEN),
+  expiresAt: EpochMs.optional(),
+  issuedAt: EpochMs.optional(),
+  refreshToken: z.string().min(1).optional(),
+  afterRejection: z.boolean(),
+});
+
+/** A device flow in progress (RFC 8628 §3.2): its codes, when it expires and how many seconds apart to poll. */
+export interface DeviceFlow {
+  readonly deviceCode: string;
+  readonly userCode: string;
+  readonly verificationUri: string;
+  readonly verificationUriComplete?: string | undefined;
+  readonly expiresAt: number;
+  readonly interval: number;
+}
+
+const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
+  deviceCode: z.string().min(1),
+  userCode: z.string().min(1),
+  verificationUri: HttpsUrl,
+  verificationUriComplete: HttpsUrl.optional(),
+  expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
+  interval: z.number().positive(),
+});
+
+/** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
+export type StoreFile<T> =
+  | { readonly kind: "absent" }
+  | { readonly kind: "found"; readonly value: T }
+  | { readonly kind: "damaged" };
+
+const ABSENT = { kind: "absent" } as const;
+const DAMAGED = { kind: "damaged" } as const;
+
+const inspectFile = async <T>(
+  dir: string,
+  name: string,
+  schema: z.ZodType<T>,
+): Promise<StoreFile<T>> => {
+  const folder = await storeFolder(dir);
+  if (folder !== "folder") return folder === "absent" ? ABSENT : DAMAGED;
+  let read: Regular;
+  try {
+    read = await readRegular(join(dir, name));
+  } catch {
+    // Any other failure to open or read it, such as EACCES, makes the file unusable as a store file.
+    return DAMAGED;
+  }
+  if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;
+  const parsed = schema.safeParse(parseJson(read.text));
+  return parsed.success ? { kind: "found", value: parsed.data } : DAMAGED;
+};
+
+/** The failures a store raises, made by its caller so each names its own way out. */
+export interface StoreFailures {
+  readonly unreadable: () => CliError;
+  readonly busy: () => CliError;
+}
+
+/** The call a store's lock waits within. */
+export interface StoreCall {
+  readonly clock: Clock;
+  readonly signal: AbortSignal;
+}
+
+/** What `locked` hands its work: the only way to change the store, refusing once the work settles. A clear returns the path an entry that was not a regular file was moved aside to, if any. */
+export interface StoreWriter {
+  writeTokens(set: TokenSet): Promise<void>;
+  clearTokens(): Promise<string | null>;
+  writeDevice(flow: DeviceFlow): Promise<void>;
+  clearDevice(): Promise<string | null>;
+}
+
+/** The store as it stands, read without throwing. */
+export interface StoreInspection {
+  readonly folder: StoreFolder;
+  readonly tokens: StoreFile<TokenSet>;
+  readonly device: StoreFile<DeviceFlow>;
+  readonly lockDamaged: boolean;
+}
+
+/** The store read without its lock. */
+export interface StoreReader {
+  /** The stored token set, null when there is none; a damaged one fails as `unreadable`. */
+  tokens(): Promise<TokenSet | null>;
+  /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
+  device(): Promise<DeviceFlow | null>;
+  inspect(): Promise<StoreInspection>;
+}
+
+export interface TokenStore extends StoreReader {
+  /** Runs `work` holding the lock, waiting for it until `signal` (the call's by default) aborts or the wait ends, which fails as `busy`. */
+  locked<T>(work: (writer: StoreWriter) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  /** Removes an entry in the folder's place that is not a folder, and moves a damaged lock aside so it can be taken; returns the paths moved aside. */
+  repair(): Promise<string[]>;
+}
+
+export function readStore(dir: string, unreadable: () => CliError): StoreReader {
+  const read = async <T>(name: string, schema: z.ZodType<T>): Promise<T | null> => {
+    const file = await inspectFile(dir, name, schema);
+    if (file.kind === "damaged") throw unreadable();
+    return file.kind === "found" ? file.value : null;
+  };
+  return {
+    tokens: () => read(TOKENS_FILE, TokenSetSchema),
+    device: () => read(DEVICE_FILE, DeviceFlowSchema),
+    inspect: async () => {
+      const folder = await storeFolder(dir);
+      return {
+        folder,
+        tokens: await inspectFile(dir, TOKENS_FILE, TokenSetSchema),
+        device: await inspectFile(dir, DEVICE_FILE, DeviceFlowSchema),
+        lockDamaged: folder === "folder" && (await lockDamaged(dir)),
+      };
+    },
+  };
+}
+
+export function openStore(
+  dir: string,
+  { unreadable, busy }: StoreFailures,
+  { clock, signal }: StoreCall,
+): TokenStore {
+  const write = async (name: string, value: TokenSet | DeviceFlow): Promise<void> => {
+    await ensureDir(dir, unreadable);
+    await replaceWith(dir, name, JSON.stringify(value));
+  };
+  const clear = async (name: string): Promise<string | null> =>
+    (await isStoreDir(dir, unreadable)) ? removeEntry(dir, name, unreadable) : null;
+  const writerUntil = (released: () => boolean): StoreWriter => {
+    const held = <T>(change: () => Promise<T>): Promise<T> =>
+      released()
+        ? Promise.reject(new Error("A store writer was used after its lock was released."))
+        : change();
+    return {
+      writeTokens: (set) => held(() => write(TOKENS_FILE, set)),
+      clearTokens: () => held(() => clear(TOKENS_FILE)),
+      writeDevice: (flow) => held(() => write(DEVICE_FILE, flow)),
+      clearDevice: () => held(() => clear(DEVICE_FILE)),
+    };
+  };
+  return {
+    ...readStore(dir, unreadable),
+    locked: (work, lockSignal = signal) =>
+      withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
+        let released = false;
+        try {
+          return await work(writerUntil(() => released));
+        } finally {
+          released = true;
+        }
+      }),
+    repair: async () => {
+      const folder = await storeFolder(dir);
+      if (folder === "other") await rm(dir, { force: true });
+      return folder === "folder" ? repairLock(dir, unreadable) : [];
+    },
+  };
+}

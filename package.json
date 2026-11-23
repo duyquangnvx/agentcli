@@ -1,41 +1,20 @@
 {
-  "name": "@duyquangnvx/agentcli",
-  "version": "0.1.3",
-  "description": "TypeScript framework for CLIs that agents write and agents call",
+  "name": "agentcli-workspace",
+  "private": true,
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./setup": {
-      "types": "./dist/setup/index.d.ts",
-      "default": "./dist/setup/index.js"
-    }
-  },
-  "files": [
-    "dist",
-    "CHANGELOG.md",
-    "docs/how-to",
-    ".agents/skills/agent-friendly-cli"
-  ],
   "scripts": {
     "lint": "biome check --error-on-warnings",
     "format": "biome check --write",
-    "typecheck": "tsc && tsc -p tsconfig.build.json --noEmit",
+    "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json --noEmit && tsc -p packages/setup/tsconfig.build.json --noEmit && tsc -p packages/auth/tsconfig.build.json --noEmit && tsc -p packages/testkit/tsconfig.build.json --noEmit",
     "test": "vitest run",
     "test:pack": "node scripts/test-pack.ts",
+    "example": "node --conditions=source examples/todo/todo.ts",
+    "example:github": "node --conditions=source examples/github/gh-agent.ts",
+    "eval": "node --conditions=source packages/eval/src/main.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:pack",
-    "build": "tsc -p tsconfig.build.json",
-    "prepack": "pnpm build",
-    "example": "node example/todo.ts",
+    "build": "pnpm -r build",
     "release": "node scripts/release.ts",
     "prepare": "lefthook install"
-  },
-  "peerDependencies": {
-    "zod": "^4.0.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
@@ -50,9 +29,5 @@
     "node": ">=22"
   },
   "license": "MIT",
-  "packageManager": "pnpm@12.15.0",
-  "publishConfig": {
-    "registry": "https://registry.npmjs.org/",
-    "access": "public"
-  }
+  "packageManager": "pnpm@12.15.0"
 }

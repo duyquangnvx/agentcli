@@ -1,0 +1,172 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Cli,
+  type Clock,
+  type CtxFetch,
+  createCli,
+  defineCommand,
+} from "@duyquangnvx/agentcli";
+import { z } from "zod";
+import { type Auth, oauth } from "../src/index.ts";
+import { API_URL } from "./provider.ts";
+
+export const TOKEN_ENV = "ACME_TOKEN";
+export const CLI_NAME = "acme";
+export const EPOCH_MS = 1_800_000_000_000;
+
+export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-auth-"));
+
+/** The scratch config home's `auth/` folder for the fixture CLI. */
+export const authDir = (configHome: string): string => join(configHome, CLI_NAME, "auth");
+
+/** Writes `contents` as the fixture CLI's `tokens.json` under `configHome`, as a past sign-in left it. */
+export const storeTokens = async (configHome: string, contents: unknown): Promise<string> => {
+  await mkdir(authDir(configHome), { recursive: true });
+  const path = join(authDir(configHome), "tokens.json");
+  await writeFile(path, typeof contents === "string" ? contents : JSON.stringify(contents));
+  return path;
+};
+
+/** A clock whose sleeps pass at once, recording each. */
+export function fakeClock(start = EPOCH_MS) {
+  let now = start;
+  const sleeps: number[] = [];
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+  };
+  return { clock, sleeps, pass: (ms: number) => (now += ms) };
+}
+
+/** A fetch that records every request and answers none. */
+export function noServer() {
+  const requests: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input) => {
+    requests.push(String(input));
+    throw new TypeError("fetch failed", { cause: new Error("no server in this test") });
+  };
+  return { fetch, requests };
+}
+
+export const { login, logout, status, auth } = oauth({
+  clientId: "acme-cli",
+  scope: "read write",
+  metadata: {
+    tokenEndpoint: "https://id.example.com/token",
+    deviceAuthorizationEndpoint: "https://id.example.com/device",
+    revocationEndpoint: "https://id.example.com/revoke",
+  },
+  tokenEnv: TOKEN_ENV,
+});
+
+const MS_PER_S = 1000;
+const waitS = z.number().default(0).describe("Fake-clock seconds to wait first");
+
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+const wait = async (seconds: number, ctx: { clock: Clock; signal: AbortSignal }) => {
+  if (seconds > 0) await ctx.clock.sleep(seconds * MS_PER_S, ctx.signal);
+};
+
+const token = defineCommand({
+  description: "Return the token the command would send.",
+  input: z.object({
+    reject: z.boolean().default(false).describe("Act as if the API answered 401"),
+    rejectToken: z.string().optional().describe("The token to say the API rejected"),
+    waitS,
+  }),
+  uses: { auth },
+  run: async ({ reject, rejectToken, waitS }, ctx) => {
+    await wait(waitS, ctx);
+    if (reject) throw await ctx.auth.rejected(rejectToken ?? (await ctx.auth.token()));
+    return { token: await ctx.auth.token() };
+  },
+});
+
+const UNAUTHORIZED = 401;
+
+/** Sends one request to the fake API as an Author would: the token from `token()`, and `rejected(token)` on a 401. */
+const send = async (ctx: { auth: Auth; fetch: CtxFetch }, method = "GET"): Promise<boolean> => {
+  const sent = await ctx.auth.token();
+  const response = await ctx.fetch(API_URL, { method, headers: bearer(sent) });
+  if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected(sent);
+  return response.ok;
+};
+
+const api = defineCommand({
+  description: "Read from the fake API with the Operator's token.",
+  input: z.object({ waitS }),
+  output: z.object({ ok: z.boolean() }),
+  uses: { auth },
+  run: async ({ waitS }, ctx) => {
+    await wait(waitS, ctx);
+    return { ok: await send(ctx) };
+  },
+});
+
+const twice = defineCommand({
+  description:
+    "Send two requests at once with one token, and say what rejected() gave for each 401.",
+  input: z.object({}),
+  output: z.object({ codes: z.array(z.string()) }),
+  uses: { auth },
+  run: async (_input, ctx) => {
+    const sent = await ctx.auth.token();
+    const responses = await Promise.all(
+      [0, 1].map(() => ctx.fetch(API_URL, { headers: bearer(sent) })),
+    );
+    const codes: string[] = [];
+    for (const response of responses) {
+      if (response.status === UNAUTHORIZED) codes.push((await ctx.auth.rejected(sent)).code);
+    }
+    return { codes };
+  },
+});
+
+const update = defineCommand({
+  description: "Write to the fake API with the Operator's token; plan reads it first.",
+  input: z.object({
+    planWaitS: z.number().default(0).describe("Fake-clock seconds plan waits first"),
+    waitS,
+    postInPlan: z.boolean().default(false).describe("Have plan send a POST, which it may not"),
+  }),
+  output: z.object({ ok: z.boolean() }),
+  effect: "write",
+  uses: { auth },
+  plan: async ({ planWaitS, waitS, postInPlan }, ctx) => {
+    await wait(planWaitS, ctx);
+    await send(ctx, postInPlan ? "POST" : "GET");
+    return { waitS };
+  },
+  apply: async ({ waitS }, ctx) => {
+    await wait(waitS, ctx);
+    return { ok: await send(ctx, "POST") };
+  },
+});
+
+/** Each time `change`'s plan ran, so a test sees whether a failure came before it. */
+export const plans: number[] = [];
+
+const change = defineCommand({
+  description: "Change something with the Operator's token.",
+  input: z.object({}),
+  output: z.object({ planned: z.boolean() }),
+  effect: "write",
+  uses: { auth },
+  plan: () => {
+    plans.push(plans.length);
+    return { planned: true };
+  },
+  apply: (planned) => planned,
+});
+
+export const cli: Cli = createCli({
+  name: CLI_NAME,
+  version: "1.0.0",
+  commands: { auth: { login, logout, status }, token, api, twice, update, change },
+});

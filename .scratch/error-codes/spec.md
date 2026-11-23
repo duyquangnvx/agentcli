@@ -2,7 +2,7 @@
 
 ## Why
 
-An agent should know how a command fails before its first call, and which failures a re-run can fix. Today `--schema` publishes input, output and env but no Error Codes, and each throw site picks its own exit code. Item 3 of [the architecture spec](../architecture/spec.md).
+An agent should know how a command fails before its first call, and which failures a re-run can fix. Today `--schema` publishes input, output and env but no Error Codes, and each throw site picks its own exit code. Item 3 of [the architecture spec](../completion/architecture.md).
 
 ## Decisions
 

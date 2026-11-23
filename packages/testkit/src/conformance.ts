@@ -1,0 +1,396 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Call,
+  call,
+  type Exited,
+  OUTPUT_LIMIT_BYTES,
+  resolveExecutable,
+  type Spawner,
+  type Stream,
+} from "./call.ts";
+import { LINES_BEFORE_DATA } from "./contract.ts";
+import { CHECKS, type CheckId, type Failure, type Finding } from "./findings.ts";
+import { hasKey, lastJson, parseJson } from "./framework-line.ts";
+import { judge, type PureCheck } from "./judge.ts";
+import {
+  CALL,
+  type CliSchema,
+  cliSchemaOf,
+  type Deadline,
+  type Example,
+  plan,
+  usageArgvs,
+} from "./plan.ts";
+import {
+  afterSigterm,
+  KILL_AFTER_SIGTERM_MS,
+  outlivesSigterm,
+  SIGTERM_AFTER_MS,
+  stillRunning,
+} from "./sigterm-grace.ts";
+
+export type { CheckId, Failure } from "./findings.ts";
+
+export interface ConformanceOptions {
+  /** The argv prefix that starts the binary, used verbatim: a script path in it must be absolute. */
+  readonly command: readonly string[];
+  /** Added to the minimal environment of every call but `destructive-guard`'s call without `--dry-run`, which keeps only its `PATH`. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Where every call but `destructive-guard`'s call without `--dry-run` runs, which always runs in the temporary folder. Default that folder. */
+  readonly cwd?: string;
+  /** Command paths, as `--schema` names them, that get no call. */
+  readonly skip?: readonly string[];
+}
+
+export interface Conformance {
+  /** Each check that judged at least one call. */
+  readonly ran: readonly CheckId[];
+  readonly failures: readonly Failure[];
+}
+
+interface Judged {
+  readonly ran: readonly CheckId[];
+  readonly failures: readonly Failure[];
+}
+
+const MAX_PARALLEL_CALLS = availableParallelism();
+const STACK_FRAME = /^\s+at \S/m;
+const SUCCEEDED: readonly PureCheck[] = ["stdout-json", "no-ansi"];
+const FAILED: readonly PureCheck[] = ["error-line", "internal-error", "undeclared-code", "no-ansi"];
+
+/** Spawns the binary for each call and judges what it does against the agentcli Contract. */
+export async function checkConformance(options: ConformanceOptions): Promise<Conformance> {
+  if (process.platform === "win32") {
+    throw new Error(
+      `checkConformance needs POSIX process groups and signals, which ${process.platform} lacks.`,
+    );
+  }
+  const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
+  try {
+    const minimal = { HOME: home, XDG_CONFIG_HOME: home };
+    const env = {
+      ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
+      ...minimal,
+      ...options.env,
+    };
+    const cwd = options.cwd ?? home;
+    const [file = "", ...args] = options.command;
+    const command = [await resolveExecutable(file, env.PATH, cwd), ...args];
+    const spawner: Spawner = { command, env, cwd };
+    const path = spawner.env.PATH;
+    const isolated: Spawner = {
+      command,
+      env: { ...(path === undefined ? {} : { PATH: path }), ...minimal },
+      cwd: home,
+    };
+    const schemaCall = await call(spawner, ["--schema"]);
+    const schema =
+      schemaCall.kind === "exited" && schemaCall.exitCode === 0
+        ? cliSchemaOf(schemaCall.stdout)
+        : undefined;
+    const skip = new Set(options.skip);
+    if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
+    if (schema === undefined) {
+      const [helpCall, ...usageCalls] = await settleAll(
+        [["--help"], ...usageArgvs()].map((argv) => () => call(spawner, argv)),
+        MAX_PARALLEL_CALLS,
+      );
+      return summarize([
+        ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall)]),
+        ...(helpCall ? [judgeOwn("help", helpCall, help)] : []),
+        ...usageCalls.map((c) => judgeOwn("usage-exit", c, usageExit)),
+      ]);
+    }
+    const { usage, examples, problems } = plan(schema, skip);
+    const judged = await settleAll(
+      [
+        async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
+        ...usage.map(
+          (argv) => async () => judgeWithLimits("usage-exit", await call(spawner, argv), usageExit),
+        ),
+        ...examples.map((example) => async () => {
+          const c = await call(spawner, example.argv, { deadlineMs: example.deadline.ms });
+          return [
+            judgeExample(c, example),
+            ...(c.kind === "exited" ? await afterExample(spawner, example, c) : []),
+          ];
+        }),
+        ...examples.flatMap(({ published, limited, deadline }) =>
+          limited === undefined
+            ? []
+            : [
+                async () => {
+                  const c = await call(spawner, limited, { deadlineMs: deadline.ms });
+                  return [
+                    ...judgeWithLimits(
+                      "list-limit",
+                      c,
+                      (e) => judge("list-limit", e, published),
+                      deadline,
+                    ),
+                    ...(c.kind === "exited" ? await frameworkLineFirst(spawner, c, deadline) : []),
+                  ];
+                },
+              ],
+        ),
+        ...examples.flatMap(({ published, unconfirmed, deadline }) =>
+          unconfirmed === undefined
+            ? []
+            : [
+                async () =>
+                  judgeWithLimits(
+                    "destructive-guard",
+                    await call(isolated, unconfirmed, { deadlineMs: deadline.ms }),
+                    (e) => judge("destructive-guard", e, published),
+                    deadline,
+                  ),
+              ],
+        ),
+        ...examples.map((example) => async () => [
+          judgeStdinClosed(
+            await call(spawner, example.argv, {
+              condition: "stdin-open",
+              deadlineMs: example.deadline.ms,
+            }),
+            example.deadline,
+          ),
+        ]),
+      ],
+      MAX_PARALLEL_CALLS,
+    );
+    return summarize([
+      judgeLimits(schemaCall),
+      { ran: ["schema", ...problems.map((p) => p.check)], failures: problems },
+      ...judged.flat(),
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+const help = (c: Exited): Finding[] => judge("help", c);
+const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
+
+async function afterExample(spawner: Spawner, example: Example, c: Exited): Promise<Judged[]> {
+  const { published, deadline } = example;
+  return [
+    ...(published.command.effect === "destructive"
+      ? [judgeOwn("destructive-guard", c, (e) => judge("destructive-guard", e, published))]
+      : []),
+    ...(published.command.job === undefined
+      ? []
+      : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published))]),
+    ...(await frameworkLineFirst(spawner, c, deadline)),
+    ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
+    ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c)] : []),
+  ];
+}
+
+async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
+  const c = await call(spawner, own.argv, {
+    sigtermAfterMs: SIGTERM_AFTER_MS,
+    killAfterSigtermMs: KILL_AFTER_SIGTERM_MS,
+  });
+  switch (c.kind) {
+    case "exited":
+      return c.afterSigtermMs === undefined
+        ? { ran: [], failures: [] }
+        : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
+    case "killed":
+      return { ran: ["sigterm-grace"], failures: [{ ...stillRunning(), argv: c.argv }] };
+    case "overflowed":
+      return judgeLimits(c);
+  }
+}
+
+function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {
+  const unknown = [...skip].filter((path) => !schema?.commands.some((c) => c.command === path));
+  if (unknown.length > 0) {
+    throw new Error(
+      unknown.map((path) => `skip names "${path}", which is not a command in --schema.`).join(" "),
+    );
+  }
+}
+
+async function settleAll<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const results: PromiseSettledResult<T>[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < tasks.length; index = next++) {
+      const task = tasks[index];
+      if (task) {
+        [results[index]] = await Promise.allSettled([task()]);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  const rejected = results.find((result) => result.status === "rejected");
+  if (rejected) throw rejected.reason;
+  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+}
+
+function judgeWithLimits(
+  check: CheckId,
+  c: Call,
+  findings: (c: Exited) => Finding[],
+  deadline: Deadline = CALL,
+): Judged[] {
+  return [judgeLimits(c, deadline), ...(c.kind === "exited" ? [judgeOwn(check, c, findings)] : [])];
+}
+
+function summarize(judged: readonly Judged[]): Conformance {
+  return {
+    ran: CHECKS.filter((check) => judged.some((j) => j.ran.includes(check))),
+    failures: distinct(judged.flatMap((j) => j.failures)),
+  };
+}
+
+function distinct(failures: readonly Failure[]): Failure[] {
+  const seen = new Set<string>();
+  return failures.filter((failure) => {
+    const key = JSON.stringify(failure);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function judgeLimits(c: Call, deadline: Deadline = CALL): Judged {
+  const ran: CheckId[] = [deadline.check, "output-limit"];
+  switch (c.kind) {
+    case "exited":
+      return { ran, failures: [] };
+    case "killed":
+      return {
+        ran,
+        failures: [{ check: deadline.check, argv: c.argv, ...killed(deadline) }],
+      };
+    case "overflowed":
+      return {
+        ran,
+        failures: [
+          {
+            check: "output-limit",
+            argv: c.argv,
+            expected: `at most ${OUTPUT_LIMIT_BYTES} bytes on ${c.stream}`,
+            actual: `more than ${OUTPUT_LIMIT_BYTES} bytes on ${c.stream}; killed`,
+          },
+        ],
+      };
+  }
+}
+
+const killed = (deadline: Deadline = CALL): Omit<Finding, "check"> => ({
+  expected: `exits within ${deadline.ms} ms`,
+  actual: "still running; killed",
+});
+
+function judgeOwn(
+  check: CheckId,
+  c: Call,
+  findings: (c: Exited) => Finding[],
+  deadline: Deadline = CALL,
+): Judged {
+  switch (c.kind) {
+    case "exited":
+      return { ran: [check], failures: findings(c).map((f) => ({ ...f, argv: c.argv })) };
+    case "killed":
+      return { ran: [check], failures: [{ check, argv: c.argv, ...killed(deadline) }] };
+    case "overflowed":
+      return { ran: ["output-limit"], failures: judgeLimits(c).failures };
+  }
+}
+
+function judgeExample(c: Call, { published, deadline }: Example): Judged {
+  if (c.kind !== "exited") return judgeLimits(c, deadline);
+  const checks = c.exitCode === 0 ? SUCCEEDED : FAILED;
+  return {
+    ran: [deadline.check, "output-limit", ...checks],
+    failures: checks
+      .flatMap((check) => judge(check, c, published))
+      .map((f) => ({ ...f, argv: c.argv })),
+  };
+}
+
+function judgeStdinClosed(c: Call, deadline: Deadline): Judged {
+  switch (c.kind) {
+    case "exited":
+      return { ran: ["stdin-closed"], failures: [] };
+    case "killed":
+      return {
+        ran: ["stdin-closed"],
+        failures: [
+          {
+            check: "stdin-closed",
+            argv: c.argv,
+            expected: `exits within ${deadline.ms} ms with stdin an open pipe nobody writes`,
+            actual: killed(deadline).actual,
+          },
+        ],
+      };
+    case "overflowed":
+      return judgeLimits(c, deadline);
+  }
+}
+
+async function pipesClosed(spawner: Spawner, open: Exited, deadline: Deadline): Promise<Judged[]> {
+  const judged: Judged[] = [];
+  for (const stream of ["stdout", "stderr"] as const) {
+    const c = await call(spawner, open.argv, {
+      condition: `${stream}-closed`,
+      deadlineMs: deadline.ms,
+    });
+    judged.push(judgePipeClosed(c, stream, open, deadline));
+  }
+  return judged;
+}
+
+function judgePipeClosed(c: Call, stream: Stream, open: Exited, deadline: Deadline): Judged {
+  if (c.kind !== "exited") return judgeLimits(c, deadline);
+  const fail = (expected: string, actual: string): Failure => ({
+    check: "pipe-closed",
+    argv: c.argv,
+    expected: `with ${stream} closed, ${expected}`,
+    actual,
+  });
+  return {
+    ran: ["pipe-closed"],
+    failures: [
+      ...(STACK_FRAME.test(c.stderr) ? [fail("no stack on stderr", c.stderr)] : []),
+      ...(c.exitCode === open.exitCode
+        ? []
+        : [fail(`exit code ${open.exitCode}, as with both pipes open`, `exit code ${c.exitCode}`)]),
+    ],
+  };
+}
+
+async function frameworkLineFirst(
+  spawner: Spawner,
+  open: Exited,
+  deadline: Deadline,
+): Promise<Judged[]> {
+  if (open.exitCode !== 0) return [];
+  const last = lastJson(open.stderr);
+  const key = LINES_BEFORE_DATA.find((k) => hasKey(last, k));
+  if (key === undefined) return [];
+  const merged = await call(spawner, open.argv, { condition: "merged", deadlineMs: deadline.ms });
+  return judgeWithLimits("framework-line-first", merged, lineBeforeData(key), deadline);
+}
+
+const lineBeforeData =
+  (key: string) =>
+  (c: Exited): Finding[] => {
+    const lines = c.stdout.split("\n");
+    const at = lines.findIndex((line) => hasKey(parseJson(line), key));
+    const data = at === -1 ? undefined : parseJson(lines.slice(at + 1).join("\n"));
+    if (data !== undefined) return [];
+    return [
+      {
+        check: "framework-line-first",
+        expected: `the ${key} line before the data under 2>&1`,
+        actual: c.stdout,
+      },
+    ];
+  };

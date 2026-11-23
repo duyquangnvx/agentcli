@@ -9,44 +9,145 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { z } from "zod";
 
 const repo = resolve(import.meta.dirname, "..");
 const tsc = join(repo, "node_modules/.bin/tsc");
-const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
+const PACKAGES_DIR = "packages";
 
-const CONSUMER = `import { fileURLToPath } from "node:url";
-import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { globalSetup } from "@duyquangnvx/agentcli/setup";
+const Visibility = z.object({ private: z.boolean().optional() });
+
+const Manifest = z.object({
+  name: z.string(),
+  files: z.array(z.string()),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
+});
+type Manifest = z.infer<typeof Manifest>;
+
+interface Publishable {
+  readonly dir: string;
+  readonly manifest: Manifest;
+}
+
+const readJson = (dir: string): unknown =>
+  JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+
+const isPrivate = (dir: string): boolean => Visibility.parse(readJson(dir)).private === true;
+
+const readManifest = (dir: string): Manifest => {
+  const path = join(dir, "package.json");
+  const parsed = Manifest.safeParse(readJson(dir));
+  if (!parsed.success) throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+};
+
+const publishables = (): Publishable[] =>
+  readdirSync(join(repo, PACKAGES_DIR))
+    .map((name) => join(repo, PACKAGES_DIR, name))
+    .filter((dir) => !isPrivate(dir))
+    .map((dir) => ({ dir, manifest: readManifest(dir) }));
+
+const consumerOf = (names: readonly string[]): string =>
+  names
+    .map(
+      (name, i) =>
+        `import * as entry${i} from "${name}";\nexport type Entry${i} = typeof entry${i};\n`,
+    )
+    .join("");
+
+const SETUP_PACKAGE = "@duyquangnvx/agentcli-setup";
+
+// npm rejects the name before it reaches a registry, so the CliError setup throws shows whether the CLI has one kernel.
+const SETUP_CLI = `import { join } from "node:path";
+import { createCli } from "@duyquangnvx/agentcli";
+import { globalSetup } from "${SETUP_PACKAGE}";
+
+const packageDir = join(import.meta.dirname, "tool");
+const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+for (const command of ["setup", "update"]) {
+  const help = await cli.run([command, "--help"]);
+  if (help.exitCode !== 0 || !help.stdout.startsWith(\`Usage: tool \${command}\`)) {
+    throw new Error(\`\${command} --help failed: \${help.stdout}\${help.stderr}\`);
+  }
+}
+const failed = await cli.run(["setup", "--dry-run"]);
+if (failed.error?.code !== "NPM_FAILED") {
+  throw new Error(\`setup's CliError lost its code, so two kernels ran: \${failed.stderr}\`);
+}
+`;
+
+const TESTKIT_PACKAGE = "@duyquangnvx/agentcli-testkit";
+
+const SMALL_CLI = `import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 const greet = defineCommand({
   description: "Greet someone.",
   input: z.object({ name: z.string().describe("Who to greet") }),
-  output: z.object({ greeting: z.string() }),
   positionals: ["name"],
   examples: [{ input: { name: "Ada" } }],
   run: ({ name }) => ({ greeting: \`Hello, \${name}\` }),
 });
+const ping = defineCommand({ description: "Answer pong.", input: z.object({}), run: () => "pong" });
 
-const cli = createCli({ name: "hello", version: "1.0.0", commands: { greet } });
-const result = await cli.run(["greet", "Ada"]);
-const expected = '{"greeting":"Hello, Ada"}';
-if (result.stdout.trim() !== expected) {
-  throw new Error(\`The packed package printed \${result.stdout}, expected \${expected}\`);
-}
+await createCli({ name: "small", version: "1.0.0", commands: { greet, ping } }).main();
+`;
 
-const { setup, update, setupLine } = globalSetup({
-  packageDir: fileURLToPath(new URL("tool", import.meta.url)),
+const TESTKIT_CHECK = `import { join } from "node:path";
+import { checkConformance } from "${TESTKIT_PACKAGE}";
+
+const { ran, failures } = await checkConformance({
+  command: [process.execPath, join(import.meta.dirname, "small-cli.ts")],
 });
-const tool = createCli({ name: "tool", version: "1.0.0", commands: { setup, update } });
-const refused = await tool.run(["update", "--dry-run"]);
-if (refused.error?.code !== "NOT_GLOBAL_INSTALL" || refused.error.hint !== setupLine) {
-  throw new Error(\`update from a non-global package printed \${refused.stderr}\`);
+if (failures.length > 0 || !ran.includes("stdout-json")) {
+  throw new Error(\`checkConformance on the small CLI: ran \${ran.join(", ")}; \${JSON.stringify(failures)}\`);
 }
 `;
 
-const TOOL_PACKAGE = { name: "agentcli-pack-tool", version: "1.0.0" };
+const AUTH_PACKAGE = "@duyquangnvx/agentcli-auth";
+
+const AUTH_CLI = `import { mkdtempSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { oauth } from "${AUTH_PACKAGE}";
+import { z } from "zod";
+
+const { login, logout, status, auth } = oauth({
+  clientId: "acme-cli",
+  metadata: {
+    tokenEndpoint: "https://id.example.com/token",
+    deviceAuthorizationEndpoint: "https://id.example.com/device",
+  },
+  tokenEnv: "ACME_TOKEN",
+});
+const whoami = defineCommand({
+  description: "Show the token's length.",
+  input: z.object({}),
+  uses: { auth },
+  run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
+});
+const kernelFrom = (from: string): string =>
+  realpathSync(createRequire(from).resolve("@duyquangnvx/agentcli"));
+const authEntry = realpathSync(createRequire(import.meta.url).resolve("${AUTH_PACKAGE}"));
+if (kernelFrom(import.meta.url) !== kernelFrom(join(dirname(authEntry), "index.js"))) {
+  throw new Error("The CLI and the auth package resolve two copies of the kernel.");
+}
+const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
+const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
+const signedOut = await cli.run(["status"], { env });
+if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false })) {
+  throw new Error(\`status signed out: \${signedOut.stdout}\${signedOut.stderr}\`);
+}
+const required = await cli.run(["whoami"], { env });
+if (required.error?.code !== "AUTH_REQUIRED" || !required.error.hint?.includes("Run: acme login")) {
+  throw new Error(\`auth's CliError lost its code or hint, so two kernels ran: \${required.stderr}\`);
+}
+`;
+
+const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
 
 const TSCONFIG = {
   compilerOptions: {
@@ -58,59 +159,100 @@ const TSCONFIG = {
     noEmit: true,
     allowImportingTsExtensions: true,
   },
-  include: ["consumer.ts", "snippets/*.ts"],
-};
-
-const HOW_TO_DIR = "docs/how-to";
-const SKILL = ".agents/skills/agent-friendly-cli/SKILL.md";
-
-const howTos = readdirSync(join(repo, HOW_TO_DIR))
-  .filter((name) => name.endsWith(".md"))
-  .map((name) => `${HOW_TO_DIR}/${name}`);
-
-const assertShipped = (installed: string): void => {
-  const missing = [SKILL, ...howTos].filter((file) => !existsSync(join(installed, file)));
-  if (missing.length > 0) {
-    throw new Error(`The installed package lacks ${missing.join(", ")}; add them to "files".`);
-  }
-};
-
-const TS_BLOCK = /^```ts\n([\s\S]*?)^```$/gm;
-
-const writeSnippets = (installed: string, dir: string): void => {
-  mkdirSync(dir);
-  for (const howTo of howTos) {
-    const markdown = readFileSync(join(installed, howTo), "utf8");
-    for (const [i, [, code = ""]] of [...markdown.matchAll(TS_BLOCK)].entries()) {
-      writeFileSync(join(dir, `${basename(howTo, ".md")}-${i + 1}.ts`), code);
-    }
-  }
+  include: ["*.ts"],
 };
 
 const run = (command: string, args: string[], cwd: string): void => {
   execFileSync(command, args, { cwd, stdio: ["ignore", "ignore", "inherit"] });
 };
 
-try {
-  rmSync(join(repo, "dist"), { recursive: true, force: true });
-  run("pnpm", ["build"], repo);
-  run("pnpm", ["pack", "--pack-destination", work], repo);
-  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
-  if (!tarball) throw new Error(`pnpm pack wrote no .tgz into ${work}`);
+const ENTRY_FIELDS = ["main", "types", "exports", "bin"];
 
-  writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
-  writeFileSync(join(work, "consumer.ts"), CONSUMER);
-  mkdirSync(join(work, "tool"));
-  writeFileSync(join(work, "tool/package.json"), JSON.stringify(TOOL_PACKAGE));
-  writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
-  run("pnpm", ["add", "--prefer-offline", `./${tarball}`, "zod@^4", "@types/node@^22"], work);
+const Entries = z.json();
+type Entries = z.infer<typeof Entries>;
 
-  const installed = join(work, "node_modules/@duyquangnvx/agentcli");
-  assertShipped(installed);
-  writeSnippets(installed, join(work, "snippets"));
-  execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
-  run(process.execPath, ["consumer.ts"], work);
-  console.log("The packed package installs, type-checks and runs.");
-} finally {
-  rmSync(work, { recursive: true, force: true });
-}
+const pathsIn = (value: Entries): string[] => {
+  if (typeof value === "string") return value.includes("*") ? [] : [value];
+  if (Array.isArray(value)) return value.flatMap(pathsIn);
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap(pathsIn);
+};
+
+const assertShipped = (installed: string, manifest: Manifest): void => {
+  const packed = z
+    .record(z.string(), Entries)
+    .parse(JSON.parse(readFileSync(join(installed, "package.json"), "utf8")));
+  const named = ENTRY_FIELDS.flatMap((field) => pathsIn(packed[field] ?? null));
+  const missing = [...manifest.files, ...named].filter(
+    (path) => !existsSync(join(installed, path)),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `The installed ${manifest.name} lacks ${missing.join(", ")}, which its package.json names.`,
+    );
+  }
+};
+
+const KERNEL_PACKAGE = "@duyquangnvx/agentcli";
+const CONTRACT = "docs/contract.md";
+
+const assertContractShipped = (installed: string): void => {
+  if (!existsSync(join(installed, CONTRACT))) {
+    throw new Error(`The installed ${KERNEL_PACKAGE} lacks ${CONTRACT}, the runtime contract.`);
+  }
+};
+
+const packInto = (work: string, { dir }: Publishable): string => {
+  const before = new Set(readdirSync(work));
+  run("pnpm", ["pack", "--pack-destination", work], dir);
+  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz") && !before.has(name));
+  if (!tarball) throw new Error(`pnpm pack wrote no .tgz for ${dir} into ${work}`);
+  return tarball;
+};
+
+const testPack = (packages: readonly Publishable[]): void => {
+  const work = mkdtempSync(join(tmpdir(), "agentcli-pack-"));
+  const dists = packages.map(({ dir }) => join(dir, "dist"));
+  const names = new Set(packages.map(({ manifest }) => manifest.name));
+  try {
+    for (const dist of dists) rmSync(dist, { recursive: true, force: true });
+    const tarballs = packages.map((publishable) => packInto(work, publishable));
+
+    writeFileSync(join(work, "package.json"), JSON.stringify({ type: "module", private: true }));
+    writeFileSync(join(work, "consumer.ts"), consumerOf([...names]));
+    if (names.has(SETUP_PACKAGE)) {
+      writeFileSync(join(work, "setup-cli.ts"), SETUP_CLI);
+      mkdirSync(join(work, "tool"));
+      writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
+    }
+    if (names.has(TESTKIT_PACKAGE)) {
+      writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
+      writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
+    }
+    if (names.has(AUTH_PACKAGE)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
+    writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
+    const peers = packages
+      .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
+      .filter(([peer]) => !names.has(peer))
+      .map(([peer, range]) => `${peer}@${range}`);
+    const local = tarballs.map((tarball) => `./${tarball}`);
+    run("pnpm", ["add", "--prefer-offline", ...local, ...new Set(peers), "@types/node@^22"], work);
+
+    for (const { manifest } of packages) {
+      assertShipped(join(work, "node_modules", manifest.name), manifest);
+    }
+    if (names.has(KERNEL_PACKAGE))
+      assertContractShipped(join(work, "node_modules", KERNEL_PACKAGE));
+    execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
+    run(process.execPath, ["consumer.ts"], work);
+    if (names.has(SETUP_PACKAGE)) run(process.execPath, ["setup-cli.ts"], work);
+    if (names.has(TESTKIT_PACKAGE)) run(process.execPath, ["testkit-check.ts"], work);
+    if (names.has(AUTH_PACKAGE)) run(process.execPath, ["auth-cli.ts"], work);
+    console.log(`The packed ${[...names].join(" and ")} install side by side, type-check and run.`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+    for (const dist of dists) rmSync(dist, { recursive: true, force: true });
+  }
+};
+
+testPack(publishables());

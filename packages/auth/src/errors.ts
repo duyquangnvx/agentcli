@@ -1,0 +1,41 @@
+export const AUTH_ERRORS = {
+  AUTH_REQUIRED: {
+    exit: "permission",
+    description:
+      "No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in.",
+  },
+  TOKEN_REJECTED: {
+    exit: "retryable",
+    description:
+      "The API rejected the access token and a fresh one is stored; re-running the same call is safe.",
+  },
+  TOKEN_STORE_UNREADABLE: {
+    exit: "failure",
+    description:
+      "A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it.",
+  },
+  TOKEN_STORE_BUSY: {
+    exit: "retryable",
+    description:
+      "Another call held the token store's lock past the wait, or the wait was cancelled; re-running the same call is safe.",
+  },
+  AUTH_PROVIDER_INVALID: {
+    exit: "failure",
+    description:
+      "The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one.",
+  },
+} as const;
+
+export type AuthErrors = typeof AUTH_ERRORS;
+
+export const LOGIN_DENIED = {
+  exit: "failure",
+  description:
+    "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
+} as const;
+
+export const STORE_BUSY =
+  "Another call held the token store's lock too long, or the wait was cancelled.";
+export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
+export const CLIENT_SETUP_HINT =
+  "Tell the Operator to check the CLI's OAuth client ID and that Device Flow is enabled on its app at the provider.";

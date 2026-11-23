@@ -1,0 +1,230 @@
+import {
+  BUG_HINT,
+  CANCELLED,
+  classify,
+  type ErrorCodes,
+  ExitCode,
+  type Failure,
+  frameworkError,
+  startedFailure,
+  type WayBack,
+} from "./errors.ts";
+import { kebab } from "./schema.ts";
+
+/** What every call prints, stated once in root help. */
+export const OUTPUT_CONTRACT: string =
+  "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
+  'A list with more items, a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}, ' +
+  "the call that continues the result, as the last line of stderr: the next page, with its cursor, a check on the job, which waits again, " +
+  "or the same write, which the caller repeats to go on. " +
+  'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
+  "A failure prints nothing on stdout; the last line of stderr is " +
+  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
+  "That last line is written before the data, so under 2>&1 it comes first. " +
+  "SIGINT or SIGTERM cancels the call: it ends with its own outcome within 2 s, or else exits 130 or 143 with no last line, " +
+  "unless it had started a job: then the last line is a CANCELLED Error Line whose hint names the call that checks on it. " +
+  `Exit codes: ${Object.entries(ExitCode)
+    .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
+    .join(", ")}.`;
+
+/** The rest of a result: the call that continues it, and for a List Command the cursor it takes. */
+export interface Next {
+  readonly command: string;
+  readonly cursor?: string;
+}
+
+/** What a dry run hands back: the call that makes the changes it printed. */
+export interface DryRun {
+  readonly command: string;
+}
+
+/** Why a result continues: a list with more items, a job still running, or a write still waiting. */
+export interface Continued {
+  readonly by: "page" | "job" | "again";
+  readonly next: Next;
+}
+
+const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
+  page: "more",
+  job: "still running",
+  again: "waiting",
+};
+
+/** The signals that cancel a call. */
+export type SignalName = "SIGINT" | "SIGTERM";
+
+// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
+export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
+
+/** How a call ended; only this module turns it into streams and an exit code. */
+export type Outcome =
+  | { readonly kind: "done"; readonly data: unknown; readonly continued?: Continued | undefined }
+  | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
+  | { readonly kind: "help"; readonly text: string }
+  | { readonly kind: "failed"; readonly failure: Failure }
+  | { readonly kind: "cancelled"; readonly signal: SignalName };
+
+export interface ErrorBody {
+  /** Stable machine-readable code, e.g. `NOT_FOUND`. */
+  readonly code: string;
+  readonly message: string;
+  /** What the caller should do next. */
+  readonly hint?: string;
+  readonly details?: unknown;
+  /** The same call may succeed later without changes. */
+  readonly retryable: boolean;
+}
+
+export interface Mode {
+  readonly json: boolean;
+  /** The command's text for a person, used on a TTY. */
+  readonly render?: ((data: unknown) => string) | undefined;
+  /** Name the command and classify a failure in printing, such as one thrown from `render`. */
+  readonly label: string;
+  readonly errors: ErrorCodes;
+  /** How to call the command: the hint of a usage failure that carries none. */
+  readonly usage: string;
+  /** Set once a write job's `apply` started a job: every failure and cancellation points back at it. */
+  readonly started?: WayBack | undefined;
+}
+
+export interface Printed {
+  readonly stdout: readonly string[];
+  readonly stderr: readonly string[];
+  readonly exitCode: number;
+  readonly data?: unknown;
+  readonly error?: ErrorBody;
+  readonly next?: Next;
+  readonly dryRun?: DryRun;
+}
+
+/** A value as its JSON shows it: a File or Blob, whose contents never print, as what describes it. */
+export function printable(value: unknown): unknown {
+  if (value instanceof File) return { name: value.name, size: value.size, type: value.type };
+  if (value instanceof Blob) return { size: value.size, type: value.type };
+  return value;
+}
+
+const describeBlob = (_key: string, value: unknown): unknown => printable(value);
+
+function bodyOf(failure: Failure): ErrorBody {
+  return {
+    code: failure.code,
+    message: failure.message,
+    ...(failure.hint === undefined ? {} : { hint: failure.hint }),
+    ...(failure.details === undefined ? {} : { details: failure.details }),
+    retryable: failure.exit === "retryable",
+  };
+}
+
+/** The Error Line, without `details` when JSON cannot hold them, so a failure always ends with one. */
+function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
+  try {
+    return { line: JSON.stringify({ error: body }, describeBlob), body };
+  } catch {
+    const { details: _, ...kept } = body;
+    return { line: JSON.stringify({ error: kept }), body: kept };
+  }
+}
+
+function hinted(failure: Failure, mode: Mode): Failure {
+  if (mode.started) return startedFailure(failure, mode.started);
+  return failure.exit === "usage" && failure.hint === undefined
+    ? { ...failure, hint: mode.usage }
+    : failure;
+}
+
+function printFailure(failure: Failure, json: boolean): Printed {
+  const exitCode = ExitCode[failure.exit];
+  const stack = failure.stack === undefined ? [] : [failure.stack];
+  const { line, body } = errorLine(bodyOf(failure));
+  if (!json) {
+    const hint = body.hint ? `\n  hint: ${body.hint}` : "";
+    return {
+      stdout: [],
+      stderr: [`error [${body.code}]: ${body.message}${hint}`, ...stack],
+      exitCode,
+    };
+  }
+  return { stdout: [], stderr: [...stack, line], exitCode, error: body };
+}
+
+/** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */
+function serialized(data: unknown, label: string, indent?: number): string {
+  try {
+    return JSON.stringify(data, describeBlob, indent) ?? "null";
+  } catch (error) {
+    throw frameworkError(
+      "OUTPUT_INVALID",
+      `"${label}" returned data JSON cannot hold: ${error instanceof Error ? error.message : String(error)}`,
+      { hint: BUG_HINT, cause: error },
+    );
+  }
+}
+
+function printData(data: unknown, mode: Mode): Printed {
+  try {
+    if (mode.json) {
+      const line = serialized(data, mode.label);
+      return {
+        stdout: [line],
+        stderr: [],
+        exitCode: ExitCode.ok,
+        data: line === "null" ? null : data,
+      };
+    }
+    const text = mode.render ? mode.render(data) : serialized(data, mode.label, 2);
+    return { stdout: [text], stderr: [], exitCode: ExitCode.ok };
+  } catch (error) {
+    return printFailure(hinted(classify(error, mode.errors, mode.label), mode), mode.json);
+  }
+}
+
+/** The data, with the Framework Line `next` on stderr when the result continues. */
+function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Printed {
+  const printed = printData(data, mode);
+  if (!continued || printed.exitCode !== ExitCode.ok) return printed;
+  const { next } = continued;
+  return mode.json
+    ? { ...printed, stderr: [JSON.stringify({ next })], next }
+    : { ...printed, stderr: [`${CONTINUED_TEXT[continued.by]}: ${next.command}`] };
+}
+
+/** The changes, with the Framework Line `dryRun` naming the call that makes them. */
+function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
+  const printed = printData(changes, { ...mode, render: undefined });
+  if (printed.exitCode !== ExitCode.ok) return printed;
+  return mode.json
+    ? { ...printed, stderr: [JSON.stringify({ dryRun })], dryRun }
+    : { ...printed, stderr: ["dry run: nothing was changed", `run: ${dryRun.command}`] };
+}
+
+/** No Framework Line, unless the call started a job: then an Error Line names the way back to it. */
+function printCancelled(signal: SignalName, mode: Mode): Printed {
+  const exitCode = SIGNAL_EXIT[signal];
+  if (!mode.started) return { stdout: [], stderr: [], exitCode };
+  const failure = hinted(
+    {
+      code: CANCELLED,
+      message: `"${mode.label}" was cancelled by ${signal} after it started a job.`,
+      exit: "failure",
+    },
+    mode,
+  );
+  return { ...printFailure(failure, mode.json), exitCode };
+}
+
+export function print(outcome: Outcome, mode: Mode): Printed {
+  switch (outcome.kind) {
+    case "done":
+      return printDone(outcome.data, outcome.continued, mode);
+    case "dryRun":
+      return printDryRun(outcome.changes, outcome.dryRun, mode);
+    case "help":
+      return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
+    case "failed":
+      return printFailure(hinted(outcome.failure, mode), mode.json);
+    case "cancelled":
+      return printCancelled(outcome.signal, mode);
+  }
+}

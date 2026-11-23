@@ -2,7 +2,7 @@
 
 ## Why
 
-An agent writing a CLI with agentcli should read the docs of the version it installed, in `node_modules/agentcli/`, not the README on GitHub, which may describe another version (CFA ADR 0014, 0015). Item 5 of [the architecture spec](../architecture/spec.md).
+An agent writing a CLI with agentcli should read the docs of the version it installed, in `node_modules/agentcli/`, not the README on GitHub, which may describe another version (CFA ADR 0014, 0015). Item 5 of [the architecture spec](../completion/architecture.md).
 
 ## Decisions
 

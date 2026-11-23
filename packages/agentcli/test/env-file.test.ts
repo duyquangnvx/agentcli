@@ -1,0 +1,135 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
+import { z } from "zod";
+import { configDir, createCli, defineCommand } from "../src/index.ts";
+
+const Env = z.object({
+  TOKEN: z.string().describe("API token"),
+  REGION: z.string().default("eu").describe("Region"),
+});
+
+const cli = createCli({
+  name: "x",
+  version: "1.0.0",
+  commands: {
+    whoami: defineCommand({
+      description: "Show the token's region.",
+      input: z.object({}),
+      env: Env,
+      examples: [{ input: {} }],
+      run: (_input, ctx) => ctx.env,
+    }),
+    ping: defineCommand({
+      description: "Reads no environment.",
+      input: z.object({}),
+      examples: [{ input: {} }],
+      run: () => "pong",
+    }),
+  },
+});
+
+const scratch = () => mkdtemp(join(tmpdir(), "agentcli-env-"));
+
+const envFileWith = async (content: string): Promise<string> => {
+  const path = join(await scratch(), ".env");
+  await writeFile(path, content);
+  return path;
+};
+
+test("a variable only in the env file is read; # comments are ignored", async () => {
+  const envFile = await envFileWith("# the operator's token\nTOKEN=from-file\n");
+  const r = await cli.run(["whoami"], { env: {}, envFile });
+  expect(r.data).toEqual({ TOKEN: "from-file", REGION: "eu" });
+});
+
+test("a non-empty process value wins over the file; an empty one falls through to it", async () => {
+  const envFile = await envFileWith("TOKEN=from-file\nREGION=us\n");
+  const r = await cli.run(["whoami"], { env: { TOKEN: "from-env", REGION: "" }, envFile });
+  expect(r.data).toEqual({ TOKEN: "from-env", REGION: "us" });
+});
+
+test("a missing env file leaves the environment as it is", async () => {
+  const envFile = join(await scratch(), ".env");
+  expect((await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile })).data).toEqual({
+    TOKEN: "t",
+    REGION: "eu",
+  });
+});
+
+test("an unreadable env file fails exit 5 ENV_FILE_UNREADABLE naming its path", async () => {
+  const envFile = await scratch();
+  const r = await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile });
+  expect(r.exitCode).toBe(5);
+  expect(r.error?.code).toBe("ENV_FILE_UNREADABLE");
+  expect(r.error?.message).toContain(envFile);
+});
+
+test("a command without env never reads the env file", async () => {
+  const r = await cli.run(["ping"], { env: {}, envFile: await scratch() });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toBe("pong");
+});
+
+test("MISSING_ENV names the env file", async () => {
+  const envFile = join(await scratch(), ".env");
+  expect((await cli.run(["whoami"], { env: {}, envFile })).error?.hint).toBe(
+    `Set TOKEN (API token) in the environment or in ${envFile} and re-run.`,
+  );
+});
+
+test("--help, --schema and --version never read the env file nor need the environment", async () => {
+  const envFile = await scratch();
+  for (const argv of [
+    [],
+    ["whoami", "--help"],
+    ["--schema"],
+    ["whoami", "--schema"],
+    ["--version"],
+  ]) {
+    const r = await cli.run(argv, { env: {}, envFile });
+    expect(r.error).toBeUndefined();
+    expect(r.exitCode).toBe(0);
+  }
+});
+
+test("configDir is $XDG_CONFIG_HOME/<name>, else ~/.config/<name> when that is unset or empty", () => {
+  expect(configDir({ name: "x" }, { XDG_CONFIG_HOME: "/xdg" })).toBe(join("/xdg", "x"));
+  expect(configDir({ name: "x" }, { XDG_CONFIG_HOME: "" })).toBe(join(homedir(), ".config", "x"));
+  expect(configDir({ name: "x" }, {})).toBe(join(homedir(), ".config", "x"));
+});
+
+test("configDir falls back to $HOME/.config/<name> when HOME is set and XDG_CONFIG_HOME is not", () => {
+  expect(configDir({ name: "x" }, { HOME: "/home/op" })).toBe(join("/home/op", ".config", "x"));
+  expect(configDir({ name: "x" }, { HOME: "/home/op", XDG_CONFIG_HOME: "/xdg" })).toBe(
+    join("/xdg", "x"),
+  );
+  expect(configDir({ name: "x" }, { HOME: "" })).toBe(join(homedir(), ".config", "x"));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  process.exitCode = 0;
+});
+
+test("main reads the env file at $XDG_CONFIG_HOME/<name>/.env", async () => {
+  const xdg = await scratch();
+  await mkdir(join(xdg, "x"));
+  await writeFile(join(xdg, "x", ".env"), "TOKEN=from-config-folder\n");
+  vi.stubEnv("XDG_CONFIG_HOME", xdg);
+  vi.stubEnv("TOKEN", "");
+  const out: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    out.push(String(chunk));
+    return true;
+  });
+  // process.exit never returns; the stub returns so the test can read what main wrote.
+  const exit = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as typeof process.exit);
+  await cli.main(["whoami", "--json"]);
+  expect(exit).toHaveBeenCalledWith(0);
+  expect(JSON.parse(out.join(""))).toMatchObject({ TOKEN: "from-config-folder" });
+});

@@ -1,0 +1,32 @@
+[
+  { "id": 1, "title": "Call Mom", "priority": "medium", "tags": ["family"], "done": false },
+  {
+    "id": 2,
+    "title": "Call Mom about the party",
+    "priority": "low",
+    "tags": ["family"],
+    "done": false
+  },
+  {
+    "id": 3,
+    "title": "Call Tom about the trip",
+    "priority": "medium",
+    "tags": ["work"],
+    "done": false
+  },
+  {
+    "id": 4,
+    "title": "Call Mom about the trip",
+    "priority": "high",
+    "tags": ["family", "travel"],
+    "done": false
+  },
+  {
+    "id": 5,
+    "title": "Call Mom about the trip budget",
+    "priority": "low",
+    "tags": ["travel"],
+    "done": false
+  },
+  { "id": 6, "title": "Call mom about the trip", "priority": "low", "tags": [], "done": true }
+]

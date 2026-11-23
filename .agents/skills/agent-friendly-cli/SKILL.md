@@ -21,7 +21,7 @@ An agent waiting on a prompt hangs until timeout, which is the worst failure mod
 
 - Every value must be passable via flag, env var, or stdin.
 - When stdin is not a TTY, never prompt. If a required value is missing, exit non-zero immediately and name the missing flag.
-- Confirmations get a bypass flag (`--yes` / `--force`).
+- A confirmation is a flag that names its target, never a prompt: `tool db drop users --confirm users`.
 - Auth must work headlessly: token via env var or file, not only a browser OAuth flow.
 
 ## 2. stdout is data, stderr is everything else
@@ -51,7 +51,7 @@ Agents learn the tool from `--help`. If a capability isn't in help, it effective
 - Layered help: `tool --help` lists subcommands with one-line summaries; `tool <cmd> --help` gives full detail.
 - Every subcommand's help includes at least one complete, copy-pasteable example.
 - Document `--json`, exit codes, and env vars in help, not only in a README.
-- Consistent grammar: `tool <noun> <verb>` (`tool user list`, `tool user get <id>`). Same flag names for the same meaning everywhere (`--limit`, `--json`, `--yes`, `--dry-run`).
+- Consistent grammar: `tool <noun> <verb>` (`tool user list`, `tool user get <id>`). Same flag names for the same meaning everywhere (`--limit`, `--json`, `--confirm`, `--dry-run`).
 - Optional but valuable: `tool schema <cmd>` returning the JSON Schema of input and output, and `tool --version` that is cheap and reliable.
 
 ## 5. Spend context sparingly
@@ -77,7 +77,7 @@ Agents make mistakes and retry. Design so that mistakes are cheap and retries ar
 
 - `--dry-run` on every mutating command, showing exactly what would change.
 - Idempotency: re-running the same command yields the same end state (`apply`-style declarative commands, or `--if-not-exists`).
-- Destructive operations require an explicit flag; consider an extra guard for production targets.
+- A destructive operation runs only when `--confirm` repeats the target it acts on (`tool app delete web-1 --confirm web-1`), and fails when the two differ. A bare `--yes`/`--force` confirms nothing: agents add it by reflex once they have seen it. The dry run hands back the confirmed call; no example, hint or error does, since an agent copies those as written.
 - Harden input against invented or malformed values: reject path traversal, control characters, and IDs that don't match the expected format. Keep this layer thin and easy to remove; it compensates for model error rather than defining behavior.
 
 ## 8. Composable and deterministic
@@ -101,7 +101,7 @@ Run these against the tool. Each failure is a finding.
 [ ] every --help has a runnable example
 [ ] list commands are bounded by default and support --limit
 [ ] mutating commands support --dry-run
-[ ] destructive commands require --yes/--force
+[ ] destructive commands require --confirm naming their target, not --yes/--force
 [ ] auth works with an env var token, no browser
 ```
 
