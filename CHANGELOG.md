@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.2.0 (2026-11-23)
+
 ### Added
 
 - `createCli({ name, packageDir, commands })` reads `version` and `agentcli.docs`, one docs folder, from the `package.json` in `packageDir`: `"agentcli": { "docs": "docs" }`. Pass `version` or `packageDir`, not both. `createCli` lists with its other issues, under `Invalid package.json:`, a `package.json` that is missing, not JSON or without a `version`, an `agentcli.docs` that is not a path, a docs folder that does not exist, one outside the package after following links, and one that `files` does not ship. It ignores every other `agentcli` field, `skills` included, whatever its shape. Every command gets `ctx.cli`: `{ name, version, packageDir, docs }`, with absolute paths, or `null` without `packageDir` or docs.

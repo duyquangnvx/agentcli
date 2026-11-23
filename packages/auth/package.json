@@ -1,6 +1,6 @@
 {
   "name": "@duyquangnvx/agentcli-auth",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "login, logout and status commands and an auth Resource for a CLI built on agentcli: OAuth device flow sign-in with a locked token store",
   "type": "module",
   "main": "./dist/index.js",

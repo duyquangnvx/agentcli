@@ -1,6 +1,6 @@
 {
   "name": "@duyquangnvx/agentcli-setup",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "setup and update commands for a CLI built on agentcli: installs it globally with its Skills",
   "type": "module",
   "main": "./dist/index.js",
