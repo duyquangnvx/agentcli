@@ -5,13 +5,15 @@
   "type": "module",
   "files": [
     "skills",
-    "docs"
+    "docs",
+    "CHANGELOG.md"
   ],
   "agentcli": {
     "skills": [
       "skills/todo"
     ],
-    "docs": "docs"
+    "docs": "docs",
+    "changelog": "CHANGELOG.md"
   },
   "dependencies": {
     "@duyquangnvx/agentcli": "workspace:*",

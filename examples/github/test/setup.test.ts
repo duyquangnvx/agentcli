@@ -86,4 +86,6 @@ test("the Skill holds the Skill Header", async () => {
   const skill = await readFile(join(packageDir, "skills/gh-agent/SKILL.md"), "utf8");
   expect(skill).toContain(`\n${frontmatter}\n---\n`);
   expect(skill).toContain(body);
+  expect(frontmatter).not.toContain("CHANGELOG");
+  expect(body).not.toContain("changelog");
 });
