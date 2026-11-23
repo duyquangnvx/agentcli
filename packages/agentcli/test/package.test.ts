@@ -315,6 +315,7 @@ test("a docs folder outside the package fails createCli, even when files covers 
     manifest: { version: "1.0.0", files: ["../shared-docs"], agentcli: { docs: "../shared-docs" } },
   });
   await mkdir(join(dir, "../shared-docs"), { recursive: true });
+  await writeFile(join(dir, "../shared-docs/README.md"), "");
 
   expect(createFrom(dir)).toThrow(
     invalidPackage(`Docs folder "../shared-docs" is outside the package, so it cannot ship.`),
@@ -323,6 +324,7 @@ test("a docs folder outside the package fails createCli, even when files covers 
 
 test("a docs folder linked to a folder outside the package fails createCli", async () => {
   const outside = await mkdtemp(join(tmpdir(), "agentcli-outside-"));
+  await writeFile(join(outside, "README.md"), "");
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
   });

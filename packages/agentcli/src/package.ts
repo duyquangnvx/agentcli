@@ -30,12 +30,18 @@ export interface Docs {
 }
 
 // `agentcli.skills` belongs to the setup package, so a plain object drops it unread, whatever its shape.
+export const AgentcliFields: z.ZodObject<{
+  docs: z.ZodOptional<z.ZodString>;
+  changelog: z.ZodOptional<z.ZodString>;
+}> = z.object({
+  docs: z.string().min(1).optional(),
+  changelog: z.string().min(1).optional(),
+});
+
 const Manifest = z.object({
   version: z.string().min(1),
   files: z.array(z.string()).optional(),
-  agentcli: z
-    .object({ docs: z.string().min(1).optional(), changelog: z.string().min(1).optional() })
-    .optional(),
+  agentcli: AgentcliFields.optional(),
 });
 
 /** A package read whole, or the issues that kept it from being read. */
@@ -132,54 +138,59 @@ function readDocs(path: string): Docs {
   return { path, files };
 }
 
-interface Declared {
-  readonly label: string;
-  readonly given: string;
-  readonly exists: (path: string) => boolean;
-  readonly contentIssues?: (declared: string, path: string) => readonly string[];
-}
-
 interface Checked {
   readonly path: string;
   readonly issues: readonly string[];
 }
 
-function checkDeclared(
+const placementIssues = (
+  label: string,
+  declared: string,
+  path: string,
   packageDir: string,
   files: readonly string[] | undefined,
-  { label, given, exists, contentIssues = () => [] }: Declared,
+): string[] => {
+  if (!isInside(path, packageDir)) {
+    return [`${label} "${declared}" is outside the package, so it cannot ship.`];
+  }
+  return isShipped(declared, files)
+    ? []
+    : [`"${declared}" is not in "files", so the published package lacks it.`];
+};
+
+function checkDocs(
+  packageDir: string,
+  files: readonly string[] | undefined,
+  given: string,
 ): Checked {
   const declared = normalizePackagePath(given);
   const path = join(packageDir, declared);
-  if (!exists(path)) return { path, issues: [`${label} "${declared}" does not exist.`] };
-  if (!isInside(path, packageDir)) {
-    return { path, issues: [`${label} "${declared}" is outside the package, so it cannot ship.`] };
-  }
-  return {
-    path,
-    issues: [
-      ...(isShipped(declared, files)
-        ? []
-        : [`"${declared}" is not in "files", so the published package lacks it.`]),
-      ...contentIssues(declared, path),
-    ],
-  };
-}
-
-const docsEntryIssues = (declared: string, path: string): string[] =>
-  isFile(join(path, DOCS_ENTRY))
+  if (!isFolder(path)) return { path, issues: [`Docs folder "${declared}" does not exist.`] };
+  const entry = isFile(join(path, DOCS_ENTRY))
     ? []
     : [
         `Docs folder "${declared}" has no ${DOCS_ENTRY}, the file a Skill tells agents to read first.`,
       ];
+  return {
+    path,
+    issues: [...placementIssues("Docs folder", declared, path, packageDir, files), ...entry],
+  };
+}
 
-type Manifest = z.infer<typeof Manifest>;
+function checkChangelog(
+  packageDir: string,
+  files: readonly string[] | undefined,
+  given: string,
+): Checked {
+  const declared = normalizePackagePath(given);
+  const path = join(packageDir, declared);
+  if (!isFile(path)) return { path, issues: [`Changelog "${declared}" does not exist.`] };
+  return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
+}
 
-type ReadManifest =
-  | { readonly kind: "read"; readonly manifest: Manifest }
-  | { readonly kind: "invalid"; readonly issues: readonly string[] };
-
-function readManifest(packageDir: string): ReadManifest {
+/** Reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files. */
+export function readPackage(name: string, givenDir: string): CliPackage {
+  const packageDir = resolve(givenDir);
   const path = join(packageDir, "package.json");
   const file = parseFile(path);
   if (file.kind === "invalid") return { kind: "invalid", issues: [file.issue] };
@@ -190,34 +201,10 @@ function readManifest(packageDir: string): ReadManifest {
       issues: parsed.error.issues.map((issue) => `${path}: ${issueLine(issue)}`),
     };
   }
-  return { kind: "read", manifest: parsed.data };
-}
-
-const checkChangelog = (packageDir: string, { files, agentcli = {} }: Manifest): Checked | null =>
-  agentcli.changelog === undefined
-    ? null
-    : checkDeclared(packageDir, files, {
-        label: "Changelog",
-        given: agentcli.changelog,
-        exists: isFile,
-      });
-
-/** Reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files. */
-export function readPackage(name: string, givenDir: string): CliPackage {
-  const packageDir = resolve(givenDir);
-  const read = readManifest(packageDir);
-  if (read.kind === "invalid") return read;
-  const { version, files, agentcli = {} } = read.manifest;
-  const docs =
-    agentcli.docs === undefined
-      ? null
-      : checkDeclared(packageDir, files, {
-          label: "Docs folder",
-          given: agentcli.docs,
-          exists: isFolder,
-          contentIssues: docsEntryIssues,
-        });
-  const changelog = checkChangelog(packageDir, read.manifest);
+  const { version, files, agentcli = {} } = parsed.data;
+  const docs = agentcli.docs === undefined ? null : checkDocs(packageDir, files, agentcli.docs);
+  const changelog =
+    agentcli.changelog === undefined ? null : checkChangelog(packageDir, files, agentcli.changelog);
   const issues = [...(docs?.issues ?? []), ...(changelog?.issues ?? [])];
   if (issues.length) return { kind: "invalid", issues };
   const info = {

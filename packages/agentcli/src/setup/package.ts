@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { DOCS_ENTRY, normalizePackagePath } from "../index.ts";
+import { AgentcliFields, DOCS_ENTRY, normalizePackagePath } from "../index.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
 const Manifest = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
   publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
-  agentcli: z.object({ changelog: z.string().min(1).optional() }).optional(),
+  agentcli: AgentcliFields.optional(),
 });
 
 export interface Package {
@@ -73,9 +73,6 @@ export const setupLineOf = (packageDir: string, { registry }: SetupLineOptions =
 
 const HeaderManifest = Manifest.extend({
   bin: z.union([z.string().min(1), z.record(z.string(), z.string())]).optional(),
-  agentcli: z
-    .object({ docs: z.string().min(1).optional(), changelog: z.string().min(1).optional() })
-    .optional(),
 });
 
 export interface SkillHeaderOptions extends SetupLineOptions {
