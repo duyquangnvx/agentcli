@@ -69,7 +69,7 @@ const SETUP_ENTRY = "@duyquangnvx/agentcli/setup";
 // npm rejects the name before it reaches a registry, so the CliError setup throws shows whether the entries share one kernel.
 const SETUP_CLI = `import { join } from "node:path";
 import { createCli } from "@duyquangnvx/agentcli";
-import { globalSetup } from "${SETUP_ENTRY}";
+import { globalSetup, skillHeaderOf } from "${SETUP_ENTRY}";
 
 const packageDir = join(import.meta.dirname, "tool");
 const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
@@ -78,6 +78,10 @@ for (const command of ["setup", "update"]) {
   if (help.exitCode !== 0 || !help.stdout.startsWith(\`Usage: tool \${command}\`)) {
     throw new Error(\`\${command} --help failed: \${help.stdout}\${help.stderr}\`);
   }
+}
+const header = skillHeaderOf(join(import.meta.dirname, "header"));
+if (!header.body.includes("!\`header --version")) {
+  throw new Error(\`skillHeaderOf did not call the bin: \${header.body}\`);
 }
 const failed = await cli.run(["setup", "--dry-run"]);
 if (failed.error?.code !== "NPM_FAILED") {
@@ -149,6 +153,13 @@ if (required.error?.code !== "AUTH_REQUIRED" || !required.error.hint?.includes("
 `;
 
 const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
+
+const HEADER_MANIFEST = {
+  name: "header",
+  version: "1.0.0",
+  bin: "./header.js",
+  agentcli: { docs: "docs" },
+};
 
 const TSCONFIG = {
   compilerOptions: {
@@ -226,6 +237,8 @@ const testPack = (packages: readonly Publishable[]): void => {
       writeFileSync(join(work, "setup-cli.ts"), SETUP_CLI);
       mkdirSync(join(work, "tool"));
       writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
+      mkdirSync(join(work, "header"));
+      writeFileSync(join(work, "header", "package.json"), JSON.stringify(HEADER_MANIFEST));
     }
     if (entries.has(TESTKIT_ENTRY)) {
       writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
