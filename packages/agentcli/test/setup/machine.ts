@@ -83,8 +83,6 @@ export interface MachineOptions {
 
 export const DOCS = "docs";
 
-export const deployDoc = (version: string): string => `# Deploy\n\ndeploy of ${version}`;
-
 const ok = (stdout: string): NpmOutcome => ({ code: 0, stdout, stderr: "" });
 
 export const machine = async ({
@@ -119,7 +117,7 @@ export const machine = async ({
     });
     if (docs) {
       await mkdir(join(dir, DOCS), { recursive: true });
-      await writeFile(join(dir, DOCS, "deploy.md"), deployDoc(release.version));
+      await writeFile(join(dir, DOCS, "README.md"), `# Tool\n\ndocs of ${release.version}`);
     }
     for (const skill of release.skills) {
       if (shipping === "nothing") continue;

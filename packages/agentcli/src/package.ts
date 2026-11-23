@@ -42,17 +42,22 @@ export type CliPackage =
 const issueLine = (issue: z.core.$ZodIssue): string =>
   `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`;
 
-const normalize = (path: string): string => posix.normalize(path).replace(/\/$/, "");
+/** A path relative to the package root, as `package.json` declares it, without `./` or a trailing slash. */
+export const normalizePackagePath = (path: string): string =>
+  posix.normalize(path).replace(/\/$/, "");
+
+/** The file in the docs folder a Skill Header sends agents to first, unless the Skill names another. */
+export const DOCS_ENTRY = "README.md";
 
 const GLOB = /[*?[\]{}!]/;
 
 /** Whether npm ships `path`, relative to the package root: a `files` entry is it or a folder above it, any glob counts as covering it unmatched, and no `files` field ships everything. */
 export function isShipped(path: string, files: readonly string[] | undefined): boolean {
   if (files === undefined) return true;
-  const shipped = normalize(path);
+  const shipped = normalizePackagePath(path);
   return files.some((entry) => {
     if (GLOB.test(entry)) return true;
-    const folder = normalize(entry);
+    const folder = normalizePackagePath(entry);
     return shipped === folder || shipped.startsWith(`${folder}/`);
   });
 }
@@ -62,6 +67,9 @@ const isInside = (path: string, folder: string): boolean =>
 
 const isFolder = (path: string): boolean =>
   statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+const isFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 type Parsed =
   | { readonly kind: "parsed"; readonly json: unknown }
@@ -137,7 +145,7 @@ export function readPackage(name: string, givenDir: string): CliPackage {
   if (agentcli.docs === undefined) {
     return { kind: "read", info: { name, version, packageDir, docs: null }, docs: null };
   }
-  const declared = normalize(agentcli.docs);
+  const declared = normalizePackagePath(agentcli.docs);
   const docs = join(packageDir, declared);
   if (!isFolder(docs))
     return { kind: "invalid", issues: [`Docs folder "${declared}" does not exist.`] };
@@ -145,9 +153,16 @@ export function readPackage(name: string, givenDir: string): CliPackage {
     const issue = `Docs folder "${declared}" is outside the package, so it cannot ship.`;
     return { kind: "invalid", issues: [issue] };
   }
-  const issues = isShipped(declared, files)
-    ? []
-    : [`"${declared}" is not in "files", so the published package lacks it.`];
+  const issues = [
+    ...(isShipped(declared, files)
+      ? []
+      : [`"${declared}" is not in "files", so the published package lacks it.`]),
+    ...(isFile(join(docs, DOCS_ENTRY))
+      ? []
+      : [
+          `Docs folder "${declared}" has no ${DOCS_ENTRY}, the file a Skill tells agents to read first.`,
+        ]),
+  ];
   if (issues.length) return { kind: "invalid", issues };
   return { kind: "read", info: { name, version, packageDir, docs }, docs: readDocs(docs) };
 }

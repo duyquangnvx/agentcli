@@ -55,15 +55,13 @@ test("skillIssues reports two Skills with one base name", async () => {
   ]);
 });
 
-test("skillIssues reports a Skill holding its own docs folder", async () => {
+test("skillIssues allows a Skill holding a docs folder of its own", async () => {
   const dir = await packageWith({
     manifest: { agentcli: { skills: ["skills/acme"] } },
     files: ["skills/acme/SKILL.md", "skills/acme/docs/guide.md"],
   });
 
-  expect(skillIssues(dir)).toEqual([
-    `Skill "skills/acme" holds a docs folder; put docs in the folder agentcli.docs declares.`,
-  ]);
+  expect(skillIssues(dir)).toEqual([]);
 });
 
 test("skillIssues reports a Skill path that files does not ship", async () => {

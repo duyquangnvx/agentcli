@@ -21,8 +21,10 @@ notes/
 │   ├── cli.ts          # createCli, imported by tests
 │   ├── notes.ts        # the bin: await cli.main()
 │   └── commands.ts
-├── skills/notes/SKILL.md
-├── docs/store.md       # reference callers can read
+├── skills/notes/SKILL.md  # the description and the Skill Header
+├── docs/
+│   ├── README.md       # the workflows, read first
+│   └── store.md        # reference callers can read
 └── test/
 ```
 
@@ -79,28 +81,47 @@ Node does not strip types from `.ts` files inside `node_modules`, so the publish
 
 `npx tsc -p tsconfig.build.json` writes `dist/cli.js` and `dist/notes.js`.
 
-## Write the Skill
+## Write the docs
 
-A Skill tells an agent that the CLI is on the machine and when to use it. Then it gives the workflows and rules that the commands' help does not show. Keep flags out of it, because `--help` already has them.
+The docs folder holds what an agent needs beyond `--help`: the workflows, the rules the commands do not show, and what to do on each error. Its `README.md` is the file the Skill sends an agent to first. Keep flags out of it, because `--help` already has them.
 
 ```md
----
-name: notes
-description: "Keep short notes in a JSON file with the `notes` CLI: add a note, list notes, remove one. Use whenever the user asks to jot down, recall or delete a note."
----
-
 # notes
 
-`notes` stores notes in the file `NOTES_FILE` names. When `notes` is not installed, `npx -y notes@latest setup` installs it and this Skill; `notes update` upgrades both.
+`notes` stores notes in the file `NOTES_FILE` names. `notes update` upgrades the CLI and its Skill.
 
 - Run `notes --help` and `notes <command> --help` for flags and examples. Don't guess a flag.
 - Piped, every command prints JSON on stdout. A failure ends stderr with a JSON Error Line whose `hint` says what to do next.
 - Before removing a note, run `notes remove <id> --dry-run`, check the note it names, then run the `dryRun.command` it hands back.
 
-[docs/store.md](docs/store.md) describes the store file.
+[store.md](store.md) describes the store file.
 ```
 
-`setup` links the package's docs folder into the installed Skill as `docs/`, so `docs/store.md` resolves there.
+## Write the Skill
+
+A Skill tells an agent when to use the CLI and points it at the docs of the version installed. It holds the description, which you write, and the Skill Header, which [`skillHeaderOf`](../reference/setup.md#skillheaderof) returns. Print it once from the package root:
+
+```sh
+node --input-type=module -e 'import { skillHeaderOf } from "@duyquangnvx/agentcli/setup"; const h = skillHeaderOf("."); console.log(h.frontmatter + "\n\n" + h.body)'
+```
+
+Put `frontmatter` in the Skill's frontmatter and `body` below its title:
+
+```md
+---
+name: notes
+description: "Keep short notes in a JSON file with the `notes` CLI: add a note, list notes, remove one. Use whenever the user asks to jot down, recall or delete a note."
+allowed-tools: Bash(notes --version) Read(//**/node_modules/notes/docs/**)
+---
+
+# notes
+
+!`notes --version 2>&1 || echo "notes: not installed"`
+
+Before any other `notes` command, read the folder the `docs` field above names, starting with its `README.md`: ...
+```
+
+When the Skill loads, Claude Code runs the `!` line, so the agent sees the installed version and its docs folder, or that the CLI is missing along with the Setup Line. Write more below the header only for a rule the agent must see before it reads the docs. A CLI that ships several Skills passes `start` to name each one's first docs file.
 
 ## Declare it in package.json
 
@@ -126,7 +147,7 @@ The rules for `agentcli.skills`, and for `publishConfig.registry` when the packa
 // test/ship.test.ts
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { setupLineOf, skillIssues } from "@duyquangnvx/agentcli/setup";
+import { setupLineOf, skillHeaderOf, skillIssues } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
@@ -135,16 +156,23 @@ test("the declared Skill can be installed", () => {
   expect(skillIssues(packageDir)).toEqual([]);
 });
 
-test("the README and the Skill give the Setup Line", async () => {
+test("the README gives the Setup Line", async () => {
   const line = setupLineOf(packageDir);
   expect(line).toBe("npx -y notes@latest setup");
-  for (const file of ["README.md", "skills/notes/SKILL.md"]) {
-    expect(await readFile(new URL(`../${file}`, import.meta.url), "utf8")).toContain(line);
-  }
+  expect(await readFile(new URL("../README.md", import.meta.url), "utf8")).toContain(line);
+});
+
+test("the Skill holds the Skill Header of this agentcli", async () => {
+  const { frontmatter, body } = skillHeaderOf(packageDir);
+  const skill = await readFile(new URL("../skills/notes/SKILL.md", import.meta.url), "utf8");
+  expect(skill).toContain(`\n${frontmatter}\n---\n`);
+  expect(skill).toContain(body);
 });
 ```
 
-`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.js`, `skills/notes/SKILL.md` and `docs/`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
+The header test fails when an agentcli upgrade changes the header, which tells you to paste the new one.
+
+`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.js`, `skills/notes/SKILL.md` and `docs/README.md`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
 
 ## Publish and install
 
@@ -159,8 +187,8 @@ From then on, on any machine with Node 22 or later:
 ```sh
 $ npx -y notes@latest setup | cat
 {"package":"notes","from":"1.0.0","latest":"1.0.0","prefix":"/usr/local","registry":null,"skills":{...}}
-$ notes --version
-1.0.0
+$ notes --version | cat
+{"version":"1.0.0","docs":"/usr/local/lib/node_modules/notes/docs"}
 ```
 
 The Skill is now in `~/.agents/skills/notes/`, linked from `~/.claude/skills/notes`. After each later release, `notes update` upgrades the CLI and syncs its Skill.

@@ -22,7 +22,6 @@ export type Declaration =
   | {
       readonly kind: "read";
       readonly skills: readonly string[];
-      readonly docs: string | undefined;
       readonly files: readonly string[] | undefined;
     }
   | { readonly kind: "invalid"; readonly issues: readonly string[] };
@@ -40,7 +39,6 @@ export function readDeclaration(packageDir: string): Declaration {
   return {
     kind: "read",
     skills: parsed.data.agentcli?.skills ?? [],
-    docs: parsed.data.agentcli?.docs,
     files: parsed.data.files,
   };
 }

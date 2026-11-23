@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
-import { join, posix, sep } from "node:path";
+import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { join, sep } from "node:path";
 import { isShipped } from "../index.ts";
 import {
   declaredSkillIssues,
@@ -20,13 +20,7 @@ const reachable = <T>(path: string, read: () => T): T | null =>
     }
   });
 
-const statOf = (path: string): Stats | null => reachable(path, () => statSync(path));
-
 const lstatOf = (path: string): Stats | null => reachable(path, () => lstatSync(path));
-
-const isFolder = (path: string): boolean => statOf(path)?.isDirectory() ?? false;
-
-const isThere = (path: string): boolean => lstatOf(path) !== null;
 
 const realpathOrNull = (path: string): string | null => reachable(path, () => realpathSync(path));
 
@@ -42,13 +36,6 @@ const outsideIssue = (packageDir: string, skill: string): string[] => {
     ? []
     : [`Skill "${skill}" is not a folder inside the package after following links.`];
 };
-
-const DOCS = "docs";
-
-const holdsDocs = (packageDir: string, skill: string): string[] =>
-  isThere(join(packageDir, skill, DOCS))
-    ? [`Skill "${skill}" holds a docs folder; put docs in the folder agentcli.docs declares.`]
-    : [];
 
 const skillFileKind = (skillFile: string): SkillFileKind => {
   const found = lstatOf(skillFile);
@@ -68,7 +55,6 @@ const fileIssues = (
   const skillFile = skillFileProblem(skill, skillFileKind(join(dir, "SKILL.md")));
   return [
     ...(skillFile === null ? [] : [skillFile]),
-    ...holdsDocs(packageDir, skill),
     ...(isShipped(skill, files)
       ? []
       : [`"${skill}" is not in "files", so the published package lacks it.`]),
@@ -88,45 +74,18 @@ export function skillIssues(packageDir: string): string[] {
   ];
 }
 
-export interface InstalledDeclaration {
-  readonly skills: readonly string[];
-  readonly docs: string | null;
-}
-
-const docsIssues = (packageDir: string, docs: string): string[] => {
-  const normalized = posix.normalize(docs);
-  if (
-    docs.includes("\\") ||
-    docs.includes("\0") ||
-    posix.isAbsolute(docs) ||
-    normalized === ".." ||
-    normalized.startsWith("../")
-  ) {
-    return [`Docs folder "${docs}" is not a folder inside the package.`];
-  }
-  const real = realpathOrNull(join(packageDir, docs));
-  if (real === null || !isFolder(real)) return [`Docs folder "${docs}" does not exist.`];
-  return real.startsWith(`${realpathSync(packageDir)}${sep}`)
-    ? []
-    : [`Docs folder "${docs}" is not a folder inside the package after following links.`];
-};
-
-export function installedDeclaration(packageDir: string): InstalledDeclaration {
+export function installedSkills(packageDir: string): readonly string[] {
   const declaration = readDeclaration(packageDir);
   if (declaration.kind === "invalid") {
     throw skillInvalid(declaration.issues, `The installed ${packageDir}`);
   }
-  const { skills, docs } = declaration;
-  const folderIssues = (skill: string): string[] => {
-    const outside = outsideIssue(packageDir, skill);
-    if (outside.length > 0) return outside;
-    return docs === undefined ? [] : holdsDocs(packageDir, skill);
-  };
+  const { skills } = declaration;
   const issues = [
     ...declaredSkillIssues(skills),
-    ...skills.filter((skill) => pathIssue(skill) === undefined).flatMap(folderIssues),
-    ...(docs === undefined ? [] : docsIssues(packageDir, docs)),
+    ...skills
+      .filter((skill) => pathIssue(skill) === undefined)
+      .flatMap((skill) => outsideIssue(packageDir, skill)),
   ];
   if (issues.length > 0) throw skillInvalid(issues, `The installed ${packageDir}`);
-  return { skills, docs: docs === undefined ? null : join(packageDir, docs) };
+  return skills;
 }

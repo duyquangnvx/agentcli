@@ -47,7 +47,7 @@ export const GLOBAL_FLAGS = {
     takesValue: false,
     description: "Print what would change and the call that makes it, without changing anything",
   },
-  version: { takesValue: false, description: "Print the version" },
+  version: { takesValue: false, description: "Print the version and the docs folder" },
 } as const;
 
 export type GlobalName = keyof typeof GLOBAL_FLAGS;

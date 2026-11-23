@@ -30,7 +30,7 @@ async function packageWith({ manifest, files = {} }: Layout): Promise<string> {
 test("ctx.cli names the CLI, its version from package.json, its package folder and its docs folder", async () => {
   const dir = await packageWith({
     manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
-    files: { "docs/guide.md": "# Guide\n" },
+    files: { "docs/README.md": "# Guide\n" },
   });
   const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
 
@@ -47,7 +47,7 @@ test("ctx.cli names the CLI, its version from package.json, its package folder a
 test("ctx.cli holds absolute paths for a relative packageDir", async () => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
-    files: { "docs/guide.md": "" },
+    files: { "docs/README.md": "" },
   });
   const cli = createCli({
     name: "acme",
@@ -77,13 +77,26 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
   expect(data).toEqual({ name: "acme", version: "1.0.0", packageDir: dir, docs: null });
 });
 
-test("--version prints the version package.json declares", async () => {
+test("--version prints the version package.json declares, with no docs when none is declared", async () => {
   const dir = await packageWith({ manifest: { version: "2.3.4" } });
   const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
 
-  const { data } = await cli.run(["--version"]);
+  expect((await cli.run(["--version"])).data).toEqual({ version: "2.3.4", docs: null });
+  expect((await cli.run(["--version"], { isTTY: true })).stdout).toBe("2.3.4");
+});
 
-  expect(data).toBe("2.3.4");
+test("--version names the docs folder's absolute path, as JSON piped and as a second line on a TTY", async () => {
+  const dir = await packageWith({
+    manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
+    files: { "docs/README.md": "# Acme\n" },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const piped = await cli.run(["--version"]);
+  const tty = await cli.run(["--version"], { isTTY: true });
+
+  expect(piped.stdout).toBe(JSON.stringify({ version: "2.3.4", docs: join(dir, "docs") }));
+  expect(tty.stdout).toBe(`2.3.4\ndocs ${join(dir, "docs")}`);
 });
 
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
@@ -135,11 +148,25 @@ test("a declared docs path that is a file fails createCli", async () => {
 test("a docs folder that package.json files does not ship fails createCli", async () => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["dist", "docs-old"], agentcli: { docs: "docs" } },
-    files: { "docs/guide.md": "" },
+    files: { "docs/README.md": "" },
   });
 
   expect(createFrom(dir)).toThrow(
     invalidPackage(`"docs" is not in "files", so the published package lacks it.`),
+  );
+});
+
+test("a docs folder without a README.md fails createCli, along with its other issues", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files: ["dist"], agentcli: { docs: "docs" } },
+    files: { "docs/guide.md": "", "docs/deep/README.md": "" },
+  });
+
+  expect(createFrom(dir)).toThrow(
+    invalidPackage(
+      `"docs" is not in "files", so the published package lacks it.`,
+      `Docs folder "docs" has no README.md, the file a Skill tells agents to read first.`,
+    ),
   );
 });
 
@@ -151,7 +178,7 @@ test.each([
 ])("a docs folder covered by %s does not fail createCli", async (_, files, docs) => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", ...(files && { files }), agentcli: { docs } },
-    files: { "share/docs/guide.md": "", "docs/guide.md": "" },
+    files: { "share/docs/README.md": "", "docs/README.md": "" },
   });
 
   expect(createFrom(dir)).not.toThrow();
@@ -163,7 +190,7 @@ test.each([
 ])("agentcli.skills %s is ignored", async (_, skills) => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { skills, docs: "docs" } },
-    files: { "docs/guide.md": "" },
+    files: { "docs/README.md": "" },
   });
   const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
 
@@ -249,7 +276,7 @@ test("a docs folder linked to a folder outside the package fails createCli", asy
 test("a docs folder linked inside a linked package folder is accepted", async () => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
-    files: { "real-docs/guide.md": "" },
+    files: { "real-docs/README.md": "" },
   });
   await symlink(join(dir, "real-docs"), join(dir, "docs"));
   const linked = join(await mkdtemp(join(tmpdir(), "agentcli-link-")), "pkg");

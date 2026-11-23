@@ -4,6 +4,18 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `skillHeaderOf(packageDir, { bin?, start?, registry? })` from `/setup` returns the Skill Header as `{ frontmatter, body }`: an `allowed-tools` line that lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/`, and text that runs `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` `` when the Skill loads, sends the agent to the docs folder it names, starting at `README.md` or `start`, and gives the Setup Line, with what to do when a sandbox refuses it and under nvm, for when the CLI is missing. It throws on a package with no `bin`, an unknown `bin`, several bins without `bin`, or no `agentcli.docs`. Paste it into each `SKILL.md`, move the workflows into the docs folder, and assert the header in a test; see `docs/guides/ship-a-cli.md`.
+- `DOCS_ENTRY`, `"README.md"`, and `normalizePackagePath(path)`, which drops `./` and a trailing slash from a path `package.json` declares, are exported from the kernel: the rules `createCli` and `skillHeaderOf` share.
+- A Skill folder may hold a `docs` folder of its own; `skillIssues`, `setup` and `update` no longer report it.
+
+### Changed
+
+- **Breaking:** `--version` prints `{ "version", "docs" }` piped or with `--json`, with `docs` the docs folder's absolute path or `null`, instead of the bare version string. On a terminal it prints the version, then `docs <path>` on a second line when there is a docs folder. Read `.version` where a script read the string.
+- **Breaking:** `createCli` reports a declared docs folder without a `README.md` under `Invalid package.json:`. Add one: it is the file a Skill Header sends agents to first.
+- **Breaking:** `setup` and `update` copy each Skill as the package ships it, without linking the docs folder into it as `docs/`, so a Skill can no longer link `docs/<file>.md`. Point agents at the docs with the Skill Header instead. The first `update` replaces each copy an older `setup` placed, dropping its link.
+
 ## v0.3.0 (2026-11-23)
 
 ### Changed

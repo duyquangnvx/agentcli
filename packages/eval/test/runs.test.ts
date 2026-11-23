@@ -485,6 +485,7 @@ test(
     const [withSkill, withoutSkill] = await fake.started();
     expect(withSkill?.skill).toEqual({
       "SKILL.md": await readFile(new URL("skills/todo/SKILL.md", EXAMPLE), "utf8"),
+      [join("docs", "README.md")]: await readFile(new URL("docs/README.md", EXAMPLE), "utf8"),
       [join("docs", "store.md")]: await readFile(new URL("docs/store.md", EXAMPLE), "utf8"),
     });
     expect(withSkill?.files).toEqual([".claude"]);

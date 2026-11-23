@@ -182,15 +182,21 @@ test("remove's help shows its example as a dry run and asks for --confirm <id>",
 
 const DOCS = fileURLToPath(new URL("../docs", import.meta.url));
 
-test("root --help ends with the docs folder and the store guide", async () => {
+test("root --help ends with the docs folder, its README and the store guide", async () => {
   expect((await cli.run(["--help"])).stdout).toMatch(
-    new RegExp(`\\n\\nDocs: ${DOCS}\\n  store\\.md  The todo store$`),
+    new RegExp(`\\n\\nDocs: ${DOCS}\\n  README\\.md  todo\\n  store\\.md   The todo store$`),
   );
 });
 
 test("root --schema names the docs folder and the store guide", async () => {
   expect((await cli.run(["--schema"])).data).toMatchObject({
     version: "0.1.0",
-    docs: { path: DOCS, files: [{ path: "store.md", title: "The todo store" }] },
+    docs: {
+      path: DOCS,
+      files: [
+        { path: "README.md", title: "todo" },
+        { path: "store.md", title: "The todo store" },
+      ],
+    },
   });
 });

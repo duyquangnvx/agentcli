@@ -1,17 +1,13 @@
 ---
 name: gh-agent
 description: "Sign in to GitHub and see the signed-in account with the `gh-agent` CLI: `gh-agent auth login` through GitHub's device flow, `gh-agent whoami`, `gh-agent auth status` and `gh-agent auth logout`. Use whenever the user asks to sign gh-agent in to GitHub, check which GitHub account it uses, or sign it out."
+allowed-tools: Bash(gh-agent --version) Read(//**/node_modules/gh-agent/docs/**)
 ---
 
 # gh-agent
 
-`gh-agent` calls GitHub's API as the Operator, the person you work for, after they sign in through GitHub's device flow. When `gh-agent` is not installed, `npx -y gh-agent@latest setup` installs it and this Skill; `gh-agent update` upgrades both.
+!`gh-agent --version 2>&1 || echo "gh-agent: not installed"`
 
-- Run `gh-agent --help` for the commands and `gh-agent <command> --help` for a command's flags. `gh-agent --schema` prints all of it as JSON Schema. Don't guess a flag; read it there.
-- Piped, every command prints JSON on stdout. A failure prints nothing on stdout and ends stderr with a JSON Error Line whose `hint` says what to do next.
-- Signing in takes two calls. The first `gh-agent auth login` returns `userCode` and `verificationUri`: tell the Operator to open the URL and enter the code, then run the `next.command` it ends with, which waits for their approval and returns `{"state":"signed-in"}`. If it returns `pending` again, pass on the codes it returns, which change when the old ones expire, and run `next.command` again.
-- `LOGIN_DENIED` means the Operator refused at GitHub: tell them, and sign in again only if they ask.
-- `gh-agent auth status` says whether it is signed in without calling GitHub. Check it before acting as the Operator.
-- `TOKEN_REJECTED` means GitHub refused the token and a fresh one is stored: run the same call again. `AUTH_REQUIRED` means sign in again with the call its hint names.
-- `GITHUB_TOKEN`, when set, is sent instead of the stored sign-in.
-- `gh-agent auth logout` clears the local sign-in.
+Before any other `gh-agent` command, read the folder the `docs` field above names, starting with its `README.md`: it holds the steps to follow and what to do on each error. If the line above shows as a command rather than its output, run `gh-agent --version` yourself.
+
+If that says gh-agent is not installed, or names no docs folder, run `npx -y gh-agent@latest setup`, which installs the CLI and this Skill; a bare `npx gh-agent` runs whatever npm package holds the name. When a sandbox refuses it, ask the user to type that line with `!`. Under nvm each Node has its own global packages, so when the user says it is installed, ask which Node their terminal runs.

@@ -93,8 +93,12 @@ What signing in leaves on the machine for one CLI: the access token the API take
 _Avoid_: credentials, session, auth state
 
 **Skill**:
-One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. Its first job is to tell an agent the CLI is on the machine and when to reach for it; then the workflows and invariants its commands do not show.
+One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.
 _Avoid_: manual, prompt, agent docs
+
+**Skill Header**:
+The part of a Skill that asks the installed CLI for its version and docs folder each time the Skill loads, names the docs file to read first, and gives the Setup Line for when the CLI is missing.
+_Avoid_: install check, preamble
 
 **Setup Line**:
 The one command, `npx -y <registry flag> <name>@latest setup`, that takes a machine with nothing installed to a working CLI with its skill.
