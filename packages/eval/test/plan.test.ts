@@ -320,6 +320,14 @@ test.each([
     "far",
   ],
   [
+    "two Skills whose folder names match ignoring case",
+    {
+      skills: ["skills/Foo", "skills/foo"],
+      files: { "cli.ts": "", "skills/Foo/SKILL.md": "", "skills/foo/SKILL.md": "" },
+    },
+    'share the name "foo"',
+  ],
+  [
     "a declared Skill without a SKILL.md",
     { skills: ["skills/far"], folders: ["skills/far"] },
     "SKILL.md",
@@ -355,7 +363,7 @@ test("a declared Skill whose SKILL.md is a link, even inside the package, fails 
   const r = await planOf(suite);
   expect(r.error).toMatchObject({ code: "SUITE_INVALID" });
   expect(String((r.error?.details as { problem?: unknown } | undefined)?.problem)).toContain(
-    "SKILL.md is a link",
+    "SKILL.md that is a symlink",
   );
 });
 
