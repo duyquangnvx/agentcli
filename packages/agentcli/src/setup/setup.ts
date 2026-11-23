@@ -1,14 +1,7 @@
 import { lstat, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import {
-  type CliInfo,
-  type Command,
-  ConfigDirEnv,
-  changelogOf,
-  configDir,
-  defineCommand,
-} from "../index.ts";
+import { type CliInfo, type Command, ConfigDirEnv, configDir, defineCommand } from "../index.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
   isDenied,
@@ -254,8 +247,8 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      const changelog = changelogOf(installedDir);
-      if (record === null || record.version === readPackage(installedDir).version) {
+      const { version, changelog } = readPackage(installedDir);
+      if (record === null || record.version === version) {
         return { ...plan, skills: NO_SKILL_CHANGES, changelog };
       }
       return { ...plan, skills: await sync.installed(installedDir, record, ctx.log), changelog };

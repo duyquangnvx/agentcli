@@ -8,6 +8,7 @@ const Manifest = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
   publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
+  agentcli: z.object({ changelog: z.string().min(1).optional() }).optional(),
 });
 
 export interface Package {
@@ -15,6 +16,10 @@ export interface Package {
   readonly version: string;
   readonly registry: string | null;
   readonly registryFlags: readonly string[];
+}
+
+export interface ReadPackage extends Package {
+  readonly changelog: string | null;
 }
 
 const registryFlag = (name: string, registry: string): string => {
@@ -31,14 +36,20 @@ const readDenied = (path: string): string => {
   }
 };
 
-export function readPackage(dir: string, installRegistry?: string): Package {
+export function readPackage(dir: string, installRegistry?: string): ReadPackage {
   const path = join(dir, "package.json");
   const parsed = Manifest.safeParse(JSON.parse(readDenied(path)));
   if (!parsed.success) {
     throw new Error(`${path} needs a "name" and a "version": ${z.prettifyError(parsed.error)}`);
   }
-  const { name, version, publishConfig } = parsed.data;
-  return packageOf(name, version, installRegistry ?? publishConfig?.registry ?? null);
+  const { name, version, publishConfig, agentcli } = parsed.data;
+  return {
+    ...packageOf(name, version, installRegistry ?? publishConfig?.registry ?? null),
+    changelog:
+      agentcli?.changelog === undefined
+        ? null
+        : join(dir, normalizePackagePath(agentcli.changelog)),
+  };
 }
 
 export const packageOf = (name: string, version: string, registry: string | null): Package => ({

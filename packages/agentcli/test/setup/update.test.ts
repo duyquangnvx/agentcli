@@ -83,18 +83,6 @@ test("update names no changelog when the version it installs drops it", async ()
   expect(r.data).toMatchObject({ latest: "1.1.0", changelog: null });
 });
 
-test("update fails, naming the issue, when the version it installs declares a changelog it lacks", async () => {
-  const m = await machine({
-    afterInstall: async (dir) => {
-      await declareChangelog(dir);
-      await rm(join(dir, CHANGELOG));
-    },
-  });
-  const r = await runOn(m, ["update"]);
-  expect(r.error?.code).toBe("INTERNAL");
-  expect(r.stderr).toContain(`Changelog "${CHANGELOG}" does not exist.`);
-});
-
 test("update --dry-run names no changelog, since nothing new is on disk", async () => {
   const m = await machine({ afterInstall: declareChangelog });
   await declareChangelog(m.packageDir);

@@ -229,16 +229,3 @@ export function readPackage(name: string, givenDir: string): CliPackage {
   };
   return { kind: "read", info, docs: docs === null ? null : readDocs(docs.path) };
 }
-
-/** The changelog the package in `givenDir` declares, absolute, or null when it declares none; throws when the declaration is invalid. */
-export function changelogOf(givenDir: string): string | null {
-  const packageDir = resolve(givenDir);
-  const read = readManifest(packageDir);
-  const changelog = read.kind === "read" ? checkChangelog(packageDir, read.manifest) : null;
-  const issues = read.kind === "invalid" ? read.issues : (changelog?.issues ?? []);
-  if (issues.length) {
-    const lines = issues.map((issue) => `  ${issue}`);
-    throw new Error([`Invalid ${join(packageDir, "package.json")}:`, ...lines].join("\n"));
-  }
-  return changelog?.path ?? null;
-}
