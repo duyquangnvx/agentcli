@@ -1,0 +1,216 @@
+import { CONFIRM, carriesDryRun, confirmsWithValue } from "./argv-flags.ts";
+import type { Exited } from "./call.ts";
+import { CONFIRMATION_REQUIRED, FAILURE_CLASS_CODES, USAGE_EXIT_CODE } from "./contract.ts";
+import type { CheckId, Finding } from "./findings.ts";
+import { commandLineOf, errorCodeOf, lastLine, parseJson } from "./framework-line.ts";
+import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
+import { shellWords } from "./shell-words.ts";
+
+type OwnCheck = Extract<CheckId, "help" | "usage-exit" | "stdout-json" | "no-ansi">;
+type PublishedCheck = Extract<
+  CheckId,
+  | "error-line"
+  | "internal-error"
+  | "undeclared-code"
+  | "list-limit"
+  | "job-wait"
+  | "destructive-guard"
+>;
+export type PureCheck = OwnCheck | PublishedCheck;
+
+/** The Findings of one check on one call; the caller picks the checks that apply to it. */
+export function judge(check: OwnCheck, exited: Exited): Finding[];
+export function judge(check: PureCheck, exited: Exited, published: Published): Finding[];
+export function judge(check: PureCheck, exited: Exited, published?: Published): Finding[] {
+  switch (check) {
+    case "help":
+      return help(exited);
+    case "usage-exit":
+      return usageExit(exited);
+    case "stdout-json":
+      return stdoutJson(exited);
+    case "no-ansi":
+      return noAnsi(exited);
+  }
+  if (published === undefined) throw new TypeError(`${check} judges a call against --schema.`);
+  const errors = { ...published.schema.errors, ...published.command.errors };
+  const code = errorCodeOf(exited.stderr);
+  switch (check) {
+    case "error-line":
+      return errorLine(exited, code, errors);
+    case "internal-error":
+      return internalError(code);
+    case "undeclared-code":
+      return undeclaredCode(code, errors);
+    case "list-limit":
+      return exited.exitCode === 0
+        ? firstPage(published.schema, exited)
+        : [
+            ...errorLine(exited, code, errors),
+            ...internalError(code),
+            ...undeclaredCode(code, errors),
+          ].map((f) => ({ ...f, check: "list-limit" }));
+    case "job-wait":
+      return jobNext(published.schema, exited);
+    case "destructive-guard":
+      return carriesDryRun(exited.argv) ? dryRunLine(published, exited) : guarded(exited);
+  }
+}
+
+function dryRunLine({ schema, command }: Published, c: Exited): Finding[] {
+  const fail = (expected: string, actual: string): Finding => ({
+    check: "destructive-guard",
+    expected,
+    actual,
+  });
+  const line = commandLineOf(c.stderr, "dryRun");
+  if (line.kind === "none") return [];
+  if (line.kind === "malformed") {
+    return [fail("a dryRun line whose dryRun.command is a string", line.line)];
+  }
+  const confirmed = line.command;
+  const words = afterCliName(confirmed);
+  const confirm = command.target === undefined ? CONFIRM : `${CONFIRM} <${command.target}>`;
+  return [
+    ...(commandRunBy(schema, words) === command.command
+      ? []
+      : [
+          fail(`a dryRun.command whose words after the CLI name run ${command.command}`, confirmed),
+        ]),
+    ...(confirmsWithValue(words) ? [] : [fail(`a dryRun.command carrying ${confirm}`, confirmed)]),
+  ];
+}
+
+function guarded(c: Exited): Finding[] {
+  if (c.exitCode === USAGE_EXIT_CODE && errorCodeOf(c.stderr) === CONFIRMATION_REQUIRED) return [];
+  return [
+    {
+      check: "destructive-guard",
+      expected: `exit code ${USAGE_EXIT_CODE} with ${CONFIRMATION_REQUIRED}`,
+      actual: `exit code ${c.exitCode}: ${lastLine(c.stderr) || c.stdout}`,
+    },
+  ];
+}
+
+function jobNext(schema: CliSchema, c: Exited): Finding[] {
+  const next = commandLineOf(c.stderr, "next");
+  switch (next.kind) {
+    case "none":
+      return [];
+    case "malformed":
+      return [{ check: "job-wait", expected: MALFORMED_NEXT, actual: next.line }];
+    case "command": {
+      const runs = commandRunBy(schema, afterCliName(next.command));
+      const named = schema.commands.find((command) => command.command === runs);
+      if (named?.effect === "read" && named.job?.resume === named.command) return [];
+      return [
+        {
+          check: "job-wait",
+          expected: "a next.command whose words after the CLI name run a read job in --schema",
+          actual: next.command,
+        },
+      ];
+    }
+  }
+}
+
+const MALFORMED_NEXT = "a Next Line whose next.command is a string";
+
+const afterCliName = (line: string): string[] => shellWords(line)?.slice(1) ?? [];
+
+function firstPage(schema: CliSchema, c: Exited): Finding[] {
+  const fail = (expected: string, actual: string): Finding => ({
+    check: "list-limit",
+    expected,
+    actual,
+  });
+  const items = parseJson(c.stdout);
+  const next = commandLineOf(c.stderr, "next");
+  return [
+    ...(Array.isArray(items) && items.length <= 1
+      ? []
+      : [fail("at most one item with --limit 1", c.stdout)]),
+    ...(next.kind === "malformed" ? [fail(MALFORMED_NEXT, next.line)] : []),
+    ...(next.kind !== "command" || commandRunBy(schema, afterCliName(next.command)) !== undefined
+      ? []
+      : [
+          fail(
+            "a next.command whose words after the CLI name run a command in --schema",
+            next.command,
+          ),
+        ]),
+  ];
+}
+
+function internalError(code: string | undefined): Finding[] {
+  if (code === undefined || !FAILURE_CLASS_CODES.has(code)) return [];
+  return [{ check: "internal-error", expected: "no framework failure-class code", actual: code }];
+}
+
+function undeclaredCode(code: string | undefined, errors: PublishedErrors): Finding[] {
+  if (code === undefined || Object.hasOwn(errors, code)) return [];
+  return [
+    {
+      check: "undeclared-code",
+      expected: "a code in the command's errors or the framework's codes in --schema",
+      actual: code,
+    },
+  ];
+}
+
+function errorLine(c: Exited, code: string | undefined, errors: PublishedErrors): Finding[] {
+  const fail = (expected: string, actual: string): Finding => ({
+    check: "error-line",
+    expected,
+    actual,
+  });
+  const exitCode = code === undefined ? undefined : errors[code]?.exitCode;
+  return [
+    ...(c.stdout === "" ? [] : [fail("nothing on stdout after a failure", c.stdout)]),
+    ...(code === undefined
+      ? [fail("an Error Line as the last line of stderr", lastLine(c.stderr))]
+      : []),
+    ...(exitCode === undefined || exitCode === c.exitCode
+      ? []
+      : [fail(`exit code ${exitCode}, the Exit Class of its code`, `exit code ${c.exitCode}`)]),
+  ];
+}
+
+const ANSI_ESCAPES = ["\u001b", "\u009b"];
+
+function noAnsi(c: Exited): Finding[] {
+  const line = `${c.stdout}\n${c.stderr}`
+    .split("\n")
+    .find((l) => ANSI_ESCAPES.some((mark) => l.includes(mark)));
+  if (line === undefined) return [];
+  return [
+    { check: "no-ansi", expected: "no ANSI escape when piped", actual: JSON.stringify(line) },
+  ];
+}
+
+function stdoutJson(c: Exited): Finding[] {
+  if (parseJson(c.stdout) !== undefined) return [];
+  return [{ check: "stdout-json", expected: "exactly one JSON value on stdout", actual: c.stdout }];
+}
+
+function help(c: Exited): Finding[] {
+  if (c.exitCode === 0 && c.stdout.trim() !== "") return [];
+  return [
+    {
+      check: "help",
+      expected: "exit code 0 and text on stdout",
+      actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
+    },
+  ];
+}
+
+function usageExit(c: Exited): Finding[] {
+  if (c.exitCode === USAGE_EXIT_CODE) return [];
+  return [
+    {
+      check: "usage-exit",
+      expected: `exit code ${USAGE_EXIT_CODE}`,
+      actual: `exit code ${c.exitCode}`,
+    },
+  ];
+}
