@@ -44,8 +44,8 @@ export const cli = createCli({
 
 `bin` must point at JavaScript. Node does not strip types from `.ts` files inside `node_modules`, so a global install of a `.ts` bin fails. [Ship a CLI](../guides/ship-a-cli.md#build) shows the build.
 
-- **`agentcli.skills`**: a list of Skill folders, each inside the package. Each folder holds a `SKILL.md` that is a regular file, not a symlink, because npm does not pack symlinks. Each folder must be shipped by `files`. No two folder names may match ignoring case, and a Skill folder must not hold its own `docs/`.
-- **`agentcli.docs`**: the CLI's [docs folder](create-cli.md#the-docs-folder). `setup` links it into each installed Skill as `docs/`, so a Skill can link `docs/<file>.md`.
+- **`agentcli.skills`**: a list of Skill folders, each inside the package. Each folder holds a `SKILL.md` that is a regular file, not a symlink, because npm does not pack symlinks. Each folder must be shipped by `files`. No two folder names may match ignoring case.
+- **`agentcli.docs`**: the CLI's [docs folder](create-cli.md#the-docs-folder), which `--version` names and the [Skill Header](#skillheaderof) sends agents to.
 - **`publishConfig.registry`**: optional, the registry `setup` installs from. Without it, npm uses its configured registry. For a scoped package the Setup Line passes `--@scope:registry=<url>`, otherwise `--registry=<url>`.
 
 ## setup
@@ -53,7 +53,7 @@ export const cli = createCli({
 `setup` is a `write` command with no input. It does three things:
 
 1. It asks the registry for the latest version and installs it globally, using the npm that sits beside the running Node, so the CLI lands on the same `PATH` as that Node.
-2. It copies each declared Skill of the installed version to `~/.agents/skills/<folder name>/`, with the docs folder linked inside it. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
+2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
 3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone.
 
 It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
@@ -69,9 +69,25 @@ It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` 
 
 ## Other exports
 
-- **`setupLineOf(packageDir, { registry? })`** returns the Setup Line for the package at `packageDir`, such as `npx -y notes@latest setup`. Test that your README and Skill show it.
+- **`setupLineOf(packageDir, { registry? })`** returns the Setup Line for the package at `packageDir`, such as `npx -y notes@latest setup`. Test that your README shows it.
+- **`skillHeaderOf(packageDir, { bin?, start?, registry? })`** returns the [Skill Header](#skillheaderof) as `{ frontmatter, body }`.
 - **`skillIssues(packageDir)`** returns what is wrong with the Skills the package declares, as one sentence each. It is empty when nothing is wrong, and `setup` refuses to run otherwise. Assert it is empty in a test.
 - **`declaredSkillIssues(paths)`** and **`skillFileProblem(skill, kind)`** are the parts of `skillIssues` that need no filesystem, for tools that read a git tree.
 - **`npm`** is the Resource that runs npm. In tests, `replace(npm, fakeRun)`, where `fakeRun(args)` resolves to `{ code, stdout, stderr }`.
+
+## skillHeaderOf
+
+`skillHeaderOf(packageDir, options)` returns the Skill Header for the package at `packageDir`: the part of a Skill that asks the installed CLI for its docs folder each time the Skill loads.
+
+- **`frontmatter`** is the `allowed-tools` line for the Skill's frontmatter. It lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/` without a prompt.
+- **`body`** goes below the Skill's title. It opens with `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` ``, which Claude Code replaces with its output when the Skill loads. It then tells the agent to read the `docs` folder that output names, starting at `start`, before any other command; to run `<bin> --version` itself when the line shows unrun; and, when the CLI is missing, to run the Setup Line, to ask the user to type it with `!` when a sandbox refuses it, and under nvm to ask which Node their terminal runs.
+
+Options:
+
+- **`bin`**: the bin the header calls. Required when `package.json` `bin` names several, and otherwise it must name one of them. A `bin` given as a path is named after the package, without its scope.
+- **`start`**: the file in the docs folder the agent reads first, `README.md` by default.
+- **`registry`**: as in `setupLineOf`.
+
+It throws on a package with no `bin`, an unknown `bin` name, or no `agentcli.docs`. `setup` installs a Skill whether or not it holds the header, so paste it into `SKILL.md` and assert it in a test, as [Ship a CLI](../guides/ship-a-cli.md#test-it-before-publishing) shows.
 
 The Error Codes of `setup` and `update` are in the [Contract](contract.md#error-codes).

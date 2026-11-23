@@ -48,14 +48,14 @@ await cli.main();
 
 ## The docs folder
 
-`"agentcli": { "docs": "docs" }` in `package.json` declares one folder of Markdown that callers can read. The folder must exist inside the package and be shipped by `"files"`, or `createCli` reports it.
+`"agentcli": { "docs": "docs" }` in `package.json` declares one folder of Markdown that callers can read. The folder must exist inside the package, be shipped by `"files"`, and hold a `README.md`, the file a [Skill Header](setup.md#skillheaderof) sends agents to first, or `createCli` reports it.
 
 - Root `--help` ends with `Docs: <absolute path>`, followed by one line per `.md` file directly in the folder, with the file's first heading.
 - Root `--schema` adds `docs: { path, files: [{ path, title }] }`.
+- `--version` prints `{ "version", "docs" }` piped, with `docs` the absolute path, or `null` when no folder is declared. On a terminal it prints the version, then `docs <path>` on a second line when there is a folder.
 - `ctx.cli.docs` holds the absolute path.
-- [`setup`](setup.md) links the folder into each installed Skill as `docs/`.
 
-Put reference material there, such as a file format or the meaning of a field. Put the CLI's workflows in its Skill.
+Put the CLI's workflows and what to do on each error in `README.md`, and reference material, such as a file format or the meaning of a field, in the files it links. The Skill carries only the description and the Skill Header.
 
 ## cli.main
 
