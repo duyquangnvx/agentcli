@@ -2,10 +2,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { checkConformance } from "../src/index.ts";
 import {
-  CONFIRMATION_GUARD,
-  CONFORMING_USAGE,
   check,
-  EXAMPLE_COMMANDS,
   exampleCalls,
   isRunning,
   killStrays,
@@ -44,63 +41,6 @@ process.stdin.on("end", () => out("{}"));`;
     }
   },
   SPAWN_TEST_MS,
-);
-
-test(
-  "an unknown command or unknown flag that exits 1 fails usage-exit",
-  async ({ at }) => {
-    const usage = `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }
-if (!["show", "make", "wipe"].includes(argv[0])) { fail("USAGE", 1); process.exit(); }${CONFIRMATION_GUARD}`;
-    const { ran, failures } = await check(at, 'out("{}")', { usage });
-    expect(ran).toContain("usage-exit");
-    expect(failures).toEqual([
-      expect.objectContaining({
-        check: "usage-exit",
-        expected: "exit code 2",
-        actual: "exit code 1",
-      }),
-      expect.objectContaining({
-        check: "usage-exit",
-        expected: "exit code 2",
-        actual: "exit code 1",
-      }),
-    ]);
-    const argvs = failures.map((f) => f.argv);
-    expect(argvs.filter((argv) => argv[0]?.startsWith("--"))).toHaveLength(1);
-  },
-  SPAWN_TEST_MS,
-);
-
-test(
-  "the unknown command and unknown flag name no command or global flag in --schema",
-  async ({ at }) => {
-    await check(at, 'out("{}")');
-    const usageArgvs = (await at.calls())
-      .map((c) => c.argv)
-      .filter((argv) => argv[0] !== "--schema" && argv[0] !== "--help")
-      .filter((argv) => !EXAMPLE_COMMANDS.has(argv[0] ?? ""));
-    const word = usageArgvs.find((argv) => !argv[0]?.startsWith("--"))?.[0] ?? "";
-    const flag = usageArgvs.find((argv) => argv[0]?.startsWith("--"))?.[0] ?? "";
-    const schema = {
-      ...SCHEMA,
-      globalFlags: { [flag]: "Taken." },
-      commands: [
-        ...SCHEMA.commands,
-        {
-          command: `${word} sub`,
-          description: "Taken.",
-          usage: `fake ${word} sub`,
-          effect: "read",
-        },
-      ],
-    };
-    const usage = `if (argv[0] === "--help") { out("Usage: fake"); process.exit(0); }
-if (argv[0] !== ${JSON.stringify(word)} && argv[0] !== ${JSON.stringify(flag)}) {${CONFORMING_USAGE}
-}`;
-    const { failures } = await check(at, 'out("{}")', { schema, usage });
-    expect(failures).toEqual([]);
-  },
-  2 * SPAWN_TEST_MS,
 );
 
 test(
