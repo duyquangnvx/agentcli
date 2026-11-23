@@ -327,24 +327,17 @@ const linkOrCopy = async (source: string, path: string, folder: string): Promise
   return linked;
 };
 
-const DOCS = "docs";
-
 export interface PlacedCopy extends Swap {
   readonly hash: string;
 }
 
 export const placeCopy = (
   { from, copy }: SkillPlace,
-  docs: string | null,
   claim: Claim | undefined,
   cliName: string,
 ): Promise<PlacedCopy> =>
   staging(copy, async (staged) => {
     await cp(from, staged, { recursive: true, dereference: true });
-    if (docs !== null) {
-      const realCopy = join(await realpath(dirname(copy)), basename(copy));
-      await linkOrCopy(docs, join(staged, DOCS), realCopy);
-    }
     const hash = await hashOf(staged);
     return { ...(await swapIn(staged, copy, claim, cliName)), hash };
   });

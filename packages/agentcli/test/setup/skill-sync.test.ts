@@ -285,15 +285,14 @@ test("setup from a package holding a file where a Skill folder belongs fails as 
 test("setup with Skill issues fails as SKILL_INVALID, listing them, and installs nothing", async () => {
   const m = await machine();
   const running = await m.npxCache();
-  await writeFile(join(running, "skills/tool/docs"), "");
+  await rm(join(running, "skills/tool/SKILL.md"));
+  await mkdir(join(running, "skills/tool/SKILL.md"));
 
   const r = await runOn(m, ["setup"], {}, running);
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("SKILL_INVALID");
   expect(r.error?.details).toEqual({
-    issues: [
-      `Skill "skills/tool" holds a docs folder; put docs in the folder agentcli.docs declares.`,
-    ],
+    issues: [`Skill "skills/tool" has a SKILL.md that is not a regular file.`],
   });
   expect(m.calls).toEqual([]);
 });

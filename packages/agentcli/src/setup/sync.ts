@@ -170,16 +170,11 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
-export interface Installed {
-  readonly version: string;
-  readonly docs: string | null;
-}
-
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
   recordPath: string,
-  { version, docs }: Installed,
+  version: string,
   { cliName, log }: { readonly cliName: string; readonly log: (message: string) => void },
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.replace];
@@ -217,7 +212,7 @@ export async function applySync(
   }
   const overwritten: string[] = [];
   for (const skill of declared) {
-    const copy = await placeCopy(skill, docs, claims.get(skill.copy), cliName);
+    const copy = await placeCopy(skill, claims.get(skill.copy), cliName);
     await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);
     for (const path of skill.links) {
