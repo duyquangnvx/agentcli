@@ -184,7 +184,9 @@ function checkChangelog(
 ): Checked {
   const declared = normalizePackagePath(given);
   const path = join(packageDir, declared);
-  if (!isFile(path)) return { path, issues: [`Changelog "${declared}" does not exist.`] };
+  const found = statSync(path, { throwIfNoEntry: false });
+  if (found === undefined) return { path, issues: [`Changelog "${declared}" does not exist.`] };
+  if (!found.isFile()) return { path, issues: [`Changelog "${declared}" is not a file.`] };
   return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
 }
 

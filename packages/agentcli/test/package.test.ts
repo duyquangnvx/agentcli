@@ -373,7 +373,7 @@ test("a declared changelog that is a folder fails createCli", async () => {
     files: { "changes/1.0.0.md": "" },
   });
 
-  expect(createFrom(dir)).toThrow(invalidPackage(`Changelog "changes" does not exist.`));
+  expect(createFrom(dir)).toThrow(invalidPackage(`Changelog "changes" is not a file.`));
 });
 
 test("a changelog outside the package fails createCli, even when files covers it", async () => {
