@@ -1,7 +1,15 @@
-import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { expect, test } from "vitest";
-import { DOCS, isGone, runOn, setUpAt, skillText } from "./machine.ts";
+import { z } from "zod";
+// An older setup recorded each copy's hash with the docs link inside; only the hash function can reproduce it.
+import { hashOf } from "../../src/setup/skills.ts";
+import { DOCS, isGone, readJson, runOn, setUpAt, skillText } from "./machine.ts";
+
+const SkillsRecordShape = z.object({
+  version: z.string(),
+  skills: z.object({ tracker: z.object({ hash: z.string() }).loose() }).loose(),
+});
 
 const TWO_SKILLS = ["skills/tracker", "skills/tracker-admin"];
 
@@ -14,16 +22,25 @@ test("setup copies each Skill as the package ships it, with no docs link", async
   }
 });
 
-test("update replaces a copy that holds a docs link from an older setup with one that does not", async () => {
+test("update replaces a copy an older setup placed with a docs link, as its own, dropping the link", async () => {
   const m = await setUpAt("1.0.0", TWO_SKILLS, {}, { docs: true });
-  await symlink(join(m.packageDir, DOCS), join(m.copyOf("tracker"), DOCS), "dir");
+  const copy = m.copyOf("tracker");
+  await symlink(relative(copy, join(m.packageDir, DOCS)), join(copy, DOCS), "dir");
+  const record = SkillsRecordShape.parse(await readJson(m.recordPath));
+  const tracker = record.skills.tracker;
+  const recorded = {
+    ...record,
+    skills: { ...record.skills, tracker: { ...tracker, hash: await hashOf(copy) } },
+  };
+  await writeFile(m.recordPath, JSON.stringify(recorded));
   m.release("2.0.0", TWO_SKILLS);
 
   const r = await runOn(m, ["update"]);
 
   expect(r.error).toBeUndefined();
-  expect(await isGone(join(m.copyOf("tracker"), DOCS))).toBe(true);
-  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 2.0.0");
+  expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+  expect(await isGone(join(copy, DOCS))).toBe(true);
+  expect(await skillText(copy)).toBe("skill of 2.0.0");
 });
 
 test("update installs a Skill that holds a docs folder of its own, as the package ships it", async () => {
@@ -46,4 +63,44 @@ test("update installs a Skill that holds a docs folder of its own, as the packag
 
   expect(r.error).toBeUndefined();
   expect(await readdir(join(m.copyOf("tracker"), DOCS))).toEqual(["notes.md"]);
+});
+
+test("update fails as SKILL_MISSING when a file stands where the installed Skills' folder belongs", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        await rm(join(dir, "skills"), { recursive: true });
+        await writeFile(join(dir, "skills"), "not a folder");
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
+});
+
+test("update fails as SKILL_MISSING when the installed Skills' folder is a symlink loop", async () => {
+  const m = await setUpAt(
+    "1.0.0",
+    TWO_SKILLS,
+    {},
+    {
+      afterInstall: async (dir, version) => {
+        if (version !== "2.0.0") return;
+        await rm(join(dir, "skills"), { recursive: true });
+        await symlink("skills", join(dir, "skills"), "dir");
+      },
+    },
+  );
+  m.release("2.0.0", TWO_SKILLS);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_MISSING");
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 1.0.0");
 });
