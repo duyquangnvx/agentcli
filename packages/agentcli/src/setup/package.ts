@@ -134,12 +134,12 @@ export function skillHeaderOf(packageDir: string, options: SkillHeaderOptions = 
     body: [
       `!\`${bin} --version 2>&1 || echo "${bin}: not installed"\``,
       `Before any other \`${bin}\` command, read the folder the \`docs\` field above names, starting with its \`${start}\`: it holds the steps to follow and what to do on each error. If the line above shows as a command rather than its output, run \`${bin} --version\` yourself.`,
+      `If that says ${bin} is not installed, or names no docs folder, run \`${setupLine}\`, which installs the CLI and this Skill; a bare \`npx ${bin}\` runs whatever npm package holds the name. When a sandbox refuses it, ask the user to type that line with \`!\`. Under nvm each Node has its own global packages, so when the user says it is installed, ask which Node their terminal runs.`,
       ...(changelog === null
         ? []
         : [
             `When asked what is new in \`${bin}\`, or after \`${bin} update\`, read the file the \`changelog\` field above names.`,
           ]),
-      `If that says ${bin} is not installed, or names no docs folder, run \`${setupLine}\`, which installs the CLI and this Skill; a bare \`npx ${bin}\` runs whatever npm package holds the name. When a sandbox refuses it, ask the user to type that line with \`!\`. Under nvm each Node has its own global packages, so when the user says it is installed, ask which Node their terminal runs.`,
     ].join("\n\n"),
   };
 }

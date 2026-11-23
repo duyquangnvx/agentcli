@@ -37,7 +37,7 @@ test("the header lets the Skill run --version and read the docs under any node_m
   );
 });
 
-test("the header lets the Skill read a declared changelog under any node_modules install, and tells when to read it", async () => {
+test("the header lets the Skill read a declared changelog under any node_modules install, and ends by telling when to read it", async () => {
   const dir = await packageWith({
     name: "@acme/cli",
     bin: { acme: "./acme.js" },
@@ -50,7 +50,7 @@ test("the header lets the Skill read a declared changelog under any node_modules
     "allowed-tools: Bash(acme --version) Read(//**/node_modules/@acme/cli/docs/**) Read(//**/node_modules/@acme/cli/CHANGELOG.md)",
   );
   expect(body).toMatch(
-    /When asked what is new in `acme`, or after `acme update`, read the file the `changelog` field above names\./,
+    /When asked what is new in `acme`, or after `acme update`, read the file the `changelog` field above names\.$/,
   );
 });
 
