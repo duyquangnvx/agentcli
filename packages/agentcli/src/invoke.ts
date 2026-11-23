@@ -200,8 +200,8 @@ interface Following {
   /** The status command's input as its `run` takes it, without `wait`. */
   readonly input: z.output<z.ZodObject>;
   readonly waitS: number;
-  /** The call that checks on the job, rendered only when the wait ends before the job does. */
-  readonly line: () => string;
+  /** The call that checks on the job, handed back when the wait ends before the job does. */
+  readonly line: string;
 }
 
 /** Checks the job with the status command until done, the wait ends or the signal fires. */
@@ -224,18 +224,14 @@ async function follow(call: Call, { status, input, waitS, line }: Following): Pr
   const data = projected(polled.status, call.paths);
   return polled.finished
     ? { kind: "done", data }
-    : { kind: "done", data, continued: { by: "job", next: { command: line() } } };
+    : { kind: "done", data, continued: { by: "job", next: { command: line } } };
 }
 
 async function runReadJob(call: Call): Promise<Outcome> {
   const { waitS, rest } = splitWait(call.input);
-  return follow(call, {
-    status: call.command,
-    input: rest,
-    waitS,
-    line: () =>
-      lineOf(handBack(call.command, without(call.given, WAIT), { kind: "wait" }, carriedOf(call))),
-  });
+  const given = without(call.given, WAIT);
+  const line = lineOf(handBack(call.command, given, { kind: "wait" }, carriedOf(call)));
+  return follow(call, { status: call.command, input: rest, waitS, line });
 }
 
 /** `plan`'s changes, or the dry run's outcome when the call only previews them. */
@@ -297,7 +293,7 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     status,
     input: splitWait(status.input.parse(given)).rest,
     waitS,
-    line: () => line,
+    line,
   });
 }
 

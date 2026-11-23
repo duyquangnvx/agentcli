@@ -673,7 +673,7 @@ function failureOf(purpose: Purpose, label: string, issue: string): CliError {
     case "wait":
       return frameworkError(
         "INVALID_INPUT",
-        `A job still running hands back its call as a Command Line, but this one ${issue}.`,
+        `A read job hands back its call as a Command Line when its wait ends, but this one ${issue}.`,
       );
     case "again":
       return frameworkError(
