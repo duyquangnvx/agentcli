@@ -60,7 +60,7 @@ It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` 
 
 ## update
 
-`update` does what `setup` does, but only from a global npm install of the CLI. Anywhere else it fails as `NOT_GLOBAL_INSTALL`, with the Setup Line as its hint. When the running version is already the latest and the Skills match it, `update` changes nothing and prints `upToDate: true`.
+`update` does what `setup` does, but only from a global npm install of the CLI. Anywhere else it fails as `NOT_GLOBAL_INSTALL`, with the Setup Line as its hint. When the running version is already the latest and the Skills match it, `update` changes nothing and prints `upToDate: true`. To check for a new version without installing it, run `update --dry-run`: it reads the registry and prints `latest`, `upToDate` and the Skill changes an update would make.
 
 ## Options
 
