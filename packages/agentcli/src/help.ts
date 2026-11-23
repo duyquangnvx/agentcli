@@ -1,8 +1,9 @@
-import { confirmedField, confirmForm, exampleCall, spelledFlag, usage } from "./command-line.ts";
+import { exampleCall, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
   type CompiledEnv,
+  confirmForm,
   type Effect,
   GLOBAL_FLAGS,
   type GlobalName,
@@ -93,7 +94,7 @@ function presence(field: FieldSpec): string {
 }
 
 function flagRow(field: FieldSpec, command: Compiled): [string, string] {
-  const target = field.key === CONFIRM ? confirmedField(command) : undefined;
+  const target = field.key === CONFIRM ? command.confirm?.target : undefined;
   const at = command.positionals.indexOf(field.key);
   const notes = [
     target ? "required without --dry-run" : presence(field),
@@ -165,7 +166,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
     (example) =>
       `${example.description ? `  # ${example.description}\n` : ""}  ${exampleCall(cli.name, command, example.input).offered}`,
   );
-  const target = confirmedField(command);
+  const target = command.confirm?.target;
   return [
     `Usage: ${usage(cli.name, command)}`,
     target

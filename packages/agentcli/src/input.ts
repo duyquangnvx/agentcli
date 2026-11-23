@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
-import type { Compiled } from "./compile.ts";
+import type { Parsed } from "./command-line.ts";
+import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -97,8 +99,59 @@ export interface Input {
   readonly parsed: z.output<z.ZodObject>;
 }
 
-/** The command's input: `--input` merged under the flags, which win, then checked against the schema. */
+/** A destructive call names its Target in `--confirm`, unless it only previews. */
+function requireConfirm({ target }: Confirm, { values, switches }: Parsed, label: string): void {
+  if (switches.has("dryRun") || values[CONFIRM] !== undefined) return;
+  const form = confirmForm(target);
+  throw frameworkError(
+    "CONFIRMATION_REQUIRED",
+    `"${label}" deletes or irreversibly changes state, so it needs ${form}.`,
+    {
+      hint: `Run it with --dry-run to see what would change and get the call that makes it, or repeat the ${target.flag.slice(2)} it changes as ${form}.`,
+    },
+  );
+}
+
+/** `--confirm`, parsed through the Target's own schema, must equal the parsed Target. */
+function checkConfirm(
+  command: Compiled,
+  { target }: Confirm,
+  confirm: unknown,
+  { given, parsed }: Input,
+): void {
+  if (confirm === undefined) return;
+  const { key, flag } = target;
+  const restated = command.input.shape[key]?.safeParse(confirm);
+  if (restated?.success && isDeepStrictEqual(restated.data, parsed[key])) return;
+  throw frameworkError(
+    "CONFIRMATION_MISMATCH",
+    `--confirm ${JSON.stringify(confirm)} does not match the Target, ${flag} ${JSON.stringify(given[key])}.`,
+    {
+      hint: `Check which ${flag.slice(2)} you mean, then repeat it as --confirm.`,
+      details: { target: key, value: given[key], confirm },
+    },
+  );
+}
+
+/**
+ * The command's input: `--input` merged under the flags, which win, then checked against the schema.
+ * A destructive call's `--confirm` is required before `--input` is read and checked against the Target after.
+ */
 export async function inputOf(
+  command: Compiled,
+  call: Parsed,
+  label: string,
+  readStdin: ReadStdin,
+): Promise<Input> {
+  const { confirm } = command;
+  if (confirm) requireConfirm(confirm, call, label);
+  const { [CONFIRM]: restated, ...flags } = call.values;
+  const input = await merged(command, confirm ? flags : call.values, call.options.input, readStdin);
+  if (confirm) checkConfirm(command, confirm, restated, input);
+  return input;
+}
+
+async function merged(
   command: Compiled,
   values: Readonly<Record<string, unknown>>,
   spec: string | undefined,

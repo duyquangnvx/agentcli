@@ -144,6 +144,14 @@ export type Effect = "read" | "write" | "destructive";
 /** The field the framework adds to a destructive command's input, repeating its Target. */
 export const CONFIRM = "confirm";
 
+/** What a destructive command's `--confirm` repeats: its Target's input field. */
+export interface Confirm {
+  readonly target: FieldSpec;
+}
+
+/** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
+export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
+
 /** A resource's field on a Context, and the resource that fills it. */
 export type Used = readonly [key: string, resource: Resource];
 
@@ -169,6 +177,8 @@ export interface Compiled {
   /** The input schema the command is called with. */
   readonly input: z.ZodObject;
   readonly fields: readonly InputField[];
+  /** Set on a destructive command, whose call restates its Target in `--confirm`. */
+  readonly confirm: Confirm | undefined;
   /** Fields only a flag sets, never `--input`, as `confirm` restates the Target on the command line. */
   readonly flagOnly: readonly string[];
   readonly positionals: readonly string[];
@@ -393,6 +403,11 @@ function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
   }));
 }
 
+function confirmOf(definition: Command, fields: readonly InputField[]): Confirm | undefined {
+  const target = fields.find((field) => field.key === definition.target);
+  return definition.effect === "destructive" && target ? { target } : undefined;
+}
+
 /** A destructive command's input gains `confirm`. */
 function withConfirm(definition: Command, input: z.ZodObject): z.ZodObject {
   return definition.effect === "destructive" && definition.target !== undefined
@@ -569,6 +584,7 @@ export function compile(
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
+  const fields = inputFields(definition.input, input);
   return {
     ok: true,
     compiled: {
@@ -578,7 +594,8 @@ export function compile(
       target: definition.target,
       shape,
       input,
-      fields: inputFields(definition.input, input),
+      fields,
+      confirm: confirmOf(definition, fields),
       flagOnly: definition.effect === "destructive" ? [CONFIRM] : [],
       positionals: definition.positionals ?? [],
       errors,

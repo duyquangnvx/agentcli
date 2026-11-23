@@ -519,15 +519,6 @@ const carriedWords = (carried: Carried): string[] => [
 
 const shellLine = (words: readonly string[]): string => words.map(shellQuote).join(" ");
 
-/** The input field `--confirm` repeats, on a destructive command. */
-export const confirmedField = (command: Compiled): FieldSpec | undefined =>
-  command.effect === "destructive"
-    ? command.fields.find((field) => field.key === command.target)
-    : undefined;
-
-/** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
-export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
-
 const plainLine = (
   cliName: string,
   command: Compiled,
@@ -705,7 +696,7 @@ function handedInput(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const target = purpose.kind === "dryRun" ? confirmedField(command) : undefined;
+  const target = purpose.kind === "dryRun" ? command.confirm?.target : undefined;
   return target ? { ...input, [CONFIRM]: input[target.key] } : input;
 }
 

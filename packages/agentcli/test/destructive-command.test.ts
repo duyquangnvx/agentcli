@@ -229,6 +229,13 @@ test("a Target from --input is still restated in --confirm, and comes back as fl
   ).toEqual({ removed: 3 });
 });
 
+test("without --confirm, --input - is not read: stdin that is not JSON still fails as CONFIRMATION_REQUIRED", async () => {
+  const { cli, saved } = notes();
+  const { error } = await cli.run(["remove", "--input", "-"], { stdin: "not json" });
+  expect(error?.code).toBe("CONFIRMATION_REQUIRED");
+  expect(saved).toEqual([1, 2, 3]);
+});
+
 test("a ctx.fail run naming a destructive command hands back its dry run, never a confirmed call", async () => {
   const { remove } = notes();
   const cli = createCli({
