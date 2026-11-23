@@ -10,13 +10,13 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `DOCS_ENTRY`, `"README.md"`, and `normalizePackagePath(path)`, which drops `./` and a trailing slash from a path `package.json` declares, are exported from the kernel: the rules `createCli` and `skillHeaderOf` share. So is `AgentcliFields`, the Zod schema of the `agentcli.docs` and `agentcli.changelog` fields they both read.
 - A Skill folder may hold a `docs` folder of its own; `skillIssues`, `setup` and `update` no longer report it.
 - `agentcli.changelog` in `package.json` declares the CLI's changelog, one file in any format: `"agentcli": { "changelog": "CHANGELOG.md" }`. `createCli` reports, under `Invalid package.json:`, one that does not exist or is not a file, lies outside the package after following links, or that `files` does not ship, and `ctx.cli.changelog` holds its absolute path or `null`. Add it to `files`: npm ships `README.md` whatever `files` says, but not a changelog.
-- `--version` prints `changelog`, the declared changelog's absolute path or `null`, beside `version` and `docs`, and on a terminal a `changelog <path>` line after the `docs` line when there is one.
+- `--version`'s `changelog` is the declared changelog's absolute path or `null`. On a terminal `--version` prints `changelog <path>` on the line after `docs` when a changelog is declared.
 - `update` prints `changelog`, the absolute path of the changelog the version now installed declares, or `null` when it declares none or with `--dry-run`. `setup`'s output is unchanged.
 - `skillHeaderOf` of a package that declares a changelog adds `Read(//**/node_modules/<name>/<changelog>)` to `allowed-tools` and ends the body with a sentence telling the agent to read the file the `changelog` field names when asked what is new or after `update`. Paste the new header into each `SKILL.md`.
 
 ### Changed
 
-- **Breaking:** `--version` prints `{ "version", "docs" }` piped or with `--json`, with `docs` the docs folder's absolute path or `null`, instead of the bare version string. On a terminal it prints the version, then `docs <path>` on a second line when there is a docs folder. Read `.version` where a script read the string.
+- **Breaking:** `--version` prints `{ "version", "docs", "changelog" }` piped or with `--json`, with `docs` the docs folder's absolute path or `null`, instead of the bare version string. On a terminal it prints the version, then `docs <path>` on a second line when there is a docs folder. Read `.version` where a script read the string.
 - **Breaking:** `createCli` reports a declared docs folder without a `README.md` under `Invalid package.json:`. Add one: it is the file a Skill Header sends agents to first.
 - **Breaking:** `setup` and `update` copy each Skill as the package ships it, without linking the docs folder into it as `docs/`, so a Skill can no longer link `docs/<file>.md`. Point agents at the docs with the Skill Header instead. The first `update` replaces each copy an older `setup` placed, dropping its link.
 

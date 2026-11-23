@@ -270,7 +270,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `fetch(url, init)` | `fetch` with a deadline and failure classification. See [ctx.fetch](#ctxfetch). |
 | `openFile(path)` | A `File` for the path, read only when `fetch` sends it as a body or `FormData` part. A missing path fails as `FILE_NOT_FOUND` (exit 2), a folder as `NOT_A_FILE` (2), and an unreadable file as `FILE_ACCESS_DENIED` (5). Printed data shows a `File` as `{ name, size, type }`. |
 | `signal` | An `AbortSignal` that aborts when SIGINT or SIGTERM cancels the call. `ctx.fetch` already follows it; pass it to anything else that can be cancelled. |
-| `cli` | `{ name, version, packageDir, docs }`. The paths are absolute, or `null` when `createCli` got `version` instead of `packageDir`. |
+| `cli` | `{ name, version, packageDir, docs, changelog }`. The paths are absolute, or `null` when `createCli` got `version` instead of `packageDir`, and `docs` and `changelog` are `null` when `package.json` declares none. |
 | `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
 | `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
 | `page(items, cursor)` | List Commands only. |
