@@ -15,11 +15,14 @@ export const errnoOf = (error: unknown): string | undefined =>
 /** What stands where the store folder belongs: nothing, a real directory, or something else. */
 export type StoreFolder = "absent" | "folder" | "other";
 
+// ENOTDIR: a component above the folder is a file, so no folder can be there.
+const NOTHING_THERE: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+
 export const storeFolder = async (dir: string): Promise<StoreFolder> => {
   try {
     return (await lstat(dir)).isDirectory() ? "folder" : "other";
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return "absent";
+    if (NOTHING_THERE.has(errnoOf(error) ?? "")) return "absent";
     throw error;
   }
 };

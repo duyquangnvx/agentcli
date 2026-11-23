@@ -425,3 +425,24 @@ test("the store writes and clears a token set or device flow only inside locked"
   await store.locked((writer) => writer.clearTokens());
   expect(await store.tokens()).toBeNull();
 });
+
+test("a writer kept past its locked work refuses to write or clear", async () => {
+  const store = storeIn(authDir(await scratch()));
+  const kept = await store.locked(async (writer) => writer);
+  const set = { accessToken: "a-1", id: "set-1", afterRejection: false };
+  await expect(kept.writeTokens(set)).rejects.toThrow(/lock/);
+  await expect(kept.clearDevice()).rejects.toThrow(/lock/);
+  expect(await store.tokens()).toBeNull();
+});
+
+test("inspect reads a store whose folder's parent is a file as absent, without throwing", async () => {
+  const home = await scratch();
+  await writeFile(join(home, "config"), "");
+  const store = storeIn(join(home, "config", "auth"));
+  expect(await store.inspect()).toEqual({
+    folder: "absent",
+    tokens: { kind: "absent" },
+    device: { kind: "absent" },
+    lockDamaged: false,
+  });
+});

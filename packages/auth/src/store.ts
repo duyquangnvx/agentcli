@@ -110,7 +110,7 @@ export interface StoreCall {
   readonly signal: AbortSignal;
 }
 
-/** What `locked` hands its work: the only way to change the store. A clear returns the path an entry that was not a regular file was moved aside to, if any. */
+/** What `locked` hands its work: the only way to change the store, refusing once the work settles. A clear returns the path an entry that was not a regular file was moved aside to, if any. */
 export interface StoreWriter {
   writeTokens(set: TokenSet): Promise<void>;
   clearTokens(): Promise<string | null>;
@@ -126,45 +126,31 @@ export interface StoreInspection {
   readonly lockDamaged: boolean;
 }
 
-export interface TokenStore {
+/** The store read without its lock. */
+export interface StoreReader {
   /** The stored token set, null when there is none; a damaged one fails as `unreadable`. */
   tokens(): Promise<TokenSet | null>;
   /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
   device(): Promise<DeviceFlow | null>;
+  inspect(): Promise<StoreInspection>;
+}
+
+export interface TokenStore extends StoreReader {
   /** Runs `work` holding the lock, waiting for it until `signal` (the call's by default) aborts or the wait ends, which fails as `busy`. */
   locked<T>(work: (writer: StoreWriter) => Promise<T>, signal?: AbortSignal): Promise<T>;
-  inspect(): Promise<StoreInspection>;
   /** Removes an entry in the folder's place that is not a folder, and moves a damaged lock aside so it can be taken; returns the paths moved aside. */
   repair(): Promise<string[]>;
 }
 
-export function openStore(
-  dir: string,
-  { unreadable, busy }: StoreFailures,
-  { clock, signal }: StoreCall,
-): TokenStore {
+export function readStore(dir: string, unreadable: () => CliError): StoreReader {
   const read = async <T>(name: string, schema: z.ZodType<T>): Promise<T | null> => {
     const file = await inspectFile(dir, name, schema);
     if (file.kind === "damaged") throw unreadable();
     return file.kind === "found" ? file.value : null;
   };
-  const write = async (name: string, value: TokenSet | DeviceFlow): Promise<void> => {
-    await ensureDir(dir, unreadable);
-    await replaceWith(dir, name, JSON.stringify(value));
-  };
-  const clear = async (name: string): Promise<string | null> =>
-    (await isStoreDir(dir, unreadable)) ? removeEntry(dir, name, unreadable) : null;
-  const writer: StoreWriter = {
-    writeTokens: (set) => write(TOKENS_FILE, set),
-    clearTokens: () => clear(TOKENS_FILE),
-    writeDevice: (flow) => write(DEVICE_FILE, flow),
-    clearDevice: () => clear(DEVICE_FILE),
-  };
   return {
     tokens: () => read(TOKENS_FILE, TokenSetSchema),
     device: () => read(DEVICE_FILE, DeviceFlowSchema),
-    locked: (work, lockSignal = signal) =>
-      withLock(dir, { clock, signal: lockSignal, busy, unreadable }, () => work(writer)),
     inspect: async () => {
       const folder = await storeFolder(dir);
       return {
@@ -174,6 +160,43 @@ export function openStore(
         lockDamaged: folder === "folder" && (await lockDamaged(dir)),
       };
     },
+  };
+}
+
+export function openStore(
+  dir: string,
+  { unreadable, busy }: StoreFailures,
+  { clock, signal }: StoreCall,
+): TokenStore {
+  const write = async (name: string, value: TokenSet | DeviceFlow): Promise<void> => {
+    await ensureDir(dir, unreadable);
+    await replaceWith(dir, name, JSON.stringify(value));
+  };
+  const clear = async (name: string): Promise<string | null> =>
+    (await isStoreDir(dir, unreadable)) ? removeEntry(dir, name, unreadable) : null;
+  const writerUntil = (released: () => boolean): StoreWriter => {
+    const held = <T>(change: () => Promise<T>): Promise<T> =>
+      released()
+        ? Promise.reject(new Error("A store writer was used after its lock was released."))
+        : change();
+    return {
+      writeTokens: (set) => held(() => write(TOKENS_FILE, set)),
+      clearTokens: () => held(() => clear(TOKENS_FILE)),
+      writeDevice: (flow) => held(() => write(DEVICE_FILE, flow)),
+      clearDevice: () => held(() => clear(DEVICE_FILE)),
+    };
+  };
+  return {
+    ...readStore(dir, unreadable),
+    locked: (work, lockSignal = signal) =>
+      withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
+        let released = false;
+        try {
+          return await work(writerUntil(() => released));
+        } finally {
+          released = true;
+        }
+      }),
     repair: async () => {
       const folder = await storeFolder(dir);
       if (folder === "other") await rm(dir, { force: true });
