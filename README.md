@@ -17,4 +17,4 @@ pnpm check          # lint, typecheck, tests, and each packed package in a scrat
 pnpm build          # tsdown emits packages/agentcli/dist/
 ```
 
-Developing needs Node 22.18+, which runs the TypeScript in `scripts/` directly. Tests and typecheck resolve the kernel from its `source` export condition, so nothing needs a build first.
+Developing needs the Node version `devEngines` in `package.json` names, which runs the TypeScript in `scripts/` directly. Tests and typecheck resolve the kernel from its `source` export condition, so nothing needs a build first.

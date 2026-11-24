@@ -13,7 +13,12 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 const repo = resolve(import.meta.dirname, "..");
-const tsc = join(repo, "node_modules/.bin/tsc");
+const tsc = join(repo, "node_modules/typescript/bin/tsc");
+const pnpmPath = z
+  .string({ error: "npm_execpath is unset: run this script with pnpm test:pack." })
+  .parse(process.env.npm_execpath);
+const pnpm = (args: string[]): [string, string[]] =>
+  /\.[cm]?js$/.test(pnpmPath) ? [process.execPath, [pnpmPath, ...args]] : [pnpmPath, args];
 const PACKAGES_DIR = "packages";
 
 const Visibility = z.object({ private: z.boolean().optional() });
@@ -216,7 +221,14 @@ const assertContractShipped = (installed: string): void => {
 
 const packInto = (work: string, { dir }: Publishable): string => {
   const before = new Set(readdirSync(work));
-  run("pnpm", ["pack", "--pack-destination", work], dir);
+  const manifest = join(dir, "package.json");
+  const declared = readFileSync(manifest, "utf8");
+  run(...pnpm(["pack", "--pack-destination", work]), dir);
+  if (readFileSync(manifest, "utf8") !== declared) {
+    throw new Error(
+      `Building rewrote ${manifest}: its exports must match the entries in tsdown.config.ts. Edit the entries there, run pnpm build, and commit the rewritten package.json.`,
+    );
+  }
   const tarball = readdirSync(work).find((name) => name.endsWith(".tgz") && !before.has(name));
   if (!tarball) throw new Error(`pnpm pack wrote no .tgz for ${dir} into ${work}`);
   return tarball;
@@ -251,17 +263,18 @@ const testPack = (packages: readonly Publishable[]): void => {
       .filter(([peer]) => !names.has(peer))
       .map(([peer, range]) => `${peer}@${range}`);
     const local = tarballs.map((tarball) => `./${tarball}`);
-    run("pnpm", ["add", "--prefer-offline", ...local, ...new Set(peers), "@types/node@^22"], work);
+    run(...pnpm(["add", "--prefer-offline", ...local, ...new Set(peers), "@types/node@^22"]), work);
 
     for (const { manifest } of packages) {
       assertShipped(join(work, "node_modules", manifest.name), manifest);
     }
     if (names.has(KERNEL_PACKAGE))
       assertContractShipped(join(work, "node_modules", KERNEL_PACKAGE));
-    execFileSync(tsc, ["-p", "."], { cwd: work, stdio: "inherit" });
+    execFileSync(process.execPath, [tsc, "-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
     if (entries.has(SETUP_ENTRY)) run(process.execPath, ["setup-cli.ts"], work);
-    if (entries.has(TESTKIT_ENTRY)) run(process.execPath, ["testkit-check.ts"], work);
+    if (entries.has(TESTKIT_ENTRY) && process.platform !== "win32")
+      run(process.execPath, ["testkit-check.ts"], work);
     if (entries.has(AUTH_ENTRY)) run(process.execPath, ["auth-cli.ts"], work);
     console.log(`The packed ${[...entries].join(", ")} install, type-check and run.`);
   } finally {

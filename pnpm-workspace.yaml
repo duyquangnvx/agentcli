@@ -2,6 +2,9 @@ packages:
   - packages/*
   - examples/*
 
+# Install only versions published at least 3 days ago (in minutes).
+minimumReleaseAge: 4320
+
 allowBuilds:
   esbuild: true
   lefthook: true
