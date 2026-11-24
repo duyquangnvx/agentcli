@@ -36,6 +36,11 @@ AssertionError: expected [ 4, 1 ] to deeply equal [ +0, +0 ]
   It had 0 failures, 0 overlaps and 0 torn files. The longest wait was 0.8 s, or 1.6 s under a tight-loop reader.
 - On Windows, several concurrent renames of one name can each succeed by moving the same file in turn. `removeStaleGuard` is believed to still converge. The stress runs passed, but this is not proven.
 
-- [ ] The three tests pass on Windows and POSIX
-- [ ] ADR 0021
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] The three tests pass on Windows and POSIX
+- [x] ADR 0021
+- [x] An `## Unreleased` line in CHANGELOG
+
+## Comments
+
+- Confirmed: the pollers failure (`[4, 1]`) is gone with the retry alone, so it followed from `EPERM rename`.
+- A store file held past the deadline now fails a locked write `TOKEN_STORE_BUSY` (`StoreFileHeld`, mapped in `openStore().locked`), as the spec states; before, the raw `EPERM` surfaced as `INTERNAL`. A win32-only test in `lock.test.ts` holds `tokens.json` open to pin it.

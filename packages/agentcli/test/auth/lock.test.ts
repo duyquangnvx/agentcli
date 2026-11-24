@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
+  open,
   readdir,
   readFile,
   stat,
@@ -37,6 +38,7 @@ const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 const MODE_BITS = 0o777;
 const MS_PER_S = 1000;
 const TAKERS = 16;
+const HELD_PAST_DEADLINE_TEST_MS = 15_000;
 const busy = () => new CliError("TOKEN_STORE_BUSY", "The lock stayed held.");
 const unreadable = () => new CliError("TOKEN_STORE_UNREADABLE", "The store cannot be read.");
 const never = new AbortController().signal;
@@ -185,24 +187,40 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
-  "concurrent writes each use a temporary name of their own: one whole file is left, and no temporary file",
+test("concurrent writes each use a temporary name of their own: one whole file is left, and no temporary file", async () => {
+  const home = await scratch();
+  const sets = Array.from({ length: 20 }, (_, i) => ({
+    accessToken: `access-${i}-${"x".repeat(4096)}`,
+    id: "set-1",
+    afterRejection: false,
+  }));
+  await storeIn(authDir(home)).locked(async (writer) => {
+    await Promise.all(sets.map((set) => writer.writeTokens(set)));
+  });
+  expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
+  const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } });
+  expect(sets.map((set) => set.accessToken)).toContain(
+    (r.data as { token: string } | undefined)?.token,
+  );
+});
+
+test.runIf(process.platform === "win32")(
+  "a write to a tokens.json another program holds open past the retry deadline fails busy, leaving no temporary file",
   async () => {
     const home = await scratch();
-    const sets = Array.from({ length: 20 }, (_, i) => ({
-      accessToken: `access-${i}-${"x".repeat(4096)}`,
-      id: "set-1",
-      afterRejection: false,
-    }));
-    await storeIn(authDir(home)).locked(async (writer) => {
-      await Promise.all(sets.map((set) => writer.writeTokens(set)));
-    });
+    const set = { accessToken: "a-1", id: "set-1", afterRejection: false };
+    await writeTokens(authDir(home), set);
+    const held = await open(join(authDir(home), "tokens.json"), "r");
+    try {
+      await expect(writeTokens(authDir(home), set)).rejects.toMatchObject({
+        code: "TOKEN_STORE_BUSY",
+      });
+    } finally {
+      await held.close();
+    }
     expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
-    const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } });
-    expect(sets.map((set) => set.accessToken)).toContain(
-      (r.data as { token: string } | undefined)?.token,
-    );
   },
+  HELD_PAST_DEADLINE_TEST_MS,
 );
 
 test("a write whose rename fails leaves no temporary file behind", async () => {
@@ -267,7 +285,7 @@ test("the lock file is never empty: it appears with its whole record", async () 
   expect(JSON.parse(seen)).toMatchObject({ pid: process.pid, takenAt: EPOCH_MS });
 });
 
-testSkippedOnWindows("calls taking over one stale lock at once never both hold it", async () => {
+test("calls taking over one stale lock at once never both hold it", async () => {
   const home = await scratch();
   const clock: Clock = { now: () => Date.now(), sleep: () => delay(1) };
   await writeRecord(lockPath(authDir(home)), { pid: deadPid(), takenAt: clock.now() });
