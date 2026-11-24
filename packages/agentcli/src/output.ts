@@ -121,7 +121,8 @@ function bodyOf(failure: Failure): ErrorBody {
 function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
   try {
     return { line: JSON.stringify({ error: body }, describeBlob), body };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     const { details: _, ...kept } = body;
     return { line: JSON.stringify({ error: kept }), body: kept };
   }

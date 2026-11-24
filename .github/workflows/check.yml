@@ -40,7 +40,9 @@ jobs:
           node-version: lts/*
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
       - run: pnpm lint
+      - run: pnpm canaries
       - run: pnpm typecheck
       - run: pnpm exec vitest run --project unit
       - run: pnpm test:pack

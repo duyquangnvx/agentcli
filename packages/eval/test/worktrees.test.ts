@@ -70,13 +70,16 @@ ln -s "$(cd "${kernel}" && pwd)" examples/todo/${KERNEL}
   return { bin, dir };
 }
 
+const PS_NO_SUCH_PID = 1;
+
 const alive = (pid: number): boolean => {
   try {
     const state = execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
     return !state.trim().startsWith("Z");
-  } catch {
-    // ps exits 1 when no process has the pid.
-    return false;
+  } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === PS_NO_SUCH_PID)
+      return false;
+    throw error;
   }
 };
 

@@ -7,12 +7,18 @@ Greenfield with no deployments or users: change code directly. Breaking changes 
 ## Commands
 
 - The repo is a pnpm workspace: the one published package `@duyquangnvx/agentcli` in `packages/agentcli`, whose main entry is the kernel and whose subpaths `/setup`, `/auth` and `/testkit` (`checkConformance`) live in `src/setup/`, `src/auth/` and `src/testkit/`, the example CLIs in `examples/todo` and `examples/github`, and the private eval in `packages/eval`, which `pnpm eval run --dry-run` plans without spending quota. Lint, typecheck and tests run from the root.
-- `pnpm check` runs lint (Oxlint `--type-aware` and an oxfmt check), typecheck, Knip, tests, then `test:pack`, which installs the packed tarball in a scratch project and imports each entry. The pre-commit hook runs lint, typecheck and `pnpm test:hook`. CI, in `.github/workflows/check.yml`, runs `pnpm check` on Linux and macOS and a subset on Windows, where the suites that spawn real processes cannot run. Nothing in `pnpm check` runs the real eval.
-- `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm format` formats and applies lint fixes.
+- `pnpm check` runs every check, even after one fails: format, typecheck, lint, canaries, Knip, tests, publint and `test:pack`, which installs the packed tarball in a scratch project and imports each entry. Its last line is the verdict, `RESULT: PASS` or `RESULT: FAIL (<failed checks>)`; it must pass before work is done. `pnpm check:fast` runs typecheck and lint for a quick pass while working.
+- The pre-commit hook refuses partially staged files, then formats and lints the staged ones and runs typecheck and `pnpm test:hook`. CI, in `.github/workflows/check.yml`, runs `pnpm check` on Linux and macOS and a subset on Windows, where the suites that spawn real processes cannot run. Nothing in `pnpm check` runs the real eval.
+- `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm fix` formats and applies lint fixes.
+- `pnpm lint` fails only on violations over `lint-baseline.json`, which holds the comments written before `local/no-comments`, and on a baseline higher than the code: after removing a violation, run `pnpm lint:baseline` so the baseline shrinks with it. A comment forced by a dependency, platform or protocol goes in `lint/allowed-comments.json` with its reason.
 - An invariant that must hold for every input gets a fast-check property test in a `*.property.test.ts` beside the suite it belongs to, as `command-line.property.test.ts` and `env.property.test.ts` show.
-- The repo's own lint rules live in `lint-rules/`, each with cases in `lint-rules/rules.test.js`; a lesson a check can hold goes there.
+- The repo's own lint rules live in `lint/rules/`, each beside its `RuleTester` test; a lesson a check can hold goes there. Each rule in `.oxlintrc.json` has a file in `lint/canary/` that breaks it, named `<plugin>.<rule>.ts`, and `pnpm canaries` fails when a rule stops firing on its canary; a new rule gets its canary in the same change.
 - Relative imports end in `.ts`. `pnpm build` runs tsdown, which bundles the four entries into `packages/agentcli/dist/` and rewrites `package.json`'s `exports` from `tsdown.config.ts`. Tests, typecheck and the examples resolve the package through its `source` export condition, so they need no build.
 - A change a caller or author notices gets a line under `## Unreleased` in `CHANGELOG.md`, following the rules at its top.
+
+## Coding standards
+
+Follow [CODING_STANDARDS.md](CODING_STANDARDS.md).
 
 ## Autonomy
 

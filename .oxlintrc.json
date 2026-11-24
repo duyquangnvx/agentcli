@@ -1,11 +1,12 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],
-  "jsPlugins": ["./lint-rules/index.js"],
+  "jsPlugins": ["./lint/index.js"],
   "categories": { "correctness": "error", "suspicious": "error" },
   "options": { "reportUnusedDisableDirectives": "error" },
   "ignorePatterns": ["externals/**", ".scratch/**", ".claude/**", ".agents/**"],
   "rules": {
+    "local/no-comments": ["error", { "allowlist": "lint/allowed-comments.json" }],
     "local/no-path-in-regexp": "error",
     "local/no-recursive-readdir": "error",
     "local/no-url-pathname": "error",
@@ -23,13 +24,14 @@
       { "ts-expect-error": "allow-with-description", "ts-ignore": true }
     ],
     "typescript/no-floating-promises": "error",
+    "typescript/no-unnecessary-type-parameters": "error",
     "typescript/switch-exhaustiveness-check": [
       "error",
       { "considerDefaultExhaustiveForUnions": true }
     ],
     "typescript/only-throw-error": "error",
     "eslint/no-empty": ["error", { "allowEmptyCatch": false }],
-    "eslint/preserve-caught-error": "error",
+    "eslint/preserve-caught-error": ["error", { "requireCatchParameter": true }],
     "eslint/no-nested-ternary": "error",
     "eslint/no-param-reassign": "error",
     "eslint/no-underscore-dangle": ["error", { "allow": ["_zod"] }],
@@ -62,11 +64,11 @@
   },
   "overrides": [
     {
-      "files": ["packages/*/src/**"],
+      "files": ["packages/*/src/**", "lint/canary/local.no-process-env.ts"],
       "rules": { "local/no-process-env": "error" }
     },
     {
-      "files": ["packages/agentcli/src/**"],
+      "files": ["packages/agentcli/src/**", "lint/canary/local.no-json-parse.ts"],
       "rules": { "local/no-json-parse": "error" }
     },
     {
@@ -115,7 +117,7 @@
       }
     },
     {
-      "files": ["examples/**"],
+      "files": ["examples/**", "lint/canary/eslint.no-restricted-imports.ts"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
@@ -131,7 +133,7 @@
       }
     },
     {
-      "files": ["**/test/**", "lint-rules/**/*.test.js"],
+      "files": ["**/test/**", "lint/**/*.test.js"],
       "rules": {
         // Vitest types its asymmetric matchers (expect.any, expect.stringContaining) as any.
         "typescript/no-unsafe-assignment": "off",
@@ -157,7 +159,7 @@
       "rules": { "eslint/no-console": "off" }
     },
     {
-      "files": ["lint-rules/**"],
+      "files": ["lint/**/*.js"],
       "rules": {
         "typescript/no-unsafe-assignment": "off",
         "typescript/no-unsafe-member-access": "off",

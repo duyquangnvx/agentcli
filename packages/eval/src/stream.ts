@@ -245,7 +245,8 @@ function parseEvent(line: string): z.infer<typeof Event> | null {
   let json: unknown;
   try {
     json = JSON.parse(line);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return null;
   }
   const parsed = Event.safeParse(json);

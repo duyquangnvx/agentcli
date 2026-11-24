@@ -397,7 +397,8 @@ async function readStore(file: string): Promise<unknown> {
   }
   try {
     return JSON.parse(text);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return undefined;
   }
 }

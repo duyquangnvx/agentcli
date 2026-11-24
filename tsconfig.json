@@ -18,5 +18,12 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "packages/*/test", "examples", "scripts", "vitest.config.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "examples",
+    "scripts",
+    "lint/canary",
+    "vitest.config.ts"
+  ]
 }
