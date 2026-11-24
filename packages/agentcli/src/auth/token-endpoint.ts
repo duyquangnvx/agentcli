@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+
 import { z } from "zod";
+
 import type { CliError, Clock, CtxFetch } from "../index.ts";
 import { CLIENT_SETUP_HINT } from "./errors.ts";
 import { parseJson } from "./json.ts";

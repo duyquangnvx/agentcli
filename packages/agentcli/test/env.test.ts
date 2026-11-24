@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 
 let runs = 0;

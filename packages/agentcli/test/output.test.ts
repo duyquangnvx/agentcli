@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { CliError, createCli, defineCommand } from "../src/index.ts";
 
 const returning = (value: unknown) =>

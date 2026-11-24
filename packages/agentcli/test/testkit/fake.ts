@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { test as base } from "vitest";
 import { z } from "zod";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 
 export const SCHEMA = {
@@ -151,7 +153,7 @@ ${body}
 }
 
 export const test = base.extend<{ at: Scratch }>({
-  // biome-ignore lint/correctness/noEmptyPattern: vitest reads a fixture's dependencies from this destructuring.
+  // oxlint-disable-next-line eslint/no-empty-pattern -- vitest reads a fixture's dependencies from this destructuring.
   at: async ({}, use) => {
     const at = await scratch();
     try {

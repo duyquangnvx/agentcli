@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { BUG_HINT, classify, frameworkError } from "../src/errors.ts";
 import { CliError, createCli, defineCommand, type ErrorCodes } from "../src/index.ts";
 

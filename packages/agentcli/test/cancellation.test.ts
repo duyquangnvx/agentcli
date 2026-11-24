@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const ABORT_GRACE_MS = 2000;
@@ -49,7 +50,7 @@ test.each([
     const r = await call;
     expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
     expect(r.error?.message).toBe(`${method} ${API}/items was cancelled before it answered.`);
-    expect(r.stderr.split("\n").at(-1)).toMatch(new RegExp(`^\\{"error":\\{"code":"${code}"`));
+    expect(r.stderr.split("\n").at(-1)?.startsWith(`{"error":{"code":"${code}"`)).toBe(true);
   },
 );
 

@@ -1,6 +1,9 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
+import { urlOf } from "../fetch-input.ts";
 import { authDir, cli, EPOCH_MS, storeTokens } from "./fixture.ts";
 import { API_URL, REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
 import { expectSignedOut, HOUR_MS, runTwice, setUp } from "./stored.ts";
@@ -53,7 +56,7 @@ test("a rejected token that another call has already replaced fails TOKEN_REJECT
   };
   // Another call refreshes the set while this one's request is with the API.
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    if (String(input) === API_URL) await storeTokens(home, replaced);
+    if (urlOf(input) === API_URL) await storeTokens(home, replaced);
     return provider.fetch(input, init);
   };
   const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
@@ -119,7 +122,7 @@ test("a 401 after another call signed out fails AUTH_REQUIRED with a hint runnin
   const { home, time, provider } = await setUp(HOUR_MS);
   provider.revoke("secret-access-old");
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    if (String(input) === API_URL) await rm(join(authDir(home), "tokens.json"));
+    if (urlOf(input) === API_URL) await rm(join(authDir(home), "tokens.json"));
     return provider.fetch(input, init);
   };
   const r = await cli.run(["api"], { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });

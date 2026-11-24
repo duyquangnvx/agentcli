@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
+
 import { z } from "zod";
+
 import { errnoOf } from "./errors.ts";
 
 /** What a CLI knows about itself, on every command's `ctx.cli`. */
@@ -130,7 +132,7 @@ function readDocs(path: string): Docs {
   const files = readdirSync(path, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => entry.name)
-    .sort()
+    .toSorted()
     .map((name) => ({
       path: name,
       title: firstHeading(readFileSync(join(path, name), "utf8")),

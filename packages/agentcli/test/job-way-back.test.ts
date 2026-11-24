@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import { BUG_HINT } from "../src/errors.ts";
 import { CliError, type Clock, createCli, defineCommand } from "../src/index.ts";
 

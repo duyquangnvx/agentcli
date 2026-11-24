@@ -1,4 +1,5 @@
 import type { Clock } from "../../src/index.ts";
+import { formOf, urlOf } from "../fetch-input.ts";
 
 export const DEVICE_ENDPOINT = "https://id.example.com/device";
 export const TOKEN_ENDPOINT = "https://id.example.com/token";
@@ -235,9 +236,9 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
   };
 
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = String(input);
+    const url = urlOf(input);
     const method = init?.method ?? "GET";
-    const params = [...new URLSearchParams(String(init?.body ?? ""))];
+    const params = [...formOf(init?.body)];
     const body = Object.fromEntries(params);
     const headers = new Headers(init?.headers);
     const bearer = headers.get("authorization")?.replace(/^Bearer /, "");

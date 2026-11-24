@@ -1,4 +1,5 @@
 import { join } from "node:path";
+
 import { type CliInfo, configDir } from "../index.ts";
 
 /** The variables `auth`, `login`, `logout` and `status` read besides `tokenEnv`. */

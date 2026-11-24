@@ -1,9 +1,12 @@
 pre-commit:
   parallel: true
   jobs:
-    - name: biome
-      run: node_modules/.bin/biome check --write --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    - name: format
+      run: node_modules/.bin/biome format --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
+    - name: lint
+      glob: "*.{js,mjs,cjs,ts,mts,cts}"
+      run: node_modules/.bin/oxlint --type-aware --format=agent {staged_files}
     - name: typecheck
       glob: "*.{ts,tsx,mts,cts}"
       # Without this, a commit that only deletes TypeScript files still runs tsc.

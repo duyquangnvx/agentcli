@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
+
 import type { z } from "zod";
+
 import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
+import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
 export type ReadStdin = (() => Promise<string>) | undefined;
@@ -121,7 +124,7 @@ function checkConfirm(
 ): void {
   if (confirm === undefined) return;
   const { key, flag } = target;
-  const restated = command.input.shape[key]?.safeParse(confirm);
+  const restated = fieldSchema(command.input, key)?.safeParse(confirm);
   if (restated?.success && isDeepStrictEqual(restated.data, parsed[key])) return;
   throw frameworkError(
     "CONFIRMATION_MISMATCH",

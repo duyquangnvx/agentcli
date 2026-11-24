@@ -1,4 +1,5 @@
 import type { z } from "zod";
+
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
@@ -75,7 +76,7 @@ export interface ListShape {
 }
 
 /** `limit` and `cursor` as a List Command's `run` gets them. */
-// biome-ignore lint/style/useConsistentTypeDefinitions: an interface has no implicit index signature, so `run`'s input would stop fitting a plain input record.
+// oxlint-disable-next-line typescript/consistent-type-definitions -- an interface has no implicit index signature, so `run`'s input would stop fitting a plain input record.
 export type ListInput = {
   limit: number;
   cursor?: string | undefined;

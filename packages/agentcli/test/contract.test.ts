@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 import { codesOf, contractCodes, contractGlobalFlags, contractRows } from "./contract-codes.ts";
 
@@ -20,14 +22,14 @@ test("the contract's code table names each code once per declarer", async () => 
 });
 
 test("the contract's code table names only the framework and the library commands and Resource", async () => {
-  expect([...(await contractCodes()).keys()].sort()).toEqual(
-    ["auth", "framework", "login", "logout", "setup", "status", "update"].sort(),
+  expect([...(await contractCodes()).keys()].toSorted()).toEqual(
+    ["auth", "framework", "login", "logout", "setup", "status", "update"].toSorted(),
   );
 });
 
 test("the contract's Command Line section names exactly the global flags --schema publishes", async () => {
-  expect((await contractGlobalFlags()).sort()).toEqual(
-    Object.keys(cli.schema().globalFlags).sort(),
+  expect((await contractGlobalFlags()).toSorted()).toEqual(
+    Object.keys(cli.schema().globalFlags).toSorted(),
   );
 });
 

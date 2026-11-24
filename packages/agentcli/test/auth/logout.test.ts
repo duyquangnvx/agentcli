@@ -2,7 +2,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { oauth } from "../../src/auth/index.ts";
 import { createCli } from "../../src/index.ts";
 import {
@@ -18,6 +20,7 @@ import {
 import { DEVICE_ENDPOINT, fakeProvider, TOKEN_ENDPOINT } from "./provider.ts";
 
 // Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
+// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
 const LOGOUT = ["auth", "logout"];

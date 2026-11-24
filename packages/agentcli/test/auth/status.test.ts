@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { authDir, cli, fakeClock, noServer, scratch, storeTokens, TOKEN_ENV } from "./fixture.ts";
 
 const ACCESS = "secret-access-token";

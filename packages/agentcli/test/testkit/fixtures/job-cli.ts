@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../../../src/index.ts";
 
 const Deploy = z.object({ id: z.string(), state: z.enum(["running", "succeeded"]) });

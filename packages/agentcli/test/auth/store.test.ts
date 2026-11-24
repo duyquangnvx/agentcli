@@ -1,6 +1,8 @@
 import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { authDir, cli, scratch, storeTokens } from "./fixture.ts";
 
 const SECRET = "secret-access-token";

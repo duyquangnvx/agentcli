@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
+
 import { expect } from "vitest";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 import { check, SCHEMA, SPAWN_TEST_MS, test } from "./fake.ts";
 
@@ -51,8 +53,8 @@ test(
     const own = (argv: string[], times: number) => Array<string[]>(times).fill(argv);
     const OWN_STDIN_AND_CLOSED_PIPES = 4;
     const OWN_STDIN_AND_2_TO_1 = 3;
-    expect(jobCalls.map((c) => c.argv).sort()).toEqual(
-      [...own(STATUS, OWN_STDIN_AND_CLOSED_PIPES), ...own(START, OWN_STDIN_AND_2_TO_1)].sort(),
+    expect(jobCalls.map((c) => c.argv).toSorted()).toEqual(
+      [...own(STATUS, OWN_STDIN_AND_CLOSED_PIPES), ...own(START, OWN_STDIN_AND_2_TO_1)].toSorted(),
     );
   },
   SPAWN_TEST_MS,

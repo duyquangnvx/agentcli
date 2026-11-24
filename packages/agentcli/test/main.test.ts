@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 
 const LATE_LOG_MS = 10;

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { cli as todo } from "../../../examples/todo/cli.ts";
 import { add } from "../../../examples/todo/commands/add.ts";
 import { done } from "../../../examples/todo/commands/done.ts";
@@ -44,7 +45,9 @@ const expectedCall = (
 test("reads every example line the todo CLI renders as its example's input", async () => {
   const schema = Schema.parse((await todo.run(["--schema"])).data);
   const rendered = schema.commands.filter((command) => command.examples.length > 0);
-  expect(rendered.map((command) => command.command).sort()).toEqual(Object.keys(authored).sort());
+  expect(rendered.map((command) => command.command).toSorted()).toEqual(
+    Object.keys(authored).toSorted(),
+  );
   for (const { command, examples } of rendered) {
     const definition = authored[command];
     const inputs = definition?.examples ?? [];

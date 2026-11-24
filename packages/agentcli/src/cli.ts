@@ -1,4 +1,5 @@
 import { text } from "node:stream/consumers";
+import { isatty } from "node:tty";
 import { type CommandTree, isCommand } from "./command.ts";
 import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
@@ -373,7 +374,7 @@ export function createCli(config: CliConfig): Cli {
             flushed: () => settled(process.stderr),
           },
           {
-            isTTY: Boolean(process.stdout.isTTY),
+            isTTY: isatty(process.stdout.fd),
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),

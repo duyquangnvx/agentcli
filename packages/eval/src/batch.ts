@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { Clock } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+
 import { claudeArgs, type Spawned, spawnClaude } from "./claude.ts";
 import { installSkill, type SkillSource } from "./skill.ts";
 import { type BashCall, initProblemOfLine, readStream, type Trace } from "./stream.ts";
@@ -260,7 +262,7 @@ export async function inPool<T, R>(
 ): Promise<R[]> {
   const failed = new AbortController();
   const stop = AbortSignal.any([signal, failed.signal]);
-  const results: R[] = new Array(items.length);
+  const results = Array.from<R>({ length: items.length });
   const queue = [...items.entries()];
   const errors: unknown[] = [];
   const worker = async () => {

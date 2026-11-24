@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import type {
   AgainContext,
   ChangeEffect,
@@ -25,6 +26,7 @@ import {
   type Uses,
 } from "./resource.ts";
 import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
+import { fieldSchema } from "./shape.ts";
 
 /** Flags the framework owns. Input schemas may not use these keys. */
 export const GLOBAL_FLAGS = {
@@ -303,7 +305,7 @@ function jobOf(definition: Command): JobDecl {
   if (!isRecord(job)) return { kind: "malformed" };
   const { done } = job;
   if (typeof done === "function" && !("resume" in job)) {
-    return { kind: "done", done: (status) => done(status) === true };
+    return { kind: "done", done: (status) => Reflect.apply(done, undefined, [status]) === true };
   }
   if ("resume" in job && done === undefined) return { kind: "resume", resume: job.resume };
   return { kind: "malformed" };
@@ -387,7 +389,7 @@ function effectIssues(definition: Command, job: JobDecl): string[] {
 
 /** A destructive command's input as it is called: its own fields plus `confirm`, parsed by the Target's own schema. */
 function confirmed(input: z.ZodObject, target: string): z.ZodObject {
-  const schema = input.shape[target];
+  const schema = fieldSchema(input, target);
   if (!schema) throw new Error(`Target "${target}" was compiled without its input field.`);
   return input.extend({
     [CONFIRM]: schema

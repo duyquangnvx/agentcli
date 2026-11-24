@@ -1,4 +1,5 @@
 import type { z } from "zod";
+
 import type { Context } from "./command.ts";
 import {
   type Compiled,
@@ -189,7 +190,7 @@ export async function inScope(
     context: (uses) => ({
       ...valuesOf(uses),
       ...shared,
-      env: Object.assign({}, ...options.env.values()),
+      env: [...options.env.values()].reduce<EnvValues>((all, one) => ({ ...all, ...one }), {}),
       openFile,
     }),
     proceed() {
@@ -206,7 +207,7 @@ export async function inScope(
   };
   const close = (): Promise<void> => {
     closing ??= (async () => {
-      for (const each of [...created].reverse()) await disposeOne(each, log);
+      for (const each of created.toReversed()) await disposeOne(each, log);
     })();
     return closing;
   };

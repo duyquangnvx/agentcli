@@ -1,7 +1,9 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { expect } from "vitest";
+
 import { type Cli, createCli, type RunResult, replace } from "../../src/index.ts";
 import {
   type GlobalSetupOptions,

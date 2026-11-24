@@ -2,7 +2,9 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { beforeEach, expect, test } from "vitest";
+
 import { cli as todo } from "../cli.ts";
 
 const todos = [

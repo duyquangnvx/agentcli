@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import {
   cp,
   lstat,
   mkdir,
   readdir,
+  readFile,
   readlink,
   realpath,
   rename,
@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+
 import { skillNameOf } from "./declared.ts";
 import {
   deniedAsWriteDenied,
@@ -147,7 +148,7 @@ const pathsUnder = async (dir: string, below = ""): Promise<string[]> => {
 
 export async function hashOf(dir: string): Promise<string> {
   const hash = createHash("sha256");
-  const paths = (await pathsUnder(dir)).sort((a, b) => (a < b ? -1 : Number(a > b)));
+  const paths = (await pathsUnder(dir)).toSorted((a, b) => (a < b ? -1 : Number(a > b)));
   for (const path of paths) {
     const full = join(dir, path);
     const stats = await lstat(full);
@@ -155,7 +156,7 @@ export async function hashOf(dir: string): Promise<string> {
       hash.update(`l\0${path}\0${await readlink(full)}\0`);
     } else if (stats.isFile()) {
       hash.update(`f\0${path}\0${stats.size}\0`);
-      for await (const chunk of createReadStream(full)) hash.update(chunk);
+      hash.update(await readFile(full));
     } else {
       hash.update(`${stats.isDirectory() ? "d" : "o"}\0${path}\0`);
     }

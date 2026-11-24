@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { type CommandTree, createCli, defineCommand } from "../src/index.ts";
 
 const echo = <I extends z.ZodObject>(

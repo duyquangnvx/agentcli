@@ -43,7 +43,8 @@ function nonNullVariants(schema: JsonSchema): JsonSchema[] | undefined {
     return schemasIn(schema.anyOf).filter((variant) => variant.type !== "null");
   }
   if (!Array.isArray(schema.type)) return undefined;
-  return schema.type.filter((type) => type !== "null").map((type) => ({ ...schema, type }));
+  const types: readonly unknown[] = schema.type;
+  return types.filter((type) => type !== "null").map((type) => ({ ...schema, type }));
 }
 
 function kindOf(schema: JsonSchema | undefined): Kind {

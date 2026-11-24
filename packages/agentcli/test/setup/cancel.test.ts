@@ -2,8 +2,10 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_pr
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { afterEach, expect, test } from "vitest";
 import { z } from "zod";
+
 import { SCOPED, scratch, writePackage } from "./machine.ts";
 import { type Registry, type RegistryOptions, startRegistry, tarballOf } from "./registry.ts";
 
@@ -73,6 +75,7 @@ const until = async (ready: () => boolean, exited: Promise<unknown>): Promise<bo
   void exited.then(() => {
     done = true;
   });
+  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- the exited callback sets done between polls.
   while (!done) {
     if (ready()) return true;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));

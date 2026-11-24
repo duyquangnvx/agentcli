@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
+
 import { expect } from "vitest";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 import { SPAWN_TEST_MS, test } from "./fake.ts";
 

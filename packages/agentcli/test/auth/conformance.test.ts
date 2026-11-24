@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
+
 import { expect, test } from "vitest";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 
 const bin = fileURLToPath(new URL("./bin.ts", import.meta.url));

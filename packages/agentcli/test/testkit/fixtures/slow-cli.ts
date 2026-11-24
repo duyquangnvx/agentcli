@@ -1,6 +1,8 @@
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+
 import { z } from "zod";
+
 import { createCli, defineCommand, defineResource } from "../../../src/index.ts";
 
 const SLOW_MS = 6_000;

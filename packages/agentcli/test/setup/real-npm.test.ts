@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand, type RunResult } from "../../src/index.ts";
 import { globalSetup, npm } from "../../src/setup/index.ts";
 import { SCOPED, scratch, writePackage } from "./machine.ts";

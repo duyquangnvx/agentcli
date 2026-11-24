@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+
 import { cli, fakeClock, scratch } from "./fixture.ts";
 import { fakeProvider, type ProviderOptions } from "./provider.ts";
 

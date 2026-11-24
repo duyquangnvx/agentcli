@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import { type Clock, createCli, defineCommand, defineResource } from "../src/index.ts";
+import { urlOf } from "./fetch-input.ts";
 
 const API = "https://api.example.com";
 
@@ -36,7 +38,7 @@ function server(states: readonly string[], onCheck: (check: number) => void = ()
   const requests: string[] = [];
   let checks = 0;
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = String(input);
+    const url = urlOf(input);
     const method = init?.method ?? "GET";
     requests.push(`${method} ${url.slice(API.length)}`);
     if (method === "POST") return Response.json({ id: "d7" });
@@ -314,9 +316,7 @@ test("a check the server turns away after apply is no longer retryable: re-runni
   const { clock } = fakeClock();
   const { fetch } = server(["running"]);
   const busy: typeof globalThis.fetch = async (input, init) =>
-    String(input).includes("/deploys/")
-      ? new Response("busy", { status: 503 })
-      : fetch(input, init);
+    urlOf(input).includes("/deploys/") ? new Response("busy", { status: 503 }) : fetch(input, init);
   const { cli } = deploys();
   const r = await cli.run(["deploy", "create", "web"], { fetch: busy, clock, env });
   expect(r.exitCode).toBe(1);

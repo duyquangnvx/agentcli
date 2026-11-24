@@ -141,7 +141,8 @@ export async function call(
   }
   const group = child.pid;
   if (group === undefined) {
-    const [error]: unknown[] = await once(child, "error");
+    const emitted: readonly unknown[] = await once(child, "error");
+    const [error] = emitted;
     throw cannotRun(error);
   }
   if (condition === "stdout-closed") child.stdout.destroy();
@@ -179,7 +180,10 @@ export async function call(
     closing,
     timeout,
     Promise.race([stdout.overflowed, stderr.overflowed]).then(
-      (stream): Ending => ({ kind: "overflowed", stream }),
+      (stream): Ending => ({
+        kind: "overflowed",
+        stream,
+      }),
     ),
   ]).finally(() => {
     clearTimeout(timer);

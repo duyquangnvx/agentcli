@@ -13,7 +13,9 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+
 import { expect, test } from "vitest";
+
 import {
   LOCK_POLL_MS,
   LOCK_STALE_MS,
@@ -27,6 +29,7 @@ import { CliError, type Clock } from "../../src/index.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 
 // Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
+// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
 // Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.

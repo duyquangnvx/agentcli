@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+
 import type { Exited } from "../../src/testkit/call.ts";
 import type { Finding } from "../../src/testkit/findings.ts";
 import { judge } from "../../src/testkit/judge.ts";
@@ -176,11 +177,13 @@ describe("error-line", () => {
         },
       ],
     ],
-    ...[
-      ["a key beside error", { error: NOT_FOUND, next: { command: "fake show b" } }],
-      ["a hint that is not a string", { error: { ...NOT_FOUND, hint: 1 } }],
-      ["a retryable that is not a boolean", { error: { ...NOT_FOUND, retryable: "no" } }],
-    ].map(([what, line]): Row => {
+    ...(
+      [
+        ["a key beside error", { error: NOT_FOUND, next: { command: "fake show b" } }],
+        ["a hint that is not a string", { error: { ...NOT_FOUND, hint: 1 } }],
+        ["a retryable that is not a boolean", { error: { ...NOT_FOUND, retryable: "no" } }],
+      ] as const
+    ).map(([what, line]): Row => {
       const text = JSON.stringify(line);
       return [
         `an Error Line with ${what}`,

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 
 const add = defineCommand({

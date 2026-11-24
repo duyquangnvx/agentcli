@@ -71,6 +71,5 @@
       }
     }
   ],
-  "plugins": ["./lint-rules/no-recursive-readdir.grit"],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

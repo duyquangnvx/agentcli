@@ -1,4 +1,5 @@
 import type { z } from "zod";
+
 import type { FailOptions } from "./command.ts";
 import type { CliError, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";

@@ -1,5 +1,7 @@
 import { join } from "node:path";
+
 import { expect } from "vitest";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 import {
   check,
@@ -28,7 +30,7 @@ process.stdin.on("end", () => out("{}"));`;
     const grandchildren = await pidsIn(pids);
     try {
       expect(ran).toEqual(PASSING);
-      expect(failures.map((f) => [f.check, f.argv]).sort()).toEqual([
+      expect(failures.map((f) => [f.check, f.argv]).toSorted()).toEqual([
         ["stdin-closed", ["make", "--dry-run"]],
         ["stdin-closed", ["show", "a b"]],
         ["stdin-closed", ["wipe", "--dry-run", "x"]],
@@ -99,7 +101,7 @@ test(
       (await exampleCalls(at))
         .filter((c) => c.stdin === "eof")
         .map((c) => c.argv)
-        .sort(),
+        .toSorted(),
     ).toEqual([
       ["make", "--dry-run"],
       ["wipe", "--dry-run", "x"],

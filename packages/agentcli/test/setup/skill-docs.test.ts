@@ -1,7 +1,9 @@
 import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 // An older setup recorded each copy's hash with the docs link inside; only the hash function can reproduce it.
 import { hashOf } from "../../src/setup/skills.ts";
 import { DOCS, isGone, readJson, runOn, setUpAt, skillText } from "./machine.ts";
