@@ -134,12 +134,20 @@ export async function assertShipped(skills: readonly SkillPlace[]): Promise<void
   }
 }
 
+const pathsUnder = async (dir: string, below = ""): Promise<string[]> => {
+  const entries = await readdir(join(dir, below), { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(below, entry.name);
+      return entry.isDirectory() ? [path, ...(await pathsUnder(dir, path))] : [path];
+    }),
+  );
+  return nested.flat();
+};
+
 export async function hashOf(dir: string): Promise<string> {
   const hash = createHash("sha256");
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-  const paths = entries
-    .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
-    .sort((a, b) => (a < b ? -1 : Number(a > b)));
+  const paths = (await pathsUnder(dir)).sort((a, b) => (a < b ? -1 : Number(a > b)));
   for (const path of paths) {
     const full = join(dir, path);
     const stats = await lstat(full);
