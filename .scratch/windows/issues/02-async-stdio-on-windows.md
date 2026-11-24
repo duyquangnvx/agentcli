@@ -17,7 +17,7 @@ Node 24.21's `net.Socket` constructor has a branch for fd 1/2 on Windows pipes: 
 
 A preload doing step 1 made the fixture print `"done"` at 653 ms and exit 0 at 1165 ms with stderr stalled. A Python caller and an `overlapped` stdio caller gave the same result. Under `2>&1`, the order of log, Framework Line, then data held. With stderr closed, it surfaced the `EAGAIN` exit 1 that step 2 fixes. Public routes failed: `fs.write(2)` and a Worker make `process.exit` wait on the blocked write, and `net.Socket({ fd: 2 })` takes the synchronous branch.
 
-- [ ] Both stalled-pipe tests pass on Windows and POSIX
-- [ ] A call with a closed stderr exits 0 on Windows
-- [ ] ADR 0020
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Both stalled-pipe tests pass on Windows and POSIX
+- [x] A call with a closed stderr exits 0 on Windows
+- [x] ADR 0020
+- [x] An `## Unreleased` line in CHANGELOG

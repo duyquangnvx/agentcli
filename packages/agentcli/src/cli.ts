@@ -6,7 +6,7 @@ import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
-import { classify, errnoOf, type WayBack } from "./errors.ts";
+import { classify, type WayBack } from "./errors.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -31,6 +31,7 @@ import {
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
+import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
@@ -346,8 +347,8 @@ export function createCli(config: CliConfig): Cli {
     },
 
     async main(argv = process.argv.slice(2)) {
-      dropEpipe(process.stdout);
-      dropEpipe(process.stderr);
+      guardOutput(process.stdout);
+      guardOutput(process.stderr);
       const cancel = new AbortController();
       // A second signal means the caller will not wait for dispose.
       const onSignal = (signal: SignalName) => {
@@ -394,17 +395,6 @@ export function createCli(config: CliConfig): Cli {
       }
     },
   };
-}
-
-const guarded = new WeakSet<NodeJS.WriteStream>();
-
-// A reader that closes the pipe early, such as `| head`, has what it wanted; the call keeps its own exit code.
-function dropEpipe(stream: NodeJS.WriteStream): void {
-  if (guarded.has(stream)) return;
-  guarded.add(stream);
-  stream.on("error", (error) => {
-    if (errnoOf(error) !== "EPIPE") throw error;
-  });
 }
 
 /** How long output waits for a reader to take what was written before it, so one that never reads cannot hold the call. */

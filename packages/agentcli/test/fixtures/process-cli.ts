@@ -55,6 +55,12 @@ const cli = createCli({
         return "done";
       },
     }),
+    spill: defineCommand({
+      description: "Return more data than a pipe holds.",
+      input: z.object({}),
+      examples: [{ input: {} }],
+      run: () => "-".repeat(FLOOD),
+    }),
     linger: defineCommand({
       description: "Return data, with a resource whose dispose never ends.",
       input: z.object({}),
