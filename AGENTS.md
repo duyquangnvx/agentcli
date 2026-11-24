@@ -41,21 +41,11 @@ A: The user approves the spec and every merge.
 - `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`. Its options are the call's surroundings: `env` (default empty), `envFile` (unset, none is read), `stdin` for `--input -`, and `isTTY: true` for the text a person reads. `examples/todo/test/todo.test.ts` shows it.
 - `pnpm test:pack` installs the packed tarball in a scratch project, then type-checks and imports each entry. `pnpm pack --dry-run` in `packages/agentcli` lists the files it ships; the release adds the root `CHANGELOG.md` to the tarball.
 
-## Agent skills
+## Issues
 
-### Issue tracker
+Issues opened under `.scratch/` before the move to the Issue hub stay there until done.
 
-Issues and specs live in the Issue hub (`duyquangnvx/issues` on GitHub) under the label `repo:agentcli`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-When triaging an issue, apply the hub label for its role in `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-When naming a concept, use the term `GLOSSARY.md` gives; when making a decision worth recording, write an ADR in `docs/adr/`. See `docs/agents/domain.md`.
-
-### Repo skills
+## Repo skills
 
 `agent-friendly-cli` lives in `.agents/skills/`, and `.claude/skills/` links to it. It is the yardstick each agentcli feature must serve.
 
