@@ -64,6 +64,10 @@
   },
   "overrides": [
     {
+      "files": ["**/*.ts", "**/*.mts"],
+      "rules": { "local/relative-import-ts": "error" }
+    },
+    {
       "files": ["packages/*/src/**", "lint/canary/local.no-process-env.ts"],
       "rules": { "local/no-process-env": "error" }
     },
