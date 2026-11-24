@@ -22,7 +22,7 @@ const GIT_NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 // .git, and the example runs from source, so nothing needs a build.
 const INSTALL_ARGS = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
 
-export type Tools = Readonly<{
+type Tools = Readonly<{
   git: string;
   repo: string;
   env: Readonly<Record<string, string>>;

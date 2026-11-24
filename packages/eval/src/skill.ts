@@ -11,7 +11,7 @@ const Declaration = z.looseObject({
   agentcli: z.looseObject({ docs: z.string().min(1).optional() }).optional(),
 });
 
-export interface SkillFolder {
+interface SkillFolder {
   readonly name: string;
   readonly path: string;
 }

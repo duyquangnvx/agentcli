@@ -85,7 +85,7 @@ export type ListInput = {
 };
 
 /** A List Command's input as it is called: its own fields plus `limit` and `cursor`. */
-export type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
+type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
   I["shape"] & ListShape,
   I["_zod"]["config"]
 >;
@@ -123,7 +123,7 @@ export class Resume<S extends z.ZodObject = z.ZodObject> {
  * A read command, as a write job names its status command in `job.resume`. That it is a read job is checked by
  * `createCli`: `done` is a callback TypeScript types from context, so whether a definition has `job` cannot be inferred.
  */
-export interface StatusCommand<SI extends z.ZodObject> {
+interface StatusCommand<SI extends z.ZodObject> {
   readonly kind: "command";
   readonly input: SI;
   readonly effect?: "read";
@@ -195,7 +195,7 @@ export type TargetOf<I extends z.ZodObject> = {
   string;
 
 /** What makes a read command a read job: `done` says whether a status `run` returned is final. */
-export interface JobDone<O extends z.ZodType> {
+interface JobDone<O extends z.ZodType> {
   done(status: z.output<O>): boolean;
 }
 

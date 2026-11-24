@@ -50,7 +50,7 @@ export function noServer() {
   return { fetch, requests };
 }
 
-export const { login, logout, status, auth } = oauth({
+const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
   scope: "read write",
   metadata: {

@@ -233,7 +233,7 @@ const jobShape = (): JobShape => ({
 });
 
 /** A command compiled, or why its definition cannot be. */
-export type Compilation =
+type Compilation =
   | { readonly ok: true; readonly compiled: Compiled }
   | { readonly ok: false; readonly issues: readonly string[] };
 
@@ -557,7 +557,7 @@ function definitionIssues(
  * Compiles one definition. `statusOf` finds a write job's status command among those already compiled.
  * A write job joins its status command's env, Error Codes and resources, so one scope serves both.
  */
-export function compile(
+function compile(
   definition: Command,
   path: readonly string[],
   statusOf: (definition: unknown) => Compiled | undefined = () => undefined,

@@ -13,7 +13,7 @@ A TypeScript framework for CLIs that coding agents write and agents call. The pa
 
 ```sh
 pnpm install
-pnpm check          # lint, typecheck, tests, and each packed package in a scratch project
+pnpm check          # lint, typecheck, Knip, tests, and each packed package in a scratch project
 pnpm build          # tsdown emits packages/agentcli/dist/
 ```
 

@@ -3,7 +3,7 @@ import { oauth } from "@duyquangnvx/agentcli/auth";
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";
 
-export const GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
+const GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
 
 // GitHub has no RFC 7009 revocation endpoint, so `logout` only clears the stored sign-in.
 export const { login, logout, status, auth } = oauth({

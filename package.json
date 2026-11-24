@@ -12,7 +12,8 @@
     "example": "node --conditions=source examples/todo/todo.ts",
     "example:github": "node --conditions=source examples/github/gh-agent.ts",
     "eval": "node --conditions=source packages/eval/src/main.ts",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:pack",
+    "knip": "knip",
+    "check": "pnpm lint && pnpm typecheck && pnpm knip && pnpm test && pnpm test:pack",
     "build": "pnpm -r build",
     "release": "node scripts/release.ts",
     "prepare": "lefthook install"

@@ -7,7 +7,7 @@ export const ExitCode = {
   permission: 5,
 } as const;
 
-export type FailureClass = Exclude<keyof typeof ExitCode, "ok">;
+type FailureClass = Exclude<keyof typeof ExitCode, "ok">;
 
 export interface ErrorCodeDef {
   readonly exit: FailureClass;
@@ -155,7 +155,7 @@ export type WayBack =
 /** The Error Line code of a call cancelled past its grace after it started a job; its exit code is the signal's. */
 export const CANCELLED = "CANCELLED";
 
-export const wayBackHint = (way: WayBack): string =>
+const wayBackHint = (way: WayBack): string =>
   way.kind === "line"
     ? `The job was started; check on it with: ${way.line}`
     : `The job was started; check on it with "${way.command}" and the input in details.job.`;

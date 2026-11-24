@@ -105,7 +105,7 @@ export const placesOf = (
     };
   });
 
-export const exists = async (path: string): Promise<boolean> => {
+const exists = async (path: string): Promise<boolean> => {
   try {
     await lstat(path);
     return true;

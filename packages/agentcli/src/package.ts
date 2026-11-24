@@ -17,7 +17,7 @@ export interface CliInfo {
   readonly changelog: string | null;
 }
 
-export interface DocFile {
+interface DocFile {
   /** Relative to the docs folder. */
   readonly path: string;
   /** The file's first heading, or null when it has none. */

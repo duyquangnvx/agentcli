@@ -11,9 +11,9 @@ import {
   unruled,
 } from "./token-endpoint.ts";
 
-export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 /** RFC 8628 §3.2: the interval when the provider sends none, and what `slow_down` adds to it (§3.5). */
-export const DEFAULT_INTERVAL_S = 5;
+const DEFAULT_INTERVAL_S = 5;
 export const SLOW_DOWN_S = 5;
 
 export interface Client {

@@ -5,6 +5,7 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true,
+    "noUnusedLocals": true,
     "target": "es2023",
     "lib": ["es2023"],
     "module": "nodenext",

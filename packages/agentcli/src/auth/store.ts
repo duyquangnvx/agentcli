@@ -121,7 +121,7 @@ export interface StoreWriter {
 }
 
 /** The store as it stands, read without throwing. */
-export interface StoreInspection {
+interface StoreInspection {
   readonly folder: StoreFolder;
   readonly tokens: StoreFile<TokenSet>;
   readonly device: StoreFile<DeviceFlow>;

@@ -5,9 +5,9 @@ export const DEFAULT_WAIT_S = 600;
 export const MAX_WAIT_S = 600;
 
 /** The sleep after the first check; each later one doubles, up to `POLL_MAX_MS`. */
-export const POLL_START_MS = 1000;
+const POLL_START_MS = 1000;
 
-export const POLL_MAX_MS = 10_000;
+const POLL_MAX_MS = 10_000;
 
 const MS_PER_S = 1000;
 

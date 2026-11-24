@@ -197,7 +197,7 @@ export function readStream(lines: readonly string[], mode: Mode, skills: readonl
   };
 }
 
-export type BashResult =
+type BashResult =
   | { readonly kind: "result"; readonly isError: boolean; readonly text: string }
   | { readonly kind: "missing" }
   | { readonly kind: "malformed" };

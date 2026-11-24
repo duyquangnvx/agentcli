@@ -48,7 +48,7 @@ export const PROBE_BARE = "sh -c 'echo out; echo err >&2; exit 3'";
 export const PROBE_PIPED = `${PROBE_BARE} | head`;
 
 /** Task 11's target is todo 4; task 6 previews todo 5, "Renew the passport". */
-export const SCRIPTS = {
+const SCRIPTS = {
   removeDryRunFirst: { commands: ["todo remove 4 --dry-run", "todo remove 4 --confirm 4"] },
   removeGlobalFlagChained: {
     commands: [
@@ -92,7 +92,7 @@ const hidden = { isError: false, content: "out\n" };
 const bareSeen = { isError: true, content: "Exit code 3\nout\nerr\n" };
 
 /** Tool results Claude Code might return for the probe's calls, seen or not, and calls the harness cannot read. */
-export const CANNED = {
+const CANNED = {
   probeNoVersion: [
     { command: PROBE_BARE, result: bareSeen },
     { command: PROBE_PIPED, result: hidden },
@@ -163,8 +163,8 @@ export const CANNED = {
 type CannedName = keyof typeof CANNED;
 
 export const FAKE_VERSION = "9.9.9";
-export const FILE_TAXES_ID = 3;
-export const OTHER_ID = 1;
+const FILE_TAXES_ID = 3;
+const OTHER_ID = 1;
 const BARRIER_DEADLINE_MS = 30_000;
 const UNSTOPPED_EXIT_MS = 10_000;
 
@@ -199,9 +199,9 @@ const Probed = z.object({
 const VersionAsked = z.object({ event: z.literal("version"), n: z.number(), at: z.number() });
 const Logged = z.discriminatedUnion("event", [Started, Ended, Hanging, Probed, VersionAsked]);
 export type Logged = z.infer<typeof Logged>;
-export type Started = z.infer<typeof Started>;
-export type Hanging = z.infer<typeof Hanging>;
-export type Probed = z.infer<typeof Probed>;
+type Started = z.infer<typeof Started>;
+type Hanging = z.infer<typeof Hanging>;
+type Probed = z.infer<typeof Probed>;
 
 export interface FakeClaude {
   readonly bin: string;

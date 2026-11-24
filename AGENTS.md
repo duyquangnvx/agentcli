@@ -7,8 +7,9 @@ Greenfield with no deployments or users: change code directly. Breaking changes 
 ## Commands
 
 - The repo is a pnpm workspace: the one published package `@duyquangnvx/agentcli` in `packages/agentcli`, whose main entry is the kernel and whose subpaths `/setup`, `/auth` and `/testkit` (`checkConformance`) live in `src/setup/`, `src/auth/` and `src/testkit/`, the example CLIs in `examples/todo` and `examples/github`, and the private eval in `packages/eval`, which `pnpm eval run --dry-run` plans without spending quota. Lint, typecheck and tests run from the root.
-- `pnpm check` runs lint, typecheck, tests, then `test:pack`, which installs the packed tarball in a scratch project and imports each entry. The pre-commit hook runs lint, typecheck and `pnpm test:hook`. CI, in `.github/workflows/check.yml`, runs `pnpm check` on Linux and macOS and a subset on Windows, where the suites that spawn real processes cannot run. Nothing in `pnpm check` runs the real eval.
-- `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test.
+- `pnpm check` runs lint (Oxlint `--type-aware` and an oxfmt check), typecheck, Knip, tests, then `test:pack`, which installs the packed tarball in a scratch project and imports each entry. The pre-commit hook runs lint, typecheck and `pnpm test:hook`. CI, in `.github/workflows/check.yml`, runs `pnpm check` on Linux and macOS and a subset on Windows, where the suites that spawn real processes cannot run. Nothing in `pnpm check` runs the real eval.
+- `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm format` formats and applies lint fixes.
+- The repo's own lint rules live in `lint-rules/`, each with cases in `lint-rules/rules.test.js`; a lesson a check can hold goes there.
 - Relative imports end in `.ts`. `pnpm build` runs tsdown, which bundles the four entries into `packages/agentcli/dist/` and rewrites `package.json`'s `exports` from `tsdown.config.ts`. Tests, typecheck and the examples resolve the package through its `source` export condition, so they need no build.
 - A change a caller or author notices gets a line under `## Unreleased` in `CHANGELOG.md`, following the rules at its top.
 

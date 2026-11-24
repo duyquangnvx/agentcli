@@ -46,14 +46,14 @@ export const SCHEMA = {
   ],
 };
 
-export const UNGUARDED_USAGE = `
+const UNGUARDED_USAGE = `
 if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
 if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
   fail("UNKNOWN_COMMAND", 2);
   process.exit();
 }`;
 
-export const CONFIRMATION_GUARD = `
+const CONFIRMATION_GUARD = `
 const flags = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 if (destructive.includes(argv[0]) && !flags.includes("--dry-run") && !flags.includes("--confirm")) {
   fail("CONFIRMATION_REQUIRED", 2);
@@ -91,7 +91,7 @@ export interface Scratch {
   remove(): Promise<void>;
 }
 
-export async function scratch(): Promise<Scratch> {
+async function scratch(): Promise<Scratch> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "testkit-fake-")));
   const log = join(dir, "calls.ndjson");
   return {
@@ -181,7 +181,7 @@ export const PASSING = [
 export const check = async (at: Scratch, body: string, options?: FakeOptions) =>
   checkConformance({ command: await at.fake(body, options) });
 
-export const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
+const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
 
 export const exampleCalls = async (at: Scratch): Promise<Logged[]> =>
   (await at.calls()).filter((c) => EXAMPLE_COMMANDS.has(c.argv[0] ?? ""));

@@ -1,7 +1,7 @@
-export const DEVICE_CODE_URL = "https://github.com/login/device/code";
-export const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const DEVICE_CODE_URL = "https://github.com/login/device/code";
+const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 export const VERIFICATION_URI = "https://github.com/login/device";
-export const USER_URL = "https://api.github.com/user";
+const USER_URL = "https://api.github.com/user";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_GRANT = "refresh_token";
 
@@ -17,7 +17,7 @@ const formOf = (body: RequestInit["body"]): URLSearchParams => {
 
 /** GitHub's documented lifetimes, in seconds: a device code, a GitHub App user token and its refresh token. */
 export const DEVICE_CODE_EXPIRES_S = 900;
-export const DEVICE_INTERVAL_S = 5;
+const DEVICE_INTERVAL_S = 5;
 export const ACCESS_TOKEN_EXPIRES_S = 28_800;
 const REFRESH_TOKEN_EXPIRES_S = 15_897_600;
 const SLOW_DOWN_S = 5;
@@ -40,7 +40,7 @@ export interface UserAnswer {
   readonly headers: Readonly<Record<string, string>>;
 }
 
-export interface SentRequest {
+interface SentRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Headers;

@@ -3,7 +3,7 @@ import { openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import { type RefreshClient, refreshTokenSet } from "./token-endpoint.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
-export const REFRESH_MARGIN_S = 60;
+const REFRESH_MARGIN_S = 60;
 const MS_PER_S = 1000;
 
 // The kernel refuses a POST from plan before sending it: plan may only read (ADR 0001), so a refresh asked for there changes nothing.
@@ -19,7 +19,7 @@ export interface Auth {
 }
 
 /** The failures `auth` raises, each made by the Resource's `fail` captured in `create`. */
-export interface AuthFailures {
+interface AuthFailures {
   readonly signedOut: () => CliError;
   readonly signInAgain: () => CliError;
   readonly rejected: () => CliError;

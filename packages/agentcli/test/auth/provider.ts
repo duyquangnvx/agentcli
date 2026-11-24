@@ -3,7 +3,7 @@ import { formOf, urlOf } from "../fetch-input.ts";
 
 export const DEVICE_ENDPOINT = "https://id.example.com/device";
 export const TOKEN_ENDPOINT = "https://id.example.com/token";
-export const REVOCATION_ENDPOINT = "https://id.example.com/revoke";
+const REVOCATION_ENDPOINT = "https://id.example.com/revoke";
 export const VERIFICATION_URI = "https://id.example.com/activate";
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export const REFRESH_GRANT = "refresh_token";
@@ -46,7 +46,7 @@ export interface ProviderOptions {
   readonly github?: boolean;
 }
 
-export interface SentRequest {
+interface SentRequest {
   readonly url: string;
   readonly method: string;
   readonly body: Readonly<Record<string, string>>;

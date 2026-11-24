@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 export const CALL_DEADLINE_MS = 10_000;
-export const KILL_GRACE_MS = 5_000;
+const KILL_GRACE_MS = 5_000;
 export const OUTPUT_LIMIT_BYTES: number = 4 * 1024 * 1024;
 const SETTLE_AFTER_KILL_MS = 2_000;
 const GROUP_POLL_MS = 25;
@@ -24,7 +24,7 @@ const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
 
 export type Stream = "stdout" | "stderr";
 
-export type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
+type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 
 export interface CallOptions {
   readonly condition?: Condition;

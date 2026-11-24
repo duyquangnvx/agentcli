@@ -16,11 +16,11 @@ export interface Verdict {
 }
 
 /** A folder of the run's own, outside the Agent's working directory, where a task keeps the state it scores. */
-export interface RunState {
+interface RunState {
   readonly dir: string;
 }
 
-export interface Finished extends RunState {
+interface Finished extends RunState {
   /** The Agent's last `ANSWER:` line, without the prefix; null when it gave none. */
   readonly answer: string | null;
 }
@@ -32,7 +32,7 @@ export interface ShellCall {
 }
 
 /** What a run records from its Bash calls beside its score, never scored; null when it has nothing to say. */
-export interface Observation {
+interface Observation {
   readonly label: string;
   readonly observe: (calls: readonly ShellCall[]) => boolean | null;
 }
