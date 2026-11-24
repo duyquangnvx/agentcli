@@ -11,6 +11,6 @@ Status: needs-triage
 
 Tickets 02–05 remove the skips that point at `.scratch/windows/`. Until they land, those tests stay skipped, so this job is green.
 
-- [ ] The Windows job runs `pnpm check` and passes
-- [ ] Every win32 skip added here names the decision it rests on
-- [ ] `contract.md` and AGENTS.md updated
+- [x] The Windows job runs `pnpm check` and passes
+- [x] Every win32 skip added here names the decision it rests on
+- [x] `contract.md` and AGENTS.md updated

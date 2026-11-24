@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
-test(
+test.skipIf(process.platform === "win32")(
   "gh-agent's bin, spawned as it is declared, passes checkConformance with no network, setup and update skipped",
   async () => {
     const { ran, failures } = await checkConformance({

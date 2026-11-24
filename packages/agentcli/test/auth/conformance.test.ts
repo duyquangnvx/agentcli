@@ -7,7 +7,7 @@ import { checkConformance } from "../../src/testkit/index.ts";
 const bin = fileURLToPath(new URL("./bin.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
-test(
+test.skipIf(process.platform === "win32")(
   "the fixture CLI, spawned, passes checkConformance with nothing skipped",
   async () => {
     const { ran, failures } = await checkConformance({

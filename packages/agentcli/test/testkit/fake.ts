@@ -152,7 +152,7 @@ ${body}
   };
 }
 
-export const test = base.extend<{ at: Scratch }>({
+const testWithScratch = base.extend<{ at: Scratch }>({
   // oxlint-disable-next-line eslint/no-empty-pattern -- vitest reads a fixture's dependencies from this destructuring.
   at: async ({}, use) => {
     const at = await scratch();
@@ -164,6 +164,9 @@ export const test = base.extend<{ at: Scratch }>({
     }
   },
 });
+
+// oxlint-disable-next-line vitest/no-disabled-tests -- checkConformance rejects win32, as docs/reference/testkit.md states.
+export const test = testWithScratch.skipIf(process.platform === "win32");
 
 export const PASSING = [
   "deadline",

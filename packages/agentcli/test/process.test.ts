@@ -13,7 +13,7 @@ import { expect, test } from "vitest";
 // oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
+// oxlint-disable-next-line vitest/no-disabled-tests -- the Contract's signal handling is POSIX-only, as docs/reference/contract.md#cancelling-a-call states.
 const testWithSignals = test.skipIf(process.platform === "win32");
 const ABORT_GRACE_MS = 2000;
 

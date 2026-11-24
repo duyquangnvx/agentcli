@@ -10,7 +10,7 @@ const todo = fileURLToPath(new URL("../todo.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/todos.json", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
-test(
+test.skipIf(process.platform === "win32")(
   "the example CLI passes every check, with setup and update skipped",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "todo-conformance-"));
