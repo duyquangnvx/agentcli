@@ -1,4 +1,4 @@
-import { isAbsolute, join, posix, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
@@ -99,7 +99,7 @@ interface RefPlan extends RefMeta {
 /** How the suite is named in its reports: its path in this repo, or its absolute path outside it. */
 const suiteIdOf = (path: string): string => {
   const rel = relative(CHECKOUT, path);
-  return rel.startsWith("..") || isAbsolute(rel) ? path : rel;
+  return rel.startsWith("..") || isAbsolute(rel) ? path : rel.split(sep).join(posix.sep);
 };
 
 /** The suite's package folder in the ref's worktree, or the suite's own for the checkout. */
