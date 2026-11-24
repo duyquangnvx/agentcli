@@ -16,6 +16,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { replace } from "../../src/index.ts";
 import { npm } from "../../src/setup/index.ts";
+import { testDenyingByMode } from "../platform.ts";
 import {
   cliOf,
   isGone,
@@ -29,9 +30,6 @@ import {
   theirFolder,
 } from "./machine.ts";
 
-const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
-// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
-const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
 // oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it, so there this link points at the copy and update removes it.
 const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
 
@@ -152,7 +150,7 @@ test("setup leaves a folder whose name only starts like a staged copy's", async 
   expect(await skillText(notes)).toBe("my notes");
 });
 
-testWithFileModes(
+testDenyingByMode(
   "a moved-aside copy that cannot be deleted is left and logged, and the record claims the new copy",
   async () => {
     const m = await setUpAt(

@@ -40,5 +40,4 @@ jobs:
           node-version: lts/*
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # vitest.config.ts leaves out the eval-runs project on win32: the eval is POSIX-only.
       - run: pnpm check

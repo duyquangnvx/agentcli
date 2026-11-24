@@ -6,14 +6,13 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import type { Clock } from "../../src/index.ts";
+import { testWithFileModes } from "../platform.ts";
 import { authDir, cli, EPOCH_MS, scratch } from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
-// oxlint-disable-next-line vitest/no-disabled-tests -- file modes are POSIX-only: on Windows the profile's ACL guards the store, as docs/reference/auth.md#the-token-store states.
-const testWithFileModes = test.skipIf(process.platform === "win32");
-
-const LOCK_STAND_INS = process.platform === "win32" ? ["symlink"] : ["symlink", "fifo"];
+const FIFOS_EXIST = process.platform !== "win32";
+const LOCK_STAND_INS = FIFOS_EXIST ? ["symlink", "fifo"] : ["symlink"];
 
 testWithFileModes(
   "a second login after the Operator approves returns signed-in and stores the Token Set at 0600 in a 0700 folder",

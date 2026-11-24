@@ -6,7 +6,10 @@ import { expect, test } from "vitest";
 const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
-test.skipIf(process.platform === "win32")(
+// oxlint-disable-next-line vitest/no-disabled-tests -- checkConformance rejects win32, as the testkit reference states.
+const testWithTestkit = test.skipIf(process.platform === "win32");
+
+testWithTestkit(
   "gh-agent's bin, spawned as it is declared, passes checkConformance with no network, setup and update skipped",
   async () => {
     const { ran, failures } = await checkConformance({

@@ -47,9 +47,12 @@
           "test.concurrent",
           "test.each",
           "testWithFileModes",
-          "testWithPhysicalSymlinks",
+          "testDenyingByMode",
           "testWithSignals",
-          "testWithSignals.each"
+          "testWithSignalsAndPgrep.each",
+          "testWithTestkit",
+          "testWithPhysicalSymlinks",
+          "testWhereEvalRuns"
         ]
       }
     ],

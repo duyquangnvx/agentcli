@@ -8,9 +8,9 @@ import { beforeEach, expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
 import { shellWord } from "../src/preflight.ts";
 
-const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
+const EVAL_RUNS_WITH_FILE_MODES = process.platform !== "win32" && process.getuid?.() !== 0;
 // oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- the eval is POSIX-only, as packages/eval/README.md states, and file modes do not bind root; valid-title reads runIf's condition as a title.
-const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
+const testWhereEvalRuns = test.runIf(EVAL_RUNS_WITH_FILE_MODES);
 
 const TOKEN = "sk-ant-oat-secret-token";
 
@@ -178,7 +178,7 @@ test("a results folder that cannot be read fails RESULTS_DIR_UNUSABLE naming it,
   expect(r.error?.message).toContain(file);
 });
 
-testWithFileModes(
+testWhereEvalRuns(
   "a results folder that cannot be written fails RESULTS_DIR_UNUSABLE before any run",
   async () => {
     const results = env.EVAL_RESULTS_DIR ?? "";

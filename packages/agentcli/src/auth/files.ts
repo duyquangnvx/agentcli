@@ -65,13 +65,14 @@ const retryTransient = async <T>(
   }
 };
 
-/** Removes the store file at `path`, if any. */
 export const removeFile = (path: string): Promise<void> =>
   retryTransient([path], () => rm(path, { force: true }));
 
-/** Moves the store file at `from` to `to`, replacing what is there. */
 export const moveFile = (from: string, to: string): Promise<void> =>
   retryTransient([from, to], () => rename(from, to));
+
+const lstatEntry = (path: string): Promise<BigIntStats> =>
+  retryTransient([path], () => lstat(path, { bigint: true }));
 
 /** What stands where the store folder belongs: nothing, a real directory, or something else. */
 export type StoreFolder = "absent" | "folder" | "other";
@@ -168,7 +169,7 @@ const DAMAGED = { kind: "damaged" } as const;
 
 const entryAt = async (path: string): Promise<BigIntStats | null> => {
   try {
-    return await lstat(path, { bigint: true });
+    return await lstatEntry(path);
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return null;
     throw error;
@@ -222,9 +223,9 @@ export const removeEntry = async (
   unreadable: () => CliError,
 ): Promise<string | null> => {
   const path = join(dir, name);
-  let info: Awaited<ReturnType<typeof lstat>>;
+  let info: BigIntStats;
   try {
-    info = await lstat(path);
+    info = await lstatEntry(path);
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return null;
     throw error;
@@ -235,7 +236,7 @@ export const removeEntry = async (
   }
   const aside = join(dir, `.${name}-damaged-${randomUUID()}`);
   try {
-    await retryTransient([path, aside], () => rename(path, aside));
+    await moveFile(path, aside);
   } catch (error) {
     throw Object.assign(unreadable(), { cause: error });
   }
@@ -244,7 +245,7 @@ export const removeEntry = async (
 
 export const isDamagedEntry = async (path: string): Promise<boolean> => {
   try {
-    return !(await lstat(path)).isFile();
+    return !(await lstatEntry(path)).isFile();
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return false;
     throw error;

@@ -27,10 +27,8 @@ import {
 } from "../../src/auth/lock.ts";
 import { openStore, type TokenSet } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
+import { testWithFileModes } from "../platform.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
-
-// oxlint-disable-next-line vitest/no-disabled-tests -- file modes are POSIX-only: on Windows the profile's ACL guards the store, as docs/reference/auth.md#the-token-store states.
-const testWithFileModes = test.skipIf(process.platform === "win32");
 
 // Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.
 

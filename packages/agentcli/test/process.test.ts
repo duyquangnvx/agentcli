@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
-// oxlint-disable-next-line vitest/no-disabled-tests -- the Contract's signal handling is POSIX-only, as docs/reference/contract.md#cancelling-a-call states.
-const testWithSignals = test.skipIf(process.platform === "win32");
+import { testWithSignals } from "./platform.ts";
+
 const ABORT_GRACE_MS = 2000;
 
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));

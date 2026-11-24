@@ -7,11 +7,8 @@ import { z } from "zod";
 
 import { createCli, replace } from "../../src/index.ts";
 import { globalSetup, type NpmOutcome, npm } from "../../src/setup/index.ts";
+import { testDenyingByMode } from "../platform.ts";
 import { cliOf, isInstall, machine, npmFailure, REGISTRY_FLAG, runOn } from "./machine.ts";
-
-const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
-// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
-const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
 
 test("setup installs the latest version globally, with the registry flag on every npm call", async () => {
   const m = await machine();
@@ -254,7 +251,7 @@ test.each([
   },
 );
 
-testWithFileModes(
+testDenyingByMode(
   "a package.json setup may not read fails as WRITE_DENIED, exit 5, naming the path",
   async () => {
     const m = await machine();

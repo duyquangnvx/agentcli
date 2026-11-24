@@ -4,11 +4,8 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { skillIssues } from "../../src/setup/index.ts";
+import { testDenyingByMode } from "../platform.ts";
 import { scratch } from "./machine.ts";
-
-const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
-// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
-const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
 
 interface Layout {
   readonly manifest: Readonly<Record<string, unknown>>;
@@ -147,7 +144,7 @@ test("skillIssues reports two Skills whose names differ only in case", async () 
   ]);
 });
 
-testWithFileModes(
+testDenyingByMode(
   "skillIssues on a Skill folder it may not read fails as WRITE_DENIED naming it",
   async () => {
     const dir = await packageWith({

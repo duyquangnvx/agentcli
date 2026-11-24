@@ -23,7 +23,7 @@ const fixture = fileURLToPath(new URL("./fixtures/setup-cli.ts", import.meta.url
 const hasPgrep = spawnSync("pgrep", ["-P", String(process.pid)]).error === undefined;
 const SIGNALS_REACH_NPM = process.platform !== "win32" && hasPgrep;
 // oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- the Contract's signal handling is POSIX-only, as docs/reference/contract.md#cancelling-a-call states; valid-title reads runIf's condition as a title.
-const testWithSignals = test.runIf(SIGNALS_REACH_NPM);
+const testWithSignalsAndPgrep = test.runIf(SIGNALS_REACH_NPM);
 
 let registry: Registry | undefined;
 let spawned: ChildProcess | undefined;
@@ -120,7 +120,7 @@ const blockedAt = async (step: "packument" | "tarball" | "postinstall"): Promise
   };
 };
 
-testWithSignals.each(["packument", "tarball", "postinstall"] as const)(
+testWithSignalsAndPgrep.each(["packument", "tarball", "postinstall"] as const)(
   "SIGTERM while npm waits on the %s stops npm and all it started, and fails as NPM_FAILED",
   async (step) => {
     const blocked = await blockedAt(step);

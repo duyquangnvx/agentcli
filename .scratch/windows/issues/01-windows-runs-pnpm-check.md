@@ -14,3 +14,7 @@ Tickets 02–05 remove the skips that point at `.scratch/windows/`. Until they l
 - [x] The Windows job runs `pnpm check` and passes
 - [x] Every win32 skip added here names the decision it rests on
 - [x] `contract.md` and AGENTS.md updated
+
+## Comments
+
+- Review found the three conformance skips (`auth/conformance`, `examples/todo`, `examples/github`) had lost their pointer: `pnpm fix` drops a disable directive above an inline `test.skipIf`. Each is now a named `testWithTestkit` wrapper whose directive names the testkit's win32 rejection.
