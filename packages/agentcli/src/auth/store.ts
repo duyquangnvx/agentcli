@@ -91,8 +91,8 @@ const inspectFile = async <T>(
   let read: Regular;
   try {
     read = await readRegular(join(dir, name));
+    // oxlint-disable-next-line eslint/preserve-caught-error -- any failure to open or read it, such as EACCES, makes the file unusable as a store file
   } catch {
-    // Any other failure to open or read it, such as EACCES, makes the file unusable as a store file.
     return DAMAGED;
   }
   if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;

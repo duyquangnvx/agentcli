@@ -59,8 +59,8 @@ function check(schema: z.ZodObject, source: EnvSource): Checked {
   let parsed: ReturnType<typeof schema.safeParse>;
   try {
     parsed = schema.safeParse(declared);
+    // oxlint-disable-next-line eslint/preserve-caught-error -- an author's transform or refinement threw, and its message may quote the value, so it is dropped
   } catch {
-    // An author's transform or refinement threw; its message may quote the value, so it is dropped.
     return { values: {}, missing: [], invalid: names };
   }
   if (parsed.success) return { values: parsed.data, missing: [], invalid: [] };

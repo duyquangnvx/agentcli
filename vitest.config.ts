@@ -22,7 +22,7 @@ const EVAL_RUNS = [
 const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
 const EVAL_RUNS_GROUP = 2;
-const EXCLUDED = [...configDefaults.exclude, "externals/**"];
+const EXCLUDED = [...configDefaults.exclude, "externals/**", "lint/canary/**"];
 
 export default defineConfig({
   ssr: { resolve: { conditions: [SOURCE_CONDITION] } },

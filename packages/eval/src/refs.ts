@@ -141,7 +141,8 @@ async function manifestAt(tools: Tools, commit: string, rel: string): Promise<Ma
   let json: unknown;
   try {
     json = JSON.parse(shown.output);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return { kind: "unsupported", reason: `its ${path} is not JSON` };
   }
   const read = manifestOf(json);

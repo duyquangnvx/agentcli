@@ -37,12 +37,14 @@ async function called<T>(shape: z.ZodType<T>, call: () => unknown): Promise<Call
   let value: unknown;
   try {
     value = await call();
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the callback threw may hold the Agent's answer, so it is dropped
   } catch {
     return { kind: "threw" };
   }
   try {
     const parsed = shape.safeParse(value);
     return parsed.success ? { kind: "ok", value: parsed.data } : { kind: "invalid" };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a refinement in the suite's shape threw, and what it threw may quote the value
   } catch {
     return { kind: "invalid" };
   }
