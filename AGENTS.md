@@ -18,7 +18,7 @@ Run from the root.
 
 - `pnpm check` runs every check, even after one fails, and ends on `RESULT: PASS` or `RESULT: FAIL (<failed checks>)`; it must pass before work is done. `pnpm check:fast` runs typecheck and lint for a quick pass while working.
 - `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm fix` formats and applies lint fixes.
-- CI runs `pnpm check` on Linux, macOS and Windows. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
+- CI runs `pnpm check` on Linux for every pull request. Before a release, `gh workflow run check.yml --ref <branch>` also runs it on macOS and Windows. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
 
 ## Conventions
 
