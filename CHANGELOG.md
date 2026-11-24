@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.4.1 (2026-11-24)
+
 ### Fixed
 
 - The `/auth` reference states who can read the token store on Windows, where its file modes have no effect: whoever the user profile's ACL lets in, by default the user, SYSTEM and Administrators, or the ACL of the folder `XDG_CONFIG_HOME` names when that is outside the profile.
