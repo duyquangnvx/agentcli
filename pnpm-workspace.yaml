@@ -4,6 +4,8 @@ packages:
 
 # Install only versions published at least 3 days ago (in minutes).
 minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  - "@duyquangnvx/*"
 
 allowBuilds:
   esbuild: true
