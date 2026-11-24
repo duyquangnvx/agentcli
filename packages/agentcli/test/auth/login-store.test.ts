@@ -6,15 +6,15 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import type { Clock } from "../../src/index.ts";
+import { testWithFileModes } from "../platform.ts";
 import { authDir, cli, EPOCH_MS, scratch } from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
-// Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testSkippedOnWindows = test.skipIf(process.platform === "win32");
+const FIFOS_EXIST = process.platform !== "win32";
+const LOCK_STAND_INS = FIFOS_EXIST ? ["symlink", "fifo"] : ["symlink"];
 
-testSkippedOnWindows(
+testWithFileModes(
   "a second login after the Operator approves returns signed-in and stores the Token Set at 0600 in a 0700 folder",
   async () => {
     const { home, provider, run } = await setUp();
@@ -44,7 +44,7 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
+testWithFileModes(
   "login sets an auth/ folder that already existed as 0755 to 0700, and a lock left by a dead pid does not block it",
   async () => {
     const { home, run } = await setUp();
@@ -113,30 +113,27 @@ test("a device.json whose verificationUri is not an https URL is a damaged store
   expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
 });
 
-testSkippedOnWindows(
-  "a symlink or a FIFO in place of the lock file is a damaged store, failing at once, and logout repairs it",
-  async () => {
-    for (const make of ["symlink", "fifo"] as const) {
-      const { home, run, time } = await setUp();
-      await mkdir(authDir(home), { recursive: true });
-      const lock = join(authDir(home), "lock");
-      if (make === "symlink") {
-        const target = join(await scratch(), "elsewhere");
-        writeFileSync(target, JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "x" }));
-        await symlink(target, lock);
-      } else {
-        expect(spawnSync("mkfifo", [lock]).status).toBe(0);
-      }
-      const started = time.clock.now();
-      const r = await run();
-      expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
-      expect(time.clock.now()).toBe(started);
-      const out = await cli.run(["auth", "logout"], {
-        env: { XDG_CONFIG_HOME: home },
-        clock: time.clock,
-      });
-      expect(out.exitCode).toBe(0);
-      expect((await run()).data).toMatchObject({ state: "pending" });
+test("a symlink or a FIFO in place of the lock file is a damaged store, failing at once, and logout repairs it", async () => {
+  for (const make of LOCK_STAND_INS) {
+    const { home, run, time } = await setUp();
+    await mkdir(authDir(home), { recursive: true });
+    const lock = join(authDir(home), "lock");
+    if (make === "symlink") {
+      const target = join(await scratch(), "elsewhere");
+      writeFileSync(target, JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "x" }));
+      await symlink(target, lock);
+    } else {
+      expect(spawnSync("mkfifo", [lock]).status).toBe(0);
     }
-  },
-);
+    const started = time.clock.now();
+    const r = await run();
+    expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
+    expect(time.clock.now()).toBe(started);
+    const out = await cli.run(["auth", "logout"], {
+      env: { XDG_CONFIG_HOME: home },
+      clock: time.clock,
+    });
+    expect(out.exitCode).toBe(0);
+    expect((await run()).data).toMatchObject({ state: "pending" });
+  }
+});

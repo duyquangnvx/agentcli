@@ -185,19 +185,16 @@ test.skipIf(!caseInsensitive)(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "update where the global folder's path loops on itself fails as NOT_GLOBAL_INSTALL",
-  async () => {
-    const m = await machine();
-    const elsewhere = join(await scratch(), "clone");
-    await writePackage(elsewhere, { ...SCOPED, version: "1.0.0" });
-    const lib = join(m.prefix, "lib");
-    await rm(lib, { recursive: true });
-    await symlink(lib, lib);
-    const r = await runOn(m, ["update"], {}, elsewhere);
-    expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
-  },
-);
+test("update where the global folder's path loops on itself fails as NOT_GLOBAL_INSTALL", async () => {
+  const m = await machine();
+  const elsewhere = join(await scratch(), "clone");
+  await writePackage(elsewhere, { ...SCOPED, version: "1.0.0" });
+  const globalFolder = join(m.prefix, process.platform === "win32" ? "node_modules" : "lib");
+  await rm(globalFolder, { recursive: true });
+  await symlink(globalFolder, globalFolder);
+  const r = await runOn(m, ["update"], {}, elsewhere);
+  expect(r.error?.code).toBe("NOT_GLOBAL_INSTALL");
+});
 
 test("update from a running version that is not SemVer fails as INTERNAL before asking the registry", async () => {
   const m = await machine({ installed: "dev" });

@@ -1,13 +1,14 @@
 import { fileURLToPath } from "node:url";
 
-import { expect, test } from "vitest";
+import { expect } from "vitest";
 
 import { checkConformance } from "../../src/testkit/index.ts";
+import { testWithTestkit } from "../platform.ts";
 
 const bin = fileURLToPath(new URL("./bin.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
-test(
+testWithTestkit(
   "the fixture CLI, spawned, passes checkConformance with nothing skipped",
   async () => {
     const { ran, failures } = await checkConformance({

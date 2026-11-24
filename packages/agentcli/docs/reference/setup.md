@@ -57,6 +57,8 @@ export const cli = createCli({
 2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
 3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone.
 
+A link counts as its own by where it leads. Windows resolves `..` in a link's target before following the links in it, so a hand-made link such as `alias/../../.agents/skills/<name>` can lead to `setup`'s own copy there, and to another folder on Linux and macOS.
+
 It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
 
 ## update

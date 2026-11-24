@@ -22,6 +22,7 @@ const EVAL_RUNS = [
 const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
 const EVAL_RUNS_GROUP = 2;
+const EVAL_RUNS_ARE_SUPPORTED = process.platform !== "win32";
 const EXCLUDED = [...configDefaults.exclude, "externals/**", "lint/canary/**"];
 
 export default defineConfig({
@@ -46,14 +47,19 @@ export default defineConfig({
           sequence: { groupOrder: SPAWNED_GROUP },
         },
       },
-      {
-        extends: true,
-        test: {
-          name: "eval-runs",
-          include: EVAL_RUNS,
-          sequence: { groupOrder: EVAL_RUNS_GROUP },
-        },
-      },
+      // The eval is POSIX-only: it hard-codes /usr/bin, and Windows' temp folder sits under the home folder that holds .claude/, so a run fails RUN_FOLDER_UNSAFE.
+      ...(EVAL_RUNS_ARE_SUPPORTED
+        ? [
+            {
+              extends: true,
+              test: {
+                name: "eval-runs",
+                include: EVAL_RUNS,
+                sequence: { groupOrder: EVAL_RUNS_GROUP },
+              },
+            },
+          ]
+        : []),
     ],
   },
 });

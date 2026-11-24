@@ -9,12 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
-// Fails on Windows: .scratch/windows/issues/02-stalled-stderr-blocks-stdout.md
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testSkippedOnWindows = test.skipIf(process.platform === "win32");
+import { testWithSignals } from "./platform.ts";
 
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testWithSignals = test.skipIf(process.platform === "win32");
 const ABORT_GRACE_MS = 2000;
 
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));
@@ -38,14 +34,14 @@ interface RunOptions {
   readonly closed?: "stdout" | "stderr";
   /** Leave stdin an open pipe that never ends, instead of empty. */
   readonly openStdin?: boolean;
-  /** Stop reading stderr after its first chunk, keeping it open, as a parent reading only stdout does. */
-  readonly stallStderr?: boolean;
+  /** Stop reading this stream after its first chunk, keeping it open, as a parent reading only the other one does. */
+  readonly stalled?: "stdout" | "stderr";
   readonly env?: Readonly<Record<string, string>>;
 }
 
 function run(
   argv: readonly string[],
-  { merged = false, closed, openStdin = false, stallStderr = false, env = {} }: RunOptions = {},
+  { merged = false, closed, openStdin = false, stalled, env = {} }: RunOptions = {},
 ): Spawned {
   const node = [process.execPath, fixture, ...argv];
   const options: SpawnOptionsWithStdioTuple<StdioPipe, StdioPipe, StdioPipe> = {
@@ -61,22 +57,23 @@ function run(
   let stderr = "";
   const waiting: { text: string; resolve: () => void }[] = [];
   child.stdout.on("data", (chunk: Buffer) => {
+    if (stalled === "stdout") child.stdout.pause();
     stdout += chunk;
   });
   child.stderr.on("data", (chunk: Buffer) => {
-    if (stallStderr) child.stderr.pause();
+    if (stalled === "stderr") child.stderr.pause();
     stderr += chunk;
     for (const each of waiting) if (stderr.includes(each.text)) each.resolve();
   });
   const ending = (stream: Readable) => new Promise((resolve) => stream.on("close", resolve));
-  // A stalled stderr is never read to its end, so only the exit and stdout tell that the call is over.
+  // A stalled stream is never read to its end, so only the exit and the other stream tell that the call is over.
   const ended = Promise.all([
     new Promise<number | null>((resolve, reject) => {
       child.on("error", reject);
       child.on("exit", resolve);
     }),
-    ending(child.stdout),
-    stallStderr ? undefined : ending(child.stderr),
+    stalled === "stdout" ? undefined : ending(child.stdout),
+    stalled === "stderr" ? undefined : ending(child.stderr),
   ]).then(([exitCode]): Ended => ({ exitCode, stdout, stderr }));
   return {
     child,
@@ -183,11 +180,21 @@ testWithSignals("SIGTERM exits 143 after the grace", async () => {
 
 const SLOW_MS = 10_000;
 
-testSkippedOnWindows(
+test(
   "a log nobody reads cannot hold back the data for good: stdout is written past the flush grace",
   async () => {
-    const { exitCode, stdout } = await run(["flood"], { stallStderr: true }).ended;
+    const { exitCode, stdout } = await run(["flood"], { stalled: "stderr" }).ended;
     expect([exitCode, stdout]).toEqual([0, '"done"\n']);
+  },
+  SLOW_MS,
+);
+
+test(
+  "data its caller stops reading cannot hold the call for good: it exits past the flush grace",
+  async () => {
+    const { exitCode, stdout } = await run(["spill"], { stalled: "stdout" }).ended;
+    expect(exitCode).toBe(0);
+    expect(stdout.startsWith('"---')).toBe(true);
   },
   SLOW_MS,
 );
@@ -195,7 +202,7 @@ testSkippedOnWindows(
 testWithSignals(
   "SIGTERM while the data waits on a log nobody reads ends the call with 143",
   async () => {
-    const call = run(["flood"], { stallStderr: true });
+    const call = run(["flood"], { stalled: "stderr" });
     await call.logged("-");
     call.child.kill("SIGTERM");
     const { exitCode, stdout } = await call.ended;

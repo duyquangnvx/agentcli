@@ -48,6 +48,8 @@ On a terminal, without `--json`, the same outcomes print as text for a person. T
 
 SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, each `dispose` given its own 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once.
 
+This section holds on POSIX only. On Windows, `child.kill()` ends the process at once (TerminateProcess), with no grace and none of these exit codes.
+
 ## The Command Line
 
 - A call is the CLI's name, the command path (`acme deploy status`), then the command's flags and positionals, in any order.

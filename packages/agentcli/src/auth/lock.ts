@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { link, rename, rm } from "node:fs/promises";
+import { link } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
-import { ensureDir, errnoOf, isDamagedEntry, publish, readRegular, removeEntry } from "./files.ts";
+import {
+  ensureDir,
+  errnoOf,
+  isDamagedEntry,
+  moveFile,
+  publish,
+  readRegular,
+  removeEntry,
+  removeFile,
+} from "./files.ts";
 
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
@@ -48,7 +57,7 @@ const pidExists = (pid: number): boolean => {
 interface Held {
   readonly record: HolderRecord | null;
   readonly text: string;
-  readonly ino: number;
+  readonly ino: bigint;
   readonly modifiedAt: number;
 }
 
@@ -115,7 +124,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
   const removeStaleGuard = async (judged: Held): Promise<void> => {
     const aside = join(dir, `.${GUARD_FILE}.${randomUUID()}.stale`);
     try {
-      await rename(join(dir, GUARD_FILE), aside);
+      await moveFile(join(dir, GUARD_FILE), aside);
     } catch (error) {
       if (errnoOf(error) === "ENOENT") return;
       throw error;
@@ -127,7 +136,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
     } catch (error) {
       if (errnoOf(error) !== "EEXIST") throw error;
     } finally {
-      await rm(aside, { force: true });
+      await removeFile(aside);
     }
   };
 
@@ -145,7 +154,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
 
   const releaseGuard = async (id: string): Promise<void> => {
     const seen = await lookHeld(join(dir, GUARD_FILE));
-    if (seen?.record?.id === id) await rm(join(dir, GUARD_FILE), { force: true });
+    if (seen?.record?.id === id) await removeFile(join(dir, GUARD_FILE));
   };
 
   const guarded = async (id: string, work: () => Promise<void>): Promise<void> => {
@@ -162,7 +171,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
     if (id === null) return;
     await guarded(id, async () => {
       const now = await lookStrict(join(dir, LOCK_FILE));
-      if (now !== null && sameFile(now, judged)) await rm(join(dir, LOCK_FILE), { force: true });
+      if (now !== null && sameFile(now, judged)) await removeFile(join(dir, LOCK_FILE));
     });
   };
 
@@ -190,7 +199,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
           const seen = await lookHeld(join(dir, LOCK_FILE));
           if (seen?.record?.id !== id) return;
           await stop("release-checked");
-          await rm(join(dir, LOCK_FILE), { force: true });
+          await removeFile(join(dir, LOCK_FILE));
         });
         return;
       }

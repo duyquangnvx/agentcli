@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { createCli, defineCommand } from "../src/index.ts";
+import { testDenyingByMode } from "./platform.ts";
 
 const DEADLINE_MS = 50;
 
@@ -80,7 +81,7 @@ test("a directory fails exit 2 NOT_A_FILE naming it", async () => {
   expect(r.error).toMatchObject({ code: "NOT_A_FILE", message: expect.stringContaining(dir) });
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testDenyingByMode(
   "a file that cannot be read fails exit 5 FILE_ACCESS_DENIED naming it",
   async () => {
     const path = await photoOf(10);

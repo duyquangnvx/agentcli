@@ -156,7 +156,7 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
-test.skipIf(process.platform === "win32")(
+test(
   "setup installs even when npm's environment turns on its own dry run",
   async () => {
     const m = await realMachine();
@@ -223,7 +223,7 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
-test.skipIf(process.platform === "win32")(
+test(
   "setup prints a global prefix holding a backslash verbatim",
   async () => {
     const m = await realMachine("prefix\\new");
@@ -235,7 +235,7 @@ test.skipIf(process.platform === "win32")(
   REAL_NPM_TIMEOUT_MS,
 );
 
-test.skipIf(process.platform === "win32")(
+test(
   "setup runs the npm beside Node, not the first npm on PATH",
   async () => {
     const m = await realMachine();
@@ -253,7 +253,7 @@ test.skipIf(process.platform === "win32")(
   REAL_NPM_TIMEOUT_MS,
 );
 
-test.skipIf(process.platform === "win32")(
+test(
   "setup finds the global prefix when npm's script-shell is one whose echo prints nothing",
   async () => {
     const m = await realMachine();
@@ -298,7 +298,7 @@ test(
   REAL_NPM_TIMEOUT_MS,
 );
 
-test.skipIf(process.platform === "win32")(
+test(
   "the npm Resource passes what follows -- to the command npm runs untouched",
   async () => {
     const root = await scratch();

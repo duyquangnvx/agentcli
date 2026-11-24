@@ -26,10 +26,6 @@ import {
   VERIFICATION_URI,
 } from "./provider.ts";
 
-// Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testSkippedOnWindows = test.skipIf(process.platform === "win32");
-
 test("the first login returns pending with the codes and next naming the same call, and no device code anywhere", async () => {
   const { provider, run } = await setUp();
   const r = await run();
@@ -535,7 +531,7 @@ test("on a TTY, a pending login shows the code and URL and ends with waiting: <c
   expect(r.stderr.trimEnd().split("\n").at(-1)).toBe("waiting: acme auth login");
 });
 
-testSkippedOnWindows("two pollers that both get slow_down store both increases", async () => {
+test("two pollers that both get slow_down store both increases", async () => {
   const { home, time, provider, run } = await setUp();
   await run();
   provider.answerPolls("slow_down", "slow_down");

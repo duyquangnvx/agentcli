@@ -1,23 +1,81 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { CliError } from "../index.ts";
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
+const TRANSIENT_DEADLINE_MS = 5000;
+const FIRST_BACKOFF_MS = 1;
+const MAX_BACKOFF_MS = 50;
+const TRANSIENT_ERRORS: ReadonlySet<string> =
+  process.platform === "win32" ? new Set(["EPERM", "EACCES", "EBUSY"]) : new Set();
 
 export const errnoOf = (error: unknown): string | undefined =>
   error instanceof Error && "code" in error && typeof error.code === "string"
     ? error.code
     : undefined;
 
-/** What stands where the store folder belongs: nothing, a real directory, or something else. */
-export type StoreFolder = "absent" | "folder" | "other";
-
 // ENOTDIR: a component above the folder is a file, so no folder can be there.
 const NOTHING_THERE: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+
+/** A store file that stayed in use too long to read or change: Windows kept refusing it, or other calls kept replacing it. */
+export class StoreFileBusy extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "StoreFileBusy";
+  }
+}
+
+const isOtherThanFile = async (path: string): Promise<boolean> => {
+  try {
+    return !(await lstat(path)).isFile();
+  } catch (error) {
+    const code = errnoOf(error) ?? "";
+    if (NOTHING_THERE.has(code) || TRANSIENT_ERRORS.has(code)) return false;
+    throw error;
+  }
+};
+
+// Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.
+const retryTransient = async <T>(
+  paths: readonly string[],
+  operation: () => Promise<T>,
+): Promise<T> => {
+  const deadline = performance.now() + TRANSIENT_DEADLINE_MS;
+  for (let backoff = FIRST_BACKOFF_MS; ; backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!TRANSIENT_ERRORS.has(errnoOf(error) ?? "")) throw error;
+      const others = await Promise.all(paths.map(isOtherThanFile));
+      if (others.includes(true)) throw error;
+      if (performance.now() >= deadline)
+        throw new StoreFileBusy(
+          `${paths.join(" and ")} stayed held for ${TRANSIENT_DEADLINE_MS} ms.`,
+          {
+            cause: error,
+          },
+        );
+    }
+    await delay(backoff);
+  }
+};
+
+export const removeFile = (path: string): Promise<void> =>
+  retryTransient([path], () => rm(path, { force: true }));
+
+export const moveFile = (from: string, to: string): Promise<void> =>
+  retryTransient([from, to], () => rename(from, to));
+
+const lstatEntry = (path: string): Promise<BigIntStats> =>
+  retryTransient([path], () => lstat(path, { bigint: true }));
+
+/** What stands where the store folder belongs: nothing, a real directory, or something else. */
+export type StoreFolder = "absent" | "folder" | "other";
 
 export const storeFolder = async (dir: string): Promise<StoreFolder> => {
   try {
@@ -49,7 +107,7 @@ const writeTemporary = async (dir: string, name: string, text: string): Promise<
     const path = join(dir, `.${name}.${randomUUID()}.tmp`);
     let file: Awaited<ReturnType<typeof open>>;
     try {
-      file = await open(path, "wx", FILE_MODE);
+      file = await retryTransient([path], () => open(path, "wx", FILE_MODE));
     } catch (error) {
       if (errnoOf(error) === "EEXIST") continue;
       throw error;
@@ -59,7 +117,7 @@ const writeTemporary = async (dir: string, name: string, text: string): Promise<
       await file.writeFile(text);
     } catch (error) {
       await file.close();
-      await rm(path, { force: true });
+      await removeFile(path);
       throw error;
     }
     await file.close();
@@ -70,9 +128,9 @@ const writeTemporary = async (dir: string, name: string, text: string): Promise<
 export const replaceWith = async (dir: string, name: string, text: string): Promise<void> => {
   const temporary = await writeTemporary(dir, name, text);
   try {
-    await rename(temporary, join(dir, name));
+    await moveFile(temporary, join(dir, name));
   } catch (error) {
-    await rm(temporary, { force: true });
+    await removeFile(temporary);
     throw error;
   }
 };
@@ -87,45 +145,72 @@ export const publish = async (dir: string, name: string, text: string): Promise<
     if (errnoOf(error) === "EEXIST") return false;
     throw error;
   } finally {
-    await rm(temporary, { force: true });
+    await removeFile(temporary);
   }
 };
 
-// O_NOFOLLOW: a symlink is never read through; O_NONBLOCK: a FIFO in a file's place cannot block the open.
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const READ_TRIES = 5;
+const NS_PER_MS = 1_000_000;
 
-/** What a regular file at `path` holds, judged by its descriptor; a symlink or anything else that is not a regular file is "damaged". */
+/** What a regular file at `path` holds; a symlink or anything else that is not a regular file is "damaged". */
 export type Regular =
   | { readonly kind: "absent" }
   | { readonly kind: "damaged" }
   | {
       readonly kind: "file";
       readonly text: string;
-      readonly ino: number;
+      readonly ino: bigint;
       readonly modifiedAt: number;
     };
 
-export const readRegular = async (path: string): Promise<Regular> => {
+const ABSENT = { kind: "absent" } as const;
+const DAMAGED = { kind: "damaged" } as const;
+
+const entryAt = async (path: string): Promise<BigIntStats | null> => {
+  try {
+    return await lstatEntry(path);
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return null;
+    throw error;
+  }
+};
+
+const isSameEntry = (a: BigIntStats, b: BigIntStats): boolean => a.ino === b.ino && a.dev === b.dev;
+
+const readOnce = async (path: string): Promise<Regular | "replaced"> => {
+  const entry = await entryAt(path);
+  if (entry === null) return ABSENT;
+  if (!entry.isFile()) return DAMAGED;
   let file: Awaited<ReturnType<typeof open>>;
   try {
-    file = await open(path, READ_FLAGS);
+    file = await retryTransient([path], () => open(path, READ_FLAGS));
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return { kind: "absent" };
-    if (errnoOf(error) === "ELOOP") return { kind: "damaged" };
+    if (errnoOf(error) === "ENOENT") return "replaced";
+    if (errnoOf(error) === "ELOOP") return DAMAGED;
     throw error;
   }
   try {
-    const info = await file.stat();
-    if (!info.isFile()) return { kind: "damaged" };
+    const opened = await file.stat({ bigint: true });
+    if (!opened.isFile() || !isSameEntry(entry, opened)) return "replaced";
     return {
       kind: "file",
       text: await file.readFile("utf8"),
-      ino: info.ino,
-      modifiedAt: info.mtimeMs,
+      ino: opened.ino,
+      modifiedAt: Number(opened.mtimeNs) / NS_PER_MS,
     };
   } finally {
     await file.close();
   }
+};
+
+/** Reads `path` only when the file opened is the regular file `lstat` saw there, so a symlink is never read through on any platform; see CERT POS35-C. */
+export const readRegular = async (path: string): Promise<Regular> => {
+  for (let tries = 0; tries < READ_TRIES; tries += 1) {
+    const read = await readOnce(path);
+    if (read !== "replaced") return read;
+  }
+  throw new StoreFileBusy(`${path} was replaced each of the ${READ_TRIES} times it was read.`);
 };
 
 /**
@@ -138,20 +223,20 @@ export const removeEntry = async (
   unreadable: () => CliError,
 ): Promise<string | null> => {
   const path = join(dir, name);
-  let info: Awaited<ReturnType<typeof lstat>>;
+  let info: BigIntStats;
   try {
-    info = await lstat(path);
+    info = await lstatEntry(path);
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return null;
     throw error;
   }
   if (info.isFile() || info.isSymbolicLink()) {
-    await unlink(path);
+    await retryTransient([path], () => unlink(path));
     return null;
   }
   const aside = join(dir, `.${name}-damaged-${randomUUID()}`);
   try {
-    await rename(path, aside);
+    await moveFile(path, aside);
   } catch (error) {
     throw Object.assign(unreadable(), { cause: error });
   }
@@ -160,7 +245,7 @@ export const removeEntry = async (
 
 export const isDamagedEntry = async (path: string): Promise<boolean> => {
   try {
-    return !(await lstat(path)).isFile();
+    return !(await lstatEntry(path)).isFile();
   } catch (error) {
     if (errnoOf(error) === "ENOENT") return false;
     throw error;

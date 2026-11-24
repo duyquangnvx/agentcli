@@ -12,6 +12,7 @@ import {
   readRegular,
   removeEntry,
   replaceWith,
+  StoreFileBusy,
   type StoreFolder,
   storeFolder,
 } from "./files.ts";
@@ -190,15 +191,21 @@ export function openStore(
   };
   return {
     ...readStore(dir, unreadable),
-    locked: (work, lockSignal = signal) =>
-      withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
-        let released = false;
-        try {
-          return await work(writerUntil(() => released));
-        } finally {
-          released = true;
-        }
-      }),
+    locked: async (work, lockSignal = signal) => {
+      try {
+        return await withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
+          let released = false;
+          try {
+            return await work(writerUntil(() => released));
+          } finally {
+            released = true;
+          }
+        });
+      } catch (error) {
+        if (error instanceof StoreFileBusy) throw Object.assign(busy(), { cause: error });
+        throw error;
+      }
+    },
     repair: async () => {
       const folder = await storeFolder(dir);
       if (folder === "other") await rm(dir, { force: true });

@@ -6,6 +6,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- The `/auth` reference states who can read the token store on Windows, where its file modes have no effect: whoever the user profile's ACL lets in, by default the user, SYSTEM and Administrators, or the ACL of the folder `XDG_CONFIG_HOME` names when that is outside the profile.
+- On Windows, `/auth` treats a symlinked `tokens.json` or lock as a damaged store (`TOKEN_STORE_UNREADABLE`) instead of reading through it, as on POSIX: it reads a store file only when the file it opened is the regular file `lstat` found at its path.
+- On Windows, `/auth` no longer fails with `EPERM` when calls use the token store at once: it retries the brief refusals Windows gives while another call holds a store file open or has just removed it, for up to 5 s. A file another program holds past that fails a write `TOKEN_STORE_BUSY`.
+- On Windows, a call whose caller stops reading stdout or stderr no longer hangs for good: `main()` writes to a stdout or stderr pipe asynchronously, as on other platforms, so the call ends after the flush grace. A call whose reader closes stderr early keeps its exit code there too.
 - On Node 26, `update` no longer reports a Skill copy that holds a symlinked folder as changed by hand: the hash it records and compares no longer reads through the link, as Node 26's recursive `readdir` does.
 - A `package.json` that is not JSON makes `skillIssues` return one issue, `<path> is not JSON: <reason>`, and makes `setupLineOf` and `skillHeaderOf` throw an error that names the file, where each threw a bare `SyntaxError` before.
 

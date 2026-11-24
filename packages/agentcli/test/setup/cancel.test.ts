@@ -19,8 +19,11 @@ const POLL_MS = 50;
 
 const fixture = fileURLToPath(new URL("./fixtures/setup-cli.ts", import.meta.url));
 
-// The test finds npm and its scripts as the fixture's descendants with pgrep, which Windows and some minimal images lack.
+// The test finds npm and its scripts as the fixture's descendants with pgrep, which some minimal images lack.
 const hasPgrep = spawnSync("pgrep", ["-P", String(process.pid)]).error === undefined;
+const SIGNALS_REACH_NPM = process.platform !== "win32" && hasPgrep;
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- the Contract's signal handling is POSIX-only, as docs/reference/contract.md#cancelling-a-call states; valid-title reads runIf's condition as a title.
+const testWithSignalsAndPgrep = test.runIf(SIGNALS_REACH_NPM);
 
 let registry: Registry | undefined;
 let spawned: ChildProcess | undefined;
@@ -117,7 +120,7 @@ const blockedAt = async (step: "packument" | "tarball" | "postinstall"): Promise
   };
 };
 
-test.skipIf(!hasPgrep).each(["packument", "tarball", "postinstall"] as const)(
+testWithSignalsAndPgrep.each(["packument", "tarball", "postinstall"] as const)(
   "SIGTERM while npm waits on the %s stops npm and all it started, and fails as NPM_FAILED",
   async (step) => {
     const blocked = await blockedAt(step);

@@ -2,6 +2,8 @@
 
 Runs Claude Code headless on a CLI's own tasks, by default the example `todo` CLI's, and writes a report: tasks passed, the 1.0 gate per task, calls and tokens, and a "B beats A" verdict between refs. Private, never published. Why it is built this way: [the eval package spec](../../.scratch/eval-package/spec.md).
 
+It runs on Linux and macOS only: it hard-codes `/usr/bin`, and on Windows the temporary folder sits under the home folder that holds `.claude/`, so a run fails `RUN_FOLDER_UNSAFE`. The Windows CI job leaves its `eval-runs` tests out.
+
 A real run spends your Claude subscription quota. Nothing in `pnpm check` or CI runs it; only the package's own tests run there, with a fake `claude`.
 
 ## Token

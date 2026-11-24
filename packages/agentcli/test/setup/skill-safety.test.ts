@@ -16,6 +16,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { replace } from "../../src/index.ts";
 import { npm } from "../../src/setup/index.ts";
+import { testDenyingByMode } from "../platform.ts";
 import {
   cliOf,
   isGone,
@@ -28,6 +29,9 @@ import {
   skillText,
   theirFolder,
 } from "./machine.ts";
+
+// oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it, so there this link points at the copy and update removes it.
+const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -49,7 +53,7 @@ const denied = (syscall: string): Error =>
 const V1 = ["skills/tracker", "skills/tracker-old"];
 const V2 = ["skills/tracker", "skills/tracker-admin"];
 
-test.skipIf(process.platform === "win32")(
+testWithPhysicalSymlinks(
   "update keeps a dropped Skill's link whose target climbs out through a symlinked folder",
   async () => {
     const m = await setUpAt("1.0.0", V1);
@@ -146,7 +150,7 @@ test("setup leaves a folder whose name only starts like a staged copy's", async 
   expect(await skillText(notes)).toBe("my notes");
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testDenyingByMode(
   "a moved-aside copy that cannot be deleted is left and logged, and the record claims the new copy",
   async () => {
     const m = await setUpAt(

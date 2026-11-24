@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { createCli, replace } from "../../src/index.ts";
 import { globalSetup, type NpmOutcome, npm } from "../../src/setup/index.ts";
+import { testDenyingByMode } from "../platform.ts";
 import { cliOf, isInstall, machine, npmFailure, REGISTRY_FLAG, runOn } from "./machine.ts";
 
 test("setup installs the latest version globally, with the registry flag on every npm call", async () => {
@@ -250,7 +251,7 @@ test.each([
   },
 );
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testDenyingByMode(
   "a package.json setup may not read fails as WRITE_DENIED, exit 5, naming the path",
   async () => {
     const m = await machine();

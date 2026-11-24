@@ -54,23 +54,20 @@ test("a record whose link lies outside any folder named after its Skill is RECOR
   expect(r.error?.code).toBe("RECORD_INVALID");
 });
 
-test.skipIf(process.platform === "win32")(
-  "setup replaces a skills.json symlink with the record, leaving the file it pointed at",
-  async () => {
-    const m = await machine();
-    const elsewhere = join(m.root, "elsewhere.json");
-    const text = JSON.stringify({ version: "0.9.0", skills: {} });
-    await writeFile(elsewhere, text);
-    await mkdir(join(m.recordPath, ".."), { recursive: true });
-    await symlink(elsewhere, m.recordPath);
+test("setup replaces a skills.json symlink with the record, leaving the file it pointed at", async () => {
+  const m = await machine();
+  const elsewhere = join(m.root, "elsewhere.json");
+  const text = JSON.stringify({ version: "0.9.0", skills: {} });
+  await writeFile(elsewhere, text);
+  await mkdir(join(m.recordPath, ".."), { recursive: true });
+  await symlink(elsewhere, m.recordPath);
 
-    const r = await runOn(m, ["setup"], {}, await m.npxCache());
-    expect(r.error).toBeUndefined();
-    expect((await lstat(m.recordPath)).isSymbolicLink()).toBe(false);
-    expect(await readFile(elsewhere, "utf8")).toBe(text);
-    expect(await readJson(m.recordPath)).toMatchObject({ version: "1.1.0" });
-  },
-);
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect((await lstat(m.recordPath)).isSymbolicLink()).toBe(false);
+  expect(await readFile(elsewhere, "utf8")).toBe(text);
+  expect(await readJson(m.recordPath)).toMatchObject({ version: "1.1.0" });
+});
 
 test("root --help says nothing about Skills, whatever skills.json holds", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
