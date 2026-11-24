@@ -45,11 +45,11 @@ A: The user approves the spec and every merge.
 
 ### Issue tracker
 
-Issues and specs live as local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs live in the Issue hub (`duyquangnvx/issues` on GitHub) under the label `repo:agentcli`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-When triaging an issue or changing its `Status:` line, use the roles in `docs/agents/triage-labels.md`.
+When triaging an issue, apply the hub label for its role in `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
