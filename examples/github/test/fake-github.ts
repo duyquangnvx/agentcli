@@ -1,13 +1,23 @@
-export const DEVICE_CODE_URL = "https://github.com/login/device/code";
-export const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const DEVICE_CODE_URL = "https://github.com/login/device/code";
+const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 export const VERIFICATION_URI = "https://github.com/login/device";
-export const USER_URL = "https://api.github.com/user";
+const USER_URL = "https://api.github.com/user";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_GRANT = "refresh_token";
 
+const urlOf = (input: string | URL | Request): string => {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+};
+
+const formOf = (body: RequestInit["body"]): URLSearchParams => {
+  if (body instanceof URLSearchParams || typeof body === "string") return new URLSearchParams(body);
+  return new URLSearchParams();
+};
+
 /** GitHub's documented lifetimes, in seconds: a device code, a GitHub App user token and its refresh token. */
 export const DEVICE_CODE_EXPIRES_S = 900;
-export const DEVICE_INTERVAL_S = 5;
+const DEVICE_INTERVAL_S = 5;
 export const ACCESS_TOKEN_EXPIRES_S = 28_800;
 const REFRESH_TOKEN_EXPIRES_S = 15_897_600;
 const SLOW_DOWN_S = 5;
@@ -30,7 +40,7 @@ export interface UserAnswer {
   readonly headers: Readonly<Record<string, string>>;
 }
 
-export interface SentRequest {
+interface SentRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Headers;
@@ -139,10 +149,10 @@ export function fakeGitHub() {
   };
 
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = String(input);
+    const url = urlOf(input);
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
-    const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
+    const body = Object.fromEntries(formOf(init?.body));
     requests.push({ url, method, headers, body });
     if (url === USER_URL && method === "GET") return user(headers);
     if (method !== "POST") return new Response("not found", { status: NOT_FOUND });

@@ -1,9 +1,12 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { z } from "zod";
+
 import { type Auth, oauth } from "../../src/auth/index.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
+import { urlOf } from "../fetch-input.ts";
 import { API_URL } from "./provider.ts";
 
 export const TOKEN_ENV = "ACME_TOKEN";
@@ -41,13 +44,13 @@ export function fakeClock(start = EPOCH_MS) {
 export function noServer() {
   const requests: string[] = [];
   const fetch: typeof globalThis.fetch = async (input) => {
-    requests.push(String(input));
+    requests.push(urlOf(input));
     throw new TypeError("fetch failed", { cause: new Error("no server in this test") });
   };
   return { fetch, requests };
 }
 
-export const { login, logout, status, auth } = oauth({
+const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
   scope: "read write",
   metadata: {

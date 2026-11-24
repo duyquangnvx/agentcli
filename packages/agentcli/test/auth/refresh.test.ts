@@ -1,5 +1,8 @@
 import { readdir } from "node:fs/promises";
+
 import { expect, test } from "vitest";
+
+import { urlOf } from "../fetch-input.ts";
 import { authDir, cli, EPOCH_MS, storeTokens } from "./fixture.ts";
 import { API_URL, REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
 import { expectSignedOut, HOUR_MS, runTwice, setUp } from "./stored.ts";
@@ -287,7 +290,7 @@ test("a cancel while the refresh request is pending keeps the old set and releas
   const cancel = new AbortController();
   // The provider never answers this refresh; the call is cancelled while it waits.
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    if (String(input) === API_URL) return provider.fetch(input, init);
+    if (urlOf(input) === API_URL) return provider.fetch(input, init);
     cancel.abort("SIGINT");
     const signal = init?.signal;
     if (!signal) throw new Error("ctx.fetch sends a signal");

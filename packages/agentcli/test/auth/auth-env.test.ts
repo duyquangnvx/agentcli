@@ -1,6 +1,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { authDir, cli, plans, scratch, storeTokens, TOKEN_ENV } from "./fixture.ts";
 
 test("with tokenEnv set, ctx.auth.token() returns it, also when it is set only in the env file", async () => {

@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+
 import { isNothingThere } from "./errors.ts";
 
 export const isWithin = (path: string, folder: string): boolean => {

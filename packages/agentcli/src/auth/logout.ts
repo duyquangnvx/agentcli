@@ -1,8 +1,9 @@
 import { z } from "zod";
+
 import { CliError, type Command, ConfigDirEnv, type Context, defineCommand } from "../index.ts";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
-import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { form, post } from "./token-endpoint.ts";
 
 const LOGOUT_ERRORS = {
@@ -38,10 +39,7 @@ type Logout = z.input<typeof Logout>;
 const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
 
 /** The token to revoke: only from a whole store, since a damaged file beside a valid one means the store cannot be trusted. */
-const revocable = (
-  tokens: StoreFile<TokenSet>,
-  device: StoreFile<unknown>,
-): TokenSet | undefined =>
+const revocable = (tokens: StoreFile<TokenSet>, device: StoreFile<unknown>): TokenSet | undefined =>
   tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
 
 export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Command {

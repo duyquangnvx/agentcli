@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "sortImports": true,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "externals",
+    ".scratch",
+    ".claude",
+    ".agents",
+    "**/*.md",
+    "**/*.yml",
+    "**/*.yaml"
+  ]
+}

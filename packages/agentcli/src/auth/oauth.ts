@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import {
   type Command,
   ConfigDirEnv,
@@ -10,8 +11,8 @@ import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
-import { HttpsUrl, readStore } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { HttpsUrl, readStore } from "./store.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
 export interface OAuthMetadata {

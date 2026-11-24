@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
 import { accessTokenOf, fakeProvider, type RawAnswer, userCodeOf } from "./provider.ts";
 import { expectSignedOut, setUp as setUpStored } from "./stored.ts";

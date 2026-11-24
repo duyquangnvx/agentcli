@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync, type Stats } from "node:fs";
 import { join, sep } from "node:path";
+
 import { isShipped } from "../index.ts";
 import {
   declaredSkillIssues,

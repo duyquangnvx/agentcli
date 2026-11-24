@@ -1,8 +1,10 @@
 import { chmodSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, replace } from "../../src/index.ts";
 import { globalSetup, type NpmOutcome, npm } from "../../src/setup/index.ts";
 import { cliOf, isInstall, machine, npmFailure, REGISTRY_FLAG, runOn } from "./machine.ts";

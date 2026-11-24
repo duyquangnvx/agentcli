@@ -2,8 +2,10 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 
 const DEADLINE_MS = 50;

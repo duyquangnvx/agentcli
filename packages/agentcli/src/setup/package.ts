@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { z } from "zod";
+
 import { AgentcliFields, DOCS_ENTRY, normalizePackagePath } from "../index.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 

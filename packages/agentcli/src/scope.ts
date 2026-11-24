@@ -1,4 +1,5 @@
 import type { z } from "zod";
+
 import type { Context } from "./command.ts";
 import {
   type Compiled,
@@ -15,10 +16,10 @@ import type { Outcome, SignalName } from "./output.ts";
 import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
-export const ABORT_GRACE_MS = 2000;
+const ABORT_GRACE_MS = 2000;
 
 /** How long each `dispose` may take before the call moves on without it. */
-export const DISPOSE_GRACE_MS = 2000;
+const DISPOSE_GRACE_MS = 2000;
 
 /** The signal a cancelled call names: its abort reason, `"SIGINT"` or else `"SIGTERM"`. */
 export const signalOf = (signal: AbortSignal): SignalName =>
@@ -47,7 +48,7 @@ export const activeEnv = (command: Compiled, resources: readonly CompiledResourc
   envOf([...command.ownEnv, ...resources.flatMap(({ env }) => (env ? [env] : []))]);
 
 /** The Context fields a command and its resources share. */
-export type Shared = Pick<
+type Shared = Pick<
   ResourceContext<ErrorCodes, EnvValues>,
   "log" | "fetch" | "signal" | "clock" | "cli" | "fail"
 >;
@@ -189,7 +190,7 @@ export async function inScope(
     context: (uses) => ({
       ...valuesOf(uses),
       ...shared,
-      env: Object.assign({}, ...options.env.values()),
+      env: [...options.env.values()].reduce<EnvValues>((all, one) => ({ ...all, ...one }), {}),
       openFile,
     }),
     proceed() {
@@ -206,7 +207,7 @@ export async function inScope(
   };
   const close = (): Promise<void> => {
     closing ??= (async () => {
-      for (const each of [...created].reverse()) await disposeOne(each, log);
+      for (const each of created.toReversed()) await disposeOne(each, log);
     })();
     return closing;
   };

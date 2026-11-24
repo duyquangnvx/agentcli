@@ -1,5 +1,7 @@
 import { inspect, isDeepStrictEqual } from "node:util";
+
 import type { z } from "zod";
+
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
   CONFIRM,
@@ -13,6 +15,7 @@ import {
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
+import { fieldSchema } from "./shape.ts";
 
 const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
 
@@ -171,7 +174,7 @@ function assigned(
   from: "flag" | "positional",
 ): unknown {
   if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
-  const list = Array.isArray(earlier) ? earlier : [];
+  const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];
   const whole = parsedJsonArray(raw);
   if (whole) return [...list, ...whole];
   const items =
@@ -574,7 +577,7 @@ const fieldValue = (
   key: string,
   value: unknown,
 ): { readonly ok: true; readonly data: unknown } | { readonly ok: false } => {
-  const result = command.input.shape[key]?.safeParse(value);
+  const result = fieldSchema(command.input, key)?.safeParse(value);
   return result?.success ? { ok: true, data: result.data } : { ok: false };
 };
 

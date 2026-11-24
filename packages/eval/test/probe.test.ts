@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { cli } from "../src/cli.ts";
 import {
   evalCall,

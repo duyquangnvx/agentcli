@@ -1,6 +1,8 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+
 import { z } from "zod";
+
 import type { CliError, Clock } from "../index.ts";
 import {
   ensureDir,
@@ -119,7 +121,7 @@ export interface StoreWriter {
 }
 
 /** The store as it stands, read without throwing. */
-export interface StoreInspection {
+interface StoreInspection {
   readonly folder: StoreFolder;
   readonly tokens: StoreFile<TokenSet>;
   readonly device: StoreFile<DeviceFlow>;

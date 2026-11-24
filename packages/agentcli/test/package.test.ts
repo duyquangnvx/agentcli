@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand, isShipped } from "../src/index.ts";
 
 const about = defineCommand({

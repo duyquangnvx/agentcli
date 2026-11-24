@@ -2,7 +2,9 @@ import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { beforeEach, expect, test } from "vitest";
+
 import { cli } from "../src/cli.ts";
 import { shellWord } from "../src/preflight.ts";
 

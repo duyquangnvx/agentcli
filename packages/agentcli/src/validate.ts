@@ -1,9 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
+
 import { z } from "zod";
+
 import { commandLineIssue } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
+import { fieldEntries } from "./shape.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
 const COMMAND_WORD = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -62,7 +65,7 @@ export function commandIssues(commands: readonly Compiled[]): string[] {
 
 function envIssues(command: Compiled): string[] {
   return command.env.schemas.flatMap((schema) =>
-    Object.entries(schema.shape).flatMap(([name, variable]) => [
+    fieldEntries(schema).flatMap(([name, variable]) => [
       ...(UPPER_SNAKE.test(name) ? [] : [`Env variable "${name}" is not UPPER_SNAKE_CASE.`]),
       ...(variable.description?.trim() ? [] : [`Env variable "${name}" has no .describe().`]),
       ...(acceptsStrings(variable)
@@ -78,7 +81,7 @@ function envSchemaIssues(commands: readonly Compiled[]): string[] {
   return commands.flatMap((command) => {
     const at = command.path.join(" ");
     return command.env.schemas.flatMap((declaration) =>
-      Object.entries(declaration.shape).flatMap(([name, variable]) => {
+      fieldEntries(declaration).flatMap(([name, variable]) => {
         const schema = toJsonSchema(variable, "input");
         const earlier = first.get(name);
         if (!earlier) {

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { type CommandTree, ConfigDirEnv, createCli, defineCommand } from "../src/index.ts";
 
 const creatingCliWith = (commands: CommandTree) => () =>

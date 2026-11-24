@@ -1,7 +1,9 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import type { Mode, Outcome, RunRecord } from "../src/batch.ts";
 import { batchStem, type ReportMeta, renderReport, writeReport } from "../src/report.ts";
 

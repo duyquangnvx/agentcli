@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { type OAuthMetadata, oauth } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { CLI_NAME, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";

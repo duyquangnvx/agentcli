@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
 import { cp, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, posix, sep } from "node:path";
+
 import { z } from "zod";
 
 const SKILLS_FOLDER = ".claude/skills";
@@ -10,7 +11,7 @@ const Declaration = z.looseObject({
   agentcli: z.looseObject({ docs: z.string().min(1).optional() }).optional(),
 });
 
-export interface SkillFolder {
+interface SkillFolder {
   readonly name: string;
   readonly path: string;
 }

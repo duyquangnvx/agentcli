@@ -1,5 +1,6 @@
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+
 import { auth } from "../github.ts";
 
 const USER_URL = "https://api.github.com/user";

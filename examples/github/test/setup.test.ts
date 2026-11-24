@@ -2,6 +2,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { replace } from "@duyquangnvx/agentcli";
 import {
   type NpmRun,
@@ -11,6 +12,7 @@ import {
   skillIssues,
 } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
+
 import { cli } from "../cli.ts";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));

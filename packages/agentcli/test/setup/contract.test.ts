@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+
 import { createCli } from "../../src/index.ts";
 import { globalSetup } from "../../src/setup/index.ts";
 import { codesOf, contractCodes } from "../contract-codes.ts";

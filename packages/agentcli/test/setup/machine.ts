@@ -1,7 +1,9 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { expect } from "vitest";
+
 import { type Cli, createCli, type RunResult, replace } from "../../src/index.ts";
 import {
   type GlobalSetupOptions,
@@ -39,15 +41,15 @@ export const SCOPED = { name: "@acme/tool", registry: "https://npm.acme.dev/" } 
 export const REGISTRY_FLAG = "--@acme:registry=https://npm.acme.dev/";
 export const SKILL = "skills/tool";
 
-export type Answer = (args: readonly string[]) => NpmOutcome | undefined;
+type Answer = (args: readonly string[]) => NpmOutcome | undefined;
 
-export interface Release {
+interface Release {
   readonly version: string;
   readonly skills: readonly string[];
 }
 
 /** What a package holds at each declared Skill path: the Skill, nothing, or a file instead of its folder. */
-export type Shipping = "skills" | "nothing" | "a file";
+type Shipping = "skills" | "nothing" | "a file";
 
 export interface Machine {
   readonly root: string;

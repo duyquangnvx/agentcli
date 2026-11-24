@@ -1,8 +1,10 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir } from "node:os";
 import { basename, join } from "node:path";
+
 import { expect } from "vitest";
 import { z } from "zod";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 import {
   CONFORMING_USAGE,
@@ -20,7 +22,7 @@ import {
 
 const distinctArgvs = (calls: readonly Logged[]): string[][] =>
   [...new Set(calls.map((c) => JSON.stringify(c.argv)))]
-    .sort()
+    .toSorted()
     .map((argv) => z.array(z.string()).parse(JSON.parse(argv)));
 
 const KILL_DEADLINE_MS = 10_000;
@@ -185,7 +187,7 @@ test(
       expect(
         Object.keys(env)
           .filter((key) => !NODE_ADDED.has(key))
-          .sort(),
+          .toSorted(),
       ).toEqual(
         guard ? ["HOME", "PATH", "XDG_CONFIG_HOME"] : ["HOME", "MINE", "PATH", "XDG_CONFIG_HOME"],
       );
@@ -248,7 +250,7 @@ test(
       'if (argv[0] === "show") { out("x"); out("\\u001b[1m"); } else { out("{}") }',
     );
     const shows = (await exampleCalls(at)).filter((c) => c.argv[0] === "show");
-    expect(shows.map((c) => c.stdin).sort()).toEqual(["eof", "eof", "eof", "pipe"]);
+    expect(shows.map((c) => c.stdin).toSorted()).toEqual(["eof", "eof", "eof", "pipe"]);
     expect(failures.map((f) => [f.check, f.argv])).toEqual([
       ["stdout-json", ["show", "a b"]],
       ["no-ansi", ["show", "a b"]],

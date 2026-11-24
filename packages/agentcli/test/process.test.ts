@@ -6,11 +6,14 @@ import {
 } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+
 import { expect, test } from "vitest";
 
 // Fails on Windows: .scratch/windows/issues/02-stalled-stderr-blocks-stdout.md
+// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
+// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testWithSignals = test.skipIf(process.platform === "win32");
 const ABORT_GRACE_MS = 2000;
 

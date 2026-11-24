@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect } from "vitest";
+
 import type { Clock } from "../../src/index.ts";
+import { urlOf } from "../fetch-input.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
 import { API_URL, fakeProvider, type ProviderOptions, userCodeOf } from "./provider.ts";
 
@@ -46,7 +49,7 @@ export const runTwice = async (
     waiting = resolve;
   });
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const isRefresh = String(input) !== API_URL && provider.refreshes().length === 0;
+    const isRefresh = urlOf(input) !== API_URL && provider.refreshes().length === 0;
     const response = await provider.fetch(input, init);
     if (isRefresh) await aCallWaits;
     return response;

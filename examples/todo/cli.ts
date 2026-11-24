@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
+
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
+
 import { add } from "./commands/add.ts";
 import { done } from "./commands/done.ts";
 import { list } from "./commands/list.ts";

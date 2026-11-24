@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { type CtxFetch, createCli, defineCommand } from "../src/index.ts";
+import { urlOf } from "./fetch-input.ts";
 
 const URL_BASE = "https://api.example.com";
 
@@ -309,7 +312,7 @@ const publishing = (planMethod: string) =>
 const recording =
   (sent: string[]): typeof fetch =>
   async (input, init) => {
-    sent.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+    sent.push(`${init?.method ?? "GET"} ${new URL(urlOf(input)).pathname}`);
     return new Response("{}");
   };
 

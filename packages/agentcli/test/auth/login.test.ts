@@ -1,8 +1,11 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { type Clock, DEFAULT_WAIT_S } from "../../src/index.ts";
+import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
   cli,
@@ -24,6 +27,7 @@ import {
 } from "./provider.ts";
 
 // Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
+// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
 test("the first login returns pending with the codes and next naming the same call, and no device code anywhere", async () => {
@@ -192,7 +196,7 @@ test("a poll the provider does not answer ends at the flow's expiresAt, not ctx.
   await run();
   // A provider that never answers a poll, whose wait the fake clock sees as real time passing.
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    if (provider.deviceRequests().length > 1 || String(input) !== TOKEN_ENDPOINT) {
+    if (provider.deviceRequests().length > 1 || urlOf(input) !== TOKEN_ENDPOINT) {
       return provider.fetch(input, init);
     }
     const sent = Date.now();
@@ -540,7 +544,7 @@ testSkippedOnWindows("two pollers that both get slow_down store both increases",
   // Both slow_down answers arrive before either call acts on its own.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
-    if (String(input) === TOKEN_ENDPOINT && answered < 2) {
+    if (urlOf(input) === TOKEN_ENDPOINT && answered < 2) {
       answered += 1;
       if (answered === 2) bothAnswered.open();
       await bothAnswered.opened;

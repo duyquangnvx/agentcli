@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
+
 import { expect, test } from "vitest";
+
 import {
   CANCEL_GRACE_MS,
   CONFIRMATION_REQUIRED,
@@ -38,7 +40,7 @@ test("CONFIRMATION_REQUIRED is a framework code that exits as a usage error", as
 test("the failure-class codes are exactly the codes the contract says mean a bug in the CLI, each exit 1", async () => {
   const errors = await sectionOf("Exit Classes");
   const bugCodes = namesIn(sentenceWith(errors, "mean a bug in the CLI"));
-  expect([...FAILURE_CLASS_CODES].sort()).toEqual(bugCodes.sort());
+  expect([...FAILURE_CLASS_CODES].toSorted()).toEqual(bugCodes.toSorted());
   const codes = await frameworkCodes();
   expect([...FAILURE_CLASS_CODES].map((code) => codes.get(code))).toEqual(
     [...FAILURE_CLASS_CODES].map(() => 1),
@@ -49,10 +51,10 @@ test("the Framework Line keys are the contract's, and those other than error are
   const modes = await sectionOf("Streams");
   const keyed =
     /the Framework Line: a JSON object keyed (.+?), last on stderr/.exec(modes)?.[1] ?? "";
-  expect([...FRAMEWORK_LINE_KEYS].sort()).toEqual(namesIn(keyed).sort());
+  expect([...FRAMEWORK_LINE_KEYS].toSorted()).toEqual(namesIn(keyed).toSorted());
   expect(sentenceWith(modes, "under `2>&1`")).toContain("written before the data");
-  expect([...LINES_BEFORE_DATA].sort()).toEqual(
-    FRAMEWORK_LINE_KEYS.filter((key) => key !== "error").sort(),
+  expect([...LINES_BEFORE_DATA].toSorted()).toEqual(
+    FRAMEWORK_LINE_KEYS.filter((key) => key !== "error").toSorted(),
   );
 });
 

@@ -1,7 +1,9 @@
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
+
 import {
   inPool,
   MODES,
@@ -42,8 +44,8 @@ import { validVersion } from "./stream.ts";
 import { type CliManifest, type LoadedSuite, loadSuite, type Task } from "./suite.ts";
 import { priceOf, RUN_TOKENS_GUESS, totalOf } from "./tokens.ts";
 
-export const DEFAULT_PARALLEL = 3;
-export const DEFAULT_REPEATS = 5;
+const DEFAULT_PARALLEL = 3;
+const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
 const DEFAULT_SUITE = fileURLToPath(new URL("./todo-suite.ts", import.meta.url));
 const ESTIMATE_GUESS = "guess";

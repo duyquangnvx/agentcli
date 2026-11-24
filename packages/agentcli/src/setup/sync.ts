@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import { skillConflict } from "./errors.ts";
 import {
   EMPTY_RECORD,
@@ -28,7 +29,7 @@ const SkillPlaceSchema = z.object({
   links: z.array(z.string()).describe("Where the copy is linked"),
 });
 
-export interface SkillRemoval {
+interface SkillRemoval {
   readonly name: string;
   readonly paths: readonly string[];
 }

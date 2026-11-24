@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import {
   type Clock,
   createCli,
@@ -45,7 +46,7 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
   const clock = fixedClock(1_700_000_000_000);
   expect((await cli.run(["show"], { clock })).exitCode).toBe(0);
   expect((await cli.run(["add"], { clock })).exitCode).toBe(0);
-  expect(Object.keys(seen).sort()).toEqual(["apply", "create", "plan", "run"]);
+  expect(Object.keys(seen).toSorted()).toEqual(["apply", "create", "plan", "run"]);
   for (const each of Object.values(seen)) expect(each).toBe(clock);
 });
 

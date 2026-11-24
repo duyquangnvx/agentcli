@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
+
 import {
   type AgainContext,
   CliError,
@@ -12,6 +13,7 @@ import {
   replace,
 } from "../src/index.ts";
 import type { RESERVED_KEYS } from "../src/resource.ts";
+import { urlOf } from "./fetch-input.ts";
 
 interface Db {
   query(sql: string): string[];
@@ -207,7 +209,7 @@ const api = defineResource({
 test("a resource's client that POSTs in plan fails UNSAFE_METHOD_IN_PLAN, and POSTs in apply", async () => {
   const sent: string[] = [];
   const server: typeof fetch = async (input, init) => {
-    sent.push(`${init?.method} ${String(input)}`);
+    sent.push(`${init?.method} ${urlOf(input)}`);
     return new Response(null, { status: 201 });
   };
   const commandPosting = (phase: "plan" | "apply") =>
@@ -595,7 +597,7 @@ test("create sees its own env, errors and uses, typed, and no reserved uses key"
 test("a POST from create still goes out on a dry run, as a token refresh does", async () => {
   const sent: string[] = [];
   const server: typeof fetch = async (input, init) => {
-    sent.push(`${init?.method} ${String(input)}`);
+    sent.push(`${init?.method} ${urlOf(input)}`);
     return Response.json({ token: "t2" });
   };
   const session = defineResource({

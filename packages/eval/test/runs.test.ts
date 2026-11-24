@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
+
 import { expect, test } from "vitest";
+
 import { cli } from "../src/cli.ts";
 import {
   batch,
@@ -538,6 +540,7 @@ test(
 );
 
 const runCell = (report: string, task: number, repeat: number): string | undefined =>
+  // oxlint-disable-next-line local/no-path-in-regexp -- task and repeat are numbers, which hold no pattern characters.
   new RegExp(
     `^\\| ${task} \\| checkout \\| without-skill \\| ${repeat} \\| passed \\|.*\\| (\\S+) \\|$`,
     "m",

@@ -31,7 +31,7 @@ const PER_MILLION = 1_000_000;
 // Anthropic API list prices in USD per million tokens, as of 2026-11-03; a cache write is the 5-minute one.
 type PerMillion = Readonly<Record<keyof Tokens, number>>;
 
-export const API_PRICES: Readonly<Record<string, PerMillion>> = {
+const API_PRICES: Readonly<Record<string, PerMillion>> = {
   "claude-opus-5-5": { input: 4, cacheWrites: 5, cacheReads: 0.2, output: 20 },
   "claude-sonnet-5-5": { input: 2, cacheWrites: 2.5, cacheReads: 0.1, output: 10 },
   "claude-haiku-5-5": { input: 0.1, cacheWrites: 0.125, cacheReads: 0.01, output: 0.5 },

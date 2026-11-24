@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { Suite, Verdict } from "../../../src/suite.ts";
 
 const START = ["Water the plants", "Call the bank"];

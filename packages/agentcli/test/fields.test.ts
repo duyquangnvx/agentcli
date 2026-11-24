@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+
 import { createCli, defineCommand } from "../src/index.ts";
 
 const Todo = z.object({ id: z.number().int(), title: z.string(), done: z.boolean() });

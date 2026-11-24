@@ -39,7 +39,7 @@ export interface DryRun {
 }
 
 /** Why a result continues: a list with more items, a job still running, or a write still waiting. */
-export interface Continued {
+interface Continued {
   readonly by: "page" | "job" | "again";
   readonly next: Next;
 }

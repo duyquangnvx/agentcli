@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { test as base } from "vitest";
 import { z } from "zod";
+
 import { checkConformance } from "../../src/testkit/index.ts";
 
 export const SCHEMA = {
@@ -44,14 +46,14 @@ export const SCHEMA = {
   ],
 };
 
-export const UNGUARDED_USAGE = `
+const UNGUARDED_USAGE = `
 if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
 if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
   fail("UNKNOWN_COMMAND", 2);
   process.exit();
 }`;
 
-export const CONFIRMATION_GUARD = `
+const CONFIRMATION_GUARD = `
 const flags = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
 if (destructive.includes(argv[0]) && !flags.includes("--dry-run") && !flags.includes("--confirm")) {
   fail("CONFIRMATION_REQUIRED", 2);
@@ -89,7 +91,7 @@ export interface Scratch {
   remove(): Promise<void>;
 }
 
-export async function scratch(): Promise<Scratch> {
+async function scratch(): Promise<Scratch> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "testkit-fake-")));
   const log = join(dir, "calls.ndjson");
   return {
@@ -151,7 +153,7 @@ ${body}
 }
 
 export const test = base.extend<{ at: Scratch }>({
-  // biome-ignore lint/correctness/noEmptyPattern: vitest reads a fixture's dependencies from this destructuring.
+  // oxlint-disable-next-line eslint/no-empty-pattern -- vitest reads a fixture's dependencies from this destructuring.
   at: async ({}, use) => {
     const at = await scratch();
     try {
@@ -179,7 +181,7 @@ export const PASSING = [
 export const check = async (at: Scratch, body: string, options?: FakeOptions) =>
   checkConformance({ command: await at.fake(body, options) });
 
-export const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
+const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
 
 export const exampleCalls = async (at: Scratch): Promise<Logged[]> =>
   (await at.calls()).filter((c) => EXAMPLE_COMMANDS.has(c.argv[0] ?? ""));

@@ -1,0 +1,146 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],
+  "jsPlugins": ["./lint-rules/index.js"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "options": { "reportUnusedDisableDirectives": "error" },
+  "ignorePatterns": ["externals/**", ".scratch/**", ".claude/**", ".agents/**"],
+  "rules": {
+    "local/no-path-in-regexp": "error",
+    "local/no-recursive-readdir": "error",
+    "local/no-url-pathname": "error",
+    "local/require-disable-description": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-definitions": ["error", "interface"],
+    "typescript/ban-ts-comment": [
+      "error",
+      { "ts-expect-error": "allow-with-description", "ts-ignore": true }
+    ],
+    "typescript/no-floating-promises": "error",
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      { "considerDefaultExhaustiveForUnions": true }
+    ],
+    "typescript/only-throw-error": "error",
+    "eslint/no-empty": ["error", { "allowEmptyCatch": false }],
+    "eslint/preserve-caught-error": "error",
+    "eslint/no-nested-ternary": "error",
+    "eslint/no-param-reassign": "error",
+    "eslint/no-underscore-dangle": ["error", { "allow": ["_zod"] }],
+    "eslint/max-lines": ["error", { "max": 800 }],
+    "eslint/complexity": "error",
+    "eslint/no-console": "error",
+    "vitest/no-disabled-tests": "error",
+    "vitest/no-standalone-expect": [
+      "error",
+      {
+        "additionalTestBlockFunctions": [
+          "test",
+          "test.concurrent",
+          "test.each",
+          "testSkippedOnWindows",
+          "testWithSignals"
+        ]
+      }
+    ],
+    // Style only: a closure inside a test or a factory reads better beside its use.
+    "unicorn/consistent-function-scoping": "off",
+    "eslint/no-shadow": "off",
+    // No code here uses `this`; API types declare methods so a definition's handlers stay bivariant.
+    "typescript/unbound-method": "off",
+    // tsc's noImplicitReturns checks this and understands an exhaustive switch.
+    "typescript/consistent-return": "off",
+    // Record<never, never> is how a type says that nothing is declared.
+    "typescript/no-generated-empty-object-type": "off",
+    "vitest/no-focused-tests": "error"
+  },
+  "overrides": [
+    {
+      "files": ["packages/*/src/**"],
+      "rules": { "local/no-process-env": "error" }
+    },
+    {
+      // main, and the testkit passing PATH to the CLI it spawns.
+      "files": ["packages/agentcli/src/cli.ts", "packages/agentcli/src/testkit/conformance.ts"],
+      "rules": { "local/no-process-env": "off" }
+    },
+    {
+      "files": [
+        "packages/agentcli/src/setup/**",
+        "packages/agentcli/src/auth/**",
+        "packages/agentcli/src/testkit/**"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../index.ts"],
+                "message": "A subpath builds on the kernel's public entry only: import from \"../index.ts\", and export from it what the subpath needs."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["examples/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/**"],
+                "message": "An example uses agentcli as a user would: import \"@duyquangnvx/agentcli\", and export from its public entry what it needs."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/test/**", "lint-rules/**/*.test.js"],
+      "rules": {
+        // Vitest types its asymmetric matchers (expect.any, expect.stringContaining) as any.
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        // A type test asserts with @ts-expect-error on a bare expression, not with expect.
+        "eslint/no-unused-expressions": "off",
+        "vitest/expect-expect": "off",
+        // Table tests branch on the row; vi.fn(impl) takes its type from impl.
+        "vitest/no-conditional-expect": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off",
+        "typescript/require-array-sort-compare": "off",
+        // Vitest's expect takes a message as its second argument.
+        "vitest/valid-expect": ["error", { "maxArgs": 2 }]
+      }
+    },
+    {
+      "files": ["scripts/**"],
+      "rules": { "eslint/no-console": "off" }
+    },
+    {
+      "files": ["lint-rules/**"],
+      "rules": {
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-argument": "off"
+      }
+    }
+  ]
+}

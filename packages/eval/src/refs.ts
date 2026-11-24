@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
+
 import { skillFileProblem } from "@duyquangnvx/agentcli/setup";
+
 import { findOnPath, killTree } from "./claude.ts";
 import { type CliManifest, manifestOf } from "./suite.ts";
 
@@ -20,7 +22,7 @@ const GIT_NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 // .git, and the example runs from source, so nothing needs a build.
 const INSTALL_ARGS = ["install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile"];
 
-export type Tools = Readonly<{
+type Tools = Readonly<{
   git: string;
   repo: string;
   env: Readonly<Record<string, string>>;

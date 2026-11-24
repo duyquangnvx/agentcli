@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { link, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+
 import { z } from "zod";
+
 import type { CliError, Clock } from "../index.ts";
 import { ensureDir, errnoOf, isDamagedEntry, publish, readRegular, removeEntry } from "./files.ts";
 import { parseJson } from "./json.ts";
@@ -9,7 +11,7 @@ import { parseJson } from "./json.ts";
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
 export const LOCK_WAIT_MS = 45_000;
-export const GUARD_STALE_MS = 10_000;
+const GUARD_STALE_MS = 10_000;
 
 const LOCK_FILE = "lock";
 const GUARD_FILE = "lock.takeover";

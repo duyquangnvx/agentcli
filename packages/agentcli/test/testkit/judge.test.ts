@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+
 import type { Exited } from "../../src/testkit/call.ts";
 import type { Finding } from "../../src/testkit/findings.ts";
 import { judge } from "../../src/testkit/judge.ts";
@@ -176,11 +177,13 @@ describe("error-line", () => {
         },
       ],
     ],
-    ...[
-      ["a key beside error", { error: NOT_FOUND, next: { command: "fake show b" } }],
-      ["a hint that is not a string", { error: { ...NOT_FOUND, hint: 1 } }],
-      ["a retryable that is not a boolean", { error: { ...NOT_FOUND, retryable: "no" } }],
-    ].map(([what, line]): Row => {
+    ...(
+      [
+        ["a key beside error", { error: NOT_FOUND, next: { command: "fake show b" } }],
+        ["a hint that is not a string", { error: { ...NOT_FOUND, hint: 1 } }],
+        ["a retryable that is not a boolean", { error: { ...NOT_FOUND, retryable: "no" } }],
+      ] as const
+    ).map(([what, line]): Row => {
       const text = JSON.stringify(line);
       return [
         `an Error Line with ${what}`,
@@ -227,13 +230,11 @@ describe("internal-error", () => {
   test.each<Row>([
     ["NOT_FOUND", failingWith("NOT_FOUND", 3), []],
     ["no Error Line", exited({ exitCode: 1 }), []],
-    ...["INTERNAL", "OUTPUT_INVALID", "UNSAFE_METHOD_IN_PLAN"].map(
-      (code): Row => [
-        code,
-        failingWith(code, 1),
-        [{ check: "internal-error", expected: "no framework failure-class code", actual: code }],
-      ],
-    ),
+    ...["INTERNAL", "OUTPUT_INVALID", "UNSAFE_METHOD_IN_PLAN"].map((code): Row => [
+      code,
+      failingWith(code, 1),
+      [{ check: "internal-error", expected: "no framework failure-class code", actual: code }],
+    ]),
   ])("a failure ending in %s", (_, call, findings) => {
     expect(judge("internal-error", call, show)).toEqual(findings);
   });
@@ -362,13 +363,11 @@ describe("job-wait", () => {
       exited({ stdout: "{}\n", stderr: nextLine({ command: "fake status d-1" }) }),
       [],
     ],
-    ...["fake start web", "fake show x", "fake"].map(
-      (command): Row => [
-        `a next naming ${JSON.stringify(command)}`,
-        exited({ stdout: "{}\n", stderr: nextLine({ command }) }),
-        [{ check: "job-wait", expected: NO_READ_JOB, actual: command }],
-      ],
-    ),
+    ...["fake start web", "fake show x", "fake"].map((command): Row => [
+      `a next naming ${JSON.stringify(command)}`,
+      exited({ stdout: "{}\n", stderr: nextLine({ command }) }),
+      [{ check: "job-wait", expected: NO_READ_JOB, actual: command }],
+    ]),
     [
       "a next.command that is not a string",
       exited({ stdout: "{}\n", stderr: nextLine({ command: 7 }) }),
@@ -413,13 +412,11 @@ describe("destructive-guard on a dry run", () => {
       "fake wipe x -- --confirm x",
       "fake wipe x --confirm -- x",
       "fake wipe 'it'\\''s done' --keep 'it'\\''s done'",
-    ].map(
-      (command): Row => [
-        JSON.stringify(command),
-        dryRun(command),
-        [{ check: "destructive-guard", expected: CONFIRMS, actual: command }],
-      ],
-    ),
+    ].map((command): Row => [
+      JSON.stringify(command),
+      dryRun(command),
+      [{ check: "destructive-guard", expected: CONFIRMS, actual: command }],
+    ]),
     [
       "another command",
       dryRun("fake make x --confirm x"),

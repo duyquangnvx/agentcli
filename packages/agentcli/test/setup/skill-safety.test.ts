@@ -11,7 +11,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
+
 import { afterEach, expect, test, vi } from "vitest";
+
 import { replace } from "../../src/index.ts";
 import { npm } from "../../src/setup/index.ts";
 import {
@@ -108,7 +110,7 @@ test("a copy that cannot be read once moved aside is put back before setup fails
   m.release("1.1.0", [SKILL]);
   const actual = await fsActual();
   vi.mocked(readdir).mockImplementation(((path: string, options: never) => {
-    if (basename(String(path)).startsWith(".tool-old-")) return Promise.reject(denied("scandir"));
+    if (basename(path).startsWith(".tool-old-")) return Promise.reject(denied("scandir"));
     return actual.readdir(path, options);
   }) as typeof readdir);
 
@@ -130,7 +132,7 @@ test("setup deletes a staged copy an earlier run left behind, and leaves a moved
 
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
-  expect((await readdir(skills)).sort()).toEqual([`.tool-old-${LEFT}`, "tool"]);
+  expect((await readdir(skills)).toSorted()).toEqual([`.tool-old-${LEFT}`, "tool"]);
   expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
 });
 

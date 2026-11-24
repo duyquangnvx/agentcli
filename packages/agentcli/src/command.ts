@@ -1,4 +1,5 @@
 import type { z } from "zod";
+
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
@@ -62,8 +63,10 @@ export class Page<T> {
   }
 }
 
-export interface ListContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>>
-  extends Context<R, V> {
+export interface ListContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> extends Context<
+  R,
+  V
+> {
   /** Return this instead of the items when more remain; `cursor` is what `--cursor` takes to continue. */
   page<T>(items: T, cursor: string): Page<T>;
 }
@@ -75,14 +78,14 @@ export interface ListShape {
 }
 
 /** `limit` and `cursor` as a List Command's `run` gets them. */
-// biome-ignore lint/style/useConsistentTypeDefinitions: an interface has no implicit index signature, so `run`'s input would stop fitting a plain input record.
+// oxlint-disable-next-line typescript/consistent-type-definitions -- an interface has no implicit index signature, so `run`'s input would stop fitting a plain input record.
 export type ListInput = {
   limit: number;
   cursor?: string | undefined;
 };
 
 /** A List Command's input as it is called: its own fields plus `limit` and `cursor`. */
-export type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
+type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
   I["shape"] & ListShape,
   I["_zod"]["config"]
 >;
@@ -120,7 +123,7 @@ export class Resume<S extends z.ZodObject = z.ZodObject> {
  * A read command, as a write job names its status command in `job.resume`. That it is a read job is checked by
  * `createCli`: `done` is a callback TypeScript types from context, so whether a definition has `job` cannot be inferred.
  */
-export interface StatusCommand<SI extends z.ZodObject> {
+interface StatusCommand<SI extends z.ZodObject> {
   readonly kind: "command";
   readonly input: SI;
   readonly effect?: "read";
@@ -192,7 +195,7 @@ export type TargetOf<I extends z.ZodObject> = {
   string;
 
 /** What makes a read command a read job: `done` says whether a status `run` returned is final. */
-export interface JobDone<O extends z.ZodType> {
+interface JobDone<O extends z.ZodType> {
   done(status: z.output<O>): boolean;
 }
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import type { Mode, Recorded, RunRecord } from "./batch.ts";
 import { ADR_REPEATS, comparisonRows, passedPerRepeat } from "./compare.ts";
 import { tableRow } from "./markdown.ts";

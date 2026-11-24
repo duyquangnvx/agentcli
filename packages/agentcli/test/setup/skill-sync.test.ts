@@ -13,7 +13,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
+
 import { afterEach, expect, test, vi } from "vitest";
+
 import { replace } from "../../src/index.ts";
 import { globalSetup, npm } from "../../src/setup/index.ts";
 import {

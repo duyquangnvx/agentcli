@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+
 import { z } from "zod";
+
 import { deniedSync } from "./errors.ts";
 
 export interface AgentcliField {

@@ -31,6 +31,8 @@ export function judge(check: PureCheck, exited: Exited, published?: Published): 
       return stdoutJson(exited);
     case "no-ansi":
       return noAnsi(exited);
+    default:
+      break;
   }
   if (published === undefined) throw new TypeError(`${check} judges a call against --schema.`);
   const errors = { ...published.schema.errors, ...published.command.errors };
