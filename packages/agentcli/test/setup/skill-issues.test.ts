@@ -6,6 +6,10 @@ import { expect, test } from "vitest";
 import { skillIssues } from "../../src/setup/index.ts";
 import { scratch } from "./machine.ts";
 
+const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
+const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
+
 interface Layout {
   readonly manifest: Readonly<Record<string, unknown>>;
   readonly files?: readonly string[];
@@ -114,7 +118,7 @@ test.each([
   expect(skillIssues(dir)).toEqual([issue]);
 });
 
-test.skipIf(process.platform === "win32").each([
+test.each([
   ["out of the package", true],
   ["inside the package", false],
 ])("skillIssues reports a Skill folder that is a symlink %s", async (_, outside) => {
@@ -143,7 +147,7 @@ test("skillIssues reports two Skills whose names differ only in case", async () 
   ]);
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "skillIssues on a Skill folder it may not read fails as WRITE_DENIED naming it",
   async () => {
     const dir = await packageWith({
@@ -171,20 +175,17 @@ test("skillIssues reports a Skill under a path where a file stands, as a Skill w
   expect(skillIssues(dir)).toEqual([`Skill "skills/acme" has no SKILL.md.`]);
 });
 
-test.skipIf(process.platform === "win32")(
-  "skillIssues reports a SKILL.md that is a symlink, which npm does not pack",
-  async () => {
-    const dir = await packageWith({
-      manifest: { agentcli: { skills: ["skills/acme"] } },
-      files: ["skills/acme/README.md", "real.md"],
-    });
-    await symlink(join(dir, "real.md"), join(dir, "skills/acme/SKILL.md"));
+test("skillIssues reports a SKILL.md that is a symlink, which npm does not pack", async () => {
+  const dir = await packageWith({
+    manifest: { agentcli: { skills: ["skills/acme"] } },
+    files: ["skills/acme/README.md", "real.md"],
+  });
+  await symlink(join(dir, "real.md"), join(dir, "skills/acme/SKILL.md"));
 
-    expect(skillIssues(dir)).toEqual([
-      `Skill "skills/acme" has a SKILL.md that is a symlink, which npm does not pack.`,
-    ]);
-  },
-);
+  expect(skillIssues(dir)).toEqual([
+    `Skill "skills/acme" has a SKILL.md that is a symlink, which npm does not pack.`,
+  ]);
+});
 
 test("skillIssues reports a package.json that is not JSON as an issue naming the file", async () => {
   const dir = await scratch();

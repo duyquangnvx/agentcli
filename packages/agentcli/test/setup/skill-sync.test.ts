@@ -34,6 +34,10 @@ import {
   theirFolder,
 } from "./machine.ts";
 
+const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
+const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, symlink: vi.fn(fs.symlink), rename: vi.fn(fs.rename), cp: vi.fn(fs.cp) };
@@ -663,7 +667,7 @@ test("update fails as SKILL_CONFLICT when the installed package declares a Skill
   expect(existsSync(m.copyOf("tracker-old"))).toBe(true);
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "a Skill folder update may not write fails as WRITE_DENIED naming the path",
   async () => {
     const m = await setUpAt("1.0.0", [SKILL]);
@@ -682,7 +686,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "setup failing at a link records only what it wrote, so a folder made later at an unwritten path is never deleted",
   async () => {
     const m = await machine({ skills: TWO_SKILLS });
@@ -708,7 +712,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "setup re-run after a link folder denied its write succeeds over the copies the failed run wrote",
   async () => {
     const m = await machine({ skills: TWO_SKILLS });

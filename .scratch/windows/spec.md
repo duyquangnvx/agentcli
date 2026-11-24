@@ -25,8 +25,10 @@ On 2026-11-24, a run on Windows 11 (Node 24.21, libuv 1.52.1) showed three gaps 
 - The Windows job runs `pnpm check`, as Linux and macOS do, without the `eval-runs` project.
 - A win32 skip is permanent only for behaviour that is decided to differ on Windows, and it points to that decision. Those decisions are:
   - the testkit rejects win32;
+  - the eval is POSIX-only;
   - the Contract's signal handling is POSIX-only;
-  - file modes are POSIX-only.
+  - file modes are POSIX-only, so a test that denies access with `chmod` skips on Windows ([Node's file modes](https://nodejs.org/api/fs.html#file-modes));
+  - Windows resolves `..` in a symlink's target lexically, before following the links in it, so a link that climbs out through a symlinked folder points elsewhere there. Approved by the Maintainer on 2026-11-24 during ticket 06.
 - No skip may point at `.scratch/windows/` once this effort is done.
 
 ### Kernel: asynchronous stdio on Windows

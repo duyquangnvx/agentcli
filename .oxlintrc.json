@@ -47,7 +47,9 @@
           "test.concurrent",
           "test.each",
           "testWithFileModes",
-          "testWithSignals"
+          "testWithPhysicalSymlinks",
+          "testWithSignals",
+          "testWithSignals.each"
         ]
       }
     ],

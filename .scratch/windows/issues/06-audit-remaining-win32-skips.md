@@ -20,5 +20,17 @@ The skips found on 2026-11-24:
 
 Most of these rest on POSIX file modes, symlinks, unreadable files or signals. `/setup` is supported on Windows. A skip that hides a real `/setup` gap becomes its own ticket in this folder.
 
-- [ ] Every win32 skip in the repo names the decision it rests on, or is gone
-- [ ] Any `/setup` gap found has its own ticket
+- [x] Every win32 skip in the repo names the decision it rests on, or is gone
+- [x] Any `/setup` gap found has its own ticket
+
+## Comments
+
+Audited on Windows 11 by running each skipped test:
+
+- Passed, skip removed: `real-npm.test.ts` (all 5), `skill-issues.test.ts` (the two symlink tests), `skill-record.test.ts:57`.
+- A test fixture bug, fixed: `update.test.ts` "path loops on itself" looped `prefix/lib`, which the Windows layout lacks; it now loops the global `node_modules` folder there.
+- `chmod`-staged denials (`setup.test.ts`, `skill-issues.test.ts`, `skill-safety.test.ts`, `skill-sync.test.ts` × 3, `upload.test.ts`): `testWithFileModes`, pointing to Node's file-modes docs.
+- `skill-safety.test.ts` "climbs out through a symlinked folder": Windows resolves `..` in a link's target lexically, so the link points at setup's own copy and removing it is right. New decision, approved by the Maintainer, recorded in the spec; `testWithPhysicalSymlinks`.
+- `cancel.test.ts`: it sends SIGTERM, so it is `testWithSignals`, pointing to the Contract.
+- `packages/eval/test/plan.test.ts`: points to `packages/eval/README.md`, which now says the eval is POSIX-only.
+- No `/setup` gap found, so no new ticket.

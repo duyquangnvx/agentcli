@@ -29,6 +29,12 @@ import {
   theirFolder,
 } from "./machine.ts";
 
+const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
+const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
+// oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it, so there this link points at the copy and update removes it.
+const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, rename: vi.fn(fs.rename), readdir: vi.fn(fs.readdir), cp: vi.fn(fs.cp) };
@@ -49,7 +55,7 @@ const denied = (syscall: string): Error =>
 const V1 = ["skills/tracker", "skills/tracker-old"];
 const V2 = ["skills/tracker", "skills/tracker-admin"];
 
-test.skipIf(process.platform === "win32")(
+testWithPhysicalSymlinks(
   "update keeps a dropped Skill's link whose target climbs out through a symlinked folder",
   async () => {
     const m = await setUpAt("1.0.0", V1);
@@ -146,7 +152,7 @@ test("setup leaves a folder whose name only starts like a staged copy's", async 
   expect(await skillText(notes)).toBe("my notes");
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "a moved-aside copy that cannot be deleted is left and logged, and the record claims the new copy",
   async () => {
     const m = await setUpAt(

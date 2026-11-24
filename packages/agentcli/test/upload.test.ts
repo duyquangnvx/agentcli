@@ -8,6 +8,10 @@ import { z } from "zod";
 
 import { createCli, defineCommand } from "../src/index.ts";
 
+const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- file modes are POSIX-only: Node's chmod cannot deny access on Windows (https://nodejs.org/api/fs.html#file-modes), and they do not bind root; valid-title reads runIf's condition as a title.
+const testWithFileModes = test.runIf(MODES_DENY_ACCESS);
+
 const DEADLINE_MS = 50;
 
 const upload = defineCommand({
@@ -80,7 +84,7 @@ test("a directory fails exit 2 NOT_A_FILE naming it", async () => {
   expect(r.error).toMatchObject({ code: "NOT_A_FILE", message: expect.stringContaining(dir) });
 });
 
-test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+testWithFileModes(
   "a file that cannot be read fails exit 5 FILE_ACCESS_DENIED naming it",
   async () => {
     const path = await photoOf(10);
