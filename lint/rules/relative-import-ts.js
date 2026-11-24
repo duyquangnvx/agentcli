@@ -5,7 +5,7 @@ const rule = {
     type: "problem",
     messages: {
       extension:
-        "Write the relative import as '{{source}}' with its .ts extension, as in './command.ts'. Node runs this source by type stripping, which neither maps .js to .ts nor adds a missing extension; tsc and Vitest resolve both, so only a real run of the CLI would fail.",
+        "Write the relative import as '{{source}}' with its .ts extension, as in './command.ts'. Node runs this source by type stripping, which neither maps .js to .ts nor adds a missing extension; tsc and Vitest resolve both, so only a real run would fail.",
     },
   },
   create(context) {
