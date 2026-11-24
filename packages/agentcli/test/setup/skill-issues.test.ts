@@ -185,3 +185,13 @@ test.skipIf(process.platform === "win32")(
     ]);
   },
 );
+
+test("skillIssues reports a package.json that is not JSON as an issue naming the file", async () => {
+  const dir = await scratch();
+  await writeFile(join(dir, "package.json"), "{ not json");
+
+  const issues = skillIssues(dir);
+
+  expect(issues).toHaveLength(1);
+  expect(issues[0]?.startsWith(`${join(dir, "package.json")} is not JSON: `)).toBe(true);
+});

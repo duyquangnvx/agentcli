@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
+import { jsonOrUndefined } from "../internal/json.ts";
 import {
   ensureDir,
   isStoreDir,
@@ -14,7 +15,6 @@ import {
   type StoreFolder,
   storeFolder,
 } from "./files.ts";
-import { parseJson } from "./json.ts";
 import { lockDamaged, repairLock, withLock } from "./lock.ts";
 
 const TOKENS_FILE = "tokens.json";
@@ -96,7 +96,7 @@ const inspectFile = async <T>(
     return DAMAGED;
   }
   if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;
-  const parsed = schema.safeParse(parseJson(read.text));
+  const parsed = schema.safeParse(jsonOrUndefined(read.text));
   return parsed.success ? { kind: "found", value: parsed.data } : DAMAGED;
 };
 

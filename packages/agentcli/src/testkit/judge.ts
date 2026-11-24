@@ -1,8 +1,9 @@
+import { jsonOrUndefined } from "../internal/json.ts";
 import { CONFIRM, carriesDryRun, confirmsWithValue } from "./argv-flags.ts";
 import type { Exited } from "./call.ts";
 import { CONFIRMATION_REQUIRED, FAILURE_CLASS_CODES, USAGE_EXIT_CODE } from "./contract.ts";
 import type { CheckId, Finding } from "./findings.ts";
-import { commandLineOf, errorCodeOf, lastLine, parseJson } from "./framework-line.ts";
+import { commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
 import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
 import { shellWords } from "./shell-words.ts";
 
@@ -126,7 +127,7 @@ function firstPage(schema: CliSchema, c: Exited): Finding[] {
     expected,
     actual,
   });
-  const items = parseJson(c.stdout);
+  const items = jsonOrUndefined(c.stdout);
   const next = commandLineOf(c.stderr, "next");
   return [
     ...(Array.isArray(items) && items.length <= 1
@@ -191,7 +192,7 @@ function noAnsi(c: Exited): Finding[] {
 }
 
 function stdoutJson(c: Exited): Finding[] {
-  if (parseJson(c.stdout) !== undefined) return [];
+  if (jsonOrUndefined(c.stdout) !== undefined) return [];
   return [{ check: "stdout-json", expected: "exactly one JSON value on stdout", actual: c.stdout }];
 }
 

@@ -3,6 +3,7 @@ import { join, posix } from "node:path";
 
 import { z } from "zod";
 
+import { parseJson } from "../internal/json.ts";
 import { deniedSync } from "./errors.ts";
 
 export interface AgentcliField {
@@ -34,7 +35,11 @@ const issueLine = (path: string, issue: z.core.$ZodIssue): string =>
 export function readDeclaration(packageDir: string): Declaration {
   const path = join(packageDir, "package.json");
   const text = deniedSync(path, () => readFileSync(path, "utf8"));
-  const parsed = Declaring.safeParse(JSON.parse(text));
+  const json = parseJson(text);
+  if (json.kind === "not-json") {
+    return { kind: "invalid", issues: [`${path} is not JSON: ${json.error.message}`] };
+  }
+  const parsed = Declaring.safeParse(json.value);
   if (!parsed.success) {
     return { kind: "invalid", issues: parsed.error.issues.map((issue) => issueLine(path, issue)) };
   }

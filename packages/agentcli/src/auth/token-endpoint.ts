@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import type { CliError, Clock, CtxFetch } from "../index.ts";
+import { jsonOrUndefined } from "../internal/json.ts";
 import { CLIENT_SETUP_HINT } from "./errors.ts";
-import { parseJson } from "./json.ts";
 import { BEARER_TOKEN, MAX_DATE_MS, type TokenSet } from "./store.ts";
 
 const MS_PER_S = 1000;
@@ -87,7 +87,7 @@ export const read = async (
 ): Promise<
   { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly error: string }
 > => {
-  const body = parseJson(await response.text());
+  const body = jsonOrUndefined(await response.text());
   const parsed = (response.status === OK ? ErrorAnswerWith200 : ErrorAnswer).safeParse(body);
   if (parsed.success) {
     return { ok: false, error: ALIASES.get(parsed.data.error) ?? parsed.data.error };

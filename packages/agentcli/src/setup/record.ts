@@ -4,9 +4,9 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
+import { jsonOrUndefined } from "../internal/json.ts";
 import { isSkillName } from "./declared.ts";
 import { deniedAsWriteDenied, isNothingThere, recordInvalid } from "./errors.ts";
-import { parseJson } from "./json.ts";
 import { isWithin } from "./paths.ts";
 
 export interface RecordedLink {
@@ -98,7 +98,7 @@ export async function readRecord(
 ): Promise<SkillsRecord | null> {
   const text = await deniedAsWriteDenied(path, () => textOf(path));
   if (text === null) return null;
-  const json = parseJson(text);
+  const json = jsonOrUndefined(text);
   if (json === undefined) throw recordInvalid(path, cliName, "it is not JSON.");
   const record = recordSchemaFor(copyRoot).safeParse(json);
   if (!record.success) throw recordInvalid(path, cliName, z.prettifyError(record.error));

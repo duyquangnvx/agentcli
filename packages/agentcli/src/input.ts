@@ -6,6 +6,7 @@ import type { z } from "zod";
 import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
+import { parseJson } from "./internal/json.ts";
 import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -48,15 +49,14 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** The fields `--input` names: inline JSON, `@file` or `-` for stdin. */
 async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<string, unknown>> {
   const text = await textOf(spec, readStdin);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
+  const json = parseJson(text);
+  if (json.kind === "not-json") {
     throw frameworkError("INVALID_JSON", "--input is not valid JSON.", {
       hint: "Pass --input @path/to/file.json, or --input - with JSON piped to stdin.",
-      cause: error,
+      cause: json.error,
     });
   }
+  const parsed = json.value;
   if (!isRecord(parsed)) throw frameworkError("INVALID_INPUT", "--input must be a JSON object.");
   return { ...parsed };
 }

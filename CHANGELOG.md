@@ -7,6 +7,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Fixed
 
 - On Node 26, `update` no longer reports a Skill copy that holds a symlinked folder as changed by hand: the hash it records and compares no longer reads through the link, as Node 26's recursive `readdir` does.
+- A `package.json` that is not JSON makes `skillIssues` return one issue, `<path> is not JSON: <reason>`, and makes `setupLineOf` and `skillHeaderOf` throw an error that names the file, where each threw a bare `SyntaxError` before.
 
 ## v0.4.0 (2026-11-23)
 

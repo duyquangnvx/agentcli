@@ -14,6 +14,7 @@ import {
   type SwitchName,
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
+import { jsonOrUndefined, parseJson } from "./internal/json.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -138,15 +139,14 @@ function coerce(kind: Kind, raw: string, flag: string): unknown {
       if (raw === "false") return false;
       return raw;
     case "object":
-    case "json":
-      try {
-        return JSON.parse(raw);
-      } catch (error) {
-        if (kind === "json") return raw;
-        throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
-          cause: error,
-        });
-      }
+    case "json": {
+      const parsed = parseJson(raw);
+      if (parsed.kind === "json") return parsed.value;
+      if (kind === "json") return raw;
+      throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
+        cause: parsed.error,
+      });
+    }
     default:
       return raw;
   }
@@ -158,12 +158,8 @@ const splitsOnCommas = (field: FieldSpec): boolean =>
 
 const parsedJsonArray = (raw: string): unknown[] | undefined => {
   if (!raw.trimStart().startsWith("[")) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : undefined;
-  } catch {
-    return undefined; // Not JSON: the value is a single item.
-  }
+  const parsed = jsonOrUndefined(raw);
+  return Array.isArray(parsed) ? parsed : undefined;
 };
 
 /** The value `raw` gives `field`, added to what earlier words gave it. A flag's value splits on commas; a positional's does not (ADR 0008). */

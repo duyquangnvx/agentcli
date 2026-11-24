@@ -66,6 +66,30 @@
       "rules": { "local/no-process-env": "error" }
     },
     {
+      "files": ["packages/agentcli/src/**"],
+      "rules": { "local/no-json-parse": "error" }
+    },
+    {
+      "files": ["packages/agentcli/src/internal/json.ts"],
+      "rules": { "local/no-json-parse": "off" }
+    },
+    {
+      "files": ["packages/agentcli/src/internal/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**"],
+                "message": "src/internal/ holds helpers the kernel and its subpaths share, so it imports nothing of theirs (ADR 0018)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       // main, and the testkit passing PATH to the CLI it spawns.
       "files": ["packages/agentcli/src/cli.ts", "packages/agentcli/src/testkit/conformance.ts"],
       "rules": { "local/no-process-env": "off" }
@@ -82,8 +106,8 @@
           {
             "patterns": [
               {
-                "group": ["../**", "!../index.ts"],
-                "message": "A subpath builds on the kernel's public entry only: import from \"../index.ts\", and export from it what the subpath needs."
+                "group": ["../**", "!../index.ts", "!../internal/**"],
+                "message": "A subpath builds on the kernel's public entry only: import from \"../index.ts\", and export from it what the subpath needs. A private helper the kernel and subpaths share goes in src/internal/ (ADR 0018)."
               }
             ]
           }

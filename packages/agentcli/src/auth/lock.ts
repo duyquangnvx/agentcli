@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
+import { jsonOrUndefined } from "../internal/json.ts";
 import { ensureDir, errnoOf, isDamagedEntry, publish, readRegular, removeEntry } from "./files.ts";
-import { parseJson } from "./json.ts";
 
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
@@ -56,7 +56,7 @@ interface Held {
 const look = async (path: string): Promise<Held | null | "damaged"> => {
   const read = await readRegular(path);
   if (read.kind !== "file") return read.kind === "absent" ? null : "damaged";
-  const parsed = HolderRecord.safeParse(parseJson(read.text));
+  const parsed = HolderRecord.safeParse(jsonOrUndefined(read.text));
   return {
     record: parsed.success ? parsed.data : null,
     text: read.text,

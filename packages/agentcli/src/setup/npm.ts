@@ -5,9 +5,9 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { CliError, defineResource, type Resource } from "../index.ts";
+import { jsonOrUndefined } from "../internal/json.ts";
 import { AgentcliField } from "./declared.ts";
 import { packageNotFound, skillInvalid, writeDenied } from "./errors.ts";
-import { parseJson } from "./json.ts";
 import type { Package } from "./package.ts";
 import { SEMVER } from "./version.ts";
 
@@ -234,7 +234,7 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       const stdout = (await stdoutOf(args)).trim();
       if (stdout === "") return [];
       // npm 12 prints a field of one version as a one-element array; earlier npm prints the value itself.
-      const json = parseJson(stdout);
+      const json = jsonOrUndefined(stdout);
       if (json === undefined) throw unreadable(args, "the agentcli field as JSON", stdout);
       const field: unknown = Array.isArray(json) && json.length === 1 ? json[0] : json;
       const parsed = AgentcliField.safeParse(field);

@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, test } from "vitest";
 
 import { setupLineOf } from "../../src/setup/index.ts";
@@ -41,4 +44,11 @@ test("a registry option replaces the registry the package publishes to", async (
   expect(setupLineOf(packageDir, { registry: "https://npm.acme.dev/" })).toBe(
     "npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest setup",
   );
+});
+
+test("a package.json that is not JSON has no Setup Line, and the error names the file", async () => {
+  const packageDir = await scratch();
+  const path = join(packageDir, "package.json");
+  await writeFile(path, "{ not json");
+  expect(() => setupLineOf(packageDir)).toThrow(`${path} is not JSON: `);
 });

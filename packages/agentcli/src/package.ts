@@ -4,6 +4,7 @@ import { join, posix, resolve, sep } from "node:path";
 import { z } from "zod";
 
 import { errnoOf } from "./errors.ts";
+import { parseJson } from "./internal/json.ts";
 
 /** What a CLI knows about itself, on every command's `ctx.cli`. */
 export interface CliInfo {
@@ -95,12 +96,10 @@ function parseFile(path: string): Parsed {
     if (errnoOf(error) !== "ENOENT") throw error;
     return { kind: "invalid", issue: `${path} cannot be read: it does not exist.` };
   }
-  try {
-    return { kind: "parsed", json: JSON.parse(text) };
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return { kind: "invalid", issue: `${path} is not JSON: ${error.message}` };
-  }
+  const parsed = parseJson(text);
+  return parsed.kind === "json"
+    ? { kind: "parsed", json: parsed.value }
+    : { kind: "invalid", issue: `${path} is not JSON: ${parsed.error.message}` };
 }
 
 // CommonMark: an ATX heading is up to six `#` and a space, a closing `#` run counts only after whitespace, a fence opens with three backticks or tildes, and only a bare run of the same character, as long or longer, closes it.
