@@ -1,6 +1,7 @@
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, it } from "vitest";
 
+import noJsonParse from "./no-json-parse.js";
 import noPathInRegexp from "./no-path-in-regexp.js";
 import noProcessEnv from "./no-process-env.js";
 import noRecursiveReaddir from "./no-recursive-readdir.js";
@@ -51,6 +52,11 @@ ruleTester.run("no-url-pathname", noUrlPathname, {
       errors: [{ messageId: "pathname" }],
     },
   ],
+});
+
+ruleTester.run("no-json-parse", noJsonParse, {
+  valid: ["const parsed = parseJson(text);", "JSON.stringify(value);"],
+  invalid: [{ code: "const value = JSON.parse(text);", errors: [{ messageId: "direct" }] }],
 });
 
 ruleTester.run("no-process-env", noProcessEnv, {

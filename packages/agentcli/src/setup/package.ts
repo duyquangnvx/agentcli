@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { AgentcliFields, DOCS_ENTRY, normalizePackagePath } from "../index.ts";
+import { parseJson } from "../internal/json.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
 const Manifest = z.object({
@@ -38,9 +39,17 @@ const readDenied = (path: string): string => {
   }
 };
 
+const readManifest = (path: string): unknown => {
+  const parsed = parseJson(readDenied(path));
+  if (parsed.kind === "not-json") {
+    throw new Error(`${path} is not JSON: ${parsed.error.message}`, { cause: parsed.error });
+  }
+  return parsed.value;
+};
+
 export function readPackage(dir: string, installRegistry?: string): ReadPackage {
   const path = join(dir, "package.json");
-  const parsed = Manifest.safeParse(JSON.parse(readDenied(path)));
+  const parsed = Manifest.safeParse(readManifest(path));
   if (!parsed.success) {
     throw new Error(`${path} needs a "name" and a "version": ${z.prettifyError(parsed.error)}`);
   }
@@ -119,7 +128,7 @@ function binOf(
 /** The Skill Header for the CLI at `packageDir`: the Skill asks the installed CLI for its docs folder each time it loads, and gives the Setup Line when the CLI is missing. */
 export function skillHeaderOf(packageDir: string, options: SkillHeaderOptions = {}): SkillHeader {
   const path = join(packageDir, "package.json");
-  const parsed = HeaderManifest.safeParse(JSON.parse(readDenied(path)));
+  const parsed = HeaderManifest.safeParse(readManifest(path));
   if (!parsed.success) {
     throw new Error(`${path} cannot give a Skill Header: ${z.prettifyError(parsed.error)}`);
   }

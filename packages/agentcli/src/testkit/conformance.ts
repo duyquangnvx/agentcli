@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type Call,
   call,
@@ -13,7 +14,7 @@ import {
 } from "./call.ts";
 import { LINES_BEFORE_DATA } from "./contract.ts";
 import { CHECKS, type CheckId, type Failure, type Finding } from "./findings.ts";
-import { hasKey, lastJson, parseJson } from "./framework-line.ts";
+import { hasKey, lastJson } from "./framework-line.ts";
 import { judge, type PureCheck } from "./judge.ts";
 import {
   CALL,
@@ -384,8 +385,8 @@ const lineBeforeData =
   (key: string) =>
   (c: Exited): Finding[] => {
     const lines = c.stdout.split("\n");
-    const at = lines.findIndex((line) => hasKey(parseJson(line), key));
-    const data = at === -1 ? undefined : parseJson(lines.slice(at + 1).join("\n"));
+    const at = lines.findIndex((line) => hasKey(jsonOrUndefined(line), key));
+    const data = at === -1 ? undefined : jsonOrUndefined(lines.slice(at + 1).join("\n"));
     if (data !== undefined) return [];
     return [
       {

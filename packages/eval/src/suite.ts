@@ -143,20 +143,18 @@ export function manifestOf(json: unknown): ManifestRead {
 
 const MISSING = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
 
-const realOrNull = (path: string): Promise<string | null> =>
-  realpath(path).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && MISSING.has(String(error.code))) return null;
-    throw error;
-  });
+const nullIfMissing = (error: unknown): null => {
+  if (error instanceof Error && "code" in error && MISSING.has(String(error.code))) return null;
+  throw error;
+};
 
-const isRegularFile = (path: string): Promise<boolean> =>
-  stat(path).then(
-    (s) => s.isFile(),
-    () => false,
-  );
+const realOrNull = (path: string): Promise<string | null> => realpath(path).catch(nullIfMissing);
+
+const isRegularFile = async (path: string): Promise<boolean> =>
+  (await stat(path).catch(nullIfMissing))?.isFile() ?? false;
 
 async function skillFileKind(path: string): Promise<SkillFileKind> {
-  const found = await lstat(path).catch(() => null);
+  const found = await lstat(path).catch(nullIfMissing);
   if (found === null) return "missing";
   if (found.isSymbolicLink()) return "link";
   return found.isFile() ? "file" : "other";

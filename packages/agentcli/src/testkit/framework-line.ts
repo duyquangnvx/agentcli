@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { jsonOrUndefined } from "../internal/json.ts";
+
 const LINE_END = /\r?\n$/;
 const CR = "\r";
 
@@ -21,14 +23,6 @@ export type NamedCall =
   | { readonly kind: "malformed"; readonly line: string }
   | { readonly kind: "command"; readonly command: string };
 
-export function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 export const hasKey = (value: unknown, key: string): boolean =>
   typeof value === "object" && value !== null && Object.hasOwn(value, key);
 
@@ -38,7 +32,7 @@ export function lastLine(text: string): string {
 
 export function lastJson(stderr: string): unknown {
   const last = lastLine(stderr);
-  return last.includes(CR) ? undefined : parseJson(last);
+  return last.includes(CR) ? undefined : jsonOrUndefined(last);
 }
 
 export function errorCodeOf(stderr: string): string | undefined {

@@ -1,9 +1,9 @@
 import { z } from "zod";
 
+import { jsonOrUndefined } from "../internal/json.ts";
 import { CONFIRM, carriesConfirm, carriesDryRun, DRY_RUN, withFlags } from "./argv-flags.ts";
 import { CALL_DEADLINE_MS } from "./call.ts";
 import type { CheckId, Failure } from "./findings.ts";
-import { parseJson } from "./framework-line.ts";
 
 export type PublishedErrors = Readonly<Record<string, { readonly exitCode: number }>>;
 
@@ -47,7 +47,7 @@ const CliSchema: z.ZodType<CliSchema> = z.object({
 });
 
 export function cliSchemaOf(text: string): CliSchema | undefined {
-  const parsed = CliSchema.safeParse(parseJson(text));
+  const parsed = CliSchema.safeParse(jsonOrUndefined(text));
   return parsed.success ? parsed.data : undefined;
 }
 

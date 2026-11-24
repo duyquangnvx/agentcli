@@ -9,6 +9,11 @@ const UNAUTHORIZED = 401;
 const FORBIDDEN = 403;
 const MS_PER_S = 1000;
 
+const nullIfNotJson = (error: unknown): null => {
+  if (error instanceof SyntaxError) return null;
+  throw error;
+};
+
 // GitHub sends a spent rate limit as a 403 or a 429 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.
 const isRateLimit = (response: Response): boolean =>
   response.headers.get("x-ratelimit-remaining") === "0";
@@ -69,7 +74,9 @@ export const whoami = defineCommand({
       }
       throw ctx.fail("GITHUB_FORBIDDEN", "GitHub refused to show the signed-in account.");
     }
-    const user = response.ok ? User.safeParse(await response.json().catch(() => null)) : undefined;
+    const user = response.ok
+      ? User.safeParse(await response.json().catch(nullIfNotJson))
+      : undefined;
     if (!user?.success) {
       throw ctx.fail("GITHUB_INVALID", `GitHub answered GET /user with ${response.status}.`);
     }

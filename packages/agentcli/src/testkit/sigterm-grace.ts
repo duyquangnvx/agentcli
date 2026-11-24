@@ -1,3 +1,4 @@
+import { jsonOrUndefined } from "../internal/json.ts";
 import type { Call, Exited } from "./call.ts";
 import {
   CANCEL_GRACE_MS,
@@ -5,7 +6,7 @@ import {
   FRAMEWORK_LINE_KEYS,
   SIGTERM_EXIT_CODE,
 } from "./contract.ts";
-import { hasKey, lastLine, parseJson } from "./framework-line.ts";
+import { hasKey, lastLine } from "./framework-line.ts";
 
 export const SIGTERM_AFTER_MS = 2_000;
 const CANDIDATE_MS = 3_000;
@@ -34,7 +35,7 @@ export const stillRunning = (): SigtermFinding => ({
 const hasFrameworkLine = (stderr: string): boolean =>
   stderr
     .split(/\r?\n/)
-    .map(parseJson)
+    .map(jsonOrUndefined)
     .some((value) => FRAMEWORK_LINE_KEYS.some((key) => hasKey(value, key)));
 
 /** Judges `own`, the example's call with no signal, and `signalled`, the same call sent SIGTERM. */
