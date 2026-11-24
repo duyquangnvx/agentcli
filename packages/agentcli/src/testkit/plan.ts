@@ -132,34 +132,28 @@ export function plan(schema: CliSchema, skip: ReadonlySet<string>): Plan {
     problems: [
       ...authored
         .filter((a) => a.runs !== a.command.command)
-        .map(
-          ({ command, argv, line, runs }): Failure => ({
-            check: "schema",
-            argv,
-            expected: `an example of ${command.command} whose argv runs ${command.command}`,
-            actual: `${line}, whose argv runs ${runs ?? "no command"}`,
-          }),
-        ),
+        .map(({ command, argv, line, runs }): Failure => ({
+          check: "schema",
+          argv,
+          expected: `an example of ${command.command} whose argv runs ${command.command}`,
+          actual: `${line}, whose argv runs ${runs ?? "no command"}`,
+        })),
       ...authored
         .filter((a) => a.runs === a.command.command && dryRunning(a))
-        .map(
-          ({ command, argv, line }): Failure => ({
-            check: "schema",
-            argv,
-            expected: `an example of ${command.command} without ${DRY_RUN}, which the testkit adds`,
-            actual: line,
-          }),
-        ),
+        .map(({ command, argv, line }): Failure => ({
+          check: "schema",
+          argv,
+          expected: `an example of ${command.command} without ${DRY_RUN}, which the testkit adds`,
+          actual: line,
+        })),
       ...authored
         .filter((a) => a.runs === a.command.command && confirming(a))
-        .map(
-          ({ argv, line }): Failure => ({
-            check: "destructive-guard",
-            argv,
-            expected: `a destructive example without ${CONFIRM}`,
-            actual: line,
-          }),
-        ),
+        .map(({ argv, line }): Failure => ({
+          check: "destructive-guard",
+          argv,
+          expected: `a destructive example without ${CONFIRM}`,
+          actual: line,
+        })),
     ],
   };
 }

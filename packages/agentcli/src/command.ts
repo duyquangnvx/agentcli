@@ -63,8 +63,10 @@ export class Page<T> {
   }
 }
 
-export interface ListContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>>
-  extends Context<R, V> {
+export interface ListContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> extends Context<
+  R,
+  V
+> {
   /** Return this instead of the items when more remain; `cursor` is what `--cursor` takes to continue. */
   page<T>(items: T, cursor: string): Page<T>;
 }

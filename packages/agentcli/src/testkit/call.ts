@@ -179,12 +179,10 @@ export async function call(
   const ending = await Promise.race([
     closing,
     timeout,
-    Promise.race([stdout.overflowed, stderr.overflowed]).then(
-      (stream): Ending => ({
-        kind: "overflowed",
-        stream,
-      }),
-    ),
+    Promise.race([stdout.overflowed, stderr.overflowed]).then((stream): Ending => ({
+      kind: "overflowed",
+      stream,
+    })),
   ]).finally(() => {
     clearTimeout(timer);
     sigterm.cancel();

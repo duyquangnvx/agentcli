@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "oxlint --type-aware --format=agent && biome format",
-    "format": "biome format --write && oxlint --type-aware --fix",
+    "lint": "oxlint --type-aware --format=agent && oxfmt --check",
+    "format": "oxfmt && oxlint --type-aware --fix",
     "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json",
     "test": "vitest run",
     "test:hook": "vitest run --project unit && vitest run --project spawned packages/agentcli/test/process.test.ts packages/agentcli/test/setup/",
@@ -18,7 +18,6 @@
     "prepare": "lefthook install"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
     "@duyquangnvx/release": "^0.11.1",
     "@types/node": "^22.0.0",
     "knip": "^6.47.0",

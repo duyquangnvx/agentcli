@@ -16,8 +16,8 @@ import {
   startDeviceFlow,
 } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import { type DeviceFlow, openStore, type TokenSet } from "./store.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { type DeviceFlow, openStore, type TokenSet } from "./store.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
 const MS_PER_S = 1000;

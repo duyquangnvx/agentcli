@@ -96,7 +96,7 @@ function step(s: Scanner, line: string, at: number): number | null {
  */
 export function simpleCommands(line: string): string[][] | null {
   const s: Scanner = { pieces: [], words: [], word: null };
-  for (let at: number | null = 0; at < line.length; ) {
+  for (let at: number | null = 0; at < line.length;) {
     at = step(s, line, at);
     if (at === null) return null;
   }

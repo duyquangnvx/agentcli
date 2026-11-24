@@ -1,7 +1,8 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
-import { type CommandTree, isCommand } from "./command.ts";
+
 import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
+import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
@@ -93,11 +94,10 @@ interface Io {
 }
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
-interface Host
-  extends Pick<
-    Runtime,
-    "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock" | "waitClock"
-  > {
+interface Host extends Pick<
+  Runtime,
+  "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock" | "waitClock"
+> {
   readonly isTTY: boolean;
 }
 
@@ -292,11 +292,10 @@ export function createCli(config: CliConfig): Cli {
         },
         job,
       ),
-      cancellation.expired.then(
-        (cancelled): Called =>
-          started
-            ? { outcome: cancelled, path: started.command.path, command: started.command }
-            : { outcome: cancelled, path: [], command: undefined },
+      cancellation.expired.then((cancelled): Called =>
+        started
+          ? { outcome: cancelled, path: started.command.path, command: started.command }
+          : { outcome: cancelled, path: [], command: undefined },
       ),
     ]);
     cancellation.stop();

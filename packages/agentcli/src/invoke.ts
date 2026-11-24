@@ -1,8 +1,9 @@
 import { inspect } from "node:util";
 
 import type { z } from "zod";
-import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
+
 import { type Carried, type HandedBack, handBack, type Parsed } from "./command-line.ts";
+import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
 import { type Compiled, type EnvValues, type Shape, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { readEnv } from "./env.ts";
