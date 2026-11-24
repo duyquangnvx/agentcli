@@ -28,7 +28,7 @@ import { openStore, type TokenSet } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 
-// Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
+// Fails on Windows: .scratch/windows/spec.md
 // oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 

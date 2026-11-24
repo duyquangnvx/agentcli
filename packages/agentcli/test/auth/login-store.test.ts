@@ -10,7 +10,7 @@ import { authDir, cli, EPOCH_MS, scratch } from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
-// Fails on Windows: .scratch/windows/issues/01-auth-store-on-windows.md
+// Fails on Windows: .scratch/windows/spec.md
 // oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 

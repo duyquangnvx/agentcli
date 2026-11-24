@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
-// Fails on Windows: .scratch/windows/issues/02-stalled-stderr-blocks-stdout.md
+// Fails on Windows: .scratch/windows/issues/02-async-stdio-on-windows.md
 // oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
 const testSkippedOnWindows = test.skipIf(process.platform === "win32");
 
