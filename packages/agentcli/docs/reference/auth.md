@@ -99,3 +99,5 @@ Handle 403, rate limits and other statuses yourself with your own Error Codes. `
 ## The token store
 
 The tokens live in `<config folder>/auth/`, which is `$XDG_CONFIG_HOME/<name>/auth` or `~/.config/<name>/auth` (see [`configDir`](create-cli.md#the-config-folder)). The folder and files are created readable only by the user, and every change happens under a lock file. Point `XDG_CONFIG_HOME` at a scratch folder to keep tests and trial runs away from the real store.
+
+On Windows, the folder's `0700` and the files' `0600` modes have no effect. The store relies on the ACL of the user profile it sits in, which by default lets the user, SYSTEM and Administrators read it. An `XDG_CONFIG_HOME` outside the profile takes that folder's ACL instead.

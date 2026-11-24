@@ -46,7 +46,7 @@
           "test",
           "test.concurrent",
           "test.each",
-          "testSkippedOnWindows",
+          "testWithFileModes",
           "testWithSignals"
         ]
       }

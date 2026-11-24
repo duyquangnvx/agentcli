@@ -29,9 +29,8 @@ import { openStore, type TokenSet } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 
-// Fails on Windows: .scratch/windows/spec.md
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testSkippedOnWindows = test.skipIf(process.platform === "win32");
+// oxlint-disable-next-line vitest/no-disabled-tests -- file modes are POSIX-only: on Windows the profile's ACL guards the store, as docs/reference/auth.md#the-token-store states.
+const testWithFileModes = test.skipIf(process.platform === "win32");
 
 // Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.
 
@@ -122,7 +121,7 @@ const stopAt = (step: LockStep, reached: () => void, resume: Promise<void>) => {
   };
 };
 
-testSkippedOnWindows(
+testWithFileModes(
   "auth/ is made 0700, also when it already existed as 0755, and tokens.json is 0600",
   async () => {
     const fresh = await scratch();
@@ -141,7 +140,7 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
+testWithFileModes(
   "tokens.json is 0600 even under a umask that takes the owner's write bit",
   async () => {
     const home = await scratch();
@@ -156,7 +155,7 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
+testWithFileModes(
   "taking the lock makes auth/ 0700, also when it already existed as 0755",
   async () => {
     const home = await scratch();
@@ -167,25 +166,40 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
-  "an auth/ that is a symlink fails writes and the lock as unreadable, and its target keeps its mode",
-  async () => {
-    const home = await scratch();
-    const target = join(home, "elsewhere");
-    await mkdir(target, { mode: 0o755 });
-    await chmod(target, 0o755);
-    await mkdir(join(authDir(home), ".."), { recursive: true });
-    await symlink(target, authDir(home));
-    await expect(
-      writeTokens(authDir(home), { accessToken: "a-1", id: "set-1", afterRejection: false }),
-    ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
-    await expect(
-      withLock(authDir(home), lockCtx(fakeClock().clock), async () => {}),
-    ).rejects.toMatchObject({ code: "TOKEN_STORE_UNREADABLE" });
-    expect(await modeOf(target)).toBe(0o755);
-    expect(await readdir(target)).toEqual([]);
-  },
-);
+const symlinkedAuthDir = async (): Promise<{ home: string; target: string }> => {
+  const home = await scratch();
+  const target = join(home, "elsewhere");
+  await mkdir(target, { mode: 0o755 });
+  await chmod(target, 0o755);
+  await mkdir(join(authDir(home), ".."), { recursive: true });
+  await symlink(target, authDir(home));
+  return { home, target };
+};
+
+const codeOf = (failing: Promise<unknown>): Promise<unknown> =>
+  failing.then(
+    () => "resolved",
+    (error: unknown) => (error instanceof CliError ? error.code : error),
+  );
+
+const writeThenLock = async (home: string): Promise<unknown[]> => [
+  await codeOf(
+    writeTokens(authDir(home), { accessToken: "a-1", id: "set-1", afterRejection: false }),
+  ),
+  await codeOf(withLock(authDir(home), lockCtx(fakeClock().clock), async () => {})),
+];
+
+test("an auth/ that is a symlink fails writes and the lock as unreadable, writing nothing in its target", async () => {
+  const { home, target } = await symlinkedAuthDir();
+  expect(await writeThenLock(home)).toEqual(["TOKEN_STORE_UNREADABLE", "TOKEN_STORE_UNREADABLE"]);
+  expect(await readdir(target)).toEqual([]);
+});
+
+testWithFileModes("an auth/ that is a symlink leaves its target's mode as it was", async () => {
+  const { home, target } = await symlinkedAuthDir();
+  await writeThenLock(home);
+  expect(await modeOf(target)).toBe(0o755);
+});
 
 test("concurrent writes each use a temporary name of their own: one whole file is left, and no temporary file", async () => {
   const home = await scratch();

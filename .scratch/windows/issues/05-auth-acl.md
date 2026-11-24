@@ -15,6 +15,10 @@ Status: needs-triage
 
 Windows reports every file as `0666` (`expected 438 to be 384`).
 
-- [ ] Reference and ADR 0013 updated
-- [ ] No auth test skip points at `.scratch/windows/`
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Reference and ADR 0013 updated
+- [x] No auth test skip points at `.scratch/windows/`
+- [x] An `## Unreleased` line in CHANGELOG
+
+## Comments
+
+- "an auth/ that is a symlink ... and its target keeps its mode" failed on Windows only on its mode assertion, so it is split: the symlink behaviour runs on every platform, and the target's mode is a `testWithFileModes` test of its own.

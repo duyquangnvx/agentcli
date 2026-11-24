@@ -10,13 +10,12 @@ import { authDir, cli, EPOCH_MS, scratch } from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
-// Fails on Windows: .scratch/windows/spec.md
-// oxlint-disable-next-line vitest/no-disabled-tests -- a skipIf wrapper: each test given to it passes its own function.
-const testSkippedOnWindows = test.skipIf(process.platform === "win32");
+// oxlint-disable-next-line vitest/no-disabled-tests -- file modes are POSIX-only: on Windows the profile's ACL guards the store, as docs/reference/auth.md#the-token-store states.
+const testWithFileModes = test.skipIf(process.platform === "win32");
 
 const LOCK_STAND_INS = process.platform === "win32" ? ["symlink"] : ["symlink", "fifo"];
 
-testSkippedOnWindows(
+testWithFileModes(
   "a second login after the Operator approves returns signed-in and stores the Token Set at 0600 in a 0700 folder",
   async () => {
     const { home, provider, run } = await setUp();
@@ -46,7 +45,7 @@ testSkippedOnWindows(
   },
 );
 
-testSkippedOnWindows(
+testWithFileModes(
   "login sets an auth/ folder that already existed as 0755 to 0700, and a lock left by a dead pid does not block it",
   async () => {
     const { home, run } = await setUp();

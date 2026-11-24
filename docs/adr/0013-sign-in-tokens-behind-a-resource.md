@@ -10,6 +10,10 @@ status: accepted
 
 Token storage, refresh, locking and the device flow are ours, in the `@duyquangnvx/agentcli/auth` subpath (ADR 0016), with no runtime dependency.
 
+## Consequences
+
+On Windows the file modes have no effect, so the store relies on the user profile's ACL (the user, SYSTEM and Administrators by default); the `/auth` reference says so, and agentcli does not tighten it with `icacls`.
+
 ## Considered Options
 
 - Writing tokens to the env file under the declared variable: rejected, for exposure and rotation above.
