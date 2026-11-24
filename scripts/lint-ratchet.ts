@@ -36,11 +36,19 @@ function parseJson<T>(schema: z.ZodType<T>, text: string, source: string): T {
 
 const args = process.argv.slice(2);
 const writing = args.includes("--write");
+const fixing = args.includes("--fix");
 const files = args.filter((arg) => !arg.startsWith("--")).map(toPosix);
 
 const run = spawnSync(
   process.execPath,
-  [OXLINT, "--type-aware", "--format=json", `--ignore-pattern=${IGNORED}`, ...files],
+  [
+    OXLINT,
+    "--type-aware",
+    "--format=json",
+    `--ignore-pattern=${IGNORED}`,
+    ...(fixing ? ["--fix"] : []),
+    ...files,
+  ],
   { encoding: "utf8" },
 );
 const { diagnostics } = parseJson(reportSchema, run.stdout, "oxlint's report");

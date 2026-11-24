@@ -7,7 +7,7 @@
     "lint:baseline": "node scripts/lint-ratchet.ts --write",
     "canaries": "node scripts/canaries.ts",
     "format:check": "oxfmt --check",
-    "fix": "oxfmt && oxlint --type-aware --fix --ignore-pattern=\"lint/canary/**\"",
+    "fix": "oxfmt && node scripts/lint-ratchet.ts --fix",
     "typecheck": "tsc && tsc -p packages/agentcli/tsconfig.build.json",
     "test": "vitest run",
     "test:hook": "vitest run --project unit && vitest run --project spawned packages/agentcli/test/process.test.ts packages/agentcli/test/setup/",
