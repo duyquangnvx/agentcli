@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Fixed
+
+- On Node 26, `update` no longer reports a Skill copy that holds a symlinked folder as changed by hand: the hash it records and compares no longer reads through the link, as Node 26's recursive `readdir` does.
+
 ## v0.4.0 (2026-11-23)
 
 ### Added

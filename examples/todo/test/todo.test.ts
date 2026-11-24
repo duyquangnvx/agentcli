@@ -183,8 +183,10 @@ test("remove's help shows its example as a dry run and asks for --confirm <id>",
 const DOCS = fileURLToPath(new URL("../docs", import.meta.url));
 
 test("root --help ends with the docs folder, its README and the store guide", async () => {
-  expect((await cli.run(["--help"])).stdout).toMatch(
-    new RegExp(`\\n\\nDocs: ${DOCS}\\n  README\\.md  todo\\n  store\\.md   The todo store$`),
+  const { stdout } = await cli.run(["--help"]);
+
+  expect(stdout.endsWith(`\n\nDocs: ${DOCS}\n  README.md  todo\n  store.md   The todo store`)).toBe(
+    true,
   );
 });
 

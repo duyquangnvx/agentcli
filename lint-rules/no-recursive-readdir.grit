@@ -1,0 +1,12 @@
+language js
+
+`$call($path, $options)` where {
+  $call <: or {
+    `readdir`,
+    `readdirSync`,
+    `$_.readdir`,
+    `$_.readdirSync`
+  },
+  $options <: contains `recursive: $_`,
+  register_diagnostic(span=$options, message="readdir's recursive option follows symlinked folders from Node 26 on, so a walk differs by Node version. Walk the tree with readdir per folder and recurse only into entries whose isDirectory() is true.", severity="error")
+}
