@@ -51,11 +51,11 @@ test("root --help ends with the docs folder and each top-level file's first head
 
   const { stdout } = await cli.run(["--help"]);
 
-  expect(stdout).toMatch(
-    new RegExp(
-      `\\n\\nDocs: ${join(dir, "docs")}\\n  README\\.md  Acme\\n  auth\\.md    Signing in\\n  notes\\.md\\n  store\\.md   The store$`,
+  expect(
+    stdout.endsWith(
+      `\n\nDocs: ${join(dir, "docs")}\n  README.md  Acme\n  auth.md    Signing in\n  notes.md\n  store.md   The store`,
     ),
-  );
+  ).toBe(true);
 });
 
 test("root --help lists no file from a folder inside the docs folder", async () => {

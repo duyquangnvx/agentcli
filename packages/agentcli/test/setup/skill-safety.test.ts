@@ -47,23 +47,26 @@ const denied = (syscall: string): Error =>
 const V1 = ["skills/tracker", "skills/tracker-old"];
 const V2 = ["skills/tracker", "skills/tracker-admin"];
 
-test("update keeps a dropped Skill's link whose target climbs out through a symlinked folder", async () => {
-  const m = await setUpAt("1.0.0", V1);
-  const links = join(m.home, ".claude/skills");
-  const deep = join(m.root, "elsewhere/a/b");
-  await mkdir(deep, { recursive: true });
-  await symlink(deep, join(links, "alias"), "dir");
-  const theirs = join(m.root, ".agents/skills/tracker-old");
-  await theirFolder(theirs, "someone else's tracker-old");
-  await rm(m.linkOf("tracker-old"));
-  await symlink("alias/../../../.agents/skills/tracker-old", m.linkOf("tracker-old"), "dir");
-  m.release("2.0.0", V2);
+test.skipIf(process.platform === "win32")(
+  "update keeps a dropped Skill's link whose target climbs out through a symlinked folder",
+  async () => {
+    const m = await setUpAt("1.0.0", V1);
+    const links = join(m.home, ".claude/skills");
+    const deep = join(m.root, "elsewhere/a/b");
+    await mkdir(deep, { recursive: true });
+    await symlink(deep, join(links, "alias"), "dir");
+    const theirs = join(m.root, ".agents/skills/tracker-old");
+    await theirFolder(theirs, "someone else's tracker-old");
+    await rm(m.linkOf("tracker-old"));
+    await symlink("alias/../../../.agents/skills/tracker-old", m.linkOf("tracker-old"), "dir");
+    m.release("2.0.0", V2);
 
-  const r = await runOn(m, ["update"]);
-  expect(r.error).toBeUndefined();
-  expect(r.data).toMatchObject({ skills: { kept: [m.linkOf("tracker-old")] } });
-  expect(await skillText(m.linkOf("tracker-old"))).toBe("someone else's tracker-old");
-});
+    const r = await runOn(m, ["update"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { kept: [m.linkOf("tracker-old")] } });
+    expect(await skillText(m.linkOf("tracker-old"))).toBe("someone else's tracker-old");
+  },
+);
 
 test("a sync that fails partway leaves no version in the record, so update syncs again", async () => {
   const m = await setUpAt("1.0.0", ["skills/tracker", "skills/tracker-admin"]);

@@ -1,8 +1,10 @@
 import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
+import { shellWord } from "../src/preflight.ts";
 
 const TOKEN = "sk-ant-oat-secret-token";
 
@@ -170,14 +172,17 @@ test("a results folder that cannot be read fails RESULTS_DIR_UNUSABLE naming it,
   expect(r.error?.message).toContain(file);
 });
 
-test("a results folder that cannot be written fails RESULTS_DIR_UNUSABLE before any run", async () => {
-  const results = env.EVAL_RESULTS_DIR ?? "";
-  await chmod(results, 0o555);
-  const r = await cli.run(["run", "--task", "2", "--runs", "10"], { env });
-  await chmod(results, 0o755);
-  expect(r.error?.code).toBe("RESULTS_DIR_UNUSABLE");
-  expect(r.error?.message).toContain(results);
-});
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a results folder that cannot be written fails RESULTS_DIR_UNUSABLE before any run",
+  async () => {
+    const results = env.EVAL_RESULTS_DIR ?? "";
+    await chmod(results, 0o555);
+    const r = await cli.run(["run", "--task", "2", "--runs", "10"], { env });
+    await chmod(results, 0o755);
+    expect(r.error?.code).toBe("RESULTS_DIR_UNUSABLE");
+    expect(r.error?.message).toContain(results);
+  },
+);
 
 test("a run folder under a CLAUDE.md, CLAUDE.local.md or .claude/ fails RUN_FOLDER_UNSAFE before any run", async () => {
   for (const marker of ["CLAUDE.md", "CLAUDE.local.md", ".claude"]) {
@@ -219,7 +224,7 @@ test("probe without CLAUDE_CODE_OAUTH_TOKEN fails MISSING_ENV", async () => {
   expect(r.error).toMatchObject({ code: "MISSING_ENV" });
 });
 
-const NOTES_SUITE = new URL("./fixtures/notes/eval.ts", import.meta.url).pathname;
+const NOTES_SUITE = fileURLToPath(new URL("./fixtures/notes/eval.ts", import.meta.url));
 
 test("--suite plans another CLI's own tasks, all of them by default, and the dry run's command names it", async () => {
   const r = await cli.run(
@@ -233,7 +238,7 @@ test("--suite plans another CLI's own tasks, all of them by default, and the dry
     tasks: [1, 2],
     refs: [{ name: "checkout", commit: null, skill: false }],
     runs: 10,
-    command: `pnpm eval run --suite ${NOTES_SUITE} --task 1 --task 2 --mode without-skill --model claude-opus-5-5 --parallel 3 --repeats 5 --runs 10`,
+    command: `pnpm eval run --suite ${shellWord(NOTES_SUITE)} --task 1 --task 2 --mode without-skill --model claude-opus-5-5 --parallel 3 --repeats 5 --runs 10`,
   });
 });
 

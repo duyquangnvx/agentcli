@@ -78,7 +78,7 @@ test("a directory fails exit 2 NOT_A_FILE naming it", async () => {
   expect(r.error).toMatchObject({ code: "NOT_A_FILE", message: expect.stringContaining(dir) });
 });
 
-test.skipIf(process.getuid?.() === 0)(
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "a file that cannot be read fails exit 5 FILE_ACCESS_DENIED naming it",
   async () => {
     const path = await photoOf(10);

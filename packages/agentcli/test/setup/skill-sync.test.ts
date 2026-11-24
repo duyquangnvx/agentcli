@@ -64,7 +64,7 @@ test("setup copies every declared Skill to ~/.agents/skills and links each in ~/
   expect(r.error).toBeUndefined();
   for (const name of ["tracker", "tracker-admin"]) {
     expect(await skillText(m.copyOf(name))).toBe("skill of 1.1.0");
-    expect(await readlink(m.linkOf(name))).toBe(`../../.agents/skills/${name}`);
+    expect(await readlink(m.linkOf(name))).toBe(join("../../.agents/skills", name));
   }
 });
 
@@ -85,7 +85,7 @@ test("setup replaces an earlier copy and an earlier link, linking .claude relati
   const r = await runOn(m, ["setup"], {}, await m.npxCache());
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ skills: { replace: [{ name: "tool" }] } });
-  expect(await readlink(m.linkOf("tool"))).toBe("../../.agents/skills/tool");
+  expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
   expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
 });
 
@@ -188,7 +188,9 @@ test("setup links each Skill in every folder of globalSetup's links, ~/ meaning 
   const links = ["~/.harness/skills", elsewhere];
   const r = await runOn(m, ["setup"], { links }, await m.npxCache());
   expect(r.error).toBeUndefined();
-  expect(await readlink(join(m.home, ".harness/skills/tool"))).toBe("../../.agents/skills/tool");
+  expect(await readlink(join(m.home, ".harness/skills/tool"))).toBe(
+    join("../../.agents/skills/tool"),
+  );
   expect(await skillText(join(elsewhere, "tool"))).toBe("skill of 1.1.0");
   expect(existsSync(join(m.home, ".claude"))).toBe(false);
 });
@@ -208,7 +210,7 @@ test.each([
   const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache());
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("INTERNAL");
-  expect(r.error?.message).toContain(".agents/skills");
+  expect(r.error?.message).toContain(join(".agents/skills"));
   expect(m.calls.filter(isInstall)).toHaveLength(1);
   expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
 });
@@ -555,7 +557,7 @@ test("update removes a link recorded under a CLAUDE_CONFIG_DIR that is no longer
   expect(r.error).toBeUndefined();
   expect(await isGone(join(claude, "skills/tracker"))).toBe(true);
   expect(await isGone(join(claude, "skills/tracker-old"))).toBe(true);
-  expect(await readlink(m.linkOf("tracker"))).toBe("../../.agents/skills/tracker");
+  expect(await readlink(m.linkOf("tracker"))).toBe(join("../../.agents/skills/tracker"));
 });
 
 test("update leaves a dropped Skill's copy that changed since install, lists it as kept, and removes its link", async () => {
@@ -721,7 +723,9 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 
     const r = await runOn(m, ["setup"], {}, await m.npxCache());
     expect(r.error).toBeUndefined();
-    expect(await readlink(m.linkOf("tracker-admin"))).toBe("../../.agents/skills/tracker-admin");
+    expect(await readlink(m.linkOf("tracker-admin"))).toBe(
+      join("../../.agents/skills/tracker-admin"),
+    );
   },
 );
 

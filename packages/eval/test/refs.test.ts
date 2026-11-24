@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { cli } from "../src/cli.ts";
 import {
@@ -459,7 +460,7 @@ test(
   TEST_TIMEOUT_MS,
 );
 
-const NOTES_SUITE = new URL("./fixtures/notes/eval.ts", import.meta.url).pathname;
+const NOTES_SUITE = fileURLToPath(new URL("./fixtures/notes/eval.ts", import.meta.url));
 const NOTES = "packages/eval/test/fixtures/notes";
 
 test(

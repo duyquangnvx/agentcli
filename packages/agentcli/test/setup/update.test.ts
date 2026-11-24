@@ -175,7 +175,7 @@ test.skipIf(!caseInsensitive)(
   "update upgrades a global install whose path npm spells in another case",
   async () => {
     const m = await machine();
-    const respelled = m.packageDir.replace(`${m.root}/prefix`, `${m.root}/PREFIX`);
+    const respelled = m.packageDir.replace(join(m.root, "prefix"), join(m.root, "PREFIX"));
     expect(respelled).not.toBe(m.packageDir);
     const r = await runOn(m, ["update"], {}, respelled);
     expect(r.error).toBeUndefined();

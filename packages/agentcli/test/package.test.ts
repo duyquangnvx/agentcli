@@ -289,7 +289,7 @@ test("a package.json without a version fails createCli, naming the file and the 
   const dir = await packageWith({ manifest: {} });
 
   expect(createFrom(dir)).toThrow(
-    new RegExp(`^Invalid package\\.json:\\n  ${join(dir, "package.json")}: version: `),
+    `Invalid package.json:\n  ${join(dir, "package.json")}: version: `,
   );
 });
 
@@ -306,7 +306,7 @@ test("a package.json that is not JSON fails createCli, naming the file", async (
   await writeFile(join(dir, "package.json"), "{ version: 1 ");
 
   expect(createFrom(dir)).toThrow(
-    new RegExp(`^Invalid package\\.json:\\n  ${join(dir, "package.json")} is not JSON: `),
+    `Invalid package.json:\n  ${join(dir, "package.json")} is not JSON: `,
   );
 });
 
