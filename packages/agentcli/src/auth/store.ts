@@ -12,7 +12,7 @@ import {
   readRegular,
   removeEntry,
   replaceWith,
-  StoreFileHeld,
+  StoreFileBusy,
   type StoreFolder,
   storeFolder,
 } from "./files.ts";
@@ -202,7 +202,7 @@ export function openStore(
           }
         });
       } catch (error) {
-        if (error instanceof StoreFileHeld) throw Object.assign(busy(), { cause: error });
+        if (error instanceof StoreFileBusy) throw Object.assign(busy(), { cause: error });
         throw error;
       }
     },

@@ -25,5 +25,5 @@ AssertionError: expected [ 4, 'TOKEN_STORE_BUSY' ] to deeply equal [ 1, 'TOKEN_S
 - `ino` is stable across calls and across rename. It is the NTFS sequence number shifted left 48 bits, OR the MFT index, so it can pass 2^53.
 - FIFOs cannot exist on Windows.
 
-- [ ] Both tests pass on Windows and POSIX
-- [ ] An `## Unreleased` line in CHANGELOG
+- [x] Both tests pass on Windows and POSIX
+- [x] An `## Unreleased` line in CHANGELOG

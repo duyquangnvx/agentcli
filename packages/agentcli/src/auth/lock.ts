@@ -57,7 +57,7 @@ const pidExists = (pid: number): boolean => {
 interface Held {
   readonly record: HolderRecord | null;
   readonly text: string;
-  readonly ino: number;
+  readonly ino: bigint;
   readonly modifiedAt: number;
 }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,11 +22,11 @@ export const errnoOf = (error: unknown): string | undefined =>
 // ENOTDIR: a component above the folder is a file, so no folder can be there.
 const NOTHING_THERE: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
 
-/** A store file Windows kept refusing past the retry deadline, as when another program holds it open. */
-export class StoreFileHeld extends Error {
-  constructor(paths: readonly string[], options: ErrorOptions) {
-    super(`${paths.join(" and ")} stayed held for ${TRANSIENT_DEADLINE_MS} ms.`, options);
-    this.name = "StoreFileHeld";
+/** A store file that stayed in use too long to read or change: Windows kept refusing it, or other calls kept replacing it. */
+export class StoreFileBusy extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "StoreFileBusy";
   }
 }
 
@@ -53,7 +53,13 @@ const retryTransient = async <T>(
       if (!TRANSIENT_ERRORS.has(errnoOf(error) ?? "")) throw error;
       const others = await Promise.all(paths.map(isOtherThanFile));
       if (others.includes(true)) throw error;
-      if (performance.now() >= deadline) throw new StoreFileHeld(paths, { cause: error });
+      if (performance.now() >= deadline)
+        throw new StoreFileBusy(
+          `${paths.join(" and ")} stayed held for ${TRANSIENT_DEADLINE_MS} ms.`,
+          {
+            cause: error,
+          },
+        );
     }
     await delay(backoff);
   }
@@ -142,41 +148,68 @@ export const publish = async (dir: string, name: string, text: string): Promise<
   }
 };
 
-// O_NOFOLLOW: a symlink is never read through; O_NONBLOCK: a FIFO in a file's place cannot block the open.
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const READ_TRIES = 5;
+const NS_PER_MS = 1_000_000;
 
-/** What a regular file at `path` holds, judged by its descriptor; a symlink or anything else that is not a regular file is "damaged". */
+/** What a regular file at `path` holds; a symlink or anything else that is not a regular file is "damaged". */
 export type Regular =
   | { readonly kind: "absent" }
   | { readonly kind: "damaged" }
   | {
       readonly kind: "file";
       readonly text: string;
-      readonly ino: number;
+      readonly ino: bigint;
       readonly modifiedAt: number;
     };
 
-export const readRegular = async (path: string): Promise<Regular> => {
+const ABSENT = { kind: "absent" } as const;
+const DAMAGED = { kind: "damaged" } as const;
+
+const entryAt = async (path: string): Promise<BigIntStats | null> => {
+  try {
+    return await lstat(path, { bigint: true });
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return null;
+    throw error;
+  }
+};
+
+const isSameEntry = (a: BigIntStats, b: BigIntStats): boolean => a.ino === b.ino && a.dev === b.dev;
+
+const readOnce = async (path: string): Promise<Regular | "replaced"> => {
+  const entry = await entryAt(path);
+  if (entry === null) return ABSENT;
+  if (!entry.isFile()) return DAMAGED;
   let file: Awaited<ReturnType<typeof open>>;
   try {
     file = await retryTransient([path], () => open(path, READ_FLAGS));
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return { kind: "absent" };
-    if (errnoOf(error) === "ELOOP") return { kind: "damaged" };
+    if (errnoOf(error) === "ENOENT") return "replaced";
+    if (errnoOf(error) === "ELOOP") return DAMAGED;
     throw error;
   }
   try {
-    const info = await file.stat();
-    if (!info.isFile()) return { kind: "damaged" };
+    const opened = await file.stat({ bigint: true });
+    if (!opened.isFile() || !isSameEntry(entry, opened)) return "replaced";
     return {
       kind: "file",
       text: await file.readFile("utf8"),
-      ino: info.ino,
-      modifiedAt: info.mtimeMs,
+      ino: opened.ino,
+      modifiedAt: Number(opened.mtimeNs) / NS_PER_MS,
     };
   } finally {
     await file.close();
   }
+};
+
+/** Reads `path` only when the file opened is the regular file `lstat` saw there, so a symlink is never read through on any platform; see CERT POS35-C. */
+export const readRegular = async (path: string): Promise<Regular> => {
+  for (let tries = 0; tries < READ_TRIES; tries += 1) {
+    const read = await readOnce(path);
+    if (read !== "replaced") return read;
+  }
+  throw new StoreFileBusy(`${path} was replaced each of the ${READ_TRIES} times it was read.`);
 };
 
 /**
