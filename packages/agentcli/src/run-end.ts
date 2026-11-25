@@ -1,8 +1,7 @@
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
 
-/** How long `onRunEnd` may take before the run prints its output without it. */
-export const RUN_END_GRACE_MS = 2000;
+const RUN_END_GRACE_MS = 2000;
 
 /** How a run ended, as its exit code and Error Line tell it. */
 export type RunEndOutcome =
