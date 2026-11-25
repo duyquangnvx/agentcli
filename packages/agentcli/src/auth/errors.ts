@@ -17,7 +17,7 @@ export const AUTH_ERRORS = {
   TOKEN_STORE_BUSY: {
     exit: "retryable",
     description:
-      "Another call held the token store's lock past the wait, or the wait was cancelled; re-running the same call is safe.",
+      "Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe.",
   },
   AUTH_PROVIDER_INVALID: {
     exit: "failure",
@@ -35,7 +35,7 @@ export const LOGIN_DENIED = {
 } as const;
 
 export const STORE_BUSY =
-  "Another call held the token store's lock too long, or the wait was cancelled.";
+  "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
 export const CLIENT_SETUP_HINT =
   "Tell the Operator to check the CLI's OAuth client ID and that Device Flow is enabled on its app at the provider.";
