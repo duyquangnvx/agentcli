@@ -7,7 +7,7 @@ const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
 
 const IDENTITY = ["-c", "user.name=eval-test", "-c", "user.email=eval-test@example.invalid"];
-export const CHECKOUT = git("rev-parse", "--show-toplevel");
+const CHECKOUT = git("rev-parse", "--show-toplevel");
 export const WORKTREE_PREFIX = "agentcli-eval-ref-";
 
 export interface Clone {
