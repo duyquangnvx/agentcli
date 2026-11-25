@@ -225,8 +225,8 @@ export const siblingOf = (path: string, role: "new" | "old"): string =>
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const stagedPattern = (path: string): RegExp =>
-  new RegExp(`^${escapeRegExp(siblingName(path, "new", ""))}${UUID}$`);
+const leftoverPattern = (path: string): RegExp =>
+  new RegExp(`^\\.${escapeRegExp(basename(path))}-(?:new|old)-${UUID}$`);
 
 const entriesOf = async (folder: string): Promise<readonly string[]> => {
   try {
@@ -237,11 +237,11 @@ const entriesOf = async (folder: string): Promise<readonly string[]> => {
   }
 };
 
-export const clearStaged = (target: string): Promise<void> =>
+export const clearLeftovers = (target: string): Promise<void> =>
   deniedAsWriteDenied(dirname(target), async () => {
-    const staged = stagedPattern(target);
+    const leftover = leftoverPattern(target);
     for (const entry of await entriesOf(dirname(target))) {
-      if (staged.test(entry)) {
+      if (leftover.test(entry)) {
         await rm(join(dirname(target), entry), { recursive: true, force: true });
       }
     }

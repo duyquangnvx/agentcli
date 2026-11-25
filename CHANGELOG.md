@@ -23,6 +23,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.
 - Only a server certificate that fails verification is `CONNECTION_NOT_SECURE`. An OpenSSL failure (`ERR_SSL_*`), which can come after the request was written, such as `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a request that is not idempotent, such as a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent one. This includes one that comes before the write, such as `ERR_SSL_WRONG_VERSION_NUMBER` from a server that does not speak TLS, so a POST there reports `UNANSWERED` although nothing was sent.
+- `setup` and `update` delete the `.<name>-old-<uuid>` folder an earlier run left beside a Skill they install or remove, in `~/.agents/skills` and each links folder, as they already did for `.<name>-new-<uuid>`. A run killed while replacing a Skill, or one that could not delete the replaced copy, left it there for good.
 
 ## v0.4.1 (2026-11-24)
 

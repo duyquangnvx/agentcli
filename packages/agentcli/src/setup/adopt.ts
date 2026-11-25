@@ -5,7 +5,14 @@ import { dirname, join } from "node:path";
 import { type Document, isMap, isScalar, parseDocument, type Scalar, YAMLError } from "yaml";
 
 import { deniedAsWriteDenied, errnoOf, isNothingThere, skillConflict } from "./errors.ts";
-import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
+import {
+  type Claim,
+  clearLeftovers,
+  hashOf,
+  linksTo,
+  type SkillPlace,
+  siblingOf,
+} from "./skills.ts";
 
 const SKILL_FILE = "SKILL.md";
 const FENCE = "---";
@@ -146,7 +153,7 @@ const PRESERVING = {
 } as const;
 
 const moveByCopy = async (from: string, to: string): Promise<void> => {
-  await clearStaged(to);
+  await clearLeftovers(to);
   const staged = siblingOf(to, "new");
   try {
     await cp(from, staged, PRESERVING);

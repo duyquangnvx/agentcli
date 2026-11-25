@@ -22,7 +22,7 @@ import {
   assertShipped,
   type Claim,
   hashOf,
-  clearStaged,
+  clearLeftovers,
   discardAside,
   linksTo,
   placeCopy,
@@ -350,7 +350,7 @@ export async function applySync(
     ...changes.remove.flatMap(({ paths }) => paths),
     ...declared.flatMap(({ copy, links }) => [copy, ...links]),
   ];
-  for (const path of touched) await clearStaged(path);
+  for (const path of touched) await clearLeftovers(path);
   let current: SkillsRecord = {
     ...changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD),
     version: null,
