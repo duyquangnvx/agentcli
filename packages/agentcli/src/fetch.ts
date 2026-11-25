@@ -108,9 +108,9 @@ function unavailable(target: string, why: string, { cause, retryAt }: Failure): 
 function notSecure(target: string, cause: unknown): CliError {
   return frameworkError(
     "CONNECTION_NOT_SECURE",
-    `${target} could not be sent: the connection could not be secured.`,
+    `${target} failed: the connection could not be secured.`,
     {
-      hint: "Nothing was sent. Re-running fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
+      hint: "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
       cause,
     },
   );

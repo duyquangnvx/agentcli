@@ -289,7 +289,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | Another 5xx, a timeout, or a lost connection, for `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE` | `UNAVAILABLE` (exit 4): re-sending is safe. |
 | The same for `POST`, `PATCH` or another non-idempotent method | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
 | The connection never opened | `UNAVAILABLE` (exit 4). |
-| The certificate or TLS handshake failed | `CONNECTION_NOT_SECURE` (exit 1). Nothing was sent. |
+| The certificate or TLS handshake failed before the request was written, on the first request or a followed redirect | `CONNECTION_NOT_SECURE` (exit 1): re-running is safe, but fails the same way until the certificate verifies. A TLS failure after the request was written counts as a lost connection. |
 | The call was cancelled while the request was in flight | The same as a timeout. |
 
 Give every status your command can get its own declared code, so that no API answer ends as `INTERNAL`:
