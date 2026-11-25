@@ -47,7 +47,9 @@ test("command help shows usage, flags with their type and default, and examples 
   expect(r.stdout).toMatch(/^Usage: todo add <title> \[flags\]\n\nAdd a todo\.\n/);
   expect(r.stdout).toMatch(/--title <string> {2,}What to do \(required, positional 1\)/);
   expect(r.stdout).toMatch(/--priority <low\|medium\|high> {2,}Urgency \(default: "medium"\)/);
-  expect(r.stdout).toMatch(/--tags <string>\.\.\. {2,}Labels \(default: \[\]\)/);
+  expect(r.stdout).toContain(
+    `--tags <string>               Labels (default: []); takes several values: repeat it (--tags a --tags b), separate them with commas (--tags a,b), or pass a JSON array for an item holding a comma (--tags '["a,b"]'); put -- before a word that is a positional`,
+  );
   expect(r.stdout).toMatch(
     /Examples:\n {2}todo add 'Buy milk'\n {2}# Urgent, with two tags\n {2}todo add 'File taxes' --priority high --tags money --tags q4\n/,
   );
