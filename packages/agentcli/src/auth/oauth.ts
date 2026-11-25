@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   type Command,
+  ConfigDirEnv,
   defineCommand,
   defineResource,
   type EnvOf,
@@ -72,6 +73,14 @@ export function oauth<E extends z.ZodObject>({
   scope,
   tokenEnv,
 }: OAuthOptions<E>): OAuth<EnvOf<E>> {
+  const owned = [...Object.keys(ConfigDirEnv.shape), tokenEnv].filter((name) =>
+    Object.hasOwn(env.shape, name),
+  );
+  if (owned.length > 0) {
+    throw new Error(
+      `oauth: env declares ${owned.join(", ")}, which auth reads itself; remove ${owned.length === 1 ? "it" : "them"} from env.`,
+    );
+  }
   const server = defineResource({
     env,
     uses: { configFolder },

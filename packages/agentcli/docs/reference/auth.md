@@ -70,7 +70,7 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 ## Options
 
 - **`clientId`**: the OAuth client ID of your app at the provider. It is public by design in the device flow. The app must have the device flow enabled.
-- **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`.
+- **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`. It may not declare `HOME`, `XDG_CONFIG_HOME` or the `tokenEnv` variable, which auth reads itself; `oauth()` throws naming the variable.
 - **`metadata`**: a function from `env`'s parsed values to the server's endpoints, named as in RFC 8414, called once per call. `deviceAuthorizationEndpoint` and `tokenEndpoint` are required. `revocationEndpoint` (RFC 7009) is optional, and a sign-in made without one is only cleared by `logout`. Each endpoint must be an `https://` URL, or `http://` on `127.0.0.1`, `[::1]` or `localhost` as the URL parser normalizes the host (so `127.1` counts), with no user name or password; otherwise the call fails as `INTERNAL`, naming the field and the origin. A sign-in records the token and revocation endpoints its device flow started with, and its tokens are refreshed and revoked only there, whatever `metadata` gives later: removing `revocationEndpoint` from `metadata` does not stop `logout` from revoking a sign-in that recorded one, and adding one does not make `logout` revoke a sign-in that recorded none. A stored sign-in or pending flow whose token endpoint is not on the origin its folder is named from is a damaged store (`TOKEN_STORE_UNREADABLE`), which `logout` clears without revoking. When a variable holds a free URL, check it in `env` so a bad value fails `ENV_INVALID` instead.
 - **`scope`**: optional, sent as is.
 - **`tokenEnv`**: the variable that holds a token to use instead of the stored one, such as a personal access token in CI. It is declared on `auth` and `status`, so help lists it.
@@ -95,7 +95,7 @@ export const { login, logout, status, auth } = oauth({
 });
 ```
 
-Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. Set the variable for the whole session (`export ACME_SERVER=staging`) rather than per command: `login`'s `next` repeats the command line only, and run without the variable it polls the default server instead. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
+Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. Set the variable for the whole session (`export ACME_SERVER=staging`) rather than per command: `login`'s `next` repeats the command line only, and run without the variable it acts on the default server instead, starting a new flow there when that server has none. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
 
 ## Signing in: `login`
 

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { type OAuthMetadata, oauth } from "../../src/auth/index.ts";
-import { createCli } from "../../src/index.ts";
+import { ConfigDirEnv, createCli } from "../../src/index.ts";
 import { noServer, scratch } from "./fixture.ts";
 
 const secure = {
@@ -80,4 +80,15 @@ test("an endpoint that is not a URL fails INTERNAL without quoting it", async ()
   const [login] = results;
   expect(login?.error?.message).toContain("tokenEndpoint");
   expect(login?.stderr).not.toContain("secret");
+});
+
+test.each([
+  ["HOME", z.object({ HOME: z.string().optional() })],
+  ["XDG_CONFIG_HOME", z.object({ XDG_CONFIG_HOME: z.string().optional() })],
+  ["HOME, XDG_CONFIG_HOME", ConfigDirEnv],
+  ["T", z.object({ T: z.string().optional(), STAGE: z.string().optional() })],
+])("oauth() refuses an env that declares %s, which auth reads itself", (name, env) => {
+  expect(() => oauth({ clientId: "c", env, metadata: () => secure, tokenEnv: "T" })).toThrow(
+    `oauth: env declares ${name}`,
+  );
 });
