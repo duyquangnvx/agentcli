@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -26,7 +26,7 @@ import {
   TOKEN,
   whenHanging,
 } from "./eval-batch.ts";
-import { type FakeClaude, fakeClaude } from "./fake-claude.ts";
+import { fakeClaude } from "./fake-claude.ts";
 
 // The last commit before the example moved to examples/todo, and one after it whose example has no `remove`.
 const PRE_REWRITE = "34bc5a1";
@@ -36,18 +36,23 @@ const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
 
 const CHECKOUT = git("rev-parse", "--show-toplevel");
+const WORKTREE_PREFIX = "agentcli-eval-ref-";
 const IDENTITY = ["-c", "user.name=eval-test", "-c", "user.email=eval-test@example.invalid"];
 
 interface Clone {
   readonly repo: string;
   /** Commits `edit`'s change to the clone's HEAD on a detached branch of its own and returns the commit. */
   readonly commit: (edit: (tree: string) => Promise<void>) => Promise<string>;
-  readonly worktrees: () => string[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly leftovers: () => Promise<string[]>;
 }
 
 /** Runs `use` on a scratch clone of this repo, removed afterwards, so test commits never reach the real `.git`. */
 async function withClone(use: (clone: Clone) => Promise<void>): Promise<void> {
-  const repo = join(await mkdtemp(join(tmpdir(), "eval-clone-")), "repo");
+  const root = await mkdtemp(join(tmpdir(), "eval-clone-"));
+  const repo = join(root, "repo");
+  const tmp = join(root, "tmp");
+  await mkdir(tmp);
   const inClone = (...args: string[]) =>
     execFileSync("git", [...IDENTITY, ...args], { encoding: "utf8", cwd: repo }).trim();
   execFileSync("git", ["clone", "--quiet", "--no-local", CHECKOUT, repo]);
@@ -61,15 +66,20 @@ async function withClone(use: (clone: Clone) => Promise<void>): Promise<void> {
       inClone("commit", "--quiet", "--no-verify", "--allow-empty", "-m", "eval test ref");
       return inClone("rev-parse", "HEAD");
     },
-    worktrees: () =>
-      inClone("worktree", "list", "--porcelain")
+    env: { HOME: process.env.HOME ?? "", EVAL_REPO: repo, TMPDIR: tmp },
+    leftovers: async () => [
+      ...inClone("worktree", "list", "--porcelain")
         .split("\n")
-        .filter((line) => line.startsWith("worktree ") && line.includes("agentcli-eval-ref-")),
+        .filter((line) => line.startsWith("worktree ") && line.includes(WORKTREE_PREFIX)),
+      ...(await readdir(tmp))
+        .filter((name) => name.startsWith(WORKTREE_PREFIX))
+        .map((name) => join(tmp, name)),
+    ],
   };
   try {
     await use(clone);
   } finally {
-    await rm(dirname(repo), { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   }
 }
 
@@ -139,7 +149,7 @@ test(
       const fake = await fakeClaude({ behaviours: ["pass"] });
       const env = {
         ...(await toolsEnv(`${fake.bin}:${process.env.PATH ?? ""}`)),
-        EVAL_REPO: clone.repo,
+        ...clone.env,
       };
       for (const extra of [["--dry-run"], ["--runs", "2"]]) {
         const r = await cli.run(
@@ -152,7 +162,7 @@ test(
         expect(r.error?.message).toContain("examples/todo/package.json");
       }
       expect(await fake.started()).toEqual([]);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -228,7 +238,7 @@ test(
           "1",
         ],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
         },
       );
@@ -266,7 +276,7 @@ test(
         new RegExp(`^\\d{4}-\\d{2}-\\d{2}-${WITHOUT_REMOVE}-HEAD\\.md$`),
       );
       for (const tree of trees) expect(existsSync(dirname(tree))).toBe(false);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -295,6 +305,22 @@ exec ${realPnpm} "$@"
 
 const pathWith = (...bins: string[]) => [...bins, process.env.PATH ?? ""].join(":");
 
+const SLOW_REMOVE_S = 5;
+const realGit = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
+
+async function slowRemoveGit(): Promise<string> {
+  const bin = await mkdtemp(join(tmpdir(), "slow-git-"));
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" worktree remove "*) sleep ${SLOW_REMOVE_S} ;; esac
+exec ${realGit} "$@"
+`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
 test(
   "a ref whose install fails stops the batch with REF_BUILD_FAILED naming it, before any run, and every worktree is removed",
   async () => {
@@ -317,7 +343,7 @@ test(
           "2",
         ],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => pathWith(f.bin, pnpm.bin),
         },
       );
@@ -328,7 +354,7 @@ test(
         output: expect.stringContaining("lockfile does not match"),
       });
       expect(await fake.started()).toEqual([]);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -356,7 +382,7 @@ test(
           "1",
         ],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => pathWith(f.bin, pnpm.bin),
           signal: () => {
             watched = eventually(
@@ -370,20 +396,23 @@ test(
       await watched;
       expect(result.error?.code).toBe("BATCH_CANCELLED");
       expect(await fake.started()).toEqual([]);
-      expect(clone.worktrees()).toEqual([]);
+      await eventually(
+        async () => (await clone.leftovers()).length === 0,
+        "the cancelled batch's worktree is removed",
+      );
     });
   },
   TEST_TIMEOUT_MS,
 );
 
 test(
-  "a batch cancelled during its runs, or ended with a run the harness cannot score, removes the worktrees",
+  "a batch cancelled during its runs fails BATCH_CANCELLED even when removing its worktree is slow, and removes it after",
   async () => {
     await withClone(async (clone) => {
       const abort = new AbortController();
       let watched: Promise<void> = Promise.resolve();
-      const env = { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo };
-      const path = (f: FakeClaude) => pathWith(f.bin);
+      const { env } = clone;
+      const slowGit = await slowRemoveGit();
       const cancelled = await batch(
         ["hang"],
         [
@@ -400,7 +429,7 @@ test(
         ],
         {
           env,
-          path,
+          path: (f) => pathWith(slowGit, f.bin),
           signal: (fake) => {
             watched = whenHanging(fake, 1).then(() => abort.abort("SIGINT"));
             return abort.signal;
@@ -409,7 +438,6 @@ test(
       );
       await watched;
       expect(cancelled.result.error?.code).toBe("BATCH_CANCELLED");
-      expect(clone.worktrees()).toEqual([]);
       const broken = await batch(
         ["breakStore"],
         [
@@ -424,12 +452,67 @@ test(
           "--runs",
           "1",
         ],
-        { env, path },
+        { env, path: (f) => pathWith(f.bin) },
       );
       expect(broken.result.data).toMatchObject({ runs: 1, errors: 1 });
       const [run] = await broken.fake.started();
       expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
-      expect(clone.worktrees()).toEqual([]);
+      await eventually(
+        async () => (await clone.leftovers()).length === 0,
+        "the cancelled batch's worktree is removed",
+      );
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const deadPid = (): number => {
+  const { pid } = spawnSync("/usr/bin/true");
+  if (pid === undefined) throw new Error("/usr/bin/true did not start");
+  return pid;
+};
+
+test(
+  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's or an unowned one",
+  async () => {
+    await withClone(async (clone) => {
+      const tmp = clone.env.TMPDIR ?? "";
+      const worktree = async (name: string, owner: number | null) => {
+        const folder = join(tmp, `${WORKTREE_PREFIX}${name}`);
+        execFileSync(
+          "git",
+          ["worktree", "add", "--quiet", "--detach", join(folder, "tree"), "HEAD"],
+          { cwd: clone.repo },
+        );
+        if (owner !== null) await writeFile(join(folder, "owner"), `${owner}\n`);
+        return folder;
+      };
+      const dead = await worktree("dead", deadPid());
+      const live = await worktree("live", process.pid);
+      const unowned = await worktree("unowned", null);
+      const { result } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "without-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          "HEAD",
+          "--runs",
+          "1",
+        ],
+        { env: clone.env, path: (f) => pathWith(f.bin) },
+      );
+      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
+      expect(existsSync(dead)).toBe(false);
+      expect(existsSync(join(live, "tree"))).toBe(true);
+      expect(existsSync(join(unowned, "tree"))).toBe(true);
+      const left = await clone.leftovers();
+      expect(left.filter((path) => path.includes(`${WORKTREE_PREFIX}dead`))).toEqual([]);
+      expect(left).toHaveLength(4);
     });
   },
   TEST_TIMEOUT_MS,
@@ -440,7 +523,7 @@ test(
   async () => {
     await withClone(async (clone) => {
       const noSkill = await clone.commit(withoutSkill);
-      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), ...clone.env };
       const dry = await cli.run(
         ["run", "--task", "2", "--repeats", "2", "--ref", "HEAD~1", "--ref", noSkill, "--dry-run"],
         { env },
@@ -457,7 +540,7 @@ test(
         ["pass"],
         ["--task", "2", "--repeats", "1", "--ref", noSkill, "--runs", "1"],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
         },
       );
@@ -467,7 +550,7 @@ test(
       expect(report).toContain(`- Refs: ${noSkill} (${noSkill}; no Skill: without-skill only)`);
       expect(report).toContain(`| 2 | ${noSkill} | without-skill | 1/1 | 0 |`);
       expect(report).not.toContain("with-skill |");
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -478,7 +561,7 @@ test(
   async () => {
     await withClone(async (clone) => {
       const noSkill = await clone.commit(withoutSkill);
-      const env = { ...(await toolsEnv(await gitOnly())), EVAL_REPO: clone.repo };
+      const env = { ...(await toolsEnv(await gitOnly())), ...clone.env };
       const argv = [
         "run",
         "--task",
@@ -495,7 +578,7 @@ test(
         expect(r.exitCode).toBe(2);
         expect(r.error?.code).toBe("NO_SKILL");
       }
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -538,7 +621,7 @@ test(
         "--ref",
         moved,
       ];
-      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), ...clone.env };
       const dry = await cli.run(["run", ...argv, "--dry-run"], { env });
       expect(dry.error).toBeUndefined();
       expect(dry.data).toMatchObject({
@@ -552,7 +635,7 @@ test(
         runs: 1,
       });
       const { fake, result } = await batch(["notesAdd"], [...argv, "--runs", "1"], {
-        env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+        env: clone.env,
         path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
       });
       expect(result.error).toBeUndefined();
@@ -560,7 +643,7 @@ test(
       const [run] = await fake.started();
       expect(run?.shim).toMatch(new RegExp(`agentcli-eval-ref-[^']*/tree/${NOTES}/main\\.ts'`));
       expect(run?.installed).toEqual(["notes"]);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -593,7 +676,7 @@ test(
           "1",
         ],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => pathWith(f.bin, pnpm.bin),
         },
       );
@@ -607,7 +690,7 @@ test(
       ]);
       expect(report).toContain(`${broken} (${broken}; no Skill: without-skill only)`);
       expect(report).toContain(`no verdict: ${broken} has no with-skill runs`);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,
@@ -630,7 +713,7 @@ test(
         await mkdir(join(tree, "examples/todo/more/Todo"), { recursive: true });
         await writeFile(join(tree, "examples/todo/more/Todo/SKILL.md"), "---\nname: Todo\n---\n");
       });
-      const env = { ...(await toolsEnv(process.env.PATH ?? "")), EVAL_REPO: clone.repo };
+      const env = { ...(await toolsEnv(process.env.PATH ?? "")), ...clone.env };
       const r = await cli.run(["run", "--task", "2", "--ref", twins, "--dry-run"], { env });
       expect(r.exitCode).toBe(2);
       expect(r.error?.code).toBe("REF_UNSUPPORTED");
@@ -658,7 +741,7 @@ test(
         ["pass"],
         ["--task", "2", "--mode", "with-skill", "--repeats", "1", "--ref", outside, "--runs", "1"],
         {
-          env: { HOME: process.env.HOME ?? "", EVAL_REPO: clone.repo },
+          env: clone.env,
           path: (f) => `${f.bin}:${process.env.PATH ?? ""}`,
         },
       );
@@ -667,7 +750,7 @@ test(
       expect(result.error?.message).toContain(outside);
       expect(result.error?.message).toContain('docs folder "../outside"');
       expect(await fake.started()).toEqual([]);
-      expect(clone.worktrees()).toEqual([]);
+      expect(await clone.leftovers()).toEqual([]);
     });
   },
   TEST_TIMEOUT_MS,

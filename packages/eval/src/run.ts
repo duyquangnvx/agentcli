@@ -36,6 +36,7 @@ import {
   type RefsResolved,
   removeWorktrees,
   resolveRefs,
+  sweepWorktrees,
   type Worktree,
 } from "./refs.ts";
 import { batchStem, latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
@@ -49,6 +50,7 @@ const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
 const DEFAULT_SUITE = fileURLToPath(new URL("./todo-suite.ts", import.meta.url));
 const ESTIMATE_GUESS = "guess";
+const CANCEL_ANSWER_MS = 1_500;
 
 const env = z.object({
   ...runEnv,
@@ -282,6 +284,34 @@ async function checkedSkills(
   return { kind: "ok", sources };
 }
 
+const LATE = Symbol("late");
+
+const now = (): number => performance.now();
+
+function abortTime(signal: AbortSignal): {
+  readonly at: () => number | null;
+  readonly stop: () => void;
+} {
+  let at: number | null = signal.aborted ? now() : null;
+  const record = () => {
+    at = now();
+  };
+  signal.addEventListener("abort", record, { once: true });
+  return { at: () => at, stop: () => signal.removeEventListener("abort", record) };
+}
+
+async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<typeof LATE>((resolveLate) => {
+    timer = setTimeout(() => resolveLate(LATE), Math.max(0, ms));
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const run = defineCommand({
   description: "Run Claude Code headless on the eval tasks and write a report.",
   input: z.object({
@@ -483,8 +513,10 @@ export const run = defineCommand({
     const log = (message: string) => ctx.log(redact(message, token));
     const cancelled = () =>
       ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
-        hint: `Its runs were stopped, its worktrees removed and no report was written; start it again with ${plan.command}.`,
+        hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
       });
+    const cancelledAt = abortTime(ctx.signal);
+    await sweepWorktrees(builder, tempBase);
     const worktrees: Worktree[] = [];
     try {
       const keep = (worktree: Worktree) => worktrees.push(worktree);
@@ -521,8 +553,18 @@ export const run = defineCommand({
         validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
       return await report(records, version, startedAt);
     } finally {
-      for (const left of await removeWorktrees(builder, worktrees)) {
-        log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
+      const removing = removeWorktrees(builder, worktrees);
+      const at = cancelledAt.at();
+      const removed =
+        at === null ? await removing : await within(removing, at + CANCEL_ANSWER_MS - now());
+      cancelledAt.stop();
+      if (removed === LATE) {
+        removing.catch((error: unknown) => log(`removing the worktrees failed: ${String(error)}`));
+        log(`the worktrees left in ${tempBase} are removed by the next --ref run`);
+      } else {
+        for (const left of removed) {
+          log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
+        }
       }
     }
   },
