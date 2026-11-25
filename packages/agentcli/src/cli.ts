@@ -1,7 +1,7 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
-import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
+import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, switchedOn } from "./command-line.ts";
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
@@ -133,7 +133,7 @@ interface Started {
 }
 
 interface CallWatch {
-  parsed(command: Compiled | undefined, dryRun: boolean): void;
+  resolved(command: Compiled): void;
   start(command: Compiled, way: WayBack): void;
 }
 
@@ -246,8 +246,8 @@ export function createCli(config: CliConfig): Cli {
       path = resolved.path;
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
+      if (command) watch.resolved(command);
       const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
-      watch.parsed(command, parsed.switches.has("dryRun"));
       if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
       const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
@@ -275,7 +275,7 @@ export function createCli(config: CliConfig): Cli {
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
     const { onRunEnd } = config;
     const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
-    const json = !host.isTTY || wantsJson(config.commands, argv, compiledAt);
+    const json = !host.isTTY || switchedOn(config.commands, argv, compiledAt, "json");
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
     const log = (message: string) => {
@@ -284,13 +284,10 @@ export function createCli(config: CliConfig): Cli {
     const cancellation = watchCancellation(host.signal, onRunEnd && host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
-    let parsed: { readonly command: Compiled | undefined; readonly dryRun: boolean } = {
-      command: undefined,
-      dryRun: false,
-    };
+    let resolved: Compiled | undefined;
     const watch: CallWatch = {
-      parsed: (command, dryRun) => {
-        parsed = { command, dryRun };
+      resolved: (command) => {
+        resolved = command;
       },
       start: (command, way) => {
         started = { command, way };
@@ -340,18 +337,17 @@ export function createCli(config: CliConfig): Cli {
         return at === undefined ? Infinity : graceMs - (host.waitClock.now() - at);
       };
       await settledWithin(cancellation.drained(), graceLeftMs());
-      const durationMs = host.waitClock.now() - timed.startedWait;
       await reportRunEnd(
         onRunEnd,
         {
-          command: (command ?? parsed.command)?.path ?? null,
+          command: (command ?? resolved)?.path ?? null,
           outcome: runOutcome,
           cliVersion: cli.version,
           startedAt: timed.startedAt,
-          durationMs,
-          dryRun: parsed.dryRun,
+          dryRun: switchedOn(config.commands, argv, compiledAt, "dryRun"),
         },
         {
+          startedWait: timed.startedWait,
           clock: host.clock,
           configDir: configDir(cli, host.env),
           log: io.err,

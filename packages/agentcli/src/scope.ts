@@ -65,7 +65,7 @@ export interface ScopeOptions {
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
-  readonly cancellation: Pick<Cancellation, "adopt" | "during">;
+  readonly cancellation: Pick<Cancellation, "adopt" | "track">;
 }
 
 /** What the command's runner gets from the scope. */
@@ -143,7 +143,7 @@ export interface Cancellation {
   readonly expired: Promise<CancelledOutcome>;
   /** Has `close` run when the grace expires, so a scope still open is disposed. */
   adopt(close: () => Promise<void>): void;
-  during<T>(work: Promise<T>): Promise<T>;
+  track(work: Promise<unknown>): void;
   drained(): Promise<void>;
   signalledAt(): number | undefined;
   stop(): void;
@@ -172,12 +172,15 @@ export function watchCancellation(signal: AbortSignal, clock?: Clock): Cancellat
     adopt: (close) => {
       closers = [...closers, close];
     },
-    during: (work) => {
+    track: (work) => {
       works = [...works, work];
-      return work;
     },
     drained: async () => {
-      await Promise.allSettled(works);
+      let waited: readonly Promise<unknown>[] = [];
+      while (waited.length < works.length) {
+        waited = works;
+        await Promise.allSettled(waited);
+      }
     },
     signalledAt: () => abortedAt,
     stop: () => {
@@ -235,20 +238,20 @@ export async function inScope(
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
       if (signal.aborted || closing) return { kind: "cancelled", signal: signalOf(signal) };
-      const value = await options.cancellation.during(
-        Promise.resolve(
-          resource.create({
-            ...valuesOf(resource.uses),
-            ...shared,
-            env: (resource.env && options.env.get(resource.env)) ?? {},
-          }),
-        ).then(async (value) => {
-          // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
-          if (closing) await disposeOne({ resource, value }, log);
-          return value;
-        }),
-      );
-      if (closing) return { kind: "cancelled", signal: signalOf(signal) };
+      const creating = resource.create({
+        ...valuesOf(resource.uses),
+        ...shared,
+        env: (resource.env && options.env.get(resource.env)) ?? {},
+      });
+      options.cancellation.track(Promise.resolve(creating));
+      const value = await creating;
+      if (closing) {
+        // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
+        const disposing = disposeOne({ resource, value }, log);
+        options.cancellation.track(disposing);
+        await disposing;
+        return { kind: "cancelled", signal: signalOf(signal) };
+      }
       values.set(resource.resource, value);
       created = [...created, { resource, value }];
     }

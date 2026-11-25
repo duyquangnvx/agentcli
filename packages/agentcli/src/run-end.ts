@@ -35,6 +35,7 @@ export type OnRunEnd = (run: RunEnd, ctx: RunEndContext) => void | Promise<void>
 
 /** What the run hands `reportRunEnd`: the hook's clock, folder and log, a fetch bound to a signal, what times the hook, and how long it may take. */
 export interface RunEndHost {
+  readonly startedWait: number;
   readonly clock: Clock;
   readonly configDir: string;
   readonly log: (message: string) => void;
@@ -70,7 +71,11 @@ const settledQuietly = (promise: Promise<unknown>): void => {
 };
 
 /** Calls the hook within its budget, logs its failure or overrun, never throws, and cancels what it left running once it ends. */
-export async function reportRunEnd(hook: OnRunEnd, run: RunEnd, host: RunEndHost): Promise<void> {
+export async function reportRunEnd(
+  hook: OnRunEnd,
+  run: Omit<RunEnd, "durationMs">,
+  host: RunEndHost,
+): Promise<void> {
   const { budgetMs } = host;
   if (budgetMs <= 0) {
     host.log("onRunEnd was not called: the shutdown grace had run out.");
@@ -101,35 +106,27 @@ export async function reportRunEnd(hook: OnRunEnd, run: RunEnd, host: RunEndHost
       resolve("expired");
     }, budgetMs);
   });
+  const ctx: RunEndContext = {
+    fetch,
+    clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
+    configDir: host.configDir,
+    signal,
+    log,
+  };
+  let ended: "done" | "expired" | "failed" = "failed";
   const start = host.measure.now();
-  let returned = false;
   try {
-    const result = hook(frozenRun(run), {
-      fetch,
-      clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
-      configDir: host.configDir,
-      signal,
-      log,
-    });
-    if (host.measure.now() - start > budgetMs) {
-      settledQuietly(Promise.resolve(result));
-      overran();
-      return;
-    }
-    const ended = await Promise.race([
-      Promise.resolve(result).then(() => "done" as const),
-      expired,
-    ]);
-    returned = ended === "done";
-    if (!returned || host.measure.now() - start > budgetMs) overran();
+    const result = hook(frozenRun({ ...run, durationMs: start - host.startedWait }), ctx);
+    ended = await Promise.race([Promise.resolve(result).then(() => "done" as const), expired]);
   } catch (error) {
     failed(error);
-  } finally {
-    clearTimeout(timer);
-    const left = running > 0;
-    deadline.abort();
-    if (returned && left)
-      log("onRunEnd returned with requests still running; they were cancelled.");
-    open = false;
   }
+  if (ended === "expired" || host.measure.now() - start > budgetMs) overran();
+  clearTimeout(timer);
+  const left = running > 0;
+  deadline.abort();
+  if (ended === "done" && left) {
+    log("onRunEnd returned with requests still running; they were cancelled.");
+  }
+  open = false;
 }

@@ -40,7 +40,7 @@ export const GROUP_GRAMMAR: Grammar = {
 };
 
 export interface Parsed {
-  /** The input fields' values. `--json` is read before parsing, by `wantsJson`. */
+  /** The input fields' values. `--json` is read before parsing, by `switchedOn`. */
   readonly values: Readonly<Record<string, unknown>>;
   /** The global switches the words turned on. */
   readonly switches: ReadonlySet<SwitchName>;
@@ -194,7 +194,7 @@ type Token =
 // A negative number such as -3 stays a positional value.
 const SHORT_FLAG = /^-[A-Za-z]/;
 
-/** Classifies words without failing, so the parser and `wantsJson` read flags the same way. */
+/** Classifies words without failing, so the parser and `switchedOn` read flags the same way. */
 function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
   const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const tokens: Token[] = [];
@@ -412,19 +412,20 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
   return { values, switches, options };
 }
 
-/** Whether `--json` asks for JSON output, read without failing so a usage error can still print as JSON. */
-export function wantsJson(
+/** Whether the words turn on the global switch `name`, read without failing, so a call that fails to parse still tells. */
+export function switchedOn(
   tree: CommandTree,
   argv: readonly string[],
   grammarOf: (path: readonly string[]) => Grammar | undefined,
+  name: SwitchName,
 ): boolean {
   const { path, node, rest } = walk(tree, argv);
   const grammar = (isCommand(node) ? grammarOf(path) : undefined) ?? GROUP_GRAMMAR;
-  let json = false;
+  let on = false;
   for (const token of tokenize(rest, grammar)) {
-    if (token.type === "global" && token.name === "json") json = token.on;
+    if (token.type === "global" && token.name === name) on = token.on;
   }
-  return json;
+  return on;
 }
 
 // A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.

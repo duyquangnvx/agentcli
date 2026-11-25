@@ -555,3 +555,88 @@ test("a CLI without a hook adds no abort listener of its own: only the call's ca
   await cli.run(["look"], { signal });
   expect(listening).toBe(1);
 });
+
+const microtasksUntilTheCommandRuns = async (resourceCount: number): Promise<number> => {
+  const MAX_MICROTASKS = 64;
+  const uses = Object.fromEntries(
+    Array.from({ length: resourceCount }, (_, i) => [`r${i}`, defineResource({ create: () => i })]),
+  );
+  for (let n = 0; n <= MAX_MICROTASKS; n++) {
+    const cli = createCli({
+      name: "x",
+      version: "1.2.3",
+      commands: {
+        get: defineCommand({
+          description: "Get one.",
+          input: z.object({}),
+          uses,
+          examples: [{ input: {} }],
+          run: () => ({ id: 1 }),
+        }),
+      },
+    });
+    const cancel = new AbortController();
+    const call = cli.run(["get"], { signal: cancel.signal });
+    for (let i = 0; i < n; i++) await Promise.resolve();
+    cancel.abort("SIGTERM");
+    if ((await call).exitCode === 0) return n;
+  }
+  throw new Error(`The command did not run within ${MAX_MICROTASKS} microtasks.`);
+};
+
+test("without a hook, each synchronous Resource create delays the command by one microtask, as an await does", async () => {
+  const none = await microtasksUntilTheCommandRuns(0);
+  expect(await microtasksUntilTheCommandRuns(1)).toBe(none + 1);
+  expect(await microtasksUntilTheCommandRuns(2)).toBe(none + 2);
+});
+
+test("a hook that rejects after its grace is logged as failing and as overrunning", async () => {
+  const r = await cliWith(async () => {
+    await Promise.resolve();
+    time.advance(RUN_END_GRACE_MS + 100);
+    throw new Error("late");
+  }).run(MILK, { clock: time.clock });
+  expect(r.exitCode).toBe(0);
+  expect(r.stderr.split("\n")).toEqual([
+    "onRunEnd failed: late",
+    `onRunEnd did not end within ${RUN_END_GRACE_MS} ms; moving on.`,
+  ]);
+});
+
+test("a hook that blocks past its grace and returns a rejected promise is logged as failing and as overrunning", async () => {
+  const r = await cliWith(() => {
+    time.advance(RUN_END_GRACE_MS + 100);
+    return Promise.reject(new Error("late"));
+  }).run(MILK, { clock: time.clock });
+  expect(r.exitCode).toBe(0);
+  expect(r.stderr.split("\n")).toEqual([
+    "onRunEnd failed: late",
+    `onRunEnd did not end within ${RUN_END_GRACE_MS} ms; moving on.`,
+  ]);
+});
+
+test("durationMs runs until the hook is called, finding the config folder included", async () => {
+  const FIND_MS = 7;
+  let atCall: number | undefined;
+  let run: RunEnd | undefined;
+  const env = {
+    get XDG_CONFIG_HOME() {
+      time.advance(FIND_MS);
+      return "/cfg";
+    },
+  };
+  await cliWith((seen, ctx) => {
+    run = seen;
+    atCall = ctx.clock.now();
+  }).run(MILK, { clock: time.clock, env });
+  expect(run && run.startedAt + run.durationMs).toBe(atCall);
+});
+
+test("a run whose --dry-run was parsed before a usage failure reports dryRun", async () => {
+  const { end } = await outcomeOf(["todo", "clear", "--dry-run", "--bogus"]);
+  expect(end).toMatchObject({
+    command: ["todo", "clear"],
+    outcome: { kind: "error", code: "UNKNOWN_FLAG" },
+    dryRun: true,
+  });
+});
