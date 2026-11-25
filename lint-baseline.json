@@ -56,7 +56,7 @@
   "packages/agentcli/test/env.property.test.ts local(no-comments)": 1,
   "packages/agentcli/test/env.test.ts local(no-comments)": 1,
   "packages/agentcli/test/errors.test.ts local(no-comments)": 3,
-  "packages/agentcli/test/fetch.test.ts local(no-comments)": 2,
+  "packages/agentcli/test/fetch.test.ts local(no-comments)": 1,
   "packages/agentcli/test/fixtures/process-cli.ts local(no-comments)": 3,
   "packages/agentcli/test/help.test.ts local(no-comments)": 1,
   "packages/agentcli/test/job-command.test.ts local(no-comments)": 10,

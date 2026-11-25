@@ -189,6 +189,10 @@ function sizeOf(body: RequestInit["body"] | File): number {
   return 0;
 }
 
+const isStream = (body: RequestInit["body"]): boolean =>
+  body instanceof ReadableStream ||
+  (typeof body === "object" && body !== null && Symbol.asyncIterator in body);
+
 const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
 
@@ -257,8 +261,8 @@ export function createFetch(
     const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
     const deadline: Deadline = { signal, cancelled, timeoutMs };
-    // Following a redirect resends or replaces a write that may already be applied, so the command decides.
-    const redirect = request.idempotent ? rest.redirect : "manual";
+    // Following a redirect resends or replaces a write that may already be applied, and a stream body cannot be resent (Fetch standard, HTTP-redirect fetch), so the command decides.
+    const redirect = request.idempotent && !isStream(rest.body) ? rest.redirect : "manual";
     let response: Response;
     try {
       const headers = withUserAgent(rest.headers, userAgent);
