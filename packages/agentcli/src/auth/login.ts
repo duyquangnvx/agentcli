@@ -40,6 +40,10 @@ const Login = z.discriminatedUnion("state", [
       .optional()
       .describe("verificationUri with userCode in it, when the provider sends one"),
     expiresAt: z.string().describe("When the code expires, as ISO 8601"),
+    server: z.string().describe("The origin of the sign-in server this flow is with"),
+    hint: z
+      .string()
+      .describe("How to run the next call: in the same environment, so it polls the same server"),
   }),
   z.object({ state: z.literal("signed-in") }),
 ]);
@@ -47,8 +51,10 @@ type Login = z.input<typeof Login>;
 
 const SIGNED_IN = { state: "signed-in" } as const;
 
-const pendingOf = (flow: DeviceFlow): Login => ({
+const pendingOf = (flow: DeviceFlow, server: string, hint: string): Login => ({
   state: "pending",
+  server,
+  hint,
   userCode: flow.userCode,
   verificationUri: flow.verificationUri,
   ...(flow.verificationUriComplete === undefined
@@ -71,11 +77,22 @@ export interface LoginOptions {
   readonly clientId: string;
   readonly scope: string | undefined;
   readonly server: ServerResource;
+  readonly serverVariables: readonly string[];
   /** Named in the hint of a store that cannot be read. */
   readonly logout: Command;
 }
 
-export function loginCommand({ clientId, scope, server, logout }: LoginOptions): Command {
+export function loginCommand({
+  clientId,
+  scope,
+  server,
+  serverVariables,
+  logout,
+}: LoginOptions): Command {
+  const sameEnvironment =
+    serverVariables.length === 0
+      ? "Run next in the same environment as this call."
+      : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
   type Ctx = Context<LoginErrors> & { readonly server: PickedServer };
   const signOut = { run: { command: logout, input: {} } };
 
@@ -246,7 +263,9 @@ export function loginCommand({ clientId, scope, server, logout }: LoginOptions):
       const flow = step === "start" ? null : await s.device();
       const settled =
         flow === null || s.expired(flow) ? await flowAfter(s, undefined) : await poll(s, ctx, flow);
-      return settled.kind === "signed-in" ? SIGNED_IN : ctx.again(pendingOf(settled.flow));
+      return settled.kind === "signed-in"
+        ? SIGNED_IN
+        : ctx.again(pendingOf(settled.flow, ctx.server.origin, sameEnvironment));
     },
   });
 }

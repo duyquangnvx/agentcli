@@ -82,7 +82,13 @@ export function oauth<E extends z.ZodObject>({
   });
   const logout = logoutCommand({ clientId, server });
   const signOut = { run: { command: logout, input: {} } };
-  const login = loginCommand({ clientId, scope, server, logout });
+  const login = loginCommand({
+    clientId,
+    scope,
+    server,
+    serverVariables: Object.keys(env.shape),
+    logout,
+  });
   const signIn = { run: { command: login, input: {} } };
   const Env = z.object({
     [tokenEnv]: z

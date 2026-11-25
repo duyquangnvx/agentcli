@@ -305,3 +305,12 @@ test.each(["tokens.json", "device.json"])(
     expect(servers.at(PROD).requests).toEqual([]);
   },
 );
+
+test("a pending login names its server and says to re-run with the same environment, and its next carries no env", async () => {
+  const { run } = await setUp();
+  const r = await run(["auth", "login"], STAGING);
+  expect(r.data).toMatchObject({ state: "pending", server: STAGING });
+  expect(r.data).toHaveProperty("hint", expect.stringContaining(SERVER_ENV));
+  expect(r.next).toEqual({ command: "acme auth login" });
+  expect(r.stdout + r.stderr).not.toContain(`${SERVER_ENV}=`);
+});

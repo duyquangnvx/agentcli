@@ -37,6 +37,9 @@ test("the first login returns pending with the codes and next naming the same ca
     userCode: userCodeOf(1),
     verificationUri: VERIFICATION_URI,
     expiresAt: new Date(EPOCH_MS + 900_000).toISOString(),
+
+    server: PROD,
+    hint: expect.stringContaining("same environment"),
   });
   expect(r.next).toEqual({ command: "acme auth login" });
   expect(r.stdout + r.stderr).not.toContain(deviceCodeOf(1));
@@ -225,6 +228,9 @@ test("the wait ends at the flow's expiresAt when that comes first, starting a ne
     userCode: userCodeOf(2),
     verificationUri: VERIFICATION_URI,
     expiresAt: new Date(EPOCH_MS + 60_000).toISOString(),
+
+    server: PROD,
+    hint: expect.stringContaining("same environment"),
   });
   expect(provider.deviceRequests()).toHaveLength(2);
 });

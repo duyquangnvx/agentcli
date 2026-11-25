@@ -95,13 +95,13 @@ export const { login, logout, status, auth } = oauth({
 });
 ```
 
-Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
+Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. Set the variable for the whole session (`export ACME_SERVER=staging`) rather than per command: `login`'s `next` repeats the command line only, and run without the variable it polls the default server instead. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
 
 ## Signing in: `login`
 
 `login` is a `write` command with no input. An agent signs in like this:
 
-1. The agent runs `gh-agent auth login`. It prints `{"state":"pending","userCode":"WDJB-MJHT","verificationUri":"https://github.com/login/device","expiresAt":"..."}`, sometimes with `verificationUriComplete`, and writes `{"next":{"command":"gh-agent auth login"}}`.
+1. The agent runs `gh-agent auth login`. It prints `{"state":"pending","userCode":"WDJB-MJHT","verificationUri":"https://github.com/login/device","expiresAt":"...","server":"https://github.com","hint":"..."}`, sometimes with `verificationUriComplete`, and writes `{"next":{"command":"gh-agent auth login"}}`. `server` is the origin the flow is with, and `hint` says to run `next` in the same environment, naming the variables of `env`: `next` never carries the environment, which belongs to the caller and may hold secrets.
 2. The agent shows the Operator the code and the URL.
 3. The agent runs the `next` call. It waits up to 600 s for the approval, polling at the interval the provider asks for, and then prints `{"state":"signed-in"}`. If the wait ends first, it prints `pending` again with the same `next`.
 

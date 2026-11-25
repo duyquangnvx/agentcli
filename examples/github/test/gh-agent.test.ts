@@ -80,6 +80,8 @@ test("login returns GitHub's code, then waits through authorization_pending and 
       userCode: USER_CODE,
       verificationUri: VERIFICATION_URI,
       expiresAt: new Date(EPOCH_MS + DEVICE_CODE_EXPIRES_S * MS_PER_S).toISOString(),
+      server: "https://github.com",
+      hint: "Run next in the same environment as this call.",
     },
   ]);
   expect(first.next).toEqual({ command: "gh-agent auth login" });
