@@ -75,6 +75,7 @@ Put the CLI's workflows and what to do on each error in `README.md`, and referen
 - `--input -` reads piped stdin. When stdin is a terminal, it fails as `STDIN_IS_TTY` instead of waiting.
 - SIGINT or SIGTERM aborts `ctx.signal`. A call that ends within 2 s keeps its own outcome. After that, its resources are disposed and it exits 130 (SIGINT) or 143 (SIGTERM). A second signal exits at once.
 - A reader that closes the pipe early, as `| head` does, does not crash the call.
+- `ctx.fetch`, and the `fetch` of [`onRunEnd`](#recording-runs), go through the proxy that `HTTPS_PROXY` or `HTTP_PROXY` names, except for the hosts `NO_PROXY` lists, as curl, `gh` and `npm` do; a lowercase name wins over its uppercase one. These are read from the process environment, never the env file, and no command declares them, like `HOME` and `XDG_CONFIG_HOME`. It uses Node's `http.setGlobalProxyFromEnv` (Node 24.14 or later), applied at the first request, so a call that sends none, `--help` included, never reads them. A proxy variable that is not a URL fails that request as `ENV_INVALID` (exit 2), naming the variable but not its value, which may hold a password. On an older Node, a proxy variable is ignored with one warning on stderr to set `NODE_USE_ENV_PROXY=1` or upgrade; when the caller sets `NODE_USE_ENV_PROXY`, Node applies the proxy itself and `main` leaves it alone. `cli.run` never applies a proxy.
 
 ## cli.run
 

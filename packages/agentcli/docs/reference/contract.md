@@ -67,7 +67,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 
 ## Environment
 
-A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file).
+A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file). The framework itself reads `HOME`, `XDG_CONFIG_HOME`, and, under `main()`, the proxy variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, from the process environment only; see [cli.main](create-cli.md#climain).
 
 ## Error Codes
 

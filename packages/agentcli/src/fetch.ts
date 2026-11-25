@@ -1,5 +1,5 @@
 import agentcli from "../package.json" with { type: "json" };
-import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
+import { BUG_HINT, CliError, errnoOf, frameworkError } from "./errors.ts";
 import type { CliInfo } from "./package.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
@@ -205,6 +205,7 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
       : `did not answer within ${deadline.timeoutMs} ms`;
     return unanswered(request, why, { cause: error });
   }
+  if (error instanceof CliError) return error;
   // undici's own message can quote the whole URL, credentials and query included.
   if (!isNetworkError(error)) {
     return new Error(`${request.target} could not be sent.`, { cause: error });

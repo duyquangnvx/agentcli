@@ -13,5 +13,15 @@
     "file": "packages/agentcli/src/auth/files.ts",
     "comment": "Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.",
     "reason": "Platform: Windows file semantics (MoveFileExW, delete-pending names) force retrying store operations."
+  },
+  {
+    "file": "packages/agentcli/src/proxy.ts",
+    "comment": "@types/node 22, matching engines, predates http.setGlobalProxyFromEnv (Node 24.14), so its presence is checked at run time.",
+    "reason": "Platform and dependency: engines allow Node 22, whose types and runtime lack http.setGlobalProxyFromEnv."
+  },
+  {
+    "file": "packages/agentcli/src/proxy.ts",
+    "comment": "Node reads the lowercase name first, as curl does (https://nodejs.org/api/http.html#httpsetglobalproxyfromenvproxyenv).",
+    "reason": "Platform: Node's precedence between proxy variable spellings decides which variable an invalid-proxy error names."
   }
 ]

@@ -280,7 +280,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 
 ### ctx.fetch
 
-`ctx.fetch(url, init)` takes a `string` or `URL`, not a `Request`, and the `init` that `fetch` takes, without `signal`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+`ctx.fetch(url, init)` takes a `string` or `URL`, not a `Request`, and the `init` that `fetch` takes, without `signal`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe. Under `main()` it goes through the proxy `HTTPS_PROXY` or `HTTP_PROXY` names, except for the hosts in `NO_PROXY`, and a proxy variable that is not a URL fails it as `ENV_INVALID`; see [cli.main](create-cli.md#climain).
 
 | What happened | Outcome |
 |---|---|
