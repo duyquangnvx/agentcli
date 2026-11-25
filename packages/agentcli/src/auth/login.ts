@@ -156,15 +156,17 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     });
 
   /**
-   * Under the lock: signed in when another call stored a set meanwhile, clearing the flow.
+   * Signed in when another call stored a set meanwhile, clearing the flow under the lock.
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
-  const settledElsewhere = async (s: Store): Promise<Settled | null> =>
-    s.locked(async (writer) => {
+  const settledElsewhere = async (s: Store): Promise<Settled | null> => {
+    if ((await s.tokens()) === null) return null;
+    return s.locked(async (writer) => {
       if ((await s.tokens()) === null) return null;
       await writer.clearDevice();
       return signedIn;
     });
+  };
 
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
   const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {

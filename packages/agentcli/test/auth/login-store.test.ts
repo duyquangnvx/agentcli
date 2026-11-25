@@ -96,6 +96,18 @@ test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS
   expect(sleeps).toBe(1);
 });
 
+test("a second login whose polls all answer authorization_pending never waits on a lock a live call holds, and returns pending", async () => {
+  const { home, provider, run } = await setUp();
+  const first = await run();
+  await writeFile(
+    join(authDir(home), "lock"),
+    JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "live-holder" }),
+  );
+  const r = await run();
+  expect([r.exitCode, r.data]).toEqual([0, first.data]);
+  expect(provider.polls().length).toBeGreaterThan(1);
+});
+
 test("a device.json whose verificationUri is not an https URL is a damaged store", async () => {
   const { home, run } = await setUp();
   await mkdir(authDir(home), { recursive: true });
