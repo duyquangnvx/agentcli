@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../src/index.ts";
+import { CliError, createCli, defineCommand } from "../src/index.ts";
+import { urlOf } from "./fetch-input.ts";
 
 const send = defineCommand({
   description: "Send a request with any method.",
@@ -49,4 +50,59 @@ test("a cause chain that loops on itself fails as a lost connection", async () =
   };
   const r = await cli.run(["send", "POST"], { fetch: looping });
   expect(r.error?.code).toBe("UNANSWERED");
+});
+
+const SECRET = "s3cret";
+
+const query = defineCommand({
+  description: "GET a URL whose query carries a token.",
+  input: z.object({}),
+  examples: [{ input: {} }],
+  async run(_input, ctx) {
+    const response = await ctx.fetch(`https://api.example.com/me?token=${SECRET}`);
+    return { status: response.status };
+  },
+});
+
+test.each(["ENV_INVALID", "SOMETHING_ELSE"])(
+  "a CliError %s a custom send throws is classified as any other failure, without the query",
+  async (code) => {
+    const c = createCli({ name: "api", version: "1.0.0", commands: { query } });
+    const r = await c.run(["query"], {
+      fetch: async (input) => {
+        throw new CliError(code, `${urlOf(input)} refused`);
+      },
+    });
+    expect(r.error?.code).toBe("INTERNAL");
+    expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
+  },
+);
+
+test("a certificate code under a refused connection's code still fails CONNECTION_NOT_SECURE", async () => {
+  const r = await cli.run(["send", "GET"], {
+    fetch: failingWrapped("ECONNREFUSED", "CERT_HAS_EXPIRED"),
+  });
+  expect(r.error?.code).toBe("CONNECTION_NOT_SECURE");
+});
+
+test("a certificate error a custom send wraps in a plain Error fails CONNECTION_NOT_SECURE", async () => {
+  const r = await cli.run(["send", "POST"], {
+    fetch: async () => {
+      throw new Error("send failed", {
+        cause: Object.assign(new Error("handshake failed"), { code: "CERT_HAS_EXPIRED" }),
+      });
+    },
+  });
+  expect(r.error?.code).toBe("CONNECTION_NOT_SECURE");
+});
+
+test("a cause chain that passes through a plain object still reaches the certificate code", async () => {
+  const r = await cli.run(["send", "POST"], {
+    fetch: async () => {
+      throw new TypeError("fetch failed", {
+        cause: { code: "UND_ERR_PRX_TLS", cause: { code: "SELF_SIGNED_CERT_IN_CHAIN" } },
+      });
+    },
+  });
+  expect(r.error?.code).toBe("CONNECTION_NOT_SECURE");
 });

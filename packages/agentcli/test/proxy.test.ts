@@ -101,6 +101,39 @@ testWithProxyFromEnv("a request goes through the proxy HTTPS_PROXY names", async
   expect(tunnelled[0]).toMatch(/^localhost:\d+$/);
 });
 
+testWithProxyFromEnv(
+  "NODE_USE_ENV_PROXY=0, which Node reads as off, leaves the kernel to apply HTTPS_PROXY",
+  async () => {
+    const { server: proxy, tunnelled } = connectProxy();
+    const r = await listening(await secureServer(), "https", (origin) =>
+      listening(proxy, "http", (proxyOrigin) =>
+        runCli(["get", origin.replace("127.0.0.1", "localhost")], {
+          HTTPS_PROXY: proxyOrigin,
+          NODE_USE_ENV_PROXY: "0",
+        }),
+      ),
+    );
+    expect(JSON.parse(r.stdout)).toEqual({ status: 200, body: "through" });
+    expect(tunnelled).toHaveLength(1);
+  },
+);
+
+testWithProxyFromEnv(
+  "an invalid HTTP_PROXY beside a valid HTTPS_PROXY is the only variable the error names",
+  async () => {
+    const r = await runCli(["get", "https://localhost:9/"], {
+      HTTP_PROXY: `http://me:${SECRET}@proxy\nexample:8080`,
+      HTTPS_PROXY: "http://127.0.0.1:9",
+    });
+    const error = JSON.parse(r.stderr.trim().split("\n").at(-1) ?? "").error;
+    expect(error).toMatchObject({
+      code: "ENV_INVALID",
+      message: "HTTP_PROXY is not a valid proxy URL.",
+    });
+    expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
+  },
+);
+
 testWithProxyFromEnv("a host NO_PROXY names is reached directly", async () => {
   const { server: proxy, tunnelled } = connectProxy();
   const r = await listening(await secureServer(), "https", (origin) =>

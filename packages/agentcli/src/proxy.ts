@@ -24,12 +24,35 @@ const effectiveVariable = (env: Env, names: readonly string[]): string | undefin
 const proxyVariables = (env: Env): readonly string[] =>
   PROXY_VARIABLES_BY_SCHEME.flatMap((names) => effectiveVariable(env, names) ?? []);
 
-function invalidProxy(env: Env): CliError {
-  const invalid = proxyVariables(env).filter((name) => !URL.canParse(env[name] ?? ""));
-  const named = (invalid.length ? invalid : proxyVariables(env)).join(" and ");
-  return frameworkError("ENV_INVALID", `${named} is not a valid proxy URL.`, {
+const proxyConfigErrors = new WeakSet<Error>();
+
+export const isProxyConfigError = (error: unknown): error is CliError =>
+  error instanceof Error && proxyConfigErrors.has(error);
+
+const NODE_PROXY_ON = "1";
+
+const isInvalidAlone = (node: ProxyFromEnv, name: string, value: string): boolean => {
+  try {
+    node.setGlobalProxyFromEnv({ [name]: value })();
+    return false;
+  } catch (error) {
+    if (errnoOf(error) !== "ERR_PROXY_INVALID_CONFIG") throw error;
+    return true;
+  }
+};
+
+function invalidProxy(node: ProxyFromEnv, env: Env): CliError {
+  const invalid = proxyVariables(env).filter((name) => isInvalidAlone(node, name, env[name] ?? ""));
+  const named = invalid.join(" and ");
+  const message =
+    invalid.length === 1
+      ? `${named} is not a valid proxy URL.`
+      : `${named} are not valid proxy URLs.`;
+  const error = frameworkError("ENV_INVALID", message, {
     hint: `Set ${named} to a proxy URL such as http://proxy.example.com:8080, or unset it.`,
   });
+  proxyConfigErrors.add(error);
+  return error;
 }
 
 type ProxySetup =
@@ -40,10 +63,11 @@ let setup: ProxySetup | undefined;
 
 function applyProxy(env: Env, warn: (message: string) => void): ProxySetup {
   const variables = proxyVariables(env);
-  if (!variables.length || env.NODE_USE_ENV_PROXY) return { kind: "ready" };
+  if (!variables.length || env.NODE_USE_ENV_PROXY === NODE_PROXY_ON) return { kind: "ready" };
   if (!hasProxyFromEnv(http)) {
+    const named = variables.join(" and ");
     warn(
-      `${variables.join(" and ")} is set but ignored: this Node has no http.setGlobalProxyFromEnv. Set NODE_USE_ENV_PROXY=1, or upgrade Node to 24.14 or later.`,
+      `${named} ${variables.length === 1 ? "is" : "are"} set but ignored: this Node has no http.setGlobalProxyFromEnv. Set NODE_USE_ENV_PROXY=1, or upgrade Node to 24.14 or later.`,
     );
     return { kind: "ready" };
   }
@@ -52,7 +76,7 @@ function applyProxy(env: Env, warn: (message: string) => void): ProxySetup {
     return { kind: "ready" };
   } catch (error) {
     if (errnoOf(error) !== "ERR_PROXY_INVALID_CONFIG") throw error;
-    return { kind: "invalid", error: invalidProxy(env) };
+    return { kind: "invalid", error: invalidProxy(http, env) };
   }
 }
 

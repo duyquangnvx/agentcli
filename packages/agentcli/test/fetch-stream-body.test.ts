@@ -19,13 +19,14 @@ const bodies = {
       },
     }),
   iterable: () => chunks(),
+  callable: () => Object.assign(() => undefined, { [Symbol.asyncIterator]: chunks }),
 };
 
 const upload = defineCommand({
   description: "POST a stream body, marked idempotent.",
   input: z.object({
     url: z.string().describe("Where to send it"),
-    kind: z.enum(["readable", "iterable"]).describe("How the body streams"),
+    kind: z.enum(["readable", "iterable", "callable"]).describe("How the body streams"),
   }),
   positionals: ["url", "kind"],
   examples: [{ input: { url: "http://localhost/", kind: "readable" } }],
@@ -47,6 +48,7 @@ test.each([
   [307, "readable"],
   [308, "readable"],
   [307, "iterable"],
+  [307, "callable"],
 ])(
   "an idempotent POST answered %i with a stream body (%s) returns the redirect to the command, since a stream cannot be resent",
   async (status, kind) => {
