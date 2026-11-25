@@ -1,4 +1,7 @@
 import { getEventListeners } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -248,6 +251,26 @@ test("the hook gets the run's clock, the config folder, and a fetch that sends w
   expect(seen).toEqual({ now: time.clock.now(), configDir: "/cfg/x" });
   expect([status, send.mock.calls.length]).toEqual([202, 1]);
 });
+
+test.each([
+  [{}, "/from-file/x"],
+  [{ XDG_CONFIG_HOME: "" }, "/from-file/x"],
+  [{ XDG_CONFIG_HOME: "/from-env" }, "/from-env/x"],
+])(
+  "the hook's config folder reads XDG_CONFIG_HOME as commands do, the env file under the environment %j",
+  async (env, expected) => {
+    const dir = await mkdtemp(join(tmpdir(), "run-end-"));
+    const envFile = join(dir, ".env");
+    await writeFile(envFile, "XDG_CONFIG_HOME=/from-file\n");
+    let seen: string | undefined;
+    const cli = cliWith((_run, ctx) => {
+      seen = ctx.configDir;
+    });
+    await cli.run(["todo", "add", "--title", "milk"], { env, envFile });
+    await rm(dir, { recursive: true });
+    expect(seen).toBe(expected);
+  },
+);
 
 test("the hook's fetch names the CLI and agentcli in the User-Agent, as a command's does", async () => {
   const send = vi.fn<typeof fetch>(async () => new Response("{}", { status: 202 }));

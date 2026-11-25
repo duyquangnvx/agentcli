@@ -34,10 +34,14 @@ async function fileContent(path: string): Promise<string> {
   }
 }
 
-/** The file's variables under the process environment, which wins; an empty process value falls through to the file. */
-async function withFile(path: string, source: EnvSource): Promise<EnvSource> {
-  const file = parseEnv(await fileContent(path));
-  return { ...file, ...Object.fromEntries(Object.entries(source).filter(([, v]) => isSet(v))) };
+/** The env file's variables under the process environment, which wins; an empty process value falls through to the file. */
+export async function envSource(
+  processEnv: EnvSource,
+  envFile: string | undefined,
+): Promise<EnvSource> {
+  if (envFile === undefined) return processEnv;
+  const file = parseEnv(await fileContent(envFile));
+  return { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) };
 }
 
 interface Checked {
@@ -84,7 +88,7 @@ export async function readEnv(
   envFile: string | undefined,
 ): Promise<ReadonlyMap<z.ZodObject, EnvValues>> {
   if (!env.variables.length) return new Map();
-  const source = envFile === undefined ? processEnv : await withFile(envFile, processEnv);
+  const source = await envSource(processEnv, envFile);
   const checked = env.schemas.map((schema) => check(schema, source));
   const missing = [...new Set(checked.flatMap((c) => c.missing))];
   const invalid = [...new Set(checked.flatMap((c) => c.invalid))];

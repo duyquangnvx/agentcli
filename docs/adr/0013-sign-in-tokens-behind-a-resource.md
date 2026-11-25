@@ -2,6 +2,8 @@
 status: accepted, amended by ADR 0023
 ---
 
+Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per server.
+
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 
 `@duyquangnvx/agentcli/auth` signs a person in with the OAuth device flow and keeps the token set (access, refresh, expiry) in the CLI's config folder, the file mode 0600 in a folder of mode 0700, under a file lock, never in the environment or the env file of ADR 0005. Commands get a token from the `auth` Resource (ADR 0011), which refreshes it in `create` when it nears expiry, before any `plan` runs (ADR 0001); a token variable set in the environment still wins, for CI and personal access tokens. A long-lived token in the environment is visible to every child process, the agent's included, and a refresh token rotates on each use, which an env file meant for an operator's hand-written values cannot hold safely. The lock matters because agents run commands in parallel, and two refreshes with one single-use refresh token sign the person out; a lock left by a killed process is taken over once stale, and waiting for it ends at a timeout or a signal. On Windows the file modes have no effect, so the store relies on the user profile's ACL (the user, SYSTEM and Administrators by default); the `/auth` reference says so, and agentcli does not tighten it with `icacls`.

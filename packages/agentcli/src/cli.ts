@@ -5,7 +5,7 @@ import { GROUP_GRAMMAR, hasHelpAlias, read, resolve, switchedOn } from "./comman
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
-import { envFilePath } from "./env.ts";
+import { envFilePath, envSource } from "./env.ts";
 import { classify, type WayBack } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import {
@@ -358,7 +358,7 @@ export function createCli(config: CliConfig): Cli {
         {
           startedWait: timed.startedWait,
           clock: host.clock,
-          configDir: () => configDir(cli, host.env),
+          configDir: async () => configDir(cli, await envSource(host.env, host.envFile)),
           log: io.err,
           fetchUnder: (signal) => createFetch(host.fetch, signal, cli),
           measure: host.waitClock,
