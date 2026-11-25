@@ -12,11 +12,12 @@ import {
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
+import type { Clock } from "./job.ts";
 import type { Outcome, SignalName } from "./output.ts";
 import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
-const ABORT_GRACE_MS = 2000;
+export const ABORT_GRACE_MS = 2000;
 
 /** How long each `dispose` may take before the call moves on without it. */
 const DISPOSE_GRACE_MS = 2000;
@@ -144,16 +145,20 @@ export interface Cancellation {
   adopt(close: () => Promise<void>): void;
   during<T>(work: Promise<T>): Promise<T>;
   drained(): Promise<void>;
+  signalledAt(): number | undefined;
   stop(): void;
 }
 
-export function watchCancellation(signal: AbortSignal): Cancellation {
+/** Watches `signal` for the call; given a `clock`, it also notes when the signal came. */
+export function watchCancellation(signal: AbortSignal, clock?: Clock): Cancellation {
   let timer: NodeJS.Timeout | undefined;
   let closers: readonly (() => Promise<void>)[] = [];
   let works: readonly Promise<unknown>[] = [];
+  let abortedAt: number | undefined;
   let onAbort: () => void = () => undefined;
   const expired = new Promise<CancelledOutcome>((resolve) => {
     onAbort = () => {
+      abortedAt = clock?.now();
       timer = setTimeout(async () => {
         for (const close of closers) await close();
         resolve({ kind: "cancelled", signal: signalOf(signal) });
@@ -174,6 +179,7 @@ export function watchCancellation(signal: AbortSignal): Cancellation {
     drained: async () => {
       await Promise.allSettled(works);
     },
+    signalledAt: () => abortedAt,
     stop: () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);

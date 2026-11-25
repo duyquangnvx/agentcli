@@ -32,7 +32,13 @@ import {
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
-import { Cancelled, SHUTDOWN_GRACE_MS, signalOf, watchCancellation } from "./scope.ts";
+import {
+  ABORT_GRACE_MS,
+  Cancelled,
+  SHUTDOWN_GRACE_MS,
+  signalOf,
+  watchCancellation,
+} from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
@@ -267,16 +273,15 @@ export function createCli(config: CliConfig): Cli {
   }
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
-    const startedAt = host.clock.now();
-    const startedWait = host.waitClock.now();
+    const { onRunEnd } = config;
+    const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
     const json = !host.isTTY || wantsJson(config.commands, argv, compiledAt);
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const cancellation = watchCancellation(host.signal);
-    const signalled = whenSignalled(host.signal, host.waitClock);
+    const cancellation = watchCancellation(host.signal, onRunEnd && host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
     let parsed: { readonly command: Compiled | undefined; readonly dryRun: boolean } = {
@@ -325,24 +330,24 @@ export function createCli(config: CliConfig): Cli {
       usage: usageHint(cli, path, command),
       started: started?.way,
     });
-    const { onRunEnd } = config;
-    if (onRunEnd) {
-      const durationMs = host.waitClock.now() - startedWait;
+    if (onRunEnd && timed) {
       const runOutcome: RunEndOutcome = failed
         ? { kind: "error", ...failed, exitCode: rest.exitCode }
         : { kind: "ok" };
-      const shutdownLeftMs = () => {
-        const at = signalled.at();
-        return at === undefined ? Infinity : SHUTDOWN_GRACE_MS - (host.waitClock.now() - at);
+      const graceMs = outcome.kind === "cancelled" && !started ? SHUTDOWN_GRACE_MS : ABORT_GRACE_MS;
+      const graceLeftMs = () => {
+        const at = cancellation.signalledAt();
+        return at === undefined ? Infinity : graceMs - (host.waitClock.now() - at);
       };
-      await settledWithin(cancellation.drained(), shutdownLeftMs());
+      await settledWithin(cancellation.drained(), graceLeftMs());
+      const durationMs = host.waitClock.now() - timed.startedWait;
       await reportRunEnd(
         onRunEnd,
         {
           command: (command ?? parsed.command)?.path ?? null,
           outcome: runOutcome,
           cliVersion: cli.version,
-          startedAt,
+          startedAt: timed.startedAt,
           durationMs,
           dryRun: parsed.dryRun,
         },
@@ -352,11 +357,10 @@ export function createCli(config: CliConfig): Cli {
           log: io.err,
           fetchUnder: (signal) => createFetch(host.fetch, signal),
           measure: host.waitClock,
-          budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, shutdownLeftMs())),
+          budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, graceLeftMs())),
         },
       );
     }
-    signalled.stop();
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
@@ -463,18 +467,6 @@ function flushedWithin(
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   });
-}
-
-function whenSignalled(
-  signal: AbortSignal,
-  clock: Clock,
-): { at(): number | undefined; stop(): void } {
-  let at = signal.aborted ? clock.now() : undefined;
-  const onAbort = () => {
-    at = clock.now();
-  };
-  if (at === undefined) signal.addEventListener("abort", onAbort, { once: true });
-  return { at: () => at, stop: () => signal.removeEventListener("abort", onAbort) };
 }
 
 async function settledWithin(work: Promise<void>, ms: number): Promise<void> {

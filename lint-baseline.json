@@ -29,7 +29,7 @@
   "packages/agentcli/src/package.ts local(no-comments)": 9,
   "packages/agentcli/src/resource.ts local(no-comments)": 14,
   "packages/agentcli/src/schema.ts local(no-comments)": 3,
-  "packages/agentcli/src/scope.ts local(no-comments)": 13,
+  "packages/agentcli/src/scope.ts local(no-comments)": 12,
   "packages/agentcli/src/setup/declared.ts local(no-comments)": 1,
   "packages/agentcli/src/setup/global.ts local(no-comments)": 2,
   "packages/agentcli/src/setup/npm.ts local(no-comments)": 10,

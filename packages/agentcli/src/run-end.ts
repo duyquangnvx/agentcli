@@ -62,52 +62,6 @@ const frozenRun = (run: RunEnd): RunEnd =>
     outcome: Object.freeze({ ...run.outcome }),
   });
 
-type Handler = (event: Event) => void;
-type Listener = Handler | { handleEvent(event: Event): void };
-type ListenerOptions = Parameters<AbortSignal["addEventListener"]>[2];
-
-// Node reports a throw from an abort listener as an uncaught exception, which ends the process, so each listener the hook adds runs under a catch.
-function guarded(signal: AbortSignal, onError: (error: unknown) => void): AbortSignal {
-  const wrapped = new WeakMap<Listener, Handler>();
-  const wrap = (listener: Listener): Handler => {
-    const known = wrapped.get(listener);
-    if (known) return known;
-    const safe: Handler = (event) => {
-      try {
-        if (typeof listener === "function") listener.call(signal, event);
-        else listener.handleEvent(event);
-      } catch (error) {
-        onError(error);
-      }
-    };
-    wrapped.set(listener, safe);
-    return safe;
-  };
-  const add = signal.addEventListener.bind(signal);
-  const remove = signal.removeEventListener.bind(signal);
-  let handler: AbortSignal["onabort"] = null;
-  return Object.defineProperties(signal, {
-    addEventListener: {
-      value: (type: string, listener: Listener | null, options?: ListenerOptions) => {
-        if (listener) add(type, wrap(listener), options);
-      },
-    },
-    removeEventListener: {
-      value: (type: string, listener: Listener | null, options?: ListenerOptions) => {
-        if (listener) remove(type, wrapped.get(listener) ?? listener, options);
-      },
-    },
-    onabort: {
-      get: () => handler,
-      set: (next: AbortSignal["onabort"]) => {
-        if (handler) remove("abort", wrap(handler));
-        handler = next;
-        if (next) add("abort", wrap(next));
-      },
-    },
-  });
-}
-
 const settledQuietly = (promise: Promise<unknown>): void => {
   promise.then(
     (): undefined => undefined,
@@ -129,7 +83,7 @@ export async function reportRunEnd(hook: OnRunEnd, run: RunEnd, host: RunEndHost
   const failed = (error: unknown) => log(`onRunEnd failed: ${describeThrown(error)}`);
   const overran = () => log(`onRunEnd did not end within ${budgetMs} ms; moving on.`);
   const deadline = new AbortController();
-  const signal = guarded(deadline.signal, failed);
+  const { signal } = deadline;
   const send = host.fetchUnder(signal);
   let running = 0;
   const fetch: CtxFetch = (input, init) => {
@@ -152,7 +106,7 @@ export async function reportRunEnd(hook: OnRunEnd, run: RunEnd, host: RunEndHost
   try {
     const result = hook(frozenRun(run), {
       fetch,
-      clock: host.clock,
+      clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
       configDir: host.configDir,
       signal,
       log,
@@ -166,8 +120,8 @@ export async function reportRunEnd(hook: OnRunEnd, run: RunEnd, host: RunEndHost
       Promise.resolve(result).then(() => "done" as const),
       expired,
     ]);
-    if (ended === "expired") overran();
-    else returned = true;
+    returned = ended === "done";
+    if (!returned || host.measure.now() - start > budgetMs) overran();
   } catch (error) {
     failed(error);
   } finally {

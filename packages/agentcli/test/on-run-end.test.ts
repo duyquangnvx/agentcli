@@ -1,3 +1,5 @@
+import { getEventListeners } from "node:events";
+
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
@@ -8,7 +10,6 @@ import {
   defineResource,
   type OnRunEnd,
   type RunEnd,
-  type RunEndContext,
 } from "../src/index.ts";
 
 const manualClock = (start: number) => {
@@ -231,11 +232,11 @@ test("a hook past its grace sees its signal abort, is logged, and the run keeps 
 });
 
 test("the hook gets the run's clock, the config folder, and a fetch that sends with the run's fetch", async () => {
-  let seen: Omit<RunEndContext, "fetch" | "log" | "signal"> | undefined;
+  let seen: { now: number; configDir: string } | undefined;
   let status = 0;
   const send = vi.fn<typeof fetch>(async () => new Response("{}", { status: 202 }));
   const cli = cliWith(async (_run, ctx) => {
-    seen = { clock: ctx.clock, configDir: ctx.configDir };
+    seen = { now: ctx.clock.now(), configDir: ctx.configDir };
     status = (await ctx.fetch("https://runs.example/v1/runs", { method: "POST", body: "{}" }))
       .status;
   });
@@ -244,7 +245,7 @@ test("the hook gets the run's clock, the config folder, and a fetch that sends w
     env: { XDG_CONFIG_HOME: "/cfg" },
     fetch: send,
   });
-  expect(seen).toEqual({ clock: time.clock, configDir: "/cfg/x" });
+  expect(seen).toEqual({ now: time.clock.now(), configDir: "/cfg/x" });
   expect([status, send.mock.calls.length]).toEqual([202, 1]);
 });
 
@@ -283,48 +284,6 @@ test("main calls the hook before it writes the output, and exits with the run's 
 });
 
 const MILK = ["todo", "add", "--title", "milk"];
-
-test.each([
-  [
-    "addEventListener",
-    (signal: AbortSignal, boom: () => never) => signal.addEventListener("abort", boom),
-  ],
-  [
-    "onabort",
-    (signal: AbortSignal, boom: () => never) => {
-      // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the case under test is a hook that sets onabort
-      signal.onabort = boom;
-    },
-  ],
-] as const)(
-  "an abort listener added with %s that throws at the deadline is logged and crashes nothing",
-  async (_how, listen) => {
-    vi.useFakeTimers();
-    const boom = (): never => {
-      throw new Error("listener broke");
-    };
-    const call = cliWith((_run, ctx) => {
-      listen(ctx.signal, boom);
-      return new Promise<void>(() => undefined);
-    }).run(MILK);
-    await vi.advanceTimersByTimeAsync(RUN_END_GRACE_MS);
-    const r = await call;
-    expect([r.exitCode, r.data]).toEqual([0, { title: "milk" }]);
-    expect(r.stderr.split("\n")).toEqual([
-      "onRunEnd failed: listener broke",
-      `onRunEnd did not end within ${RUN_END_GRACE_MS} ms; moving on.`,
-    ]);
-  },
-);
-
-test("an abort listener that throws when the hook settles is logged", async () => {
-  const r = await cliWith((_run, ctx) => {
-    ctx.signal.addEventListener("abort", () => {
-      throw new Error("listener broke");
-    });
-  }).run(MILK);
-  expect([r.exitCode, r.stderr]).toEqual([0, "onRunEnd failed: listener broke"]);
-});
 
 const throwingMessage = (): Error => {
   const error = new Error("unused");
@@ -388,10 +347,13 @@ const stuckCli = (resource: ReturnType<typeof defineResource>, onRunEnd: OnRunEn
     onRunEnd,
   });
 
-test("after a signal, the hook starts only once a Resource created past the grace is disposed", async () => {
-  vi.useFakeTimers();
+const FAKE_TIME = ["setTimeout", "clearTimeout", "Date", "performance"] as const;
+
+test("after a signal, the hook starts only once a Resource created past the grace is disposed, and durationMs runs to then", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
   let disposed = false;
   let seen: boolean | undefined;
+  let durationMs: number | undefined;
   const slow = defineResource({
     create: () => new Promise<string>((resolve) => setTimeout(() => resolve("db"), SLOW_CREATE_MS)),
     dispose: () => {
@@ -399,14 +361,15 @@ test("after a signal, the hook starts only once a Resource created past the grac
     },
   });
   const cancel = new AbortController();
-  const call = stuckCli(slow, () => {
+  const call = stuckCli(slow, (run) => {
     seen = disposed;
+    durationMs = run.durationMs;
   }).run(["wait"], { signal: cancel.signal });
   await vi.advanceTimersByTimeAsync(0);
   cancel.abort("SIGTERM");
   await vi.advanceTimersByTimeAsync(SLOW_CREATE_MS);
   const r = await call;
-  expect([r.exitCode, seen]).toEqual([143, true]);
+  expect([r.exitCode, seen, durationMs]).toEqual([143, true, SLOW_CREATE_MS]);
 });
 
 const disposingIn = (ms: number) =>
@@ -416,7 +379,7 @@ const disposingIn = (ms: number) =>
   });
 
 test("on a cancelled run the hook gets only what is left of the shutdown grace", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
   const DISPOSE_MS = 1800;
   let abortedAfterMs: number | undefined;
   const cancel = new AbortController();
@@ -440,7 +403,7 @@ test("on a cancelled run the hook gets only what is left of the shutdown grace",
 });
 
 test("on a cancelled run whose shutdown grace is spent, the hook is not called", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
   let called = false;
   const cancel = new AbortController();
   const call = stuckCli(disposingIn(DISPOSE_GRACE_MS + 500), () => {
@@ -477,4 +440,118 @@ test("a hook that blocks past its grace is logged as an overrun once it returns"
   }).run(MILK, { clock: time.clock });
   expect([r.exitCode, r.data]).toEqual([0, { title: "milk" }]);
   expect(r.stderr).toBe(`onRunEnd did not end within ${RUN_END_GRACE_MS} ms; moving on.`);
+});
+
+test("the hook's abort listeners and onabort run in the order the platform gives them", async () => {
+  const order: string[] = [];
+  const r = await cliWith((_run, ctx) => {
+    ctx.signal.addEventListener("abort", () => order.push("first"));
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the case under test is a hook that sets onabort
+    ctx.signal.onabort = () => order.push("replaced");
+    ctx.signal.addEventListener("abort", () => order.push("last"));
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the case under test is a hook that sets onabort
+    ctx.signal.onabort = () => order.push("handler");
+  }).run(MILK);
+  expect(r.exitCode).toBe(0);
+  expect(order).toEqual(["first", "handler", "last"]);
+});
+
+test("a hook that changes its ctx.clock leaves the run's clock alone", async () => {
+  const shared = manualClock(5000);
+  const r = await cliWith((_run, ctx) => {
+    Object.assign(ctx.clock, { now: () => 42 });
+  }).run(MILK, { clock: shared.clock });
+  expect(r.exitCode).toBe(0);
+  expect(shared.clock.now()).toBe(5000);
+});
+
+test("a hook that awaits, then blocks past its grace, is logged as an overrun", async () => {
+  const r = await cliWith(async () => {
+    await Promise.resolve();
+    time.advance(RUN_END_GRACE_MS + 100);
+  }).run(MILK, { clock: time.clock });
+  expect([r.exitCode, r.data]).toEqual([0, { title: "milk" }]);
+  expect(r.stderr).toBe(`onRunEnd did not end within ${RUN_END_GRACE_MS} ms; moving on.`);
+});
+
+test("a run that keeps its own outcome after a signal leaves the hook only what is left of the cancel grace", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
+  const AFTER_SIGNAL_MS = 1200;
+  let abortedAfterMs: number | undefined;
+  const cancel = new AbortController();
+  let signalledAt = 0;
+  const cli = createCli({
+    name: "x",
+    version: "1.2.3",
+    commands: {
+      slow: defineCommand({
+        description: "Finish a while after a signal.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () =>
+          new Promise<string>((resolve) => {
+            cancel.signal.addEventListener("abort", () =>
+              setTimeout(() => resolve("done"), AFTER_SIGNAL_MS),
+            );
+          }),
+      }),
+    },
+    onRunEnd: (_run, ctx) =>
+      new Promise<void>(() => {
+        ctx.signal.addEventListener("abort", () => {
+          abortedAfterMs = Date.now() - signalledAt;
+        });
+      }),
+  });
+  const call = cli.run(["slow"], { signal: cancel.signal });
+  await vi.advanceTimersByTimeAsync(0);
+  signalledAt = Date.now();
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS);
+  const r = await call;
+  expect([r.exitCode, r.data, abortedAfterMs]).toEqual([0, "done", CANCEL_GRACE_MS]);
+  expect(r.stderr).toBe(
+    `onRunEnd did not end within ${CANCEL_GRACE_MS - AFTER_SIGNAL_MS} ms; moving on.`,
+  );
+});
+
+const countingClock = () => {
+  let reads = 0;
+  const clock: Clock = {
+    now: () => {
+      reads += 1;
+      return 0;
+    },
+    sleep: async () => undefined,
+  };
+  return { clock, reads: () => reads };
+};
+
+test("a CLI without a hook reads no clock for it", async () => {
+  const counting = countingClock();
+  const cli = createCli({ name: "x", version: "1.2.3", commands });
+  const r = await cli.run(["--version"], { clock: counting.clock });
+  expect([r.exitCode, counting.reads()]).toEqual([0, 0]);
+});
+
+test("a CLI without a hook adds no abort listener of its own: only the call's cancellation listens while a command runs", async () => {
+  const signal = new AbortController().signal;
+  let listening = 0;
+  const cli = createCli({
+    name: "x",
+    version: "1.2.3",
+    commands: {
+      look: defineCommand({
+        description: "Count the listeners.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => {
+          listening = getEventListeners(signal, "abort").length;
+          return null;
+        },
+      }),
+    },
+  });
+  await cli.run(["look"], { signal });
+  expect(listening).toBe(1);
 });
