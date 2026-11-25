@@ -150,13 +150,21 @@ export function frameworkError(
 }
 
 /** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
-export function cliTooOld(cli: Pick<CliInfo, "name" | "version">, minimum: string): CliError {
-  const { name, version } = cli;
+export function cliTooOld(
+  cli: Pick<CliInfo, "name" | "version" | "packageName">,
+  minimum: string,
+): CliError {
+  const { name, version, packageName } = cli;
+  const update = `\`${name} update\` where it was installed with setup`;
+  const ways =
+    packageName === null
+      ? update
+      : `${update}, or \`npx -y ${packageName}@latest\` with the same arguments`;
   return frameworkError(
     "CLI_TOO_OLD",
     `${name} ${version} is older than ${minimum}, the oldest version its server accepts.`,
     {
-      hint: `Update ${name} to ${minimum} or later, then re-run: \`${name} update\` where it was installed with setup, or \`npx -y ${name}@latest\` with the same arguments.`,
+      hint: `Update ${name} to ${minimum} or later, then re-run: ${ways}.`,
       details: { minimum, current: version },
     },
   );

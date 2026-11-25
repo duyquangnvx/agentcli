@@ -29,7 +29,7 @@ async function packageWith({ manifest, files = {} }: Layout): Promise<string> {
   return dir;
 }
 
-test("ctx.cli names the CLI, its version from package.json, its package folder and its docs folder", async () => {
+test("ctx.cli names the CLI, its version and package name from package.json, its package folder and its docs folder", async () => {
   const dir = await packageWith({
     manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
     files: { "docs/README.md": "# Guide\n" },
@@ -41,6 +41,7 @@ test("ctx.cli names the CLI, its version from package.json, its package folder a
   expect(data).toEqual({
     name: "acme",
     version: "2.3.4",
+    packageName: "acme",
     packageDir: dir,
     docs: join(dir, "docs"),
     changelog: null,
@@ -71,6 +72,7 @@ test("ctx.cli of a CLI given a version has no package folder and no docs", async
   expect(data).toEqual({
     name: "acme",
     version: "1.0.0",
+    packageName: null,
     packageDir: null,
     docs: null,
     changelog: null,
@@ -86,10 +88,20 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
   expect(data).toEqual({
     name: "acme",
     version: "1.0.0",
+    packageName: "acme",
     packageDir: dir,
     docs: null,
     changelog: null,
   });
+});
+
+test("ctx.cli of a package whose manifest names no package has no package name", async () => {
+  const dir = await packageWith({ manifest: { name: undefined, version: "1.0.0" } });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  const { data } = await cli.run(["about"]);
+
+  expect(data).toMatchObject({ packageName: null });
 });
 
 test("--version prints the version package.json declares, with no docs or changelog when none is declared", async () => {
@@ -260,6 +272,7 @@ test.each([
   expect(data).toEqual({
     name: "acme",
     version: "1.0.0",
+    packageName: "acme",
     packageDir: dir,
     docs: join(dir, "docs"),
     changelog: null,

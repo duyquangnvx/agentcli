@@ -133,6 +133,7 @@ function knownPackage(config: CliConfig): CliPackage {
     const info = {
       name: config.name,
       version: config.version,
+      packageName: null,
       packageDir: null,
       docs: null,
       changelog: null,

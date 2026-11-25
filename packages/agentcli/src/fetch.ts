@@ -214,8 +214,14 @@ interface Deadline {
   readonly timeoutMs: number;
 }
 
-const userAgentOf = ({ name, version }: Pick<CliInfo, "name" | "version">): string =>
-  `${name}/${version} agentcli/${agentcli.version}`;
+const RFC9110_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+const userAgentOf = ({ name, version }: Pick<CliInfo, "name" | "version">): string => {
+  const framework = `agentcli/${agentcli.version}`;
+  return RFC9110_TOKEN.test(name) && RFC9110_TOKEN.test(version)
+    ? `${name}/${version} ${framework}`
+    : framework;
+};
 
 function withUserAgent(headers: RequestInit["headers"], userAgent: string): Headers {
   const merged = new Headers(headers);
@@ -231,8 +237,7 @@ export function createFetch(
 ): CtxFetch {
   const userAgent = userAgentOf(cli);
   return async (input, init = {}) => {
-    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent, ...given } = init;
-    const rest = { ...given, headers: withUserAgent(given.headers, userAgent) };
+    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
     const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
@@ -241,7 +246,13 @@ export function createFetch(
     const redirect = request.idempotent ? rest.redirect : "manual";
     let response: Response;
     try {
-      response = await send(input, { ...rest, ...(redirect ? { redirect } : {}), signal });
+      const headers = withUserAgent(rest.headers, userAgent);
+      response = await send(input, {
+        ...rest,
+        headers,
+        ...(redirect ? { redirect } : {}),
+        signal,
+      });
     } catch (error) {
       throw failureOf(request, error, deadline);
     }
