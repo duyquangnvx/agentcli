@@ -37,7 +37,7 @@ export const LOGIN_DENIED = {
 export const LOGIN_CANCELLED = {
   exit: "failure",
   description:
-    "A logout cleared the pending sign-in while this call polled it, so the approval was not stored; run login again only if the Operator wants to sign in.",
+    "The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in.",
 } as const;
 
 export const STORE_BUSY =

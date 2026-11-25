@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -9,7 +9,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { oauth } from "../../src/auth/index.ts";
-import { createCli } from "../../src/index.ts";
+import { type Clock, createCli } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
@@ -340,4 +340,63 @@ test("a logout in another process while a login's approving poll is on its way r
   expect(r.error?.hint).toContain("login again");
   expect(stored("tokens.json")).toBe(false);
   expect(stored("device.json")).toBe(false);
+});
+
+test.each(["expired_token", "authorization_pending", "slow_down"] as const)(
+  "a login whose poll gets %s after a logout cleared its flow fails LOGIN_CANCELLED, polls no more, and writes nothing",
+  async (answer) => {
+    const { home, provider, run, stored } = await setUp();
+    await run(["auth", "login"]);
+    provider.answerPolls(answer);
+    let logout: unknown;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      if (urlOf(input) === TOKEN_ENDPOINT && logout === undefined) logout = (await run()).data;
+      return response;
+    };
+    const r = await cli.run(["auth", "login"], {
+      env: { XDG_CONFIG_HOME: home },
+      fetch,
+      clock: fakeClock().clock,
+    });
+    expect(logout).toEqual({ revoked: false, cleared: true });
+    expect([r.exitCode, r.error?.code]).toEqual([1, "LOGIN_CANCELLED"]);
+    expect(provider.polls()).toHaveLength(1);
+    expect(provider.deviceRequests()).toHaveLength(1);
+    expect(stored("device.json")).toBe(false);
+    expect(stored("tokens.json")).toBe(false);
+  },
+);
+
+test("a logout that runs while an approved login waits for the lock to store its set makes that login fail LOGIN_CANCELLED without writing tokens.json", async () => {
+  const { home, provider, run, stored } = await setUp();
+  await run(["auth", "login"]);
+  provider.approve();
+  const lock = join(authDir(home), "lock");
+  const time = fakeClock();
+  let logout: unknown;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    if (urlOf(input) === TOKEN_ENDPOINT) {
+      await writeFile(
+        lock,
+        JSON.stringify({ pid: process.pid, takenAt: time.clock.now(), id: "other-call" }),
+      );
+    }
+    return response;
+  };
+  const clock: Clock = {
+    now: time.clock.now,
+    sleep: async (ms, signal) => {
+      if (logout === undefined && existsSync(lock)) {
+        await rm(lock);
+        logout = (await run()).data;
+      }
+      await time.clock.sleep(ms, signal);
+    },
+  };
+  const r = await cli.run(["auth", "login"], { env: { XDG_CONFIG_HOME: home }, fetch, clock });
+  expect(logout).toEqual({ revoked: false, cleared: true });
+  expect([r.exitCode, r.error?.code]).toEqual([1, "LOGIN_CANCELLED"]);
+  expect(stored("tokens.json")).toBe(false);
 });

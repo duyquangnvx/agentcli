@@ -250,10 +250,11 @@ export function openStore(
           }
         }),
       ),
-    repair: async () => {
-      const stray = await strayFolder(dir);
-      if (stray?.kind === "other") await rm(stray.path, { force: true });
-      return stray === null ? repairLock(dir, unreadable) : [];
-    },
+    repair: () =>
+      unlessBusy(busy, async () => {
+        const stray = await strayFolder(dir);
+        if (stray?.kind === "other") await rm(stray.path, { force: true });
+        return stray === null ? repairLock(dir, unreadable) : [];
+      }),
   };
 }
