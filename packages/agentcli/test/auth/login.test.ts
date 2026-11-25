@@ -277,11 +277,16 @@ test("polls are 5 s apart without interval, and 5 s further apart after each slo
 
 test("two concurrent first logins request one device code and return the same codes", async () => {
   const { home, time, provider } = await setUp();
+  const otherWaitsOnLock = gate();
+  const answeredOnceOtherWaits: typeof globalThis.fetch = async (input, init) => {
+    await otherWaitsOnLock.opened;
+    return provider.fetch(input, init);
+  };
   const run = () =>
     cli.run(LOGIN, {
       env: { XDG_CONFIG_HOME: home },
-      fetch: provider.fetch,
-      clock: lockWaitClock(authDir(home), time.clock.now()),
+      fetch: answeredOnceOtherWaits,
+      clock: lockWaitClock(authDir(home), time.clock.now(), otherWaitsOnLock.open),
     });
   const [a, b] = await Promise.all([run(), run()]);
   expect(provider.deviceRequests()).toHaveLength(1);
