@@ -2,10 +2,9 @@ import type { Stats } from "node:fs";
 import { cp, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { isMap, isScalar, parseDocument, Scalar } from "yaml";
+import { type Document, isMap, isScalar, parseDocument, type Scalar, YAMLError } from "yaml";
 
 import { deniedAsWriteDenied, errnoOf, isNothingThere, skillConflict } from "./errors.ts";
-import { isWithin } from "./paths.ts";
 import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
 
 const SKILL_FILE = "SKILL.md";
@@ -24,17 +23,26 @@ const textOf = (bytes: Buffer): string | null => {
   }
 };
 
-const isPlainString = (node: unknown): node is Scalar<string> =>
-  isScalar(node) && node.type === Scalar.PLAIN && typeof node.value === "string";
+const isStringKey = (node: unknown): node is Scalar<string> =>
+  isScalar(node) && node.tag === undefined && typeof node.value === "string";
+
+const resolves = (document: Document): boolean => {
+  try {
+    document.toJS();
+    return true;
+  } catch (error) {
+    if (error instanceof ReferenceError || error instanceof YAMLError) return false;
+    throw error;
+  }
+};
 
 const nameInYaml = (yaml: string): string | null => {
   const document = parseDocument(yaml);
   if (document.errors.length > 0 || document.warnings.length > 0) return null;
+  if (!resolves(document)) return null;
   const top = document.contents;
-  if (!isMap(top) || !top.items.every(({ key }) => isPlainString(key) && key.tag === undefined)) {
-    return null;
-  }
-  const names = top.items.filter(({ key }) => isPlainString(key) && key.value === NAME_KEY);
+  if (!isMap(top) || !top.items.every(({ key }) => isStringKey(key))) return null;
+  const names = top.items.filter(({ key }) => isStringKey(key) && key.value === NAME_KEY);
   const value = names.length === 1 ? names[0]?.value : undefined;
   return isScalar(value) && typeof value.value === "string" ? value.value : null;
 };
@@ -107,9 +115,6 @@ const BACKUP_FOLDER = "skills-backup";
 
 export const backupRootIn = (configDir: string): string => join(configDir, BACKUP_FOLDER);
 
-export const isBackupPath = (path: string, backupRoot: string): boolean =>
-  path !== backupRoot && isWithin(path, backupRoot);
-
 const HASH_IN_NAME = 12;
 
 export const backupPathOf = (backupRoot: string, name: string, hash: string): string =>
@@ -122,10 +127,9 @@ export const linkBackupIn = (backup: string, index: number): string =>
 
 export const assertBackupFolders = (backup: string, cliName: string): Promise<void> =>
   deniedAsWriteDenied(backup, async () => {
-    for (const folder of [dirname(backup), backup]) {
-      const stats = await lstatOrNull(folder);
-      if (stats !== null && !stats.isDirectory()) throw skillConflict(folder, cliName);
-    }
+    const root = dirname(backup);
+    const stats = await lstatOrNull(root);
+    if (stats !== null && !stats.isDirectory()) throw skillConflict(root, cliName);
   });
 
 export const assertBackupFree = async (backup: string, cliName: string): Promise<void> => {

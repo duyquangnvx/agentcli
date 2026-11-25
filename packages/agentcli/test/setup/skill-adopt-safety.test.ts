@@ -328,3 +328,17 @@ test("setup stopped after copying a link folder across file systems, before remo
   expect(await skillText(join(backup, "links/0"))).toBe(OLD);
   expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
 });
+
+test("setup --dry-run after a stop with the new copy placed but not recorded plans what the run does", async () => {
+  const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+  await earlierInstall(m);
+  await stopAt(m, (from, to) => isPlacing(from, to, m.copyOf("tool")));
+  await cp(join(m.packageDir, "skills/tool"), m.copyOf("tool"), { recursive: true });
+
+  const planned = await runOn(m, ["setup", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(planned.data).toMatchObject({ skills: { overwritten: [] } });
+  expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+});

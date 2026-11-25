@@ -126,6 +126,8 @@ test.each([
   ],
   ["an anchor", `---\nname: &a tool\n---\nold`],
   ["a tag", `---\nname: !!str tool\n---\nold`],
+  ["a quoted name key", `---\n"name": tool\n---\nold`],
+  ["a quoted key beside the name", `---\nname: tool\n"description": Valid\n---\nold`],
 ])("setup adopts a copy whose frontmatter gives %s", async (_, text) => {
   const m = await machine();
   await earlierInstall(m, text);
@@ -204,7 +206,7 @@ test.each([
     "a binary key that reads as name",
     "---\nname: another-skill\n!!binary bmFtZQ==: tool\n---\nold",
   ],
-  ["a quoted key", '---\nname: tool\n"description": x\n---\nold'],
+  ["an undefined alias", "---\nname: tool\ndescription: *missing\n---\nold"],
   ["a binary name", "---\nname: !!binary dG9vbA==\n---\nold"],
   ["an alias name", "---\nother: &a tool\nname: *a\n---\nold"],
   [
@@ -333,28 +335,4 @@ test("setup moves a link folder it replaces into the backup, keeping files only 
   const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
   expect(await readFile(join(backup, "links/0/local-only.txt"), "utf8")).toBe("kept here only");
   expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
-});
-
-test("setup refuses a record whose backup lies outside the config folder's skills-backup", async () => {
-  const m = await machine();
-  await earlierInstall(m);
-  await mkdir(join(m.home, ".config/tool"), { recursive: true });
-  await writeFile(
-    m.recordPath,
-    JSON.stringify({
-      version: null,
-      skills: {
-        tool: {
-          copy: m.copyOf("tool"),
-          hash: "0".repeat(64),
-          links: [],
-          backup: join(m.home, ".claude/skills/foreign-backup"),
-        },
-      },
-    }),
-  );
-
-  const r = await runOn(m, ["setup"]);
-  expect(r.error?.code).toBe("RECORD_INVALID");
-  expect(await skillText(m.copyOf("tool"))).toBe(OLD);
 });

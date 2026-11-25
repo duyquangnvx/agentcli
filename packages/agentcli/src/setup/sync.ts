@@ -43,7 +43,11 @@ const SkillPlaceSchema = z.object({
 });
 
 const AdoptedPlaceSchema = SkillPlaceSchema.extend({
-  backup: z.string().describe("Where the old copy is kept, inside the CLI's config folder"),
+  backup: z
+    .string()
+    .describe(
+      "The backup folder inside the CLI's config folder: the old copy under copy/, and folders replaced at link paths under links/<n>",
+    ),
 });
 
 interface AdoptedPlace extends SkillPlace {
@@ -165,6 +169,9 @@ const assertResumable = async (
   }
 };
 
+const claimOfFound = async (path: string): Promise<Claim | undefined> =>
+  (await lstatOrNull(path)) === null ? undefined : { kind: "copy", hash: await hashOf(path) };
+
 const adoptionsOf = async (
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
@@ -181,6 +188,8 @@ const adoptionsOf = async (
         assertResumable(place, { ...entry, backup }, cliName),
       );
       adopt.push({ ...place, backup });
+      const found = await claimOfFound(place.copy);
+      if (found !== undefined) claims.set(place.copy, found);
       continue;
     }
     const adoption = await adoptionOf(place);
@@ -279,9 +288,6 @@ const moveAside = (
       }
     }
   });
-
-const claimOfFound = async (path: string): Promise<Claim | undefined> =>
-  (await lstatOrNull(path)) === null ? undefined : { kind: "copy", hash: await hashOf(path) };
 
 const withoutPath = (record: SkillsRecord, path: string): SkillsRecord => ({
   ...record,
