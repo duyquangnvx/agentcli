@@ -640,3 +640,62 @@ test("a run whose --dry-run was parsed before a usage failure reports dryRun", a
     dryRun: true,
   });
 });
+
+const createCliUsing = (create: () => unknown) =>
+  createCli({
+    name: "x",
+    version: "1.2.3",
+    commands: {
+      get: defineCommand({
+        description: "Get one.",
+        input: z.object({}),
+        uses: { made: defineResource({ create }) },
+        examples: [{ input: {} }],
+        run: () => ({ id: 1 }),
+      }),
+    },
+  });
+
+test("a Resource whose create returns a thenable has its then called once", async () => {
+  let thens = 0;
+  const r = await createCliUsing(() => ({
+    // oxlint-disable-next-line unicorn/no-thenable -- the case under test is a create that returns a thenable
+    then: (resolve: (value: string) => void) => {
+      thens += 1;
+      resolve("made");
+    },
+  })).run(["get"]);
+  expect([r.exitCode, thens]).toEqual([0, 1]);
+});
+
+test("a Resource whose create rejects with a Promise subclass fails the call as INTERNAL", async () => {
+  class Deferred<T> extends Promise<T> {}
+  const r = await createCliUsing(() => Deferred.reject(new Error("no connection"))).run(["get"]);
+  expect(r.error?.code).toBe("INTERNAL");
+});
+
+test.each([
+  [["--dry-run", "--bogus", "--dry-run=false"], true],
+  [["--bogus", "--dry-run"], false],
+])(
+  "dryRun is what the parser read before it stopped: clear %j reports %s",
+  async (words, dryRun) => {
+    const { end } = await outcomeOf(["todo", "clear", ...words]);
+    expect(end).toMatchObject({ outcome: { kind: "error", code: "UNKNOWN_FLAG" }, dryRun });
+  },
+);
+
+test("a config folder that cannot be found is logged as the hook's failure, the hook is skipped, and the result kept", async () => {
+  let called = false;
+  const env = {
+    get XDG_CONFIG_HOME(): string {
+      throw new Error("no config home");
+    },
+  };
+  const r = await cliWith(() => {
+    called = true;
+  }).run(["--help"], { env });
+  expect([r.exitCode, called]).toEqual([0, false]);
+  expect(r.stdout).toContain("Usage");
+  expect(r.stderr).toBe("onRunEnd failed: no config home");
+});

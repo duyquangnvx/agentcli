@@ -238,12 +238,14 @@ export async function inScope(
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
       if (signal.aborted || closing) return { kind: "cancelled", signal: signalOf(signal) };
-      const creating = resource.create({
-        ...valuesOf(resource.uses),
-        ...shared,
-        env: (resource.env && options.env.get(resource.env)) ?? {},
-      });
-      options.cancellation.track(Promise.resolve(creating));
+      const creating = Promise.resolve(
+        resource.create({
+          ...valuesOf(resource.uses),
+          ...shared,
+          env: (resource.env && options.env.get(resource.env)) ?? {},
+        }),
+      );
+      options.cancellation.track(creating);
       const value = await creating;
       if (closing) {
         // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.

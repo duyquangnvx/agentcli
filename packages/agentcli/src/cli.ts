@@ -1,7 +1,7 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
-import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, switchedOn } from "./command-line.ts";
+import { GROUP_GRAMMAR, hasHelpAlias, read, resolve, switchedOn } from "./command-line.ts";
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
@@ -134,6 +134,7 @@ interface Started {
 
 interface CallWatch {
   resolved(command: Compiled): void;
+  read(switches: ReadonlySet<SwitchName>): void;
   start(command: Compiled, way: WayBack): void;
 }
 
@@ -247,7 +248,10 @@ export function createCli(config: CliConfig): Cli {
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
       if (command) watch.resolved(command);
-      const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
+      const words = read(command ?? GROUP_GRAMMAR, rest, label);
+      watch.read(words.ok ? words.parsed.switches : words.switches);
+      if (!words.ok) throw words.failure;
+      const { parsed } = words;
       if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
       const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
@@ -285,9 +289,13 @@ export function createCli(config: CliConfig): Cli {
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
     let resolved: Compiled | undefined;
+    let dryRun = false;
     const watch: CallWatch = {
       resolved: (command) => {
         resolved = command;
+      },
+      read: (switches) => {
+        dryRun = switches.has("dryRun");
       },
       start: (command, way) => {
         started = { command, way };
@@ -344,12 +352,12 @@ export function createCli(config: CliConfig): Cli {
           outcome: runOutcome,
           cliVersion: cli.version,
           startedAt: timed.startedAt,
-          dryRun: switchedOn(config.commands, argv, compiledAt, "dryRun"),
+          dryRun,
         },
         {
           startedWait: timed.startedWait,
           clock: host.clock,
-          configDir: configDir(cli, host.env),
+          configDir: () => configDir(cli, host.env),
           log: io.err,
           fetchUnder: (signal) => createFetch(host.fetch, signal),
           measure: host.waitClock,

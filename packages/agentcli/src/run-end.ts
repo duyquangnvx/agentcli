@@ -37,7 +37,7 @@ export type OnRunEnd = (run: RunEnd, ctx: RunEndContext) => void | Promise<void>
 export interface RunEndHost {
   readonly startedWait: number;
   readonly clock: Clock;
-  readonly configDir: string;
+  readonly configDir: () => string;
   readonly log: (message: string) => void;
   readonly fetchUnder: (signal: AbortSignal) => CtxFetch;
   readonly measure: Clock;
@@ -106,22 +106,25 @@ export async function reportRunEnd(
       resolve("expired");
     }, budgetMs);
   });
-  const ctx: RunEndContext = {
-    fetch,
-    clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
-    configDir: host.configDir,
-    signal,
-    log,
-  };
   let ended: "done" | "expired" | "failed" = "failed";
-  const start = host.measure.now();
+  let start: number | undefined;
   try {
+    const ctx: RunEndContext = {
+      fetch,
+      clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
+      configDir: host.configDir(),
+      signal,
+      log,
+    };
+    start = host.measure.now();
     const result = hook(frozenRun({ ...run, durationMs: start - host.startedWait }), ctx);
     ended = await Promise.race([Promise.resolve(result).then(() => "done" as const), expired]);
   } catch (error) {
     failed(error);
   }
-  if (ended === "expired" || host.measure.now() - start > budgetMs) overran();
+  if (start !== undefined && (ended === "expired" || host.measure.now() - start > budgetMs)) {
+    overran();
+  }
   clearTimeout(timer);
   const left = running > 0;
   deadline.abort();

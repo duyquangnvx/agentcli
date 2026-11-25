@@ -349,67 +349,81 @@ function unexpected(raw: string, positionals: readonly string[], label: string):
   });
 }
 
+/** What the parser read: the parsed words, or why it stopped with the global switches it had turned on by then. */
+export type Read =
+  | { readonly ok: true; readonly parsed: Parsed }
+  | { readonly ok: false; readonly failure: unknown; readonly switches: ReadonlySet<SwitchName> };
+
 /** The flags and positionals after the command path; `label` names the command in errors. */
-export function parse(grammar: Grammar, rest: readonly string[], label: string): Parsed {
-  const { positionals } = grammar;
-  const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
-  const values: Record<string, unknown> = {};
+export function read(grammar: Grammar, rest: readonly string[], label: string): Read {
   const switches = new Set<SwitchName>();
-  const options: Partial<Record<OptionName, string>> = {};
-  const loose: string[] = [];
+  try {
+    const { positionals } = grammar;
+    const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
+    const values: Record<string, unknown> = {};
+    const options: Partial<Record<OptionName, string>> = {};
+    const loose: string[] = [];
 
-  for (const token of tokenize(rest, grammar)) {
-    switch (token.type) {
-      case "loose":
-        loose.push(token.raw);
-        break;
-      case "flag":
-        values[token.field.key] = token.value;
-        break;
-      case "field":
-        values[token.field.key] = assigned(token.field, token.raw, values[token.field.key], "flag");
-        break;
-      case "global":
-        if (token.on) switches.add(token.name);
-        else switches.delete(token.name);
-        break;
-      case "option":
-        options[token.name] = token.raw;
-        break;
-      case "missingValue":
-        throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
-      case "switchValue":
-        throw frameworkError(
-          "UNEXPECTED_ARGUMENT",
-          `Unexpected argument "${token.raw}" for "${label}".`,
-          { hint: `${token.flag} takes no value: write ${token.flag}, or ${token.flag}=false.` },
-        );
-      case "afterArray":
-        throw frameworkError(
-          "UNEXPECTED_ARGUMENT",
-          `Unexpected argument "${token.raw}" for "${label}".`,
-          { hint: `${token.field.flag} takes several values: ${severalValues(token.field)}.` },
-        );
-      case "refused":
-        throw frameworkError(token.refusal.code, `"${label}" ${token.refusal.reason}.`, {
-          hint: token.refusal.hint,
-        });
-      case "short":
-      case "unknown":
-        throw rejectFlag(token, grammar, label);
+    for (const token of tokenize(rest, grammar)) {
+      switch (token.type) {
+        case "loose":
+          loose.push(token.raw);
+          break;
+        case "flag":
+          values[token.field.key] = token.value;
+          break;
+        case "field":
+          values[token.field.key] = assigned(
+            token.field,
+            token.raw,
+            values[token.field.key],
+            "flag",
+          );
+          break;
+        case "global":
+          if (token.on) switches.add(token.name);
+          else switches.delete(token.name);
+          break;
+        case "option":
+          options[token.name] = token.raw;
+          break;
+        case "missingValue":
+          throw frameworkError("MISSING_VALUE", `--${token.name} expects a value.`);
+        case "switchValue":
+          throw frameworkError(
+            "UNEXPECTED_ARGUMENT",
+            `Unexpected argument "${token.raw}" for "${label}".`,
+            { hint: `${token.flag} takes no value: write ${token.flag}, or ${token.flag}=false.` },
+          );
+        case "afterArray":
+          throw frameworkError(
+            "UNEXPECTED_ARGUMENT",
+            `Unexpected argument "${token.raw}" for "${label}".`,
+            { hint: `${token.field.flag} takes several values: ${severalValues(token.field)}.` },
+          );
+        case "refused":
+          throw frameworkError(token.refusal.code, `"${label}" ${token.refusal.reason}.`, {
+            hint: token.refusal.hint,
+          });
+        case "short":
+        case "unknown":
+          throw rejectFlag(token, grammar, label);
+      }
     }
-  }
 
-  for (const [index, raw] of loose.entries()) {
-    const key = positionals[Math.min(index, positionals.length - 1)];
-    const field = key === undefined ? undefined : byKey.get(key);
-    if (!field || (index >= positionals.length && field.kind !== "array")) {
-      throw unexpected(raw, positionals, label);
+    for (const [index, raw] of loose.entries()) {
+      const key = positionals[Math.min(index, positionals.length - 1)];
+      const field = key === undefined ? undefined : byKey.get(key);
+      if (!field || (index >= positionals.length && field.kind !== "array")) {
+        throw unexpected(raw, positionals, label);
+      }
+      values[field.key] = assigned(field, raw, values[field.key], "positional");
     }
-    values[field.key] = assigned(field, raw, values[field.key], "positional");
-  }
 
-  return { values, switches, options };
+    return { ok: true, parsed: { values, switches, options } };
+  } catch (failure) {
+    return { ok: false, failure, switches: new Set(switches) };
+  }
 }
 
 /** Whether the words turn on the global switch `name`, read without failing, so a call that fails to parse still tells. */
@@ -629,13 +643,12 @@ function roundTrip(
   if (unrenderable) return unrenderable;
   const uncarriable = shellIssue(command, input);
   if (uncarriable) return uncarriable;
-  let values: Readonly<Record<string, unknown>>;
-  try {
-    values = parse(command, renderConfirmed(command, input), label).values;
-  } catch (error) {
-    if (error instanceof CliError) return error.message;
-    throw error;
+  const words = read(command, renderConfirmed(command, input), label);
+  if (!words.ok) {
+    if (words.failure instanceof CliError) return words.failure.message;
+    throw words.failure;
   }
+  const { values } = words.parsed;
   const result = command.input.safeParse(values);
   if (!result.success) return firstIssue(result.error);
   const changed = command.fields.find(
