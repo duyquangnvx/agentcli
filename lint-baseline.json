@@ -90,7 +90,7 @@
   "packages/eval/test/fake-claude.ts local(no-comments)": 7,
   "packages/eval/test/plan.test.ts local(no-comments)": 2,
   "packages/eval/test/probe.test.ts local(no-comments)": 2,
-  "packages/eval/test/refs.test.ts local(no-comments)": 10,
+  "packages/eval/test/refs.test.ts local(no-comments)": 7,
   "packages/eval/test/runs.test.ts local(no-comments)": 4,
   "packages/eval/test/skill.test.ts local(no-comments)": 1,
   "packages/eval/test/suite.test.ts local(no-comments)": 2,
