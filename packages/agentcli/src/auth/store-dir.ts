@@ -10,7 +10,7 @@ export interface StoreEnv {
   readonly XDG_CONFIG_HOME?: string | undefined;
 }
 
-export const storeDir = (cli: CliInfo, env: StoreEnv, server: Server): string =>
+const storeDir = (cli: CliInfo, env: StoreEnv, server: Server): string =>
   join(
     configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME }),
     "auth",
