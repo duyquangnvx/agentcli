@@ -1,10 +1,37 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, extname } from "node:path";
 
 import { CliError, errnoOf, frameworkError } from "./errors.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
+
+const TYPE_BY_EXTENSION = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".svg", "image/svg+xml"],
+  [".avif", "image/avif"],
+  [".pdf", "application/pdf"],
+  [".txt", "text/plain"],
+  [".md", "text/markdown"],
+  [".csv", "text/csv"],
+  [".json", "application/json"],
+  [".xml", "application/xml"],
+  [".html", "text/html"],
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".mp4", "video/mp4"],
+  [".webm", "video/webm"],
+  [".mov", "video/quicktime"],
+  [".zip", "application/zip"],
+  [".gz", "application/gzip"],
+]);
+
+const typeOf = (path: string): string => TYPE_BY_EXTENSION.get(extname(path).toLowerCase()) ?? "";
 
 /** The failure a caller can act on, or the error unchanged. */
 function openFailure(path: string, error: unknown): unknown {
@@ -33,7 +60,7 @@ export async function openFile(path: string): Promise<File> {
       });
     }
     await access(path, constants.R_OK);
-    return new File([await openAsBlob(path)], basename(path));
+    return new File([await openAsBlob(path)], basename(path), { type: typeOf(path) });
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw openFailure(path, error);

@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- `ctx.openFile(path)` sets the `File`'s `type` from the extension, ignoring case, for common upload types: png, jpg/jpeg, gif, webp, svg, avif, pdf, txt, md, csv, json, xml, html, mp3, wav, ogg, mp4, webm, mov, zip and gz. Any other extension, or none, still gives `""`. A command that needs another type wraps it: `new File([file], file.name, { type })`.
+
 ## v0.4.1 (2026-11-24)
 
 ### Fixed
