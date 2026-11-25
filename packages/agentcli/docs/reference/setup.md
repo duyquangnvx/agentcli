@@ -63,9 +63,13 @@ An agentcli 0.1.x version of the same CLI, or another installer that uses the sa
 
 After adoption, the other installer may overwrite the copy on its own next update. The CLI's next `setup`, or next `update` that installs a new version, puts its own copy back and lists the path as `overwritten`.
 
+### What a run stopped partway leaves
+
+A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>` or `.<name>-new-<uuid>` folder beside a path in `skills.json`. Every `setup` and `update`, before anything else, even when npm install then fails or the version is unchanged, puts the last modified `-old-` folder back at the path when nothing is there, and deletes the rest. A copy put back that changed since it was written is listed under `kept` if no declared Skill uses its path, and fails as `SKILL_CONFLICT` if one does; it is never replaced. The output lists both under `skills.leftovers`, as `restore` and `delete`, and `--dry-run` lists them without changing anything. Folders beside a path not in `skills.json` are left alone.
+
 ## update
 
-`update` does what `setup` does, but only from a global npm install of the CLI. Anywhere else it fails as `NOT_GLOBAL_INSTALL`, with the Setup Line as its hint. When the running version is already the latest and the Skills match it, `update` changes nothing and prints `upToDate: true`. To check for a new version without installing it, run `update --dry-run`: it reads the registry and prints `latest`, `upToDate` and the Skill changes an update would make.
+`update` does what `setup` does, but only from a global npm install of the CLI. Anywhere else it fails as `NOT_GLOBAL_INSTALL`, with the Setup Line as its hint. When the running version is already the latest and the Skills match it, `update` changes nothing beyond [clearing what a stopped run left](#what-a-run-stopped-partway-leaves) and prints `upToDate: true`. To check for a new version without installing it, run `update --dry-run`: it reads the registry and prints `latest`, `upToDate` and the Skill changes an update would make.
 
 `update` also prints `changelog`: the absolute path of the [changelog](create-cli.md#the-changelog) the version now installed declares, or `null` when it declares none. An agent reads it to see what changed since `from`. `update --dry-run` prints `changelog: null`, since nothing new is on disk.
 

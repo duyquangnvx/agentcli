@@ -22,7 +22,10 @@ import {
   assertShipped,
   type Claim,
   hashOf,
-  clearLeftovers,
+  clearStaged,
+  type Leftovers,
+  leftoversOf,
+  NO_LEFTOVERS,
   discardAside,
   linksTo,
   placeCopy,
@@ -66,6 +69,7 @@ export interface SkillChanges {
   readonly remove: readonly SkillRemoval[];
   readonly kept: readonly string[];
   readonly overwritten: readonly string[];
+  readonly leftovers: Leftovers;
 }
 
 export const SkillChanges: z.ZodType<SkillChanges> = z.object({
@@ -87,6 +91,20 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
   overwritten: z
     .array(z.string())
     .describe("Recorded copies of declared Skills changed since they were written, replaced"),
+  leftovers: z
+    .object({
+      restore: z
+        .array(z.object({ aside: z.string(), path: z.string() }))
+        .describe(
+          "Folders an earlier run moved aside from a recorded path that is now empty, the last modified of each path's, renamed back to it; a restored copy changed since it was written is kept or fails SKILL_CONFLICT, never replaced",
+        ),
+      delete: z
+        .array(z.string())
+        .describe(
+          "The other folders an earlier run staged or moved aside beside recorded paths, deleted",
+        ),
+    })
+    .describe("What earlier runs that stopped partway left beside the recorded Skills"),
 });
 
 export const NO_SKILL_CHANGES: SkillChanges = {
@@ -96,6 +114,7 @@ export const NO_SKILL_CHANGES: SkillChanges = {
   remove: [],
   kept: [],
   overwritten: [],
+  leftovers: NO_LEFTOVERS,
 };
 
 const claimOfLink = (copy: string, { hash }: RecordedLink): Claim =>
@@ -114,16 +133,28 @@ const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
   copy,
 ];
 
+export type Restoring =
+  | { readonly kind: "pending"; readonly leftovers: Leftovers }
+  | { readonly kind: "done"; readonly leftovers: Leftovers };
+
+const asidesOf = ({ kind, leftovers }: Restoring): ReadonlyMap<string, string> =>
+  new Map(leftovers.restore.map(({ aside, path }) => [path, kind === "pending" ? aside : path]));
+
 const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
+  restoring: Restoring,
   cliName: string,
 ): Promise<string[]> => {
+  const restored = asidesOf(restoring);
   const overwritten: string[] = [];
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
+    if (restoring.kind === "pending" && restored.has(path)) continue;
     const standing = await standingAt(path, claims.get(path));
     if (standing === "theirs") throw skillConflict(path, cliName);
-    if (standing === "changed") overwritten.push(path);
+    if (standing !== "changed") continue;
+    if (restored.has(path)) throw skillConflict(path, cliName);
+    overwritten.push(path);
   }
   return overwritten;
 };
@@ -236,11 +267,16 @@ const withAdopting = async (
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
+  {
+    cliName,
+    backupRoot,
+    restoring,
+  }: { readonly cliName: string; readonly backupRoot: string; readonly restoring: Restoring },
 ): Promise<SkillChanges> {
   const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
   const claims = new Map([...claimsOf(record), ...adoptions.claims]);
-  const overwritten = await overwrittenOf(declared, claims, cliName);
+  const overwritten = await overwrittenOf(declared, claims, restoring, cliName);
+  const readAt = asidesOf(restoring);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
@@ -250,7 +286,8 @@ export async function planSync(
     const disposals: (readonly [string, Disposal])[] = [];
     for (const path of unused) {
       const claim = claims.get(path);
-      if (claim !== undefined) disposals.push([path, await disposalOf(path, claim)]);
+      if (claim === undefined) continue;
+      disposals.push([path, await disposalOf(readAt.get(path) ?? path, claim)]);
     }
     const paths = disposals.filter(([, kind]) => kind === "remove").map(([path]) => path);
     if (paths.length > 0) remove.push({ name, paths });
@@ -265,6 +302,7 @@ export async function planSync(
     remove,
     kept,
     overwritten,
+    leftovers: restoring.leftovers,
   };
 }
 
@@ -337,16 +375,8 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
-export async function clearLeftoversOf(
-  declared: readonly SkillPlace[],
-  record: SkillsRecord | null,
-): Promise<void> {
-  const owned = new Set([
-    ...declared.flatMap(({ copy, links }) => [copy, ...links]),
-    ...Object.values(record?.skills ?? {}).flatMap(pathsOf),
-  ]);
-  for (const path of owned) await clearLeftovers(path);
-}
+export const leftoversIn = (record: SkillsRecord | null): Promise<Leftovers> =>
+  leftoversOf(Object.values(record?.skills ?? {}).flatMap(pathsOf));
 
 export async function applySync(
   changes: SkillChanges,
@@ -357,6 +387,11 @@ export async function applySync(
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.adopt, ...changes.replace];
   await assertShipped(declared);
+  const touched = [
+    ...changes.remove.flatMap(({ paths }) => paths),
+    ...declared.flatMap(({ copy, links }) => [copy, ...links]),
+  ];
+  for (const path of touched) await clearStaged(path);
   let current: SkillsRecord = {
     ...changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD),
     version: null,
