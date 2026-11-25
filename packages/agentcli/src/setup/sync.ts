@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { adoptionOf, backUp, backupPathOf } from "./adopt.ts";
 import { skillConflict } from "./errors.ts";
 import {
   EMPTY_RECORD,
@@ -29,6 +30,14 @@ const SkillPlaceSchema = z.object({
   links: z.array(z.string()).describe("Where the copy is linked"),
 });
 
+const AdoptedPlaceSchema = SkillPlaceSchema.extend({
+  backup: z.string().describe("Where the old copy is kept, inside the CLI's config folder"),
+});
+
+interface AdoptedPlace extends SkillPlace {
+  readonly backup: string;
+}
+
 interface SkillRemoval {
   readonly name: string;
   readonly paths: readonly string[];
@@ -36,6 +45,7 @@ interface SkillRemoval {
 
 export interface SkillChanges {
   readonly add: readonly SkillPlace[];
+  readonly adopt: readonly AdoptedPlace[];
   readonly replace: readonly SkillPlace[];
   readonly remove: readonly SkillRemoval[];
   readonly kept: readonly string[];
@@ -44,6 +54,11 @@ export interface SkillChanges {
 
 export const SkillChanges: z.ZodType<SkillChanges> = z.object({
   add: z.array(SkillPlaceSchema).describe("Skills declared and not recorded, installed"),
+  adopt: z
+    .array(AdoptedPlaceSchema)
+    .describe(
+      "Skills declared and not recorded but installed as the same Skill, recorded and copied again",
+    ),
   replace: z.array(SkillPlaceSchema).describe("Skills declared and recorded, copied again"),
   remove: z
     .array(z.object({ name: z.string(), paths: z.array(z.string()) }))
@@ -60,6 +75,7 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
 
 export const NO_SKILL_CHANGES: SkillChanges = {
   add: [],
+  adopt: [],
   replace: [],
   remove: [],
   kept: [],
@@ -104,12 +120,47 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
   return standing === "ours" ? "remove" : "keep";
 };
 
+const adoptionsOf = async (
+  declared: readonly SkillPlace[],
+  record: SkillsRecord | null,
+  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
+): Promise<{ readonly adopt: AdoptedPlace[]; readonly claims: Map<string, Claim> }> => {
+  const adopt: AdoptedPlace[] = [];
+  const claims = new Map<string, Claim>();
+  for (const place of declared) {
+    if (Object.hasOwn(record?.skills ?? {}, place.name)) continue;
+    const adoption = await adoptionOf(place);
+    if (adoption.kind === "other") throw skillConflict(adoption.path, cliName);
+    if (adoption.kind === "nothing") continue;
+    adopt.push({ ...place, backup: backupPathOf(backupRoot, place.name, adoption.hash) });
+    for (const [path, claim] of adoption.claims) claims.set(path, claim);
+  }
+  return { adopt, claims };
+};
+
+export const anyAdoptable = async (declared: readonly SkillPlace[]): Promise<boolean> => {
+  for (const place of declared) if ((await adoptionOf(place)).kind === "same") return true;
+  return false;
+};
+
+const adoptedClaimsOf = async (adopt: readonly AdoptedPlace[], cliName: string) => {
+  const claims = new Map<string, Claim>();
+  for (const place of adopt) {
+    const adoption = await adoptionOf(place);
+    if (adoption.kind === "other") throw skillConflict(adoption.path, cliName);
+    if (adoption.kind === "nothing") throw skillConflict(place.copy, cliName);
+    for (const [path, claim] of adoption.claims) claims.set(path, claim);
+  }
+  return claims;
+};
+
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  cliName: string,
+  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
 ): Promise<SkillChanges> {
-  const claims = claimsOf(record);
+  const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
+  const claims = new Map([...claimsOf(record), ...adoptions.claims]);
   const overwritten = await overwrittenOf(declared, claims, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
@@ -127,8 +178,10 @@ export async function planSync(
     kept.push(...disposals.filter(([, kind]) => kind === "keep").map(([path]) => path));
   }
   const isRecorded = ({ name }: SkillPlace) => Object.hasOwn(recorded, name);
+  const isAdopted = ({ name }: SkillPlace) => adoptions.adopt.some((skill) => skill.name === name);
   return {
-    add: declared.filter((skill) => !isRecorded(skill)),
+    add: declared.filter((skill) => !isRecorded(skill) && !isAdopted(skill)),
+    adopt: adoptions.adopt,
     replace: declared.filter(isRecorded),
     remove,
     kept,
@@ -178,9 +231,9 @@ export async function applySync(
   version: string,
   { cliName, log }: { readonly cliName: string; readonly log: (message: string) => void },
 ): Promise<SkillChanges> {
-  const declared = [...changes.add, ...changes.replace];
+  const declared = [...changes.add, ...changes.adopt, ...changes.replace];
   await assertShipped(declared);
-  const claims = claimsOf(record);
+  const claims = new Map([...claimsOf(record), ...(await adoptedClaimsOf(changes.adopt, cliName))]);
   const touched = [
     ...changes.remove.flatMap(({ paths }) => paths),
     ...declared.flatMap(({ copy, links }) => [copy, ...links]),
@@ -212,7 +265,10 @@ export async function applySync(
     await step(withoutPath(current, path));
   }
   const overwritten: string[] = [];
+  const backups = new Map(changes.adopt.map(({ copy, backup }) => [copy, backup]));
   for (const skill of declared) {
+    const backup = backups.get(skill.copy);
+    if (backup !== undefined) await backUp(skill.copy, backup);
     const copy = await placeCopy(skill, claims.get(skill.copy), cliName);
     await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);

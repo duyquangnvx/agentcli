@@ -96,6 +96,10 @@ _Avoid_: credentials, session, auth state
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.
 _Avoid_: manual, prompt, agent docs
 
+**Adopt**:
+What `setup` or `update` does to a Skill it finds installed but unrecorded, when it is the same Skill: record it as the CLI's own and replace it, keeping the old copy aside.
+_Avoid_: take over, claim, import
+
 **Skill Header**:
 The part of a Skill that asks the installed CLI for its version and docs folder each time the Skill loads, names the docs file to read first, and gives the Setup Line for when the CLI is missing.
 _Avoid_: install check, preamble

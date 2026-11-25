@@ -107,7 +107,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |
 | `PACKAGE_NOT_FOUND` | 1 | `setup`, `update` | The registry has no such package; details name the package and the registry. |
 | `WRITE_DENIED` | 5 | `setup`, `update` | The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json. |
-| `SKILL_CONFLICT` | 1 | `setup`, `update` | A Skill's copy or link path is in the way: skills.json does not record it, or a recorded link points elsewhere; details.path names it. |
+| `SKILL_CONFLICT` | 1 | `setup`, `update` | A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, or a recorded link points elsewhere; details.path names it. |
 | `SKILL_MISSING` | 1 | `setup`, `update` | The installed package lacks a declared Skill's SKILL.md, so the Skills on the machine were left as they were. |
 | `RECORD_INVALID` | 1 | `setup`, `update` | skills.json is not JSON of the record's shape; details.path names it. |
 | `SKILL_INVALID` | 1 | `setup`, `update` | The running package, the registry or the installed package declares Skills or a docs folder that cannot be installed; details.issues lists them. |

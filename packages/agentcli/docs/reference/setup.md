@@ -55,11 +55,17 @@ export const cli = createCli({
 
 1. It asks the registry for the latest version and installs it globally, using the npm that sits beside the running Node, so the CLI lands on the same `PATH` as that Node.
 2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
-3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone.
+3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone, unless it is the same Skill, which it adopts.
+
+### Adopting a Skill installed earlier
+
+An agentcli 0.1.x version of the same CLI, or another installer that uses the same layout, can leave a declared Skill in `~/.agents/skills/<name>` with no record. `setup` and `update` adopt it when its copy holds a `SKILL.md` whose frontmatter `name` is the Skill's name, and each link path is missing, a link to that copy, or a folder whose `SKILL.md` matches the copy's. They copy the old copy to `<config folder>/skills-backup/<name>-<hash>`, record the Skill and replace it, and list it under `skills.adopt` with that `backup` path. Anything else at those paths still fails as `SKILL_CONFLICT`. `update` with no record syncs only when it has a Skill to adopt.
+
+After adoption, the other installer may overwrite the copy on its own next update. The CLI's next `update` puts its own copy back and lists the path as `overwritten`.
 
 A link counts as its own by where it leads. Windows resolves `..` in a link's target before following the links in it, so a hand-made link such as `alias/../../.agents/skills/<name>` can lead to `setup`'s own copy there, and to another folder on Linux and macOS.
 
-It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
+It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, adopted, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
 
 ## update
 

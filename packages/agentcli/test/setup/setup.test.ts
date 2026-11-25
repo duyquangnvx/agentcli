@@ -45,6 +45,7 @@ test("setup --dry-run lists the install, the copy and every link, and touches no
           links: [join(m.home, ".claude/skills/tool")],
         },
       ],
+      adopt: [],
       replace: [],
       remove: [],
       kept: [],

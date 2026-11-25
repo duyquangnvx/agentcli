@@ -176,7 +176,7 @@ const realpathOrNull = async (path: string): Promise<string | null> => {
 const linkTargetOf = async (link: string, copy: string): Promise<string> =>
   relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
 
-async function linksTo(at: string, copy: string): Promise<boolean> {
+export async function linksTo(at: string, copy: string): Promise<boolean> {
   const target = await realpathOrNull(at);
   if (target !== null) return target === (await realpathOrNull(copy));
   return (await readlink(at)) === (await linkTargetOf(at, copy));

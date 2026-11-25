@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `setup` and `update` adopt a declared Skill installed earlier without a record, by an agentcli 0.1.x version of the same CLI or by another installer using the `~/.agents/skills` copy-plus-links layout, instead of failing `SKILL_CONFLICT` or, in `update`, leaving the old Skill in place. They adopt it when its copy holds a `SKILL.md` whose frontmatter `name` is the Skill's name, and each link is missing, points at that copy, or is a folder whose `SKILL.md` matches it. The old copy is kept in `<config folder>/skills-backup/`, and the result lists the Skill under `skills.adopt` with that `backup` path. Anything else at those paths still fails `SKILL_CONFLICT`. Users of a CLI that moved from agentcli 0.1.x no longer move its Skill aside by hand before `setup`.
+
 ### Changed
 
 - **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas (not for an array of objects or JSON), or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.
