@@ -32,6 +32,10 @@ const tagged = echo(
     tags: z.array(z.string()).optional().describe("Tags"),
     ids: z.array(z.number()).optional().describe("Ids"),
     words: z.array(z.string()).optional().describe("Words"),
+    items: z
+      .array(z.object({ id: z.number() }))
+      .optional()
+      .describe("Items"),
   }),
   ["words"],
 );
@@ -209,6 +213,14 @@ test.each([
   },
 );
 
+test("a word after an array flag of objects names only the forms that keep its commas", async () => {
+  const r = await cli.run(["tagged", "--items", '{"id":1}', "food"]);
+  expect(r.error).toMatchObject({
+    code: "UNEXPECTED_ARGUMENT",
+    hint: "--items takes several values: repeat it (--items <json> --items <json>), or pass one JSON array (--items '[<json>,<json>]'); put -- before a word that is a positional.",
+  });
+});
+
 test("a word after an array flag is a positional after --, or after another flag", async () => {
   expect(await data(["tagged", "--tags", "home", "--", "food"])).toEqual({
     tags: ["home"],
@@ -221,7 +233,7 @@ test("a word after an array flag is a positional after --, or after another flag
 });
 
 test("a word after an array flag fails as JSON when --json follows it", async () => {
-  const r = await cli.run(["tagged", "--tags", "home", "food", "--json"]);
+  const r = await cli.run(["tagged", "--tags", "home", "food", "--json"], { isTTY: true });
   expect(JSON.parse(r.stderr)).toMatchObject({ error: { code: "UNEXPECTED_ARGUMENT" } });
 });
 

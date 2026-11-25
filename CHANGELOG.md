@@ -6,7 +6,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
-- **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas, or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.
+- **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas (not for an array of objects or JSON), or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.
 - `ctx.openFile(path)` sets the `File`'s `type` from the extension, ignoring case, for common upload types: png, jpg/jpeg, gif, webp, svg, avif, pdf, txt, md, csv, json, xml, html, mp3, wav, ogg, mp4, webm, mov, zip and gz. Any other extension, or none, still gives `""`. A command that needs another type wraps it: `new File([file], file.name, { type })`.
 
 ## v0.4.1 (2026-11-24)

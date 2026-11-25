@@ -188,7 +188,7 @@ type Token =
   | { readonly type: "missingValue"; readonly name: string }
   | { readonly type: "short"; readonly raw: string }
   | { readonly type: "switchValue"; readonly flag: string; readonly raw: string }
-  | { readonly type: "afterArray"; readonly flag: string; readonly raw: string }
+  | { readonly type: "afterArray"; readonly field: FieldSpec; readonly raw: string }
   | { readonly type: "unknown"; readonly name: string };
 
 // A negative number such as -3 stays a positional value.
@@ -209,7 +209,7 @@ function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
     else if (!word.startsWith("--")) {
       tokens.push(
         previous?.type === "field" && previous.field.kind === "array"
-          ? { type: "afterArray", flag: previous.field.flag, raw: word }
+          ? { type: "afterArray", field: previous.field, raw: word }
           : { type: "loose", raw: word },
       );
     } else {
@@ -333,8 +333,13 @@ function rejectFlag(
 }
 
 /** How an array flag takes several values, as help's flag row and the hint for a word after its value state it. */
-export const severalValues = (flag: string): string =>
-  `repeat it (${flag} a ${flag} b), separate them with commas (${flag} a,b), or pass a JSON array for an item holding a comma (${flag} '["a,b"]'); put -- before a word that is a positional`;
+export function severalValues(field: FieldSpec): string {
+  const { flag } = field;
+  const forms = splitsOnCommas(field)
+    ? `repeat it (${flag} a ${flag} b), separate them with commas (${flag} a,b), or pass a JSON array for an item holding a comma (${flag} '["a,b"]')`
+    : `repeat it (${flag} <json> ${flag} <json>), or pass one JSON array (${flag} '[<json>,<json>]')`;
+  return `${forms}; put -- before a word that is a positional`;
+}
 
 function unexpected(raw: string, positionals: readonly string[], label: string): CliError {
   return frameworkError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
@@ -383,7 +388,7 @@ export function parse(grammar: Grammar, rest: readonly string[], label: string):
         throw frameworkError(
           "UNEXPECTED_ARGUMENT",
           `Unexpected argument "${token.raw}" for "${label}".`,
-          { hint: `${token.flag} takes several values: ${severalValues(token.flag)}.` },
+          { hint: `${token.field.flag} takes several values: ${severalValues(token.field)}.` },
         );
       case "refused":
         throw frameworkError(token.refusal.code, `"${label}" ${token.refusal.reason}.`, {

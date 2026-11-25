@@ -100,8 +100,7 @@ function flagRow(field: FieldSpec, command: Compiled): [string, string] {
     target ? "required without --dry-run" : presence(field),
     ...(at === -1 ? [] : [`positional ${at + 1}`]),
   ];
-  const several =
-    field.kind === "array" ? `; takes several values: ${severalValues(field.flag)}` : "";
+  const several = field.kind === "array" ? `; takes several values: ${severalValues(field)}` : "";
   return [
     target ? confirmForm(target) : `${spelledFlag(field)}${typeLabel(field)}`,
     `${field.description ?? ""} (${notes.join(", ")})${several}`.trim(),
