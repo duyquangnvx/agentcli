@@ -1,4 +1,4 @@
-import { exampleCall, spelledFlag, usage } from "./command-line.ts";
+import { exampleCall, severalValues, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
@@ -84,7 +84,7 @@ export function groupHelp(
 function typeLabel(field: FieldSpec): string {
   if (field.kind === "boolean") return "";
   const scalar = field.enum?.join("|") ?? (field.kind === "array" ? field.itemKind : field.kind);
-  return field.kind === "array" ? ` <${scalar}>...` : ` <${scalar}>`;
+  return ` <${scalar}>`;
 }
 
 function presence(field: FieldSpec): string {
@@ -100,11 +100,11 @@ function flagRow(field: FieldSpec, command: Compiled): [string, string] {
     target ? "required without --dry-run" : presence(field),
     ...(at === -1 ? [] : [`positional ${at + 1}`]),
   ];
+  const several =
+    field.kind === "array" ? `; takes several values: ${severalValues(field.flag)}` : "";
   return [
-    target
-      ? `${confirmForm(target)}${target.kind === "array" ? "..." : ""}`
-      : `${spelledFlag(field)}${typeLabel(field)}`,
-    `${field.description ?? ""} (${notes.join(", ")})`.trim(),
+    target ? confirmForm(target) : `${spelledFlag(field)}${typeLabel(field)}`,
+    `${field.description ?? ""} (${notes.join(", ")})${several}`.trim(),
   ];
 }
 

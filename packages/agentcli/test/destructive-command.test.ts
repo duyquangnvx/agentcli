@@ -217,6 +217,24 @@ test("a dry run of an array Target hands back a call that confirms it", async ()
   expect(removed).toEqual([[3, 4]]);
 });
 
+test("a word after --confirm of an array Target fails, and nothing is removed", async () => {
+  const { cli, removed } = bulk();
+  const r = await cli.run(["remove", "--confirm", "3", "3"]);
+  expect(r.error).toMatchObject({
+    code: "UNEXPECTED_ARGUMENT",
+    hint: expect.stringMatching(/^--confirm takes several values: repeat it/),
+  });
+  expect(removed).toEqual([]);
+});
+
+test("help names --confirm of an array Target without dots, with the forms that take several values", async () => {
+  const help = (await bulk().cli.run(["remove", "--help"])).stdout;
+  expect(help).toMatch(/^Usage: x remove <ids\.\.\.> \[flags\]$/m);
+  expect(help).toMatch(
+    /^ {2}--confirm <ids> +The Target repeated.*\(required without --dry-run\); takes several values: repeat it \(--confirm a --confirm b\)/m,
+  );
+});
+
 test("a Target from --input is still restated in --confirm, and comes back as flags in the dry run", async () => {
   const { cli } = notes();
   expect((await cli.run(["remove", "--input", "-"], { stdin: '{"id":3}' })).error?.code).toBe(

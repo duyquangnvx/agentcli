@@ -60,7 +60,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 - `--fields a,b.c` keeps only those dot-paths of the result. Arrays are projected item by item. A path the output schema rules out fails as `UNKNOWN_FIELD` before the command runs.
 - `--dry-run` runs only `plan` on a write or destructive command. On a read command it fails as `DRY_RUN_UNSUPPORTED`.
 - Commands add flags of their own: `--confirm`, which repeats the Target, on a destructive command; `--limit` and `--cursor` on a List Command; and `--wait`, in seconds, on a Job Command.
-- Each input field is `--kebab-case` of its key. Write `--name value` or `--name=value`. A boolean is a switch, `--name` or `--no-name`. An array flag repeats, splits on commas, or takes a JSON array. An object field takes JSON. A number is written plainly, and a negative number may be a positional.
+- Each input field is `--kebab-case` of its key. Write `--name value` or `--name=value`. A boolean is a switch, `--name` or `--no-name`. An array flag repeats, splits on commas, or takes a JSON array for an item holding a comma; a bare word right after its value fails `UNEXPECTED_ARGUMENT`, so a positional after it goes after `--` or another flag. An object field takes JSON. A number is written plainly, and a negative number may be a positional.
 - There are no short flags. `-x` fails as `UNKNOWN_FLAG`. Put a value that starts with a dash after `--`.
 - An unknown command or flag fails with a "did you mean" hint when a close name exists.
 - Every input has exactly one shortest Command Line, and parsing it gives back that input. That is the form the framework uses whenever it hands back a call in `next`, `dryRun` or a hint.
@@ -80,7 +80,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `UNKNOWN_COMMAND` | 2 | framework | No command has that name. |
 | `UNKNOWN_FLAG` | 2 | framework | A flag the command does not take. |
 | `MISSING_VALUE` | 2 | framework | A flag that takes a value was given none. |
-| `UNEXPECTED_ARGUMENT` | 2 | framework | A positional argument the command does not take. |
+| `UNEXPECTED_ARGUMENT` | 2 | framework | A positional argument the command does not take, or a bare word right after an array flag's value. |
 | `INVALID_INPUT` | 2 | framework | The input fails the command's input schema. |
 | `INVALID_JSON` | 2 | framework | A value that must be JSON does not parse. |
 | `STDIN_IS_TTY` | 2 | framework | --input - was given, but stdin is a terminal rather than a pipe. |

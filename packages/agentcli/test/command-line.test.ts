@@ -190,6 +190,41 @@ test("a positional array keeps commas in its values", async () => {
   expect(await data(["tagged", "a,b", "c"])).toEqual({ words: ["a,b", "c"] });
 });
 
+const ARRAY_FORMS_HINT =
+  "--tags takes several values: repeat it (--tags a --tags b), separate them with commas (--tags a,b), or pass a JSON array for an item holding a comma (--tags '[\"a,b\"]'); put -- before a word that is a positional.";
+
+test.each([
+  ["after a value", ["--tags", "home", "food"]],
+  ["after an inline value", ["--tags=home", "food"]],
+])(
+  "a word right after an array flag's value fails, naming the flag's forms (%s)",
+  async (_, argv) => {
+    const r = await cli.run(["tagged", ...argv]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "UNEXPECTED_ARGUMENT",
+      message: 'Unexpected argument "food" for "todo tagged".',
+      hint: ARRAY_FORMS_HINT,
+    });
+  },
+);
+
+test("a word after an array flag is a positional after --, or after another flag", async () => {
+  expect(await data(["tagged", "--tags", "home", "--", "food"])).toEqual({
+    tags: ["home"],
+    words: ["food"],
+  });
+  expect(await data(["tagged", "--tags", "home", "--json", "food"])).toEqual({
+    tags: ["home"],
+    words: ["food"],
+  });
+});
+
+test("a word after an array flag fails as JSON when --json follows it", async () => {
+  const r = await cli.run(["tagged", "--tags", "home", "food", "--json"]);
+  expect(JSON.parse(r.stderr)).toMatchObject({ error: { code: "UNEXPECTED_ARGUMENT" } });
+});
+
 test("a union of string schemas takes a bare value", async () => {
   expect(await data(["dated", "--due", "2026-12-01"])).toEqual({ due: "2026-12-01" });
 });

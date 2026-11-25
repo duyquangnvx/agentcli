@@ -8,7 +8,7 @@ export const add = defineCommand({
   input: z.object({
     title: z.string().min(1).describe("What needs doing"),
     priority: Todo.shape.priority.default("medium").describe("Urgency"),
-    tags: z.array(z.string()).default([]).describe("Labels; repeat the flag for several"),
+    tags: z.array(z.string()).default([]).describe("Labels"),
   }),
   output: Todo,
   positionals: ["title"],
