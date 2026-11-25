@@ -19,10 +19,10 @@ import type { Resource, ResourceContext } from "./resource.ts";
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
 export const ABORT_GRACE_MS = 2000;
 
-/** How long each `dispose` may take before the call moves on without it. */
+/** How long a call's disposes may take together before it moves on without those still running. */
 const DISPOSE_GRACE_MS = 2000;
 
-/** How long a cancelled call takes at most to end, as `/testkit`'s sigterm-grace check allows: its grace, then one `dispose`'s. */
+/** How long a cancelled call takes at most to end, as `/testkit`'s sigterm-grace check allows: its grace, then the disposes' shared grace. */
 export const SHUTDOWN_GRACE_MS: number = ABORT_GRACE_MS + DISPOSE_GRACE_MS;
 
 /** The signal a cancelled call names: its abort reason, `"SIGINT"` or else `"SIGTERM"`. */
@@ -86,28 +86,48 @@ interface Created {
   readonly value: unknown;
 }
 
-/** Ends once `dispose` does, or once its grace runs out; logs either failure, never throws. */
-async function disposeOne({ resource, value }: Created, log: (m: string) => void): Promise<void> {
+/** Ends once `dispose` does; logs its failure, never throws. */
+async function disposeOne(
+  { resource, value }: Created,
+  log: (m: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
   const { dispose, name } = resource;
   if (!dispose) return;
+  try {
+    await dispose(value, { log, signal });
+  } catch (error) {
+    if (!signal.aborted) log(`Resource "${name}" failed to dispose: ${messageOf(error)}`);
+  }
+}
+
+async function disposeAll(created: readonly Created[], log: (m: string) => void): Promise<void> {
   const grace = new AbortController();
+  const ended = created
+    .toReversed()
+    .reduce<ReadonlyMap<Resource, Promise<void>>>((started, each) => {
+      const users = created
+        .filter(({ resource }) => resource.uses.some(([, used]) => used === each.resource.resource))
+        .flatMap(({ resource }) => started.get(resource.resource) ?? []);
+      const disposed = Promise.all(users).then(() =>
+        grace.signal.aborted ? undefined : disposeOne(each, log, grace.signal),
+      );
+      return new Map([...started, [each.resource.resource, disposed]]);
+    }, new Map());
+  const pending = new Set(created.filter(({ resource }) => resource.dispose));
+  for (const each of pending)
+    void ended.get(each.resource.resource)?.then(() => pending.delete(each));
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<"expired">((resolve) => {
-    timer = setTimeout(() => {
-      grace.abort();
-      resolve("expired");
-    }, DISPOSE_GRACE_MS);
+    timer = setTimeout(() => resolve("expired"), DISPOSE_GRACE_MS);
   });
   try {
-    const ended = await Promise.race([
-      Promise.resolve(dispose(value, { log, signal: grace.signal })).then(() => "done" as const),
-      expired,
-    ]);
-    if (ended === "expired") {
-      log(`Resource "${name}" was not disposed within ${DISPOSE_GRACE_MS} ms; moving on.`);
+    const outcome = await Promise.race([Promise.all(ended.values()), expired]);
+    if (outcome !== "expired") return;
+    grace.abort();
+    for (const { resource } of created.toReversed().filter((each) => pending.has(each))) {
+      log(`Resource "${resource.name}" was not disposed within ${DISPOSE_GRACE_MS} ms; moving on.`);
     }
-  } catch (error) {
-    log(`Resource "${name}" failed to dispose: ${messageOf(error)}`);
   } finally {
     clearTimeout(timer);
   }
@@ -229,7 +249,7 @@ export async function inScope(
   };
   const close = (): Promise<void> => {
     closing ??= (async () => {
-      for (const each of created.toReversed()) await disposeOne(each, log);
+      await disposeAll(created, log);
     })();
     return closing;
   };
@@ -249,7 +269,7 @@ export async function inScope(
       const value = await creating;
       if (closing) {
         // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
-        const disposing = disposeOne({ resource, value }, log);
+        const disposing = disposeAll([{ resource, value }], log);
         options.cancellation.track(disposing);
         await disposing;
         return { kind: "cancelled", signal: signalOf(signal) };

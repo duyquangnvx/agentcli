@@ -64,8 +64,8 @@ test("SIGTERM's exit code and the cancel and dispose graces are the contract's",
   expect(sentenceWith(cancelling, "keeps its own outcome")).toContain(
     `within ${CANCEL_GRACE_MS / 1_000} s`,
   );
-  expect(sentenceWith(cancelling, "each `dispose` given its own")).toContain(
-    `its own ${DISPOSE_GRACE_MS / 1_000} s`,
+  expect(sentenceWith(cancelling, "their disposes sharing one")).toContain(
+    `sharing one ${DISPOSE_GRACE_MS / 1_000} s`,
   );
 });
 

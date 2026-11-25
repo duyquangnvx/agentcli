@@ -52,7 +52,7 @@ export const count = defineCommand({
 1. The framework checks the environment of the command and of every Resource it reaches.
 2. It runs `create` once per call for each Resource the command uses, directly or through other Resources. Each runs after the Resources it uses, and a Resource used twice is still created once. All of this happens before `plan` or `run`.
 3. The command runs.
-4. Once the call ends, however it ends (success, failure, a throw or a signal), the framework runs each `dispose` in reverse order. Each `dispose` gets 2 s. A `dispose` that throws or overruns is logged to stderr and never changes the call's outcome.
+4. Once the call ends, however it ends (success, failure, a throw or a signal), the framework runs each `dispose` in reverse order: a resource another uses is disposed once its user's `dispose` ends, and the others at the same time. The disposes share 2 s; one still running then is aborted. A `dispose` that throws or overruns is logged to stderr and never changes the call's outcome.
 
 A Resource that throws in `create` fails the call. Resources created before it are still disposed. To fail with a declared code, `throw ctx.fail(code, message)`.
 
@@ -62,7 +62,7 @@ A Resource that throws in `create` fails the call. Resources created before it a
 - **`errors`**: Error Codes the Resource fails with. They join every command that uses it, so the command's `ctx.fail` can throw them too, and `--schema` publishes them on the command.
 - **`uses`**: other Resources that `create` needs, put on its `ctx` under their keys.
 - **`create(ctx)`**: returns the value, or a promise of it. Its `ctx` has `env`, `log`, `fetch`, `signal`, `clock`, `cli` and `fail`, as described in [the ctx](define-command.md#the-ctx). While a command's `plan` runs, its `fetch` may only read.
-- **`dispose(value, ctx)`**: optional. Its `ctx` has `log` and a `signal` that aborts when the 2 s grace runs out.
+- **`dispose(value, ctx)`**: optional. Its `ctx` has `log` and a `signal` that aborts when the disposes' shared 2 s grace runs out.
 
 A `uses` key cannot be the name of a field the Context already has: `env`, `log`, `fetch`, `openFile`, `signal`, `fail`, `cli`, `page`, `resume`, `again` or `clock`. A Resource that is `undefined` at `createCli` time, which usually means a circular import, is reported.
 
