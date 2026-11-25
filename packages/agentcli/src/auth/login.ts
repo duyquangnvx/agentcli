@@ -3,20 +3,14 @@ import { z } from "zod";
 import {
   type CliError,
   type Command,
-  ConfigDirEnv,
   type Context,
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
-import {
-  type Client,
-  type PollAnswer,
-  pollDeviceFlow,
-  SLOW_DOWN_S,
-  startDeviceFlow,
-} from "./device-flow.ts";
+import { type PollAnswer, pollDeviceFlow, SLOW_DOWN_S, startDeviceFlow } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import type { PickedServer, ServerResource } from "./server.ts";
+import { STORE_UNREADABLE } from "./store-dir.ts";
 import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
@@ -46,6 +40,10 @@ const Login = z.discriminatedUnion("state", [
       .optional()
       .describe("verificationUri with userCode in it, when the provider sends one"),
     expiresAt: z.string().describe("When the code expires, as ISO 8601"),
+    server: z.string().describe("The origin of the sign-in server this flow is with"),
+    hint: z
+      .string()
+      .describe("How to run the next call: in the same environment, so it polls the same server"),
   }),
   z.object({ state: z.literal("signed-in") }),
 ]);
@@ -53,8 +51,10 @@ type Login = z.input<typeof Login>;
 
 const SIGNED_IN = { state: "signed-in" } as const;
 
-const pendingOf = (flow: DeviceFlow): Login => ({
+const pendingOf = (flow: DeviceFlow, server: string, hint: string): Login => ({
   state: "pending",
+  server,
+  hint,
   userCode: flow.userCode,
   verificationUri: flow.verificationUri,
   ...(flow.verificationUriComplete === undefined
@@ -74,18 +74,31 @@ const signedIn: Settled = { kind: "signed-in" };
 type Step = Settled | { readonly kind: "polling"; readonly flow: DeviceFlow };
 
 export interface LoginOptions {
-  readonly client: Client;
+  readonly clientId: string;
+  readonly scope: string | undefined;
+  readonly server: ServerResource;
+  readonly serverVariables: readonly string[];
   /** Named in the hint of a store that cannot be read. */
   readonly logout: Command;
 }
 
-export function loginCommand({ client, logout }: LoginOptions): Command {
-  type Ctx = Context<LoginErrors, StoreEnv>;
+export function loginCommand({
+  clientId,
+  scope,
+  server,
+  serverVariables,
+  logout,
+}: LoginOptions): Command {
+  const sameEnvironment =
+    serverVariables.length === 0
+      ? "Run next in the same environment as this call."
+      : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
+  type Ctx = Context<LoginErrors> & { readonly server: PickedServer };
   const signOut = { run: { command: logout, input: {} } };
 
   const store = (ctx: Ctx) => {
     const tokenStore = openStore(
-      storeDir(ctx.cli, ctx.env),
+      ctx.server.store,
       {
         unreadable: (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
@@ -102,7 +115,8 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
         }),
     };
     const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;
-    return { ...tokenStore, provider, expired };
+    const client = { clientId, scope, ...ctx.server.metadata };
+    return { ...tokenStore, provider, expired, client };
   };
   type Store = ReturnType<typeof store>;
 
@@ -114,7 +128,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
       if (current !== null && current.deviceCode !== stale && !s.expired(current)) {
         return { kind: "pending", flow: current };
       }
-      const flow = await startDeviceFlow(s.provider, client);
+      const flow = await startDeviceFlow(s.provider, s.client);
       await writer.writeDevice(flow);
       return { kind: "pending", flow };
     });
@@ -197,7 +211,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
   ): Promise<PollAnswer | null> => {
     const timeoutMs = Math.min(POLL_TIMEOUT_MS, Math.ceil(end - ctx.clock.now()));
     try {
-      return await pollDeviceFlow(s.provider, client, flow, timeoutMs);
+      return await pollDeviceFlow(s.provider, s.client, flow, timeoutMs);
     } catch (error) {
       if (ctx.signal.aborted || ctx.clock.now() >= end) return null;
       throw error;
@@ -234,7 +248,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     effect: "write",
     input: z.object({}),
     output: Login,
-    env: ConfigDirEnv,
+    uses: { server },
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const s = store(ctx);
@@ -249,7 +263,9 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
       const flow = step === "start" ? null : await s.device();
       const settled =
         flow === null || s.expired(flow) ? await flowAfter(s, undefined) : await poll(s, ctx, flow);
-      return settled.kind === "signed-in" ? SIGNED_IN : ctx.again(pendingOf(settled.flow));
+      return settled.kind === "signed-in"
+        ? SIGNED_IN
+        : ctx.again(pendingOf(settled.flow, ctx.server.origin, sameEnvironment));
     },
   });
 }

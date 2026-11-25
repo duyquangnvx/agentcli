@@ -6,7 +6,15 @@ import { expect } from "vitest";
 
 import type { Clock } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
-import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  EPOCH_MS,
+  fakeClock,
+  PROD_ENDPOINTS,
+  scratch,
+  storeTokens,
+} from "./fixture.ts";
 import { API_URL, fakeProvider, type ProviderOptions, userCodeOf } from "./provider.ts";
 
 export const HOUR_MS = 3_600_000;
@@ -25,6 +33,7 @@ export const setUp = async (
     ...(options.refreshToken === false ? {} : { refreshToken: "secret-refresh-old" }),
     id: "set-1",
     afterRejection: false,
+    endpoints: PROD_ENDPOINTS,
   };
   await storeTokens(home, stored);
   const run = (argv: readonly string[]) =>

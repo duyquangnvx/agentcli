@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-import { CliError, type Command, ConfigDirEnv, type Context, defineCommand } from "../index.ts";
+import { CliError, type Command, type Context, defineCommand } from "../index.ts";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import type { PickedServer, ServerResource } from "./server.ts";
+import { STORE_UNREADABLE } from "./store-dir.ts";
 import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { form, post } from "./token-endpoint.ts";
 
@@ -14,10 +15,9 @@ type LogoutErrors = typeof LOGOUT_ERRORS;
 
 const OK = 200;
 
-/** Where RFC 7009 revocation goes, when the provider has an endpoint for it. */
-export interface Revocation {
+export interface LogoutOptions {
   readonly clientId: string;
-  readonly revocationEndpoint: string | undefined;
+  readonly server: ServerResource;
 }
 
 const Plan = z.object({
@@ -42,17 +42,17 @@ const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
 const revocable = (tokens: StoreFile<TokenSet>, device: StoreFile<unknown>): TokenSet | undefined =>
   tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
 
-export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Command {
-  type Ctx = Context<LogoutErrors, StoreEnv>;
+export function logoutCommand({ clientId, server }: LogoutOptions): Command {
+  type Ctx = Context<LogoutErrors> & { readonly server: PickedServer };
 
   const storeOf = (ctx: Ctx) => {
-    const dir = storeDir(ctx.cli, ctx.env);
+    const at = ctx.server.store;
     return openStore(
-      dir,
+      at,
       {
         unreadable: (): CliError =>
           ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-            hint: `Remove what is not a plain file in ${dir} by hand, then run logout again.`,
+            hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
           }),
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
       },
@@ -87,13 +87,13 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
     effect: "write",
     input: z.object({}),
     output: Logout,
-    env: ConfigDirEnv,
+    uses: { server },
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const { folder, tokens, device, lockDamaged } = await storeOf(ctx).inspect();
       if (folder !== "folder") return { revoke: false, clear: folder === "other" };
       return {
-        revoke: revocationEndpoint !== undefined && revocable(tokens, device) !== undefined,
+        revoke: revocable(tokens, device)?.endpoints.revocationEndpoint !== undefined,
         clear: stored(tokens) || stored(device) || lockDamaged,
       };
     },
@@ -110,10 +110,9 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
       return store.locked(async (writer) => {
         const { tokens, device } = await store.inspect();
         const set = revocable(tokens, device);
+        const endpoint = set?.endpoints.revocationEndpoint;
         const revoked =
-          set !== undefined && revocationEndpoint !== undefined
-            ? await revoke(ctx, revocationEndpoint, set)
-            : false;
+          set !== undefined && endpoint !== undefined ? await revoke(ctx, endpoint, set) : false;
         movedAside(await writer.clearTokens());
         movedAside(await writer.clearDevice());
         return { revoked, cleared: stored(tokens) || stored(device) || lockDamaged };

@@ -7,10 +7,11 @@ import { codesOf, contractCodes } from "../contract-codes.ts";
 
 const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
-  metadata: {
+  env: z.object({}),
+  metadata: () => ({
     tokenEndpoint: "https://id.example.com/token",
     deviceAuthorizationEndpoint: "https://id.example.com/device",
-  },
+  }),
   tokenEnv: "ACME_TOKEN",
 });
 const usesAuth = defineCommand({

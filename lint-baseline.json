@@ -9,7 +9,6 @@
   "packages/agentcli/src/auth/lock.ts local(no-comments)": 8,
   "packages/agentcli/src/auth/login.ts local(no-comments)": 15,
   "packages/agentcli/src/auth/logout.ts local(no-comments)": 3,
-  "packages/agentcli/src/auth/oauth.ts local(no-comments)": 2,
   "packages/agentcli/src/auth/store.ts local(no-comments)": 10,
   "packages/agentcli/src/auth/token-endpoint.ts local(no-comments)": 7,
   "packages/agentcli/src/cli.ts local(no-comments)": 33,

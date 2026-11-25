@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CliError, Clock, CtxFetch } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { CLIENT_SETUP_HINT } from "./errors.ts";
-import { BEARER_TOKEN, MAX_DATE_MS, type TokenSet } from "./store.ts";
+import { BEARER_TOKEN, MAX_DATE_MS, type TokenEndpoints, type TokenSet } from "./store.ts";
 
 const MS_PER_S = 1000;
 
@@ -112,7 +112,11 @@ export const timeIn = (call: ProviderCall, seconds: number): number => {
 export const tokenSetOf = (
   call: ProviderCall,
   body: unknown,
-  { refreshToken, afterRejection }: Pick<TokenSet, "refreshToken" | "afterRejection">,
+  {
+    refreshToken,
+    afterRejection,
+    endpoints,
+  }: Pick<TokenSet, "refreshToken" | "afterRejection" | "endpoints">,
 ): TokenSet => {
   const parsed = TokenAnswer.safeParse(body);
   if (!parsed.success || parsed.data.token_type.toLowerCase() !== BEARER) {
@@ -127,6 +131,7 @@ export const tokenSetOf = (
     ...(set.expires_in === undefined ? {} : { expiresAt: timeIn(call, set.expires_in) }),
     ...(kept === undefined ? {} : { refreshToken: kept }),
     afterRejection,
+    endpoints,
   };
 };
 
@@ -137,7 +142,7 @@ const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "incorrect_client_credentia
 
 export interface RefreshClient {
   readonly clientId: string;
-  readonly tokenEndpoint: string;
+  readonly endpoints: TokenEndpoints;
 }
 
 /** What a refresh answered: a new set, or `invalid_grant`, a refresh token the provider no longer takes (RFC 6749 §5.2). */
@@ -156,14 +161,18 @@ export async function refreshTokenSet(
     call,
     await post(
       call.fetch,
-      client.tokenEndpoint,
+      client.endpoints.tokenEndpoint,
       form({ grant_type: REFRESH_GRANT, refresh_token: refreshToken, client_id: client.clientId }),
     ),
   );
   if (answer.ok) {
     return {
       kind: "refreshed",
-      set: tokenSetOf(call, answer.body, { refreshToken, afterRejection }),
+      set: tokenSetOf(call, answer.body, {
+        refreshToken,
+        afterRejection,
+        endpoints: client.endpoints,
+      }),
     };
   }
   if (DEAD_REFRESH_TOKEN.has(answer.error)) return { kind: "invalid-grant" };

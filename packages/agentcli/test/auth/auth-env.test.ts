@@ -37,6 +37,7 @@ test("ctx.auth.rejected() with tokenEnv set gives AUTH_REQUIRED naming the varia
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
   expect(r.error?.hint).toContain(TOKEN_ENV);
   expect(r.error?.hint).not.toContain("acme auth login");
+  expect(r.error?.message).toContain("https://id.example.com");
   expect(await readFile(join(authDir(home), "tokens.json"), "utf8")).toBe(stored);
 });
 

@@ -15,14 +15,35 @@ export const EPOCH_MS = 1_800_000_000_000;
 
 export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-auth-"));
 
-/** The scratch config home's `auth/` folder for the fixture CLI. */
-export const authDir = (configHome: string): string => join(configHome, CLI_NAME, "auth");
+export const SERVER_ENV = "ACME_SERVER";
+export const PROD = "https://id.example.com";
 
-/** Writes `contents` as the fixture CLI's `tokens.json` under `configHome`, as a past sign-in left it. */
-export const storeTokens = async (configHome: string, contents: unknown): Promise<string> => {
-  await mkdir(authDir(configHome), { recursive: true });
-  const path = join(authDir(configHome), "tokens.json");
-  await writeFile(path, typeof contents === "string" ? contents : JSON.stringify(contents));
+/** The endpoints a Token Set signed in at `PROD` records; `storeTokens` adds them to a set without any. */
+export const PROD_ENDPOINTS = {
+  tokenEndpoint: `${PROD}/token`,
+  revocationEndpoint: `${PROD}/revoke`,
+};
+
+/** The scratch config home's store folder for the fixture CLI and one server, `PROD` by default. */
+export const authDir = (configHome: string, server = "https_id.example.com"): string =>
+  join(configHome, CLI_NAME, "auth", server);
+
+/** Writes `contents` as the fixture CLI's `tokens.json` for `server`'s folder under `configHome`, as a past sign-in left it. */
+export const storeTokens = async (
+  configHome: string,
+  contents: unknown,
+  server?: string,
+): Promise<string> => {
+  await mkdir(authDir(configHome, server), { recursive: true });
+  const path = join(authDir(configHome, server), "tokens.json");
+  const signedInAtProd =
+    typeof contents === "object" && contents !== null && !("endpoints" in contents)
+      ? { ...contents, endpoints: PROD_ENDPOINTS }
+      : contents;
+  await writeFile(
+    path,
+    typeof signedInAtProd === "string" ? signedInAtProd : JSON.stringify(signedInAtProd),
+  );
   return path;
 };
 
@@ -50,14 +71,19 @@ export function noServer() {
   return { fetch, requests };
 }
 
+const endpointsAt = (origin: string) => ({
+  tokenEndpoint: `${origin}/token`,
+  deviceAuthorizationEndpoint: `${origin}/device`,
+  revocationEndpoint: `${origin}/revoke`,
+});
+
 const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
   scope: "read write",
-  metadata: {
-    tokenEndpoint: "https://id.example.com/token",
-    deviceAuthorizationEndpoint: "https://id.example.com/device",
-    revocationEndpoint: "https://id.example.com/revoke",
-  },
+  env: z.object({
+    [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
+  }),
+  metadata: (env) => endpointsAt(env[SERVER_ENV]),
   tokenEnv: TOKEN_ENV,
 });
 

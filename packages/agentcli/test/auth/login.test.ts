@@ -12,6 +12,8 @@ import {
   EPOCH_MS,
   fakeClock,
   noServer,
+  PROD,
+  PROD_ENDPOINTS,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -35,6 +37,9 @@ test("the first login returns pending with the codes and next naming the same ca
     userCode: userCodeOf(1),
     verificationUri: VERIFICATION_URI,
     expiresAt: new Date(EPOCH_MS + 900_000).toISOString(),
+
+    server: PROD,
+    hint: expect.stringContaining("same environment"),
   });
   expect(r.next).toEqual({ command: "acme auth login" });
   expect(r.stdout + r.stderr).not.toContain(deviceCodeOf(1));
@@ -65,6 +70,7 @@ test("a login that planned start returns the flow another call stored since its 
     verificationUri: VERIFICATION_URI,
     expiresAt: time.clock.now() + 900_000,
     interval: 5,
+    endpoints: PROD_ENDPOINTS,
   };
   let landed = false;
   // login's first clock read is plan judging the expired flow; another call's fresh flow lands right after it.
@@ -222,6 +228,9 @@ test("the wait ends at the flow's expiresAt when that comes first, starting a ne
     userCode: userCodeOf(2),
     verificationUri: VERIFICATION_URI,
     expiresAt: new Date(EPOCH_MS + 60_000).toISOString(),
+
+    server: PROD,
+    hint: expect.stringContaining("same environment"),
   });
   expect(provider.deviceRequests()).toHaveLength(2);
 });
@@ -354,6 +363,7 @@ test("expired_token when device.json already holds a different flow returns pend
     verificationUri: VERIFICATION_URI,
     expiresAt: EPOCH_MS + 900_000,
     interval: 5,
+    endpoints: PROD_ENDPOINTS,
   };
   // Another login started a new flow while this one's poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -396,6 +406,7 @@ test("a token answer without expires_in or refresh_token is stored, and auth use
     issuedAt: expect.any(Number),
     id: expect.any(String),
     afterRejection: false,
+    endpoints: PROD_ENDPOINTS,
   });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: accessTokenOf(1),
@@ -484,7 +495,12 @@ test("an approval that finds a Token Set already stored returns signed-in and ke
   const { home, time, provider, run } = await setUp();
   await run();
   provider.approve();
-  const first = { accessToken: "secret-first", id: "set-1", afterRejection: false };
+  const first = {
+    accessToken: "secret-first",
+    id: "set-1",
+    afterRejection: false,
+    endpoints: PROD_ENDPOINTS,
+  };
   // Another login stored its set while this one's approving poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
@@ -586,6 +602,7 @@ const loginStoringOnNextSleep = (home: string, time: ReturnType<typeof fakeClock
           accessToken: "secret-access-other",
           id: "other-set",
           afterRejection: false,
+          endpoints: PROD_ENDPOINTS,
         });
         await rm(lock);
       }
@@ -697,6 +714,7 @@ test.each([
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(false);
   expect((await cli.run(["auth", "status"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     signedIn: false,
+    server: PROD,
   });
 });
 

@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { openStore } from "../../src/auth/store.ts";
 import { CliError } from "../../src/index.ts";
-import { authDir, fakeClock, scratch } from "./fixture.ts";
+import { authDir, fakeClock, PROD, scratch } from "./fixture.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -34,7 +34,7 @@ test("a lock file another call replaces between every lstat and open fails a loc
     return Object.assign(seen, { ino: seen.ino + BigInt(replacements) });
   });
   const store = openStore(
-    dir,
+    { dir, origin: PROD },
     { unreadable, busy },
     { clock: fakeClock().clock, signal: new AbortController().signal },
   );
