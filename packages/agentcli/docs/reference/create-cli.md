@@ -1,6 +1,6 @@
 ---
 title: createCli
-description: Assemble commands into a CLI, run it as a bin or in-process, and read its version, docs folder, changelog and env file.
+description: Assemble commands into a CLI, run it as a bin or in-process, record every run, and read its version, docs folder, changelog and env file.
 type: reference
 version: 0.3.x
 prerequisites: [index]
@@ -40,6 +40,7 @@ await cli.main();
 - **`name`**: the command a caller types. It starts every rendered Command Line and names the [config folder](#the-config-folder).
 - **`commands`**: the Command Tree, a nested object of commands from [`defineCommand`](define-command.md). Every key is a command or group name, and each must be one lowercase kebab-case word. `help <command>` works like `<command> --help` unless the tree has its own `help` command.
 - **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
+- **`onRunEnd`**: optional. Called once at the end of every run; see [Recording runs](#recording-runs).
 - **`version`** or **`packageDir`**, exactly one of the two:
   - `version: "1.2.0"` sets the version directly.
   - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with the docs folder and changelog it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
@@ -99,6 +100,52 @@ const { exitCode, data, error } = await cli.run(["remove", "3", "--confirm", "3"
 ```
 
 [Test a CLI](../guides/test-a-cli.md) shows complete tests.
+
+## Recording runs
+
+`onRunEnd(run, ctx)` lets a CLI record every run, for example to learn where agents trip. It is called once per run: a parse failure, `--help`, `--schema`, `--version`, a run cancelled by SIGINT or SIGTERM, and a `cli.run` in a test included.
+
+```ts
+import { appendFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { createCli } from "@duyquangnvx/agentcli";
+import { add, list, remove } from "./commands.ts";
+
+export const cli = createCli({
+  name: "acme",
+  version: "1.2.0",
+  commands: { add, list, remove },
+  onRunEnd: async (run, ctx) => {
+    await mkdir(ctx.configDir, { recursive: true });
+    await appendFile(join(ctx.configDir, "runs.jsonl"), `${JSON.stringify(run)}\n`);
+  },
+});
+```
+
+`run` holds what the run did, never its args, input, stdout or data:
+
+| Field | What it holds |
+|---|---|
+| `command` | The command's path without the CLI's name, such as `["deploy", "start"]`. `null` for group help, an unknown command, or a parse failure before a command resolved. |
+| `outcome` | `{ kind: "ok" }`, or `{ kind: "error", code, exitCode, message }`. A cancelled run with no Error Line is `CANCELLED` with exit code 130 or 143. |
+| `cliVersion` | The CLI's version. |
+| `startedAt` | When the run started, in milliseconds since the Unix epoch, by the run's clock. |
+| `durationMs` | How long the run took, up to the hook. |
+| `dryRun` | `true` when `--dry-run` was parsed. |
+
+An error's `message` can quote part of the input, such as an unknown flag's name. Decide whether to send it to your server.
+
+`ctx` holds:
+
+- **`fetch`**: `ctx.fetch` as commands get it, cancelled when the deadline runs out.
+- **`clock`**: the run's clock, the one `cli.run`'s `clock` option replaces.
+- **`configDir`**: the [config folder](#the-config-folder), a place to keep the records until they are sent.
+- **`signal`**: aborts when the deadline runs out.
+- **`log`**: writes a line to stderr.
+
+The hook has no `env` and no Resources. Anything else it needs comes from the module that calls `createCli`.
+
+The hook runs after the outcome is settled and the Resources are disposed, and before the output is printed. It gets 2 s. A hook that throws, or is still running after 2 s, is logged to stderr, as a failed `dispose` is, and never changes the exit code, the data, `next`, `dryRun` or the Error Line. Its log lines and its failure come before the Framework Line, which stays last. Storing runs and sending them in batches is up to the CLI: send them from the hook under its deadline, and keep the ones that fail in the config folder for the next run.
 
 ## cli.schema
 

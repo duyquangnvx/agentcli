@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `createCli({ onRunEnd })` is called once per run, a parse failure, `--help`, `--schema`, `--version`, a cancelled run and `cli.run` included, so a CLI can record every run and send the records to its server. It receives `{ command, outcome, cliVersion, startedAt, durationMs, dryRun }`: the command's path or `null`, and `{ kind: "ok" }` or `{ kind: "error", code, exitCode, message }`, never the args, input or data. Its context holds `fetch`, `clock`, `configDir`, `signal` and `log`. It runs before the output is printed, under a 2 s deadline, and a hook that throws or overruns is logged to stderr before the Framework Line without changing the run's result. See the `createCli` reference.
+
 ### Changed
 
 - **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas (not for an array of objects or JSON), or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.
