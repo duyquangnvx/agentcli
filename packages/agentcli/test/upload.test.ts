@@ -37,11 +37,13 @@ const cli = createCli({ name: "fb", version: "1.0.0", commands: { upload } });
 
 const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-upload-"));
 
-async function photoOf(bytes: number): Promise<string> {
-  const path = join(await scratch(), "cat.jpg");
+async function fileNamed(name: string, bytes: number): Promise<string> {
+  const path = join(await scratch(), name);
   await writeFile(path, Buffer.alloc(bytes, 1));
   return path;
 }
+
+const photoOf = (bytes: number): Promise<string> => fileNamed("cat.jpg", bytes);
 
 test("an opened file goes out as a FormData part named after the file, with its size", async () => {
   const path = await photoOf(10);
@@ -172,7 +174,26 @@ test("a real fetch sends an opened file with a Content-Length, not chunked", asy
 
 test("a dry run prints the opened file's name, size and type", async () => {
   const r = await cli.run(["upload", await photoOf(10), "--dry-run"], { fetch: neverCalled });
-  expect(JSON.parse(r.stdout)).toEqual({ photo: { name: "cat.jpg", size: 10, type: "" } });
+  expect(JSON.parse(r.stdout)).toEqual({
+    photo: { name: "cat.jpg", size: 10, type: "image/jpeg" },
+  });
+});
+
+test.each([
+  ["scan.PDF", "application/pdf"],
+  ["clip.mov", "video/quicktime"],
+  ["logo.svg", "image/svg+xml"],
+  ["notes.md", "text/markdown"],
+  ["backup.tar.gz", "application/gzip"],
+  ["data.bin", ""],
+  ["README", ""],
+  [".png", ""],
+  ["odd.constructor", ""],
+])("an opened %s has type %j", async (name, type) => {
+  const r = await cli.run(["upload", await fileNamed(name, 3), "--dry-run"], {
+    fetch: neverCalled,
+  });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { name, size: 3, type } });
 });
 
 test("--fields photo.name projects a field of an opened file", async () => {
