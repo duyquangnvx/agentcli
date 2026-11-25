@@ -1,8 +1,20 @@
-import { readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 
+import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
@@ -18,11 +30,12 @@ import {
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, rename: vi.fn(fs.rename), cp: vi.fn(fs.cp) };
 });
 
 afterEach(() => {
   vi.mocked(rename).mockRestore();
+  vi.mocked(cp).mockRestore();
 });
 
 const fsActual = (): Promise<typeof import("node:fs/promises")> =>
@@ -58,7 +71,7 @@ test("setup stopped before moving the old copy aside finishes the adoption on a 
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ skills: { adopt: [{ name: "tool" }] } });
   const { backup } = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0];
-  expect(await skillText(backup)).toBe(OLD);
+  expect(await skillText(join(backup, "copy"))).toBe(OLD);
   expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
   expect(await readJson(m.recordPath)).not.toHaveProperty(["skills", "tool", "backup"]);
 });
@@ -136,5 +149,182 @@ test("setup stopped after a link folder became a link, before the record said so
 
   const r = await runOn(m, ["setup"]);
   expect(r.error).toBeUndefined();
+  expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
+});
+
+const ANOTHER = skillFile("another-skill", "a Skill placed meanwhile");
+
+const placeAnother = async (m: Machine): Promise<void> => {
+  await mkdir(m.copyOf("tool"), { recursive: true });
+  await writeFile(join(m.copyOf("tool"), "SKILL.md"), ANOTHER);
+};
+
+test.each([
+  [
+    "placing the new copy",
+    (m: Machine) => (from: string, to: string) => isPlacing(from, to, m.copyOf("tool")),
+  ],
+  [
+    "placing the link",
+    (m: Machine) => (from: string, to: string) => isPlacing(from, to, m.linkOf("tool")),
+  ],
+])(
+  "setup stopped before %s refuses another Skill placed at the copy path meanwhile, and leaves it",
+  async (_, stops) => {
+    const m = await machine();
+    await earlierInstall(m);
+    await stopAt(m, stops(m));
+    await rm(m.copyOf("tool"), { recursive: true, force: true });
+    await placeAnother(m);
+
+    const r = await runOn(m, ["setup"]);
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+    expect(await skillText(m.copyOf("tool"))).toBe(ANOTHER);
+  },
+);
+
+test("setup stopped before placing the new copy accepts the copy path holding exactly the copy it places", async () => {
+  const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+  await earlierInstall(m);
+  await stopAt(m, (from, to) => isPlacing(from, to, m.copyOf("tool")));
+  await cp(join(m.packageDir, "skills/tool"), m.copyOf("tool"), { recursive: true });
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("the record keeps the adoption under way until the last step", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await stopAt(m, (from, to) => isPlacing(from, to, m.linkOf("tool")));
+  expect(await readJson(m.recordPath)).toMatchObject({ skills: { tool: { backup: BACKUP_PATH } } });
+});
+
+test("setup stopped before moving the old copy aside refuses a skills-backup made a symlink meanwhile", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await stopAt(m, (_, to) => isMoveToBackup(to, m));
+  const record = (await readJson(m.recordPath)) as { skills: { tool: { backup: string } } };
+  const { backup } = record.skills.tool;
+  const elsewhere = join(m.root, "elsewhere");
+  await mkdir(join(elsewhere, basename(backup), "copy"), { recursive: true });
+  await rm(backupRootOf(m), { recursive: true, force: true });
+  await symlink(elsewhere, backupRootOf(m), "dir");
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: backupRootOf(m) });
+  expect(await skillText(m.copyOf("tool"))).toBe(OLD);
+});
+
+const exdev = (): Error =>
+  Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+
+const acrossFileSystems = async (m: Machine): Promise<typeof import("node:fs/promises")> => {
+  const actual = await fsActual();
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    const crosses =
+      String(to).startsWith(backupRootOf(m)) !== String(from).startsWith(backupRootOf(m));
+    if (crosses) throw exdev();
+    return actual.rename(from, to);
+  });
+  return actual;
+};
+
+testWithFileModes(
+  "setup moves the old copy across file systems by copying it, keeping modes",
+  async () => {
+    const m = await machine();
+    await earlierInstall(m);
+    await writeFile(join(m.copyOf("tool"), "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    await acrossFileSystems(m);
+
+    const r = await runOn(m, ["setup"]);
+    expect(r.error).toBeUndefined();
+    const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+    expect(await skillText(join(backup, "copy"))).toBe(OLD);
+    expect((await stat(join(backup, "copy/run.sh"))).mode & 0o777).toBe(0o755);
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+  },
+);
+
+test("setup stopped while copying the old copy across file systems finishes on a re-run", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  const actual = await acrossFileSystems(m);
+  vi.mocked(cp).mockImplementation(async (from, to, options) => {
+    await actual.cp(from, to, options);
+    if (String(to).startsWith(backupRootOf(m))) throw denied("copyfile");
+  });
+  expect((await runOn(m, ["setup"])).error?.code).toBe("WRITE_DENIED");
+  vi.mocked(cp).mockImplementation(actual.cp);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+  expect(await skillText(join(backup, "copy"))).toBe(OLD);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("setup stopped after copying the old copy across file systems, before removing it, finishes on a re-run", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  const actual = await acrossFileSystems(m);
+  let stopped = false;
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (
+      !stopped &&
+      String(from) === m.copyOf("tool") &&
+      basename(String(to)).startsWith(".tool-old-")
+    ) {
+      stopped = true;
+      throw denied("rename");
+    }
+    const crosses =
+      String(to).startsWith(backupRootOf(m)) !== String(from).startsWith(backupRootOf(m));
+    if (crosses) throw exdev();
+    return actual.rename(from, to);
+  });
+  expect((await runOn(m, ["setup"])).error?.code).toBe("WRITE_DENIED");
+  expect(stopped).toBe(true);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+  expect(await skillText(join(backup, "copy"))).toBe(OLD);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("setup stopped after copying a link folder across file systems, before removing it, finishes on a re-run", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await rm(m.linkOf("tool"));
+  await theirFolder(m.linkOf("tool"), OLD);
+  const actual = await fsActual();
+  let stopped = false;
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (
+      !stopped &&
+      String(from) === m.linkOf("tool") &&
+      basename(String(to)).startsWith(".tool-old-")
+    ) {
+      stopped = true;
+      throw denied("rename");
+    }
+    const crosses =
+      String(to).startsWith(backupRootOf(m)) !== String(from).startsWith(backupRootOf(m));
+    if (crosses) throw exdev();
+    return actual.rename(from, to);
+  });
+  expect((await runOn(m, ["setup"])).error?.code).toBe("WRITE_DENIED");
+  expect(stopped).toBe(true);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+  expect(await skillText(join(backup, "links/0"))).toBe(OLD);
   expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
 });

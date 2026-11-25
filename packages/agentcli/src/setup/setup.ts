@@ -108,7 +108,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     });
   };
   return {
-    record: () => readRecord(recordPath, cli.name, copyRoot),
+    record: () => readRecord(recordPath, cli.name, { copyRoot, backupRoot }),
     plan,
     adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
     installed: async (installedDir, record, log) => {

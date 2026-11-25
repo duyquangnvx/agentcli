@@ -3,6 +3,7 @@ import {
   cp,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   readlink,
@@ -11,7 +12,7 @@ import {
   rm,
   symlink,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
@@ -219,7 +220,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const siblingName = (path: string, role: "new" | "old", id: string): string =>
   `.${basename(path)}-${role}-${id}`;
 
-const siblingOf = (path: string, role: "new" | "old"): string =>
+export const siblingOf = (path: string, role: "new" | "old"): string =>
   join(dirname(path), siblingName(path, role, randomUUID()));
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -338,6 +339,18 @@ const linkOrCopy = async (source: string, path: string, folder: string): Promise
   return linked;
 };
 
+const COPYING = { recursive: true, dereference: true } as const;
+
+export const placedHashOf = async (from: string): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-skill-"));
+  try {
+    await cp(from, join(dir, "skill"), COPYING);
+    return await hashOf(join(dir, "skill"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
 export interface PlacedCopy extends Swap {
   readonly hash: string;
 }
@@ -348,7 +361,7 @@ export const placeCopy = (
   cliName: string,
 ): Promise<PlacedCopy> =>
   staging(copy, async (staged) => {
-    await cp(from, staged, { recursive: true, dereference: true });
+    await cp(from, staged, COPYING);
     const hash = await hashOf(staged);
     return { ...(await swapIn(staged, copy, claim, cliName)), hash };
   });

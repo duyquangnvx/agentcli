@@ -1,35 +1,51 @@
 import type { Stats } from "node:fs";
-import { lstat, mkdir, readFile, rename } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { parseDocument, YAMLError } from "yaml";
-import { z } from "zod";
+import { isMap, isScalar, parseDocument, Scalar } from "yaml";
 
-import { deniedAsWriteDenied, isNothingThere, skillConflict } from "./errors.ts";
-import { type Claim, hashOf, linksTo, type SkillPlace } from "./skills.ts";
+import { deniedAsWriteDenied, errnoOf, isNothingThere, skillConflict } from "./errors.ts";
+import { isWithin } from "./paths.ts";
+import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
 
 const SKILL_FILE = "SKILL.md";
 const FENCE = "---";
 const BOM = "\uFEFF";
+const NAME_KEY = "name";
 
-const Frontmatter = z.object({ name: z.string() });
+const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-const frontmatterNameOf = (text: string): string | null => {
+const textOf = (bytes: Buffer): string | null => {
+  try {
+    return utf8.decode(bytes);
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+};
+
+const isPlainString = (node: unknown): node is Scalar<string> =>
+  isScalar(node) && node.type === Scalar.PLAIN && typeof node.value === "string";
+
+const nameInYaml = (yaml: string): string | null => {
+  const document = parseDocument(yaml);
+  if (document.errors.length > 0 || document.warnings.length > 0) return null;
+  const top = document.contents;
+  if (!isMap(top) || !top.items.every(({ key }) => isPlainString(key) && key.tag === undefined)) {
+    return null;
+  }
+  const names = top.items.filter(({ key }) => isPlainString(key) && key.value === NAME_KEY);
+  const value = names.length === 1 ? names[0]?.value : undefined;
+  return isScalar(value) && typeof value.value === "string" ? value.value : null;
+};
+
+const frontmatterNameOf = (bytes: Buffer): string | null => {
+  const text = textOf(bytes);
+  if (text === null) return null;
   const lines = (text.startsWith(BOM) ? text.slice(BOM.length) : text).split(/\r?\n/);
   if (lines[0]?.trimEnd() !== FENCE) return null;
   const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === FENCE);
-  if (end === -1) return null;
-  const document = parseDocument(lines.slice(1, end).join("\n"));
-  if (document.errors.length > 0 || document.warnings.length > 0) return null;
-  let yaml: unknown;
-  try {
-    yaml = document.toJS();
-  } catch (error) {
-    if (error instanceof YAMLError) return null;
-    throw error;
-  }
-  const frontmatter = Frontmatter.safeParse(yaml);
-  return frontmatter.success ? frontmatter.data.name : null;
+  return end === -1 ? null : nameInYaml(lines.slice(1, end).join("\n"));
 };
 
 export const lstatOrNull = async (path: string): Promise<Stats | null> => {
@@ -74,7 +90,7 @@ const adoptionAt = async ({ name, copy, links }: SkillPlace): Promise<Adoption> 
   const other = { kind: "other", path: copy } as const;
   if (!stats.isDirectory()) return other;
   const skillBytes = await bytesOrNull(join(copy, SKILL_FILE));
-  if (skillBytes === null || frontmatterNameOf(skillBytes.toString("utf8")) !== name) return other;
+  if (skillBytes === null || frontmatterNameOf(skillBytes) !== name) return other;
   const claims = new Map<string, Claim>();
   for (const link of links) {
     const claim = await linkClaim(link, copy, skillBytes);
@@ -91,21 +107,68 @@ const BACKUP_FOLDER = "skills-backup";
 
 export const backupRootIn = (configDir: string): string => join(configDir, BACKUP_FOLDER);
 
+export const isBackupPath = (path: string, backupRoot: string): boolean =>
+  path !== backupRoot && isWithin(path, backupRoot);
+
 const HASH_IN_NAME = 12;
 
 export const backupPathOf = (backupRoot: string, name: string, hash: string): string =>
   join(backupRoot, `${name}-${hash.slice(0, HASH_IN_NAME)}`);
 
-export const assertBackupFree = (backup: string, cliName: string): Promise<void> =>
+export const copyBackupIn = (backup: string): string => join(backup, "copy");
+
+export const linkBackupIn = (backup: string, index: number): string =>
+  join(backup, "links", String(index));
+
+export const assertBackupFolders = (backup: string, cliName: string): Promise<void> =>
   deniedAsWriteDenied(backup, async () => {
-    const root = await lstatOrNull(dirname(backup));
-    if (root !== null && !root.isDirectory()) throw skillConflict(dirname(backup), cliName);
-    if ((await lstatOrNull(backup)) !== null) throw skillConflict(backup, cliName);
+    for (const folder of [dirname(backup), backup]) {
+      const stats = await lstatOrNull(folder);
+      if (stats !== null && !stats.isDirectory()) throw skillConflict(folder, cliName);
+    }
   });
 
-export const moveToBackup = (copy: string, backup: string, cliName: string): Promise<void> =>
-  deniedAsWriteDenied(backup, async () => {
-    await assertBackupFree(backup, cliName);
-    await mkdir(dirname(backup), { recursive: true });
-    await rename(copy, backup);
+export const assertBackupFree = async (backup: string, cliName: string): Promise<void> => {
+  await assertBackupFolders(backup, cliName);
+  if ((await lstatOrNull(backup)) !== null) throw skillConflict(backup, cliName);
+};
+
+const PRESERVING = {
+  recursive: true,
+  verbatimSymlinks: true,
+  preserveTimestamps: true,
+  errorOnExist: true,
+  force: false,
+} as const;
+
+const moveByCopy = async (from: string, to: string): Promise<void> => {
+  await clearStaged(to);
+  const staged = siblingOf(to, "new");
+  try {
+    await cp(from, staged, PRESERVING);
+    await rename(staged, to);
+  } finally {
+    await rm(staged, { recursive: true, force: true });
+  }
+  const aside = siblingOf(from, "old");
+  await rename(from, aside);
+  await rm(aside, { recursive: true, force: true });
+};
+
+export const moveIntoBackup = (
+  from: string,
+  to: string,
+  backup: string,
+  cliName: string,
+): Promise<void> =>
+  deniedAsWriteDenied(to, async () => {
+    await assertBackupFolders(backup, cliName);
+    if ((await lstatOrNull(to)) !== null) throw skillConflict(to, cliName);
+    await mkdir(dirname(to), { recursive: true });
+    try {
+      await rename(from, to);
+    } catch (error) {
+      if (errnoOf(error) !== "EXDEV") throw error;
+      await moveByCopy(from, to);
+    }
   });

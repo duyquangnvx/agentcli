@@ -34,7 +34,7 @@ test("setup adopts an unrecorded copy whose SKILL.md names the Skill, keeping th
   expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
   expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
   const { backup } = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0];
-  expect(await skillText(backup)).toBe(OLD);
+  expect(await skillText(join(backup, "copy"))).toBe(OLD);
   expect(await readJson(m.recordPath)).toEqual({
     version: "1.1.0",
     skills: {
@@ -201,6 +201,13 @@ test.each([
   ["a duplicate name", "---\nname: tool\nname: tool\n---\nold"],
   ["a quoted name key beside it", '---\nname: tool\n"name": other\n---\nold'],
   [
+    "a binary key that reads as name",
+    "---\nname: another-skill\n!!binary bmFtZQ==: tool\n---\nold",
+  ],
+  ["a quoted key", '---\nname: tool\n"description": x\n---\nold'],
+  ["a binary name", "---\nname: !!binary dG9vbA==\n---\nold"],
+  ["an alias name", "---\nother: &a tool\nname: *a\n---\nold"],
+  [
     "a description block holding the name, and another name",
     "---\nname: other\ndescription: |\n  name: tool\n---\nold",
   ],
@@ -220,10 +227,10 @@ test.each([
 test("setup refuses a link folder whose SKILL.md differs from the copy's only in bytes that decode alike", async () => {
   const m = await machine();
   const head = Buffer.from("---\nname: tool\n---\nold ");
-  await earlierInstall(m, Buffer.concat([head, Buffer.from([0x80])]));
+  await earlierInstall(m, Buffer.concat([head, Buffer.from("\uFFFD")]));
   await rm(m.linkOf("tool"));
   await mkdir(m.linkOf("tool"));
-  const theirs = Buffer.concat([head, Buffer.from([0x81])]);
+  const theirs = Buffer.concat([head, Buffer.from([0x80])]);
   await writeFile(join(m.linkOf("tool"), "SKILL.md"), theirs);
 
   const r = await runOn(m, ["setup"]);
@@ -296,6 +303,58 @@ testWithFileModes(
     const r = await runOn(m, ["setup"]);
     expect(r.error).toBeUndefined();
     const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
-    expect((await stat(join(backup, "run.sh"))).mode & 0o777).toBe(0o755);
+    expect((await stat(join(backup, "copy", "run.sh"))).mode & 0o777).toBe(0o755);
   },
 );
+
+test("setup refuses a copy whose SKILL.md is not UTF-8, and leaves it", async () => {
+  const m = await machine();
+  const text = Buffer.concat([
+    Buffer.from("---\nname: tool\ndescription: "),
+    Buffer.from([0xff]),
+    Buffer.from("\n---\nold"),
+  ]);
+  await earlierInstall(m, text);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+});
+
+test("setup moves a link folder it replaces into the backup, keeping files only it held", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await rm(m.linkOf("tool"));
+  await theirFolder(m.linkOf("tool"), OLD);
+  await writeFile(join(m.linkOf("tool"), "local-only.txt"), "kept here only");
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+  expect(await readFile(join(backup, "links/0/local-only.txt"), "utf8")).toBe("kept here only");
+  expect(await readlink(m.linkOf("tool"))).toBe(join("../../.agents/skills/tool"));
+});
+
+test("setup refuses a record whose backup lies outside the config folder's skills-backup", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await mkdir(join(m.home, ".config/tool"), { recursive: true });
+  await writeFile(
+    m.recordPath,
+    JSON.stringify({
+      version: null,
+      skills: {
+        tool: {
+          copy: m.copyOf("tool"),
+          hash: "0".repeat(64),
+          links: [],
+          backup: join(m.home, ".claude/skills/foreign-backup"),
+        },
+      },
+    }),
+  );
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("RECORD_INVALID");
+  expect(await skillText(m.copyOf("tool"))).toBe(OLD);
+});

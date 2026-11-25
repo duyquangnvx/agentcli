@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { jsonOrUndefined } from "../internal/json.ts";
+import { isBackupPath } from "./adopt.ts";
 import { isSkillName } from "./declared.ts";
 import { deniedAsWriteDenied, isNothingThere, recordInvalid } from "./errors.ts";
 import { isWithin } from "./paths.ts";
@@ -37,11 +38,27 @@ interface EntryIssue {
   readonly message: string;
 }
 
+interface RecordRoots {
+  readonly copyRoot: string;
+  readonly backupRoot: string;
+}
+
 const entryIssues = (
   name: string,
-  { copy, links }: { readonly copy: string; readonly links: readonly { readonly path: string }[] },
-  copyRoot: string,
+  {
+    copy,
+    links,
+    backup,
+  }: {
+    readonly copy: string;
+    readonly links: readonly { readonly path: string }[];
+    readonly backup?: string | undefined;
+  },
+  { copyRoot, backupRoot }: RecordRoots,
 ): EntryIssue[] => [
+  ...(backup === undefined || isBackupPath(backup, backupRoot)
+    ? []
+    : [{ path: ["backup"], message: `is not inside ${backupRoot}` }]),
   ...(isSkillName(name) ? [] : [{ path: [], message: "is not a Skill name" }]),
   ...(copy === join(copyRoot, name)
     ? []
@@ -58,7 +75,7 @@ const entryIssues = (
   ),
 ];
 
-const recordSchemaFor = (copyRoot: string): z.ZodType<SkillsRecord> =>
+const recordSchemaFor = (roots: RecordRoots): z.ZodType<SkillsRecord> =>
   z
     .object({
       version: z.string().min(1).nullable(),
@@ -74,7 +91,7 @@ const recordSchemaFor = (copyRoot: string): z.ZodType<SkillsRecord> =>
     })
     .superRefine(({ skills }, ctx) => {
       for (const [name, entry] of Object.entries(skills)) {
-        for (const { path, message } of entryIssues(name, entry, copyRoot)) {
+        for (const { path, message } of entryIssues(name, entry, roots)) {
           ctx.addIssue({ code: "custom", path: ["skills", name, ...path], message });
         }
       }
@@ -96,13 +113,13 @@ const textOf = async (path: string): Promise<string | null> => {
 export async function readRecord(
   path: string,
   cliName: string,
-  copyRoot: string,
+  roots: RecordRoots,
 ): Promise<SkillsRecord | null> {
   const text = await deniedAsWriteDenied(path, () => textOf(path));
   if (text === null) return null;
   const json = jsonOrUndefined(text);
   if (json === undefined) throw recordInvalid(path, cliName, "it is not JSON.");
-  const record = recordSchemaFor(copyRoot).safeParse(json);
+  const record = recordSchemaFor(roots).safeParse(json);
   if (!record.success) throw recordInvalid(path, cliName, z.prettifyError(record.error));
   return record.data;
 }

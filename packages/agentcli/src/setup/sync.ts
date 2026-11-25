@@ -1,6 +1,15 @@
 import { z } from "zod";
 
-import { adoptionOf, assertBackupFree, backupPathOf, lstatOrNull, moveToBackup } from "./adopt.ts";
+import {
+  adoptionOf,
+  assertBackupFolders,
+  assertBackupFree,
+  backupPathOf,
+  copyBackupIn,
+  linkBackupIn,
+  lstatOrNull,
+  moveIntoBackup,
+} from "./adopt.ts";
 import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
 import {
   EMPTY_RECORD,
@@ -15,7 +24,9 @@ import {
   hashOf,
   clearStaged,
   discardAside,
+  linksTo,
   placeCopy,
+  placedHashOf,
   placeLink,
   removeOwned,
   type SkillPlace,
@@ -121,16 +132,37 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
   return standing === "ours" ? "remove" : "keep";
 };
 
+const isCopyToResume = async (
+  { copy, from }: SkillPlace,
+  { hash }: RecordedSkill,
+  moved: boolean,
+): Promise<boolean> => {
+  const stats = await lstatOrNull(copy);
+  if (stats === null) return true;
+  if (!stats.isDirectory()) return false;
+  const found = await hashOf(copy);
+  return found === hash || (moved && found === (await placedHashOf(from)));
+};
+
+const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Promise<boolean> => {
+  const stats = await lstatOrNull(link);
+  if (stats === null) return true;
+  if (stats.isSymbolicLink()) return linksTo(link, copy);
+  const recorded = links.find(({ path }) => path === link)?.hash ?? null;
+  return stats.isDirectory() && recorded === (await hashOf(link));
+};
+
 const assertResumable = async (
-  { copy }: SkillPlace,
-  { hash, backup }: RecordedSkill,
+  place: SkillPlace,
+  entry: RecordedSkill & { readonly backup: string },
   cliName: string,
 ): Promise<void> => {
-  if (backup === undefined || (await lstatOrNull(backup)) !== null) return;
-  const stats = await lstatOrNull(copy);
-  if (stats === null) return;
-  if (!stats.isDirectory() || (await hashOf(copy)) !== hash) throw skillConflict(copy, cliName);
-  await assertBackupFree(backup, cliName);
+  await assertBackupFolders(entry.backup, cliName);
+  const moved = (await lstatOrNull(copyBackupIn(entry.backup))) !== null;
+  if (!(await isCopyToResume(place, entry, moved))) throw skillConflict(place.copy, cliName);
+  for (const link of place.links) {
+    if (!(await isLinkToResume(link, entry))) throw skillConflict(link, cliName);
+  }
 };
 
 const adoptionsOf = async (
@@ -143,9 +175,12 @@ const adoptionsOf = async (
   for (const place of declared) {
     const entry = record?.skills[place.name];
     if (entry !== undefined) {
-      if (entry.backup === undefined) continue;
-      await deniedAsWriteDenied(place.copy, () => assertResumable(place, entry, cliName));
-      adopt.push({ ...place, backup: entry.backup });
+      const { backup } = entry;
+      if (backup === undefined) continue;
+      await deniedAsWriteDenied(place.copy, () =>
+        assertResumable(place, { ...entry, backup }, cliName),
+      );
+      adopt.push({ ...place, backup });
       continue;
     }
     const adoption = await adoptionOf(place);
@@ -224,12 +259,29 @@ export async function planSync(
   };
 }
 
-const moveAside = (copy: string, backup: string, cliName: string): Promise<void> =>
+const moveAside = (
+  { copy, links }: SkillPlace,
+  { hash, backup }: RecordedSkill & { readonly backup: string },
+  cliName: string,
+): Promise<void> =>
   deniedAsWriteDenied(copy, async () => {
-    if ((await lstatOrNull(backup)) === null && (await lstatOrNull(copy)) !== null) {
-      await moveToBackup(copy, backup, cliName);
+    const copyBackup = copyBackupIn(backup);
+    const stats = await lstatOrNull(copy);
+    const isOld = stats?.isDirectory() === true && (await hashOf(copy)) === hash;
+    if (isOld && (await lstatOrNull(copyBackup)) === null) {
+      await moveIntoBackup(copy, copyBackup, backup, cliName);
+    }
+    for (const [i, link] of links.entries()) {
+      const linkBackup = linkBackupIn(backup, i);
+      const isFolder = (await lstatOrNull(link))?.isDirectory() === true;
+      if (isFolder && (await lstatOrNull(linkBackup)) === null) {
+        await moveIntoBackup(link, linkBackup, backup, cliName);
+      }
     }
   });
+
+const claimOfFound = async (path: string): Promise<Claim | undefined> =>
+  (await lstatOrNull(path)) === null ? undefined : { kind: "copy", hash: await hashOf(path) };
 
 const withoutPath = (record: SkillsRecord, path: string): SkillsRecord => ({
   ...record,
@@ -244,9 +296,22 @@ const withoutPath = (record: SkillsRecord, path: string): SkillsRecord => ({
 
 const withCopy = (record: SkillsRecord, name: string, copy: string, hash: string): SkillsRecord => {
   const earlier = record.skills[name];
-  const links = earlier?.copy === copy ? earlier.links : [];
-  return { ...record, skills: { ...record.skills, [name]: { copy, hash, links } } };
+  const same = earlier?.copy === copy;
+  const links = same ? earlier.links : [];
+  const backup = same ? earlier.backup : undefined;
+  const entry = backup === undefined ? { copy, hash, links } : { copy, hash, links, backup };
+  return { ...record, skills: { ...record.skills, [name]: entry } };
 };
+
+const adopted = (record: SkillsRecord): SkillsRecord => ({
+  ...record,
+  skills: Object.fromEntries(
+    Object.entries(record.skills).map(([name, { copy, hash, links }]) => [
+      name,
+      { copy, hash, links },
+    ]),
+  ),
+});
 
 const withLink = (record: SkillsRecord, name: string, link: RecordedLink): SkillsRecord => {
   const entry = record.skills[name];
@@ -300,7 +365,6 @@ export async function applySync(
   await step(current);
   for (const skill of changes.adopt) await step(await withAdopting(current, skill, cliName));
   const claims = new Map([...claimsOf(record), ...claimsOf(current)]);
-  const backups = new Map(changes.adopt.map(({ name, backup }) => [name, backup]));
   const kept = [...changes.kept];
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
     const claim = claims.get(path);
@@ -310,9 +374,11 @@ export async function applySync(
   }
   const overwritten: string[] = [];
   for (const skill of declared) {
-    const backup = backups.get(skill.name);
-    if (backup !== undefined) await moveAside(skill.copy, backup, cliName);
-    const copy = await placeCopy(skill, claims.get(skill.copy), cliName);
+    const entry = current.skills[skill.name];
+    const adopting = entry?.backup === undefined ? null : { ...entry, backup: entry.backup };
+    if (adopting !== null) await moveAside(skill, adopting, cliName);
+    const claim = adopting === null ? claims.get(skill.copy) : await claimOfFound(skill.copy);
+    const copy = await placeCopy(skill, claim, cliName);
     await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);
     for (const path of skill.links) {
@@ -321,6 +387,6 @@ export async function applySync(
       if (placed.overwrote) overwritten.push(path);
     }
   }
-  await step({ ...declaredOnly(current, declared), version });
+  await step({ ...adopted(declaredOnly(current, declared)), version });
   return { ...changes, kept, overwritten };
 }
