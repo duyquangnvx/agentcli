@@ -23,6 +23,7 @@ import {
   isGone,
   isInstall,
   machine,
+  npmFailure,
   readJson,
   runOn,
   SKILL,
@@ -127,8 +128,8 @@ test("a copy that cannot be read once moved aside is put back before setup fails
 });
 
 const LEFT = "0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f";
-const OLDER = new Date("2026-01-01T00:00:00Z");
-const NEWER = new Date("2026-06-01T00:00:00Z");
+const MIDDLE = "6c1d2a4b-8e3f-4a7c-b5d9-0f2e4c6a8b1d";
+const LAST = "e4a7c9b2-3f1d-4e8a-a6c5-9d2b0f7e1c3a";
 
 test("setup deletes the staged copies an earlier run left behind", async () => {
   const m = await machine();
@@ -142,7 +143,7 @@ test("setup deletes the staged copies an earlier run left behind", async () => {
   expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
 });
 
-test("update deletes a moved-aside copy an earlier run left beside an owned Skill", async () => {
+test("update deletes a moved-aside copy an earlier run left beside a recorded Skill", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   m.release("1.1.0", [SKILL]);
   const skills = join(m.home, ".agents/skills");
@@ -156,7 +157,41 @@ test("update deletes a moved-aside copy an earlier run left beside an owned Skil
   expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
 });
 
-const EARLIER = "6c1d2a4b-8e3f-4a7c-b5d9-0f2e4c6a8b1d";
+test("update at the installed version still clears what an earlier run left beside a recorded Skill", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const skills = join(m.home, ".agents/skills");
+  await theirFolder(join(skills, `.tool-old-${LEFT}`), "moved aside earlier");
+  await theirFolder(join(skills, `.tool-new-${LEFT}`), "staged earlier");
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: true });
+  expect(await readdir(skills)).toEqual(["tool"]);
+});
+
+test("setup clears what an earlier run left beside a recorded Skill although npm install fails", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await rename(m.copyOf("tool"), join(m.home, `.agents/skills/.tool-old-${LEFT}`));
+  const failing = {
+    ...m,
+    npm: async (args: readonly string[]) => (isInstall(args) ? npmFailure("boom\n") : m.npm(args)),
+  };
+
+  const r = await runOn(failing, ["setup"]);
+  expect(r.error?.code).toBe("NPM_FAILED");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+});
+
+test("setup leaves a moved-aside-looking folder beside a Skill path this CLI has no record of", async () => {
+  const m = await machine();
+  const theirs = join(m.home, `.claude/skills/.tool-old-${LEFT}`);
+  await theirFolder(theirs, "another CLI's tool");
+
+  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  expect(r.error).toBeUndefined();
+  expect(await skillText(theirs)).toBe("another CLI's tool");
+});
 
 test("update puts back a dropped Skill's changed copy an earlier run left moved aside, and keeps it", async () => {
   const m = await setUpAt("1.0.0", V1);
@@ -167,35 +202,95 @@ test("update puts back a dropped Skill's changed copy an earlier run left moved 
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
-  expect(r.data).toMatchObject({ skills: { kept: [m.copyOf("tracker-old")] } });
+  expect(r.data).toMatchObject({
+    skills: {
+      kept: [m.copyOf("tracker-old")],
+      leftovers: { restore: [{ aside, path: m.copyOf("tracker-old") }], delete: [] },
+    },
+  });
   expect(await readFile(join(m.copyOf("tracker-old"), "notes.md"), "utf8")).toBe("my own notes");
   expect(await isGone(aside)).toBe(true);
 });
 
-test("setup puts back their folder an earlier run left moved aside at a link path, then fails SKILL_CONFLICT", async () => {
-  const m = await machine();
-  const links = join(m.home, ".claude/skills");
-  await theirFolder(join(links, `.tool-old-${LEFT}`), "my own tool");
+test("update puts back a declared Skill's changed copy an earlier run left moved aside, and fails SKILL_CONFLICT instead of overwriting it", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+  m.release("1.1.0", [SKILL]);
 
-  const r = await runOn(m, ["setup"], {}, await m.npxCache());
+  const r = await runOn(m, ["update"]);
   expect(r.error?.code).toBe("SKILL_CONFLICT");
-  expect(await skillText(m.linkOf("tool"))).toBe("my own tool");
-  expect(await readdir(links)).toEqual(["tool"]);
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+  expect(await isGone(aside)).toBe(true);
 });
 
-test("of several moved-aside copies of a missing Skill, update puts back the last modified and deletes the rest", async () => {
+test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+  m.release("1.1.0", [SKILL]);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+});
+
+test("update --dry-run lists what it would put back and delete beside recorded Skills, and changes nothing", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  const skills = join(m.home, ".agents/skills");
+  const aside = join(skills, `.tracker-old-old-${LEFT}`);
+  const beside = join(skills, `.tracker-old-${LEFT}`);
+  const staged = join(skills, `.tracker-new-${LEFT}`);
+  await rename(m.copyOf("tracker-old"), aside);
+  await theirFolder(beside, "moved aside earlier");
+  await theirFolder(staged, "staged earlier");
+  m.release("2.0.0", V2);
+
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    skills: {
+      leftovers: {
+        restore: [{ aside, path: m.copyOf("tracker-old") }],
+        delete: expect.arrayContaining([beside, staged]),
+      },
+    },
+  });
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
+  expect((await readdir(skills)).toSorted()).toEqual(
+    [
+      `.tracker-new-${LEFT}`,
+      `.tracker-old-${LEFT}`,
+      `.tracker-old-old-${LEFT}`,
+      "tracker",
+    ].toSorted(),
+  );
+});
+
+test("of several moved-aside copies of a missing Skill, update puts back the last modified, not the first or last by name, and deletes the rest", async () => {
   const m = await setUpAt("1.0.0", V1);
   const skills = join(m.home, ".agents/skills");
   await rm(m.copyOf("tracker-old"), { recursive: true });
-  await theirFolder(join(skills, `.tracker-old-old-${LEFT}`), "my newer tracker-old");
-  await theirFolder(join(skills, `.tracker-old-old-${EARLIER}`), "my older tracker-old");
-  await utimes(join(skills, `.tracker-old-old-${LEFT}`), NEWER, NEWER);
-  await utimes(join(skills, `.tracker-old-old-${EARLIER}`), OLDER, OLDER);
+  const dated: [string, string, Date][] = [
+    [LEFT, "my oldest tracker-old", new Date("2026-01-01T00:00:00Z")],
+    [MIDDLE, "my newest tracker-old", new Date("2026-06-01T00:00:00Z")],
+    [LAST, "my older tracker-old", new Date("2026-03-01T00:00:00Z")],
+  ];
+  for (const [id, text, time] of dated) {
+    const path = join(skills, `.tracker-old-old-${id}`);
+    await theirFolder(path, text);
+    await utimes(path, time, time);
+  }
   m.release("2.0.0", V2);
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
-  expect(await skillText(m.copyOf("tracker-old"))).toBe("my newer tracker-old");
+  expect(await skillText(m.copyOf("tracker-old"))).toBe("my newest tracker-old");
   expect((await readdir(skills)).toSorted()).toEqual(["tracker", "tracker-admin", "tracker-old"]);
 });
 
@@ -241,6 +336,7 @@ testDenyingByMode(
     expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
 
     expect((await runOn(m, ["setup"])).error).toBeUndefined();
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
   },
 );
 

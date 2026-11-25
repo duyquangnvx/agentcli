@@ -19,7 +19,15 @@ import {
 
 const isView = (args: readonly string[]): boolean => args[0] === "view";
 
-const NO_SKILL_CHANGES = { add: [], adopt: [], replace: [], remove: [], kept: [], overwritten: [] };
+const NO_SKILL_CHANGES = {
+  add: [],
+  adopt: [],
+  replace: [],
+  remove: [],
+  kept: [],
+  overwritten: [],
+  leftovers: { restore: [], delete: [] },
+};
 
 const CHANGELOG = "CHANGELOG.md";
 

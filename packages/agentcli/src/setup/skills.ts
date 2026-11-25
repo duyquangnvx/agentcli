@@ -258,14 +258,46 @@ const lastModifiedOf = async (paths: readonly string[]): Promise<string | undefi
   return dated.toSorted((a, b) => b.mtime - a.mtime || (a.path < b.path ? 1 : -1))[0]?.path;
 };
 
-export const clearLeftovers = (target: string): Promise<void> =>
-  deniedAsWriteDenied(dirname(target), async () => {
-    await removeAll(await siblingsOf(target, "new"));
-    const asides = await siblingsOf(target, "old");
-    const restored = (await exists(target)) ? undefined : await lastModifiedOf(asides);
-    if (restored !== undefined) await rename(restored, target);
-    await removeAll(asides.filter((path) => path !== restored));
-  });
+interface Restore {
+  readonly aside: string;
+  readonly path: string;
+}
+
+export interface Leftovers {
+  readonly restore: readonly Restore[];
+  readonly delete: readonly string[];
+}
+
+export const NO_LEFTOVERS: Leftovers = { restore: [], delete: [] };
+
+const leftoversAt = async (target: string): Promise<Leftovers> => {
+  const staged = await siblingsOf(target, "new");
+  const asides = await siblingsOf(target, "old");
+  const aside = (await exists(target)) ? undefined : await lastModifiedOf(asides);
+  return {
+    restore: aside === undefined ? [] : [{ aside, path: target }],
+    delete: [...staged, ...asides.filter((path) => path !== aside)],
+  };
+};
+
+export const leftoversOf = async (targets: readonly string[]): Promise<Leftovers> => {
+  const found = await Promise.all(
+    targets.map((target) => deniedAsWriteDenied(dirname(target), () => leftoversAt(target))),
+  );
+  return {
+    restore: found.flatMap(({ restore }) => restore),
+    delete: found.flatMap((leftovers) => leftovers.delete),
+  };
+};
+
+export async function clearLeftovers(leftovers: Leftovers): Promise<void> {
+  for (const { aside, path } of leftovers.restore) {
+    await deniedAsWriteDenied(path, () => rename(aside, path));
+  }
+  for (const path of leftovers.delete) {
+    await deniedAsWriteDenied(path, () => rm(path, { recursive: true, force: true }));
+  }
+}
 
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
   try {

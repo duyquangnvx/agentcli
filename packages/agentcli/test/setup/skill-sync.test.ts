@@ -59,7 +59,15 @@ const failSymlinks = (): void => {
 };
 
 const TWO_SKILLS = ["skills/tracker", "skills/tracker-admin"];
-const NO_SKILL_CHANGES = { add: [], adopt: [], replace: [], remove: [], kept: [], overwritten: [] };
+const NO_SKILL_CHANGES = {
+  add: [],
+  adopt: [],
+  replace: [],
+  remove: [],
+  kept: [],
+  overwritten: [],
+  leftovers: { restore: [], delete: [] },
+};
 
 test("setup copies every declared Skill to ~/.agents/skills and links each in ~/.claude/skills", async () => {
   const m = await machine({ skills: TWO_SKILLS });
