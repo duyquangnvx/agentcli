@@ -21,6 +21,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- An error whose `details` throw while serialised, such as from a `toJSON` or a getter, still ends with its own Error Line and Error Code: the details are left out, and a stderr line before the Error Line says they could not be serialised. Before, only a `TypeError` (such as a BigInt) was caught, and any other throw escaped the output.
 - `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.
 - Only a server certificate that fails verification is `CONNECTION_NOT_SECURE`. An OpenSSL failure (`ERR_SSL_*`), which can come after the request was written, such as `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a request that is not idempotent, such as a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent one. This includes one that comes before the write, such as `ERR_SSL_WRONG_VERSION_NUMBER` from a server that does not speak TLS, so a POST there reports `UNANSWERED` although nothing was sent.
 

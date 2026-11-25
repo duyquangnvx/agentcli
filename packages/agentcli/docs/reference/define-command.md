@@ -242,7 +242,7 @@ The Exit Classes are `failure` (exit 1), `usage` (2), `notFound` (3), `retryable
 To fail, `throw ctx.fail(code, message, options)`. `code` is typed as one of the command's declared codes, including those of the Resources it uses. The options are:
 
 - **`hint`**: what the caller should do next.
-- **`details`**: any JSON, such as `{ retryAt }`.
+- **`details`**: any JSON, such as `{ retryAt }`. Details that throw while serialised, such as a BigInt or a throwing `toJSON`, are left out of the Error Line, with a stderr line before it saying why; the code and message stay.
 - **`cause`**: the original error.
 - **`run: { command, input }`**: a command of this CLI with its typed input. It adds `Run: <command line>` to the hint.
 
