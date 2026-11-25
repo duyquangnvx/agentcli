@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -562,6 +562,81 @@ test("two pollers that both get slow_down store both increases", async () => {
     deviceCode: deviceCodeOf(1),
     interval: 15,
   });
+});
+
+const LAST_POLL = DEFAULT_WAIT_S / 5 - 1;
+
+const loginStoringOnNextSleep = (home: string, time: ReturnType<typeof fakeClock>) => {
+  const lock = join(authDir(home), "lock");
+  let holding = false;
+  const take = async (tokensMeanwhile?: string) => {
+    await writeFile(
+      lock,
+      JSON.stringify({ pid: process.pid, takenAt: time.clock.now(), id: "other-login" }),
+    );
+    if (tokensMeanwhile !== undefined) await storeTokens(home, tokensMeanwhile);
+    holding = true;
+  };
+  const clock: Clock = {
+    now: time.clock.now,
+    sleep: async (ms, signal) => {
+      if (holding) {
+        holding = false;
+        await storeTokens(home, {
+          accessToken: "secret-access-other",
+          id: "other-set",
+          afterRejection: false,
+        });
+        await rm(lock);
+      }
+      await time.clock.sleep(ms, signal);
+    },
+  };
+  return { take, clock };
+};
+
+test.each(["authorization_pending", "slow_down"] as const)(
+  "a login whose last poll gets %s while another login holds the lock to store its set returns signed-in",
+  async (last) => {
+    const { home, time, provider } = await setUp();
+    await cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: provider.fetch,
+      clock: time.clock,
+    });
+    provider.answerPolls(
+      ...Array.from({ length: LAST_POLL - 1 }, () => "authorization_pending" as const),
+      last,
+    );
+    const other = loginStoringOnNextSleep(home, time);
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      if (urlOf(input) === TOKEN_ENDPOINT && provider.polls().length === LAST_POLL)
+        await other.take();
+      return response;
+    };
+    const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: other.clock });
+    expect([r.exitCode, r.data, r.next]).toEqual([0, { state: "signed-in" }, undefined]);
+    expect(provider.polls()).toHaveLength(LAST_POLL);
+  },
+);
+
+test("a tokens.json a poll cannot read while another login holds the lock is judged under the lock, which signs in with the set that login stored", async () => {
+  const { home, time, provider } = await setUp();
+  await cli.run(LOGIN, {
+    env: { XDG_CONFIG_HOME: home },
+    fetch: provider.fetch,
+    clock: time.clock,
+  });
+  const other = loginStoringOnNextSleep(home, time);
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    if (urlOf(input) === TOKEN_ENDPOINT && provider.polls().length === 1) await other.take("{");
+    return response;
+  };
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: other.clock });
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect(provider.polls()).toHaveLength(1);
 });
 
 const errorAnswer = (error: string) => ({ status: 401, body: JSON.stringify({ error }) });
