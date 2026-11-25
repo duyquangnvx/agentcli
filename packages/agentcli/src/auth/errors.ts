@@ -34,6 +34,12 @@ export const LOGIN_DENIED = {
     "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
 } as const;
 
+export const LOGIN_CANCELLED = {
+  exit: "failure",
+  description:
+    "A logout cleared the pending sign-in while this call polled it, so the approval was not stored; run login again only if the Operator wants to sign in.",
+} as const;
+
 export const STORE_BUSY =
   "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
