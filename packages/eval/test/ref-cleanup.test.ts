@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -102,6 +102,10 @@ test(
       );
       await watched;
       expect(cancelled.result.error?.code).toBe("BATCH_CANCELLED");
+      const tmp = env.TMPDIR ?? "";
+      const [folder] = (await readdir(tmp)).filter((name) => name.startsWith(WORKTREE_PREFIX));
+      expect(folder).toBeDefined();
+      expect(await readFile(join(tmp, folder ?? "", "owner"), "utf8")).toBe(`${process.pid}\n`);
       const broken = await batch(
         ["breakStore"],
         [
@@ -190,23 +194,24 @@ const deadPid = (): number => {
 };
 
 test(
-  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's or an unowned one",
+  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's, an unowned one or one whose owner is not a pid in digits",
   async () => {
     await withClone(async (clone) => {
       const tmp = clone.env.TMPDIR ?? "";
-      const worktree = async (name: string, owner: number | null) => {
+      const worktree = async (name: string, owner: string | null) => {
         const folder = join(tmp, `${WORKTREE_PREFIX}${name}`);
         execFileSync(
           "git",
           ["worktree", "add", "--quiet", "--detach", join(folder, "tree"), "HEAD"],
           { cwd: clone.repo },
         );
-        if (owner !== null) await writeFile(join(folder, "owner"), `${owner}\n`);
+        if (owner !== null) await writeFile(join(folder, "owner"), owner);
         return folder;
       };
-      const dead = await worktree("dead", deadPid());
-      const live = await worktree("live", process.pid);
+      const dead = await worktree("dead", `${deadPid()}\n`);
+      const live = await worktree("live", `${process.pid}\n`);
       const unowned = await worktree("unowned", null);
+      const notDigits = await worktree("hex", `0x${deadPid().toString(16)}\n`);
       const { result } = await batch(
         ["pass"],
         [
@@ -227,9 +232,52 @@ test(
       expect(existsSync(dead)).toBe(false);
       expect(existsSync(join(live, "tree"))).toBe(true);
       expect(existsSync(join(unowned, "tree"))).toBe(true);
+      expect(existsSync(join(notDigits, "tree"))).toBe(true);
       const left = await clone.leftovers();
       expect(left.filter((path) => path.includes(`${WORKTREE_PREFIX}dead`))).toEqual([]);
-      expect(left).toHaveLength(4);
+      expect(left).toHaveLength(6);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+async function failingPruneGit(): Promise<string> {
+  const bin = await mkdtemp(join(tmpdir(), "prune-git-"));
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" worktree prune "*) echo "prune broke" >&2; exit 3 ;; esac
+exec ${realGit} "$@"
+`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+test(
+  "a --ref run whose git worktree prune fails logs its exit code and output, and goes on",
+  async () => {
+    await withClone(async (clone) => {
+      const pruneGit = await failingPruneGit();
+      const { result } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "without-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          "HEAD",
+          "--runs",
+          "1",
+        ],
+        { env: clone.env, path: (f) => pathWith(pruneGit, f.bin) },
+      );
+      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
+      expect(result.stderr).toContain("git worktree prune exited 3");
+      expect(result.stderr).toContain("prune broke");
     });
   },
   TEST_TIMEOUT_MS,

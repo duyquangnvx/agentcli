@@ -516,7 +516,7 @@ export const run = defineCommand({
         hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
       });
     const cancelledAt = abortTime(ctx.signal);
-    await sweepWorktrees(builder, tempBase);
+    await sweepWorktrees(builder, tempBase, log);
     const worktrees: Worktree[] = [];
     try {
       const keep = (worktree: Worktree) => worktrees.push(worktree);

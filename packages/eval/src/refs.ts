@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/pro
 import { dirname, join, posix, resolve, sep } from "node:path";
 
 import { skillFileProblem } from "@duyquangnvx/agentcli/setup";
+import { z } from "zod";
 
 import { findOnPath, killTree } from "./claude.ts";
 import { type CliManifest, manifestOf } from "./suite.ts";
@@ -11,6 +12,12 @@ import { type CliManifest, manifestOf } from "./suite.ts";
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
 const OWNER_FILE = "owner";
+const OwnerPid = z
+  .string()
+  .trim()
+  .regex(/^[1-9][0-9]*$/)
+  .transform(Number)
+  .refine(Number.isSafeInteger);
 const GIT_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 600_000;
 const OUTPUT_TAIL_LINES = 20;
@@ -366,8 +373,8 @@ async function ownerOf(folder: string): Promise<number | null> {
       return null;
     throw error;
   }
-  const pid = Number(text.trim());
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  const parsed = OwnerPid.safeParse(text);
+  return parsed.success ? parsed.data : null;
 }
 
 function isAlive(pid: number): boolean {
@@ -392,7 +399,11 @@ async function leftByDeadBatch(folder: string): Promise<boolean> {
  * Removes the worktree folders in `tempBase` whose owning process has died, then prunes git's entries whose folder
  * is gone. A folder with no readable owner is kept, since its batch may still be running.
  */
-export async function sweepWorktrees(builder: Builder, tempBase: string): Promise<void> {
+export async function sweepWorktrees(
+  builder: Builder,
+  tempBase: string,
+  log: (message: string) => void,
+): Promise<void> {
   if (builder.kind === "none") return;
   const folders = (await readdir(tempBase))
     .filter((name) => name.startsWith(WORKTREE_PREFIX))
@@ -402,7 +413,10 @@ export async function sweepWorktrees(builder: Builder, tempBase: string): Promis
       if (await leftByDeadBatch(folder)) await rm(folder, { recursive: true, force: true });
     }),
   );
-  await git(builder.tools, ["worktree", "prune"]);
+  const pruned = await git(builder.tools, ["worktree", "prune"]);
+  if (pruned.code !== 0) {
+    log(`git worktree prune exited ${pruned.code ?? "by a signal"}: ${tail(pruned)}`);
+  }
 }
 
 async function adminDirsOf(tools: Tools, tree: string): Promise<string[]> {
