@@ -26,7 +26,7 @@ import {
   TOKEN,
   whenHanging,
 } from "./eval-batch.ts";
-import { type FakeClaude, fakeClaude } from "./fake-claude.ts";
+import { fakeClaude } from "./fake-claude.ts";
 
 // The last commit before the example moved to examples/todo, and one after it whose example has no `remove`.
 const PRE_REWRITE = "34bc5a1";
@@ -305,6 +305,22 @@ exec ${realPnpm} "$@"
 
 const pathWith = (...bins: string[]) => [...bins, process.env.PATH ?? ""].join(":");
 
+const SLOW_REMOVE_S = 5;
+const realGit = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
+
+async function slowRemoveGit(): Promise<string> {
+  const bin = await mkdtemp(join(tmpdir(), "slow-git-"));
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" worktree remove "*) sleep ${SLOW_REMOVE_S} ;; esac
+exec ${realGit} "$@"
+`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
 test(
   "a ref whose install fails stops the batch with REF_BUILD_FAILED naming it, before any run, and every worktree is removed",
   async () => {
@@ -380,20 +396,23 @@ test(
       await watched;
       expect(result.error?.code).toBe("BATCH_CANCELLED");
       expect(await fake.started()).toEqual([]);
-      expect(await clone.leftovers()).toEqual([]);
+      await eventually(
+        async () => (await clone.leftovers()).length === 0,
+        "the cancelled batch's worktree is removed",
+      );
     });
   },
   TEST_TIMEOUT_MS,
 );
 
 test(
-  "a batch cancelled during its runs, or ended with a run the harness cannot score, removes the worktrees",
+  "a batch cancelled during its runs fails BATCH_CANCELLED even when removing its worktree is slow, and the next run removes what it left",
   async () => {
     await withClone(async (clone) => {
       const abort = new AbortController();
       let watched: Promise<void> = Promise.resolve();
       const { env } = clone;
-      const path = (f: FakeClaude) => pathWith(f.bin);
+      const slowGit = await slowRemoveGit();
       const cancelled = await batch(
         ["hang"],
         [
@@ -410,7 +429,7 @@ test(
         ],
         {
           env,
-          path,
+          path: (f) => pathWith(slowGit, f.bin),
           signal: (fake) => {
             watched = whenHanging(fake, 1).then(() => abort.abort("SIGINT"));
             return abort.signal;
@@ -419,7 +438,6 @@ test(
       );
       await watched;
       expect(cancelled.result.error?.code).toBe("BATCH_CANCELLED");
-      expect(await clone.leftovers()).toEqual([]);
       const broken = await batch(
         ["breakStore"],
         [
@@ -434,11 +452,44 @@ test(
           "--runs",
           "1",
         ],
-        { env, path },
+        { env, path: (f) => pathWith(f.bin) },
       );
       expect(broken.result.data).toMatchObject({ runs: 1, errors: 1 });
       const [run] = await broken.fake.started();
       expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
+      expect(await clone.leftovers()).toEqual([]);
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a --ref run first removes the worktrees an earlier batch left in TMPDIR, folder and git's entry",
+  async () => {
+    await withClone(async (clone) => {
+      const left = join(clone.env.TMPDIR ?? "", `${WORKTREE_PREFIX}left`);
+      execFileSync("git", ["worktree", "add", "--quiet", "--detach", join(left, "tree"), "HEAD"], {
+        cwd: clone.repo,
+      });
+      expect(await clone.leftovers()).toHaveLength(2);
+      const { result } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "without-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          "HEAD",
+          "--runs",
+          "1",
+        ],
+        { env: clone.env, path: (f) => pathWith(f.bin) },
+      );
+      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
+      expect(existsSync(left)).toBe(false);
       expect(await clone.leftovers()).toEqual([]);
     });
   },

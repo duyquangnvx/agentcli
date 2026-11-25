@@ -353,6 +353,18 @@ export async function buildRefs(
   return { kind: "built", trees };
 }
 
+/** Removes the worktree folders earlier batches left in `tempBase`, then prunes git's entries whose folder is gone. */
+export async function sweepWorktrees(builder: Builder, tempBase: string): Promise<void> {
+  if (builder.kind === "none") return;
+  const names = await readdir(tempBase);
+  await Promise.all(
+    names
+      .filter((name) => name.startsWith(WORKTREE_PREFIX))
+      .map((name) => rm(join(tempBase, name), { recursive: true, force: true })),
+  );
+  await git(builder.tools, ["worktree", "prune"]);
+}
+
 async function adminDirsOf(tools: Tools, tree: string): Promise<string[]> {
   const common = await git(tools, ["rev-parse", "--git-common-dir"]);
   if (common.code !== 0) return [];
