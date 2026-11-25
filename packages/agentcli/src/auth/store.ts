@@ -50,6 +50,11 @@ export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
 
 const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
 
+const TokenEndpointsSchema = z.object({
+  tokenEndpoint: ServerUrl,
+  revocationEndpoint: ServerUrl.optional(),
+});
+
 const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   id: z.string().min(1),
   accessToken: z.string().regex(BEARER_TOKEN),
@@ -57,7 +62,7 @@ const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   issuedAt: EpochMs.optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
-  endpoints: z.object({ tokenEndpoint: ServerUrl, revocationEndpoint: ServerUrl.optional() }),
+  endpoints: TokenEndpointsSchema,
 });
 
 /** A device flow in progress (RFC 8628 §3.2): its codes, when it expires and how many seconds apart to poll. */
@@ -68,6 +73,7 @@ export interface DeviceFlow {
   readonly verificationUriComplete?: string | undefined;
   readonly expiresAt: number;
   readonly interval: number;
+  readonly endpoints: TokenEndpoints;
 }
 
 const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
@@ -77,7 +83,20 @@ const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
   verificationUriComplete: ServerUrl.optional(),
   expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
   interval: z.number().positive(),
+  endpoints: TokenEndpointsSchema,
 });
+
+/** Where a server's store is: its folder, and the origin it is keyed by, the only one a stored token endpoint may be on. */
+export interface StoreAt {
+  readonly dir: string;
+  readonly origin: string;
+}
+
+const onOrigin = <T extends { readonly endpoints: TokenEndpoints }>(
+  schema: z.ZodType<T>,
+  origin: string,
+): z.ZodType<T> =>
+  schema.refine((value) => new URL(value.endpoints.tokenEndpoint).origin === origin);
 
 /** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
 export type StoreFile<T> =
@@ -152,23 +171,25 @@ export interface TokenStore extends StoreReader {
   repair(): Promise<string[]>;
 }
 
-export function readStore(dir: string, unreadable: () => CliError): StoreReader {
+export function readStore({ dir, origin }: StoreAt, unreadable: () => CliError): StoreReader {
+  const tokenSet = onOrigin(TokenSetSchema, origin);
+  const deviceFlow = onOrigin(DeviceFlowSchema, origin);
   const read = async <T>(name: string, schema: z.ZodType<T>): Promise<T | null> => {
     const file = await inspectFile(dir, name, schema);
     if (file.kind === "damaged") throw unreadable();
     return file.kind === "found" ? file.value : null;
   };
   return {
-    tokens: () => read(TOKENS_FILE, TokenSetSchema),
-    device: () => read(DEVICE_FILE, DeviceFlowSchema),
+    tokens: () => read(TOKENS_FILE, tokenSet),
+    device: () => read(DEVICE_FILE, deviceFlow),
     mayHoldTokens: async () =>
       !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: async () => {
       const folder = await storeFolder(dir);
       return {
         folder,
-        tokens: await inspectFile(dir, TOKENS_FILE, TokenSetSchema),
-        device: await inspectFile(dir, DEVICE_FILE, DeviceFlowSchema),
+        tokens: await inspectFile(dir, TOKENS_FILE, tokenSet),
+        device: await inspectFile(dir, DEVICE_FILE, deviceFlow),
         lockDamaged: folder === "folder" && (await lockDamaged(dir)),
       };
     },
@@ -176,10 +197,11 @@ export function readStore(dir: string, unreadable: () => CliError): StoreReader 
 }
 
 export function openStore(
-  dir: string,
+  at: StoreAt,
   { unreadable, busy }: StoreFailures,
   { clock, signal }: StoreCall,
 ): TokenStore {
+  const { dir } = at;
   const write = async (name: string, value: TokenSet | DeviceFlow): Promise<void> => {
     await ensureDir(dir, unreadable);
     await replaceWith(dir, name, JSON.stringify(value));
@@ -199,7 +221,7 @@ export function openStore(
     };
   };
   return {
-    ...readStore(dir, unreadable),
+    ...readStore(at, unreadable),
     locked: async (work, lockSignal = signal) => {
       try {
         return await withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {

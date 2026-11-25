@@ -28,7 +28,7 @@ import {
 import { openStore, type TokenSet } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
-import { authDir, cli, EPOCH_MS, fakeClock, PROD_ENDPOINTS, scratch } from "./fixture.ts";
+import { authDir, cli, EPOCH_MS, fakeClock, PROD, PROD_ENDPOINTS, scratch } from "./fixture.ts";
 
 // Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.
 
@@ -95,7 +95,11 @@ const steppedClock = () => {
 };
 
 const storeIn = (dir: string) =>
-  openStore(dir, { unreadable, busy }, { clock: fakeClock().clock, signal: never });
+  openStore(
+    { dir, origin: PROD },
+    { unreadable, busy },
+    { clock: fakeClock().clock, signal: never },
+  );
 
 const writeTokens = (dir: string, set: TokenSet): Promise<void> =>
   storeIn(dir).locked((writer) => writer.writeTokens(set));

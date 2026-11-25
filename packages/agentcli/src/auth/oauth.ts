@@ -13,7 +13,7 @@ import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./er
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { type OAuthMetadata, type Server, serverOf } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
 import { readStore } from "./store.ts";
 
 export type { OAuthMetadata } from "./server.ts";
@@ -110,7 +110,7 @@ export function oauth<E extends z.ZodObject>({
         };
       }
       const tokens = await storedAuth({
-        dir: storeDir(ctx.cli, ctx.env, picked),
+        at: storeAt(ctx.cli, ctx.env, picked),
         clientId,
         fetch: ctx.fetch,
         clock: ctx.clock,
@@ -157,7 +157,7 @@ export function oauth<E extends z.ZodObject>({
       if (variableIn(ctx.env, tokenEnv) !== undefined) {
         return { signedIn: true, server: origin, source: "env" };
       }
-      const store = readStore(storeDir(ctx.cli, ctx.env, ctx.server), () =>
+      const store = readStore(storeAt(ctx.cli, ctx.env, ctx.server), () =>
         ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
       );
       const stored = await store.tokens();

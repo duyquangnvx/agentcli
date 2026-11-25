@@ -108,6 +108,7 @@ test("a device.json whose verificationUri is not an https URL is a damaged store
       verificationUri: "http://id.example.com/activate",
       expiresAt: EPOCH_MS + 900_000,
       interval: 5,
+      endpoints: PROD_ENDPOINTS,
     }),
   );
   const r = await run();

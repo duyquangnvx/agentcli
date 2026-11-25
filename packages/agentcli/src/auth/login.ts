@@ -11,7 +11,7 @@ import {
 import { type PollAnswer, pollDeviceFlow, SLOW_DOWN_S, startDeviceFlow } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import type { Server, ServerResource } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
 import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
@@ -82,7 +82,7 @@ export function loginCommand({ clientId, scope, server, logout }: LoginOptions):
 
   const store = (ctx: Ctx) => {
     const tokenStore = openStore(
-      storeDir(ctx.cli, ctx.env, ctx.server),
+      storeAt(ctx.cli, ctx.env, ctx.server),
       {
         unreadable: (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CliError, type Command, ConfigDirEnv, type Context, defineCommand } from "../index.ts";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
 import type { Server, ServerResource } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
+import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
 import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { form, post } from "./token-endpoint.ts";
 
@@ -46,13 +46,13 @@ export function logoutCommand({ clientId, server }: LogoutOptions): Command {
   type Ctx = Context<LogoutErrors, StoreEnv> & { readonly server: Server };
 
   const storeOf = (ctx: Ctx) => {
-    const dir = storeDir(ctx.cli, ctx.env, ctx.server);
+    const at = storeAt(ctx.cli, ctx.env, ctx.server);
     return openStore(
-      dir,
+      at,
       {
         unreadable: (): CliError =>
           ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-            hint: `Remove what is not a plain file in ${dir} by hand, then run logout again.`,
+            hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
           }),
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
       },

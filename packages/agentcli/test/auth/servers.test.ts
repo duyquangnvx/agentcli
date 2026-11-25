@@ -103,7 +103,16 @@ test.each([
   ["https://my_host.example.com", "https_my%5Fhost.example.com"],
 ])("the server at %s keeps its Token Set in auth/%s", async (origin, folder) => {
   const home = await scratch();
-  await storeTokens(home, { accessToken: "stored-1", id: "set-1", afterRejection: false }, folder);
+  await storeTokens(
+    home,
+    {
+      accessToken: "stored-1",
+      id: "set-1",
+      afterRejection: false,
+      endpoints: { tokenEndpoint: `${origin}/token` },
+    },
+    folder,
+  );
   const r = await cli.run(["token"], { env: { XDG_CONFIG_HOME: home, [SERVER_ENV]: origin } });
   expect(r.data).toEqual({ token: "stored-1" });
 });
@@ -208,4 +217,62 @@ test("a server whose host is as long as DNS allows gets a store folder of at mos
   for (const name of await readdir(join(authDir(home), ".."))) {
     expect(name.length).toBeLessThanOrEqual(100);
   }
+});
+
+const STAGING_FOLDER = "https_id.staging.example.com";
+
+test("a Token Set in a server's folder that records another origin's token endpoint is unreadable, and nothing is sent there", async () => {
+  const { home, servers, run } = await setUp();
+  await storeTokens(home, {
+    accessToken: "secret-access-prod",
+    refreshToken: "secret-refresh-prod",
+    expiresAt: servers.time.clock.now() - 1,
+    id: "set-1",
+    afterRejection: false,
+    endpoints: { tokenEndpoint: `${STAGING}/token`, revocationEndpoint: `${STAGING}/revoke` },
+  });
+  expect((await run(["token"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect((await run(["auth", "status"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect((await run(["auth", "logout"])).data).toEqual({ revoked: false, cleared: true });
+  expect(servers.at(STAGING).requests).toEqual([]);
+  expect(servers.at(PROD).requests).toEqual([]);
+});
+
+test("a prod Token Set copied into staging's folder is unreadable there, and its token never reaches a command against staging", async () => {
+  const { home, servers, run } = await setUp();
+  await storeTokens(
+    home,
+    { accessToken: "secret-access-prod", id: "set-1", afterRejection: false },
+    STAGING_FOLDER,
+  );
+  const r = await run(["token"], STAGING);
+  expect(r.error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect(r.stdout + r.stderr).not.toContain("secret-access-prod");
+  expect(servers.at(STAGING).requests).toEqual([]);
+});
+
+test("a pending sign-in polls the token endpoint it started with, also when the env now names another path", async () => {
+  const { servers, run } = await signedInToSplit();
+  await run(["logout"]);
+  expect((await run(["login"])).data).toMatchObject({ state: "pending" });
+  servers.at(PROD).approve();
+  const r = await run(["login"], { ACME_TOKEN_PATH: "/alternate-token" });
+  expect(r.data).toEqual({ state: "signed-in" });
+  expect(servers.at(PROD).requests.filter(({ url }) => url.endsWith("/alternate-token"))).toEqual(
+    [],
+  );
+});
+
+test("a sign-in records the revocation endpoint its flow started with, not one the env names when it is approved", async () => {
+  const { servers, run } = await signedInToSplit();
+  await run(["logout"]);
+  await run(["login"]);
+  servers.at(PROD).approve();
+  expect((await run(["login"], { ACME_REVOKE: STAGING })).data).toEqual({ state: "signed-in" });
+  expect((await run(["logout"], { ACME_REVOKE: STAGING })).data).toEqual({
+    revoked: true,
+    cleared: true,
+  });
+  expect(servers.at(STAGING).requests).toEqual([]);
+  expect(servers.at(PROD).revocations()).toHaveLength(2);
 });

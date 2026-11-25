@@ -64,6 +64,12 @@ export async function startDeviceFlow(call: ProviderCall, client: Client): Promi
       : { verificationUriComplete: flow.verification_uri_complete }),
     expiresAt: timeIn(call, flow.expires_in),
     interval: flow.interval ?? DEFAULT_INTERVAL_S,
+    endpoints: {
+      tokenEndpoint: client.tokenEndpoint,
+      ...(client.revocationEndpoint === undefined
+        ? {}
+        : { revocationEndpoint: client.revocationEndpoint }),
+    },
   };
 }
 
@@ -78,7 +84,7 @@ export async function pollDeviceFlow(
     call,
     await post(
       call.fetch,
-      client.tokenEndpoint,
+      flow.endpoints.tokenEndpoint,
       form({ grant_type: DEVICE_GRANT, device_code: flow.deviceCode, client_id: client.clientId }),
       timeoutMs,
     ),
@@ -86,15 +92,7 @@ export async function pollDeviceFlow(
   if (answer.ok) {
     return {
       kind: "approved",
-      set: tokenSetOf(call, answer.body, {
-        afterRejection: false,
-        endpoints: {
-          tokenEndpoint: client.tokenEndpoint,
-          ...(client.revocationEndpoint === undefined
-            ? {}
-            : { revocationEndpoint: client.revocationEndpoint }),
-        },
-      }),
+      set: tokenSetOf(call, answer.body, { afterRejection: false, endpoints: flow.endpoints }),
     };
   }
   switch (answer.error) {

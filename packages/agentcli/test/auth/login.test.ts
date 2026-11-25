@@ -67,6 +67,7 @@ test("a login that planned start returns the flow another call stored since its 
     verificationUri: VERIFICATION_URI,
     expiresAt: time.clock.now() + 900_000,
     interval: 5,
+    endpoints: PROD_ENDPOINTS,
   };
   let landed = false;
   // login's first clock read is plan judging the expired flow; another call's fresh flow lands right after it.
@@ -356,6 +357,7 @@ test("expired_token when device.json already holds a different flow returns pend
     verificationUri: VERIFICATION_URI,
     expiresAt: EPOCH_MS + 900_000,
     interval: 5,
+    endpoints: PROD_ENDPOINTS,
   };
   // Another login started a new flow while this one's poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {

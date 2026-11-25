@@ -10,11 +10,12 @@ import { oauth } from "../../src/auth/index.ts";
 import { createCli } from "../../src/index.ts";
 import {
   authDir,
-  CLI_NAME,
   cli,
+  CLI_NAME,
   EPOCH_MS,
   fakeClock,
   PROD,
+  PROD_ENDPOINTS,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -65,6 +66,7 @@ const storeFlow = async (home: string): Promise<void> => {
       verificationUri: "https://id.example.com/activate",
       expiresAt: EPOCH_MS + 900_000,
       interval: 5,
+      endpoints: PROD_ENDPOINTS,
     }),
   );
 };

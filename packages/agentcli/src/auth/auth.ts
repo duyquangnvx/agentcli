@@ -1,5 +1,5 @@
 import { CliError, type Clock, type CtxFetch } from "../index.ts";
-import { openStore, type StoreWriter, type TokenSet } from "./store.ts";
+import { openStore, type StoreAt, type StoreWriter, type TokenSet } from "./store.ts";
 import { type RefreshClient, refreshTokenSet } from "./token-endpoint.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
@@ -34,7 +34,7 @@ interface AuthFailures {
 }
 
 export interface StoredAuthOptions {
-  readonly dir: string;
+  readonly at: StoreAt;
   readonly clientId: string;
   readonly fetch: CtxFetch;
   readonly clock: Clock;
@@ -44,7 +44,7 @@ export interface StoredAuthOptions {
 
 /** `auth` for the Token Set in the store: refreshed under the lock, after reading it again, whenever it nears expiry. */
 export async function storedAuth({
-  dir,
+  at,
   clientId,
   fetch,
   clock,
@@ -52,7 +52,7 @@ export async function storedAuth({
   fail,
 }: StoredAuthOptions): Promise<Tokens> {
   const provider = { fetch, clock, invalid: fail.invalid };
-  const store = openStore(dir, fail, { clock, signal });
+  const store = openStore(at, fail, { clock, signal });
   // A token that lives less than twice the margin is refreshed halfway, not on every call.
   const marginOf = ({ expiresAt, issuedAt }: TokenSet & { expiresAt: number }): number =>
     issuedAt === undefined
