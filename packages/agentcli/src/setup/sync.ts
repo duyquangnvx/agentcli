@@ -22,7 +22,7 @@ import {
   assertShipped,
   type Claim,
   hashOf,
-  clearStaged,
+  clearLeftovers,
   discardAside,
   linksTo,
   placeCopy,
@@ -337,6 +337,17 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
+export async function clearLeftoversOf(
+  declared: readonly SkillPlace[],
+  record: SkillsRecord | null,
+): Promise<void> {
+  const owned = new Set([
+    ...declared.flatMap(({ copy, links }) => [copy, ...links]),
+    ...Object.values(record?.skills ?? {}).flatMap(pathsOf),
+  ]);
+  for (const path of owned) await clearLeftovers(path);
+}
+
 export async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
@@ -346,11 +357,6 @@ export async function applySync(
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.adopt, ...changes.replace];
   await assertShipped(declared);
-  const touched = [
-    ...changes.remove.flatMap(({ paths }) => paths),
-    ...declared.flatMap(({ copy, links }) => [copy, ...links]),
-  ];
-  for (const path of touched) await clearStaged(path);
   let current: SkillsRecord = {
     ...changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD),
     version: null,
