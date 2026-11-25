@@ -42,6 +42,12 @@ A: The user approves the spec and every merge.
 - `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`. Its options are the call's surroundings: `env` (default empty), `envFile` (unset, none is read), `stdin` for `--input -`, and `isTTY: true` for the text a person reads. `examples/todo/test/todo.test.ts` shows it.
 - `pnpm test:pack` installs the packed tarball in a scratch project, then type-checks and imports each entry. `pnpm pack --dry-run` in `packages/agentcli` lists the files it ships; the release adds the root `CHANGELOG.md` to the tarball.
 
+## Agent skills
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
 ## Issues
 
 Issues opened under `.scratch/` before the move to the Issue hub stay there until done.
