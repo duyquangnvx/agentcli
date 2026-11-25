@@ -30,6 +30,7 @@ import {
   type SignalName,
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
+import { fetchThroughEnvProxy } from "./proxy.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
@@ -434,7 +435,9 @@ export function createCli(config: CliConfig): Cli {
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),
-            fetch,
+            fetch: fetchThroughEnvProxy(process.env, (message) =>
+              process.stderr.write(`${message}\n`),
+            ),
             signal: cancel.signal,
             replaced: new Map(),
             clock: systemClock,

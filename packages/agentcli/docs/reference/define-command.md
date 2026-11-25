@@ -280,7 +280,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 
 ### ctx.fetch
 
-`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+`ctx.fetch(url, init)` takes a `string` or `URL`, not a `Request`, and the `init` that `fetch` takes, without `signal`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe. Under `main()` it goes through the proxy `HTTPS_PROXY` or `HTTP_PROXY` names, except for the hosts in `NO_PROXY`, and a proxy variable that is not a URL fails it as `ENV_INVALID`; see [cli.main](create-cli.md#climain).
 
 | What happened | Outcome |
 |---|---|
@@ -334,7 +334,7 @@ A request is idempotent when sending it twice leaves the server as sending it on
 
 A 429 or 5xx never reaches this code, because `ctx.fetch` has already failed the call with `UNAVAILABLE` or `UNANSWERED`. [Test a CLI](../guides/test-a-cli.md#fake-the-api) shows how to fake the API.
 
-A redirect is followed only for an idempotent request. For any other request the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
+A redirect is followed only for an idempotent request whose body is not a stream (a `ReadableStream` or an async iterable), since a stream cannot be sent again. For any other request the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
 
 `ctx.fetch` sends `User-Agent: <name>/<version> agentcli/<version>`, the CLI's name and version from `ctx.cli` and then agentcli's, unless the request sets its own `User-Agent`. When the CLI's name or version is not an RFC 9110 token, such as a name with a space or a non-ASCII letter, it sends `agentcli/<version>` alone. A server can tell from it that a CLI is too old for its API. HTTP has no standard answer for that, so read your server's own and `throw cliTooOld(ctx.cli, minimum)`, best in the Resource that wraps `ctx.fetch`. It fails `CLI_TOO_OLD` (exit 1) without declaring the code, with `details: { minimum, current }` and a hint to update the CLI and re-run: with its `update` command where it was installed with setup, or `npx -y <package>@latest` with the package `ctx.cli.packageName` names. A CLI created with `version` has no package name, so its hint names only `update`:
 

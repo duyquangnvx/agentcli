@@ -1,3 +1,5 @@
+import http from "node:http";
+
 import { test } from "vitest";
 
 const MODES_DENY_ACCESS = process.platform !== "win32" && process.getuid?.() !== 0;
@@ -13,3 +15,8 @@ export const testWithSignals = test.skipIf(process.platform === "win32");
 
 // oxlint-disable-next-line vitest/no-disabled-tests -- checkConformance rejects win32, as docs/reference/testkit.md states.
 export const testWithTestkit = test.skipIf(process.platform === "win32");
+
+const HAS_PROXY_FROM_ENV = "setGlobalProxyFromEnv" in http;
+
+// oxlint-disable-next-line vitest/no-disabled-tests, vitest/valid-title -- Node before 24.14 has no http.setGlobalProxyFromEnv, which honouring HTTPS_PROXY rests on; valid-title reads runIf's condition as a title.
+export const testWithProxyFromEnv = test.runIf(HAS_PROXY_FROM_ENV);

@@ -1,5 +1,5 @@
 import agentcli from "../package.json" with { type: "json" };
-import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
+import { BUG_HINT, CliError, errnoOf, frameworkError } from "./errors.ts";
 import type { CliInfo } from "./package.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
@@ -83,6 +83,21 @@ function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): S
 // undici rejects a network failure as a TypeError whose cause holds the socket error.
 const isNetworkError = (error: unknown): error is TypeError =>
   error instanceof TypeError && error.cause !== undefined;
+
+const MAX_CAUSE_DEPTH = 8;
+
+function codesAlongCauseChain(cause: unknown): readonly string[] {
+  const codes: string[] = [];
+  const seen = new Set<unknown>();
+  let current = cause;
+  while (current instanceof Error && !seen.has(current) && seen.size < MAX_CAUSE_DEPTH) {
+    seen.add(current);
+    const code = errnoOf(current);
+    if (code !== undefined) codes.push(code);
+    current = current.cause;
+  }
+  return codes;
+}
 
 interface Failure {
   readonly cause?: unknown;
@@ -174,6 +189,10 @@ function sizeOf(body: RequestInit["body"] | File): number {
   return 0;
 }
 
+const isStream = (body: RequestInit["body"]): boolean =>
+  body instanceof ReadableStream ||
+  (typeof body === "object" && body !== null && Symbol.asyncIterator in body);
+
 const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
 
@@ -186,15 +205,16 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
       : `did not answer within ${deadline.timeoutMs} ms`;
     return unanswered(request, why, { cause: error });
   }
+  if (error instanceof CliError) return error;
   // undici's own message can quote the whole URL, credentials and query included.
   if (!isNetworkError(error)) {
     return new Error(`${request.target} could not be sent.`, { cause: error });
   }
-  const code = errnoOf(error.cause);
-  if (code !== undefined && NOT_CONNECTED.has(code)) {
+  const codes = codesAlongCauseChain(error.cause);
+  if (codes.some((code) => NOT_CONNECTED.has(code))) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && UNTRUSTED.has(code)) return notSecure(request.target, error);
+  if (codes.some((code) => UNTRUSTED.has(code))) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 
@@ -242,8 +262,8 @@ export function createFetch(
     const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
     const deadline: Deadline = { signal, cancelled, timeoutMs };
-    // Following a redirect resends or replaces a write that may already be applied, so the command decides.
-    const redirect = request.idempotent ? rest.redirect : "manual";
+    // Following a redirect resends or replaces a write that may already be applied, and a stream body cannot be resent (Fetch standard, HTTP-redirect fetch), so the command decides.
+    const redirect = request.idempotent && !isStream(rest.body) ? rest.redirect : "manual";
     let response: Response;
     try {
       const headers = withUserAgent(rest.headers, userAgent);

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 
 import { expect, test } from "vitest";
@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { type CtxFetch, createCli, defineCommand, type FetchInit } from "../src/index.ts";
 import { urlOf } from "./fetch-input.ts";
+import { type Handler, listening, withServer } from "./local-server.ts";
 
 const URL_BASE = "https://api.example.com";
 
@@ -193,28 +194,6 @@ test("a body that stalls mid-stream fails at the deadline", async () => {
   const r = await cli.run(["send", "POST", "/me/feed"], { fetch: stalls });
   expect(r.error?.code).toBe("UNANSWERED");
 });
-
-type Handler = Parameters<typeof createServer>[1];
-
-/** `server` listening on a free local port, closed once `use` ends. */
-async function listening<T>(
-  server: Server | HttpsServer,
-  scheme: "http" | "https",
-  use: (origin: string) => Promise<T>,
-): Promise<T> {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("The server has no port.");
-  try {
-    return await use(`${scheme}://127.0.0.1:${address.port}`);
-  } finally {
-    server.closeAllConnections();
-    server.close();
-  }
-}
-
-const withServer = <T>(handle: Handler, use: (origin: string) => Promise<T>): Promise<T> =>
-  listening(createServer(handle), "http", use);
 
 const sendTo = createCli({
   name: "api",
