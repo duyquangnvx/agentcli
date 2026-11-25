@@ -73,7 +73,7 @@ An opaque string a List Command returns when more items remain, and takes back a
 _Avoid_: page token, offset, truncation
 
 **Unanswered Request**:
-A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
+A request that is not idempotent, such as a POST or PATCH not marked `idempotent`, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
 _Avoid_: failed request, lost request
 
 **Operator**:

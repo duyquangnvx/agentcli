@@ -280,14 +280,14 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 
 ### ctx.fetch
 
-`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
 
 | What happened | Outcome |
 |---|---|
 | Any status other than those below | Returned to your code. Handle 4xx yourself, for example by turning 404 into your own `notFound` code. |
 | 429 or 503 | `UNAVAILABLE` (exit 4, retryable), with `details.retryAt` from `Retry-After` when the server sent it. |
-| Another 5xx, a timeout, or a lost connection, for `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE` | `UNAVAILABLE` (exit 4): re-sending is safe. |
-| The same for `POST`, `PATCH` or another non-idempotent method | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
+| Another 5xx, a timeout, or a lost connection, for an idempotent request | `UNAVAILABLE` (exit 4): re-sending is safe. |
+| The same for a request that is not idempotent | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
 | The connection never opened | `UNAVAILABLE` (exit 4). |
 | The certificate or TLS handshake failed before the request was written, on the first request or a followed redirect | `CONNECTION_NOT_SECURE` (exit 1): re-running is safe, but fails the same way until the certificate verifies. A TLS failure after the request was written counts as a lost connection. |
 | The call was cancelled while the request was in flight | The same as a timeout. |
@@ -329,6 +329,8 @@ export const current = defineCommand({
 });
 ```
 
+A request is idempotent when sending it twice leaves the server as sending it once would (RFC 9110). By default the method decides: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE` are, `POST`, `PATCH` and any other method are not. Set `idempotent: true` on a request the server applies once however often it arrives, such as a `POST` that carries an `Idempotency-Key` you set, so that a lost answer fails `UNAVAILABLE` instead of `UNANSWERED`. Set `idempotent: false` on a `PUT` or `DELETE` the server does not treat so. `ctx.fetch` still sends the request once either way. In `plan`, an idempotent `POST` still fails `UNSAFE_METHOD_IN_PLAN`: idempotent is not read-only. A CLI whose writes are all idempotent sets it in the Resource that wraps `ctx.fetch`.
+
 A 429 or 5xx never reaches this code, because `ctx.fetch` has already failed the call with `UNAVAILABLE` or `UNANSWERED`. [Test a CLI](../guides/test-a-cli.md#fake-the-api) shows how to fake the API.
 
-A redirect is followed only for idempotent methods. For any other method the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
+A redirect is followed only for an idempotent request. For any other request the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.

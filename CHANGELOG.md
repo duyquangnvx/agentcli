@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `ctx.fetch` takes `idempotent` on each request. `true` marks a request the server applies once however often it arrives, so a timeout, lost connection or 5xx fails `UNAVAILABLE` (exit 4, re-run is safe) instead of `UNANSWERED`, and a redirect is followed; `false` marks a `PUT` or `DELETE` as not idempotent, so it fails `UNANSWERED` and its redirect returns to the command. Unset, the method decides as before. `ctx.fetch` still sends the request once, adds no `Idempotency-Key` header, and `plan` still refuses any method that is not read-only.
+
 ### Changed
 
 - **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas (not for an array of objects or JSON), or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.

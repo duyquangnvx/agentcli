@@ -5,7 +5,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from "n
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type CtxFetch, createCli, defineCommand } from "../src/index.ts";
+import { type CtxFetch, createCli, defineCommand, type FetchInit } from "../src/index.ts";
 import { urlOf } from "./fetch-input.ts";
 
 const URL_BASE = "https://api.example.com";
@@ -28,13 +28,15 @@ const send = defineCommand({
   input: z.object({
     method: z.string().describe("HTTP method"),
     path: z.string().describe("Path to send to"),
+    idempotent: z.boolean().optional().describe("Mark the request safe or unsafe to resend"),
   }),
   positionals: ["method", "path"],
   examples: [{ input: { method: "POST", path: "/me/feed" } }],
-  async run(input, ctx) {
+  async run({ idempotent, ...input }, ctx) {
     const response = await ctx.fetch(`${URL_BASE}${input.path}`, {
       method: input.method,
       timeoutMs: DEADLINE_MS,
+      ...(idempotent === undefined ? {} : { idempotent }),
     });
     return { status: response.status };
   },
@@ -93,6 +95,24 @@ test.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])(
   },
 );
 
+test.each(["POST", "PATCH"])(
+  "a dropped connection on a %s marked idempotent fails exit 4 UNAVAILABLE, since re-running it is safe",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me/feed", "--idempotent"], { fetch: dropped });
+    expect(r.exitCode).toBe(4);
+    expect(r.error).toMatchObject({ code: "UNAVAILABLE", retryable: true });
+  },
+);
+
+test.each(["PUT", "DELETE"])(
+  "a dropped connection on a %s marked not idempotent fails exit 1 UNANSWERED",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me", "--no-idempotent"], { fetch: dropped });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({ code: "UNANSWERED", retryable: false });
+  },
+);
+
 test.each([429, 503])(
   "a %i fails exit 4 UNAVAILABLE even for a POST, since the server turned it away",
   async (status) => {
@@ -109,6 +129,17 @@ test("another 5xx is UNANSWERED for a POST and UNAVAILABLE for a GET", async () 
   const read = await cli.run(["send", "GET", "/me"], { fetch: answering(500) });
   expect(read.exitCode).toBe(4);
   expect(read.error?.code).toBe("UNAVAILABLE");
+});
+
+test("another 5xx is UNAVAILABLE for a POST marked idempotent and UNANSWERED for a PUT marked not", async () => {
+  const post = await cli.run(["send", "POST", "/me/feed", "--idempotent"], {
+    fetch: answering(502),
+  });
+  expect(post.exitCode).toBe(4);
+  expect(post.error?.code).toBe("UNAVAILABLE");
+  const put = await cli.run(["send", "PUT", "/me", "--no-idempotent"], { fetch: answering(500) });
+  expect(put.exitCode).toBe(1);
+  expect(put.error?.code).toBe("UNANSWERED");
 });
 
 test("a 4xx other than 429 returns to the command", async () => {
@@ -194,13 +225,15 @@ const sendTo = createCli({
       input: z.object({
         method: z.string().describe("HTTP method"),
         url: z.string().describe("Where to send it"),
+        idempotent: z.boolean().optional().describe("Mark the request safe or unsafe to resend"),
       }),
       positionals: ["method", "url"],
       examples: [{ input: { method: "GET", url: "http://localhost/" } }],
-      async run(input, ctx) {
+      async run({ idempotent, ...input }, ctx) {
         const response = await ctx.fetch(input.url, {
           method: input.method,
           timeoutMs: DEADLINE_MS,
+          ...(idempotent === undefined ? {} : { idempotent }),
         });
         return {
           status: response.status,
@@ -286,7 +319,7 @@ test("the thrown error keeps the underlying error as its cause", async () => {
   expect(seen[0]).toBeInstanceOf(TypeError);
 });
 
-const publishing = (planMethod: string) =>
+const publishing = (planMethod: string, planInit: FetchInit = {}) =>
   createCli({
     name: "api",
     version: "1.0.0",
@@ -298,7 +331,7 @@ const publishing = (planMethod: string) =>
         effect: "write",
         examples: [{ input: {} }],
         async plan(_input, ctx) {
-          await ctx.fetch(`${URL_BASE}/plan?token=${SECRET}`, { method: planMethod });
+          await ctx.fetch(`${URL_BASE}/plan?token=${SECRET}`, { ...planInit, method: planMethod });
           return {};
         },
         async apply(_changes, ctx) {
@@ -330,6 +363,15 @@ test.each([[["publish"]], [["publish", "--dry-run"]]])(
     expect(sent).toEqual([]);
   },
 );
+
+test("a POST marked idempotent from plan still fails UNSAFE_METHOD_IN_PLAN, since idempotent is not safe", async () => {
+  const sent: string[] = [];
+  const r = await publishing("POST", { idempotent: true }).run(["publish"], {
+    fetch: recording(sent),
+  });
+  expect(r.error?.code).toBe("UNSAFE_METHOD_IN_PLAN");
+  expect(sent).toEqual([]);
+});
 
 test("a GET from plan and a POST from apply are sent", async () => {
   const sent: string[] = [];
@@ -389,6 +431,35 @@ test.each([
     expect(followed).toBe(0);
   },
 );
+
+test("a POST marked idempotent follows a redirect", async () => {
+  const r = await withServer(
+    (request, response) => {
+      if (request.url === "/old") {
+        response.writeHead(307, { location: "/new" });
+        response.end();
+        return;
+      }
+      response.end(`${request.method} ${request.url}`);
+    },
+    (origin) => sendTo.run(["send", "POST", `${origin}/old`, "--idempotent"]),
+  );
+  expect(r.data).toMatchObject({ status: 200, redirected: true, body: "POST /new" });
+});
+
+test("a PUT marked not idempotent returns the redirect to the command unfollowed", async () => {
+  let followed = 0;
+  const r = await withServer(
+    (request, response) => {
+      if (request.url === "/new") followed += 1;
+      response.writeHead(307, { location: "/new" });
+      response.end();
+    },
+    (origin) => sendTo.run(["send", "PUT", `${origin}/old`, "--no-idempotent"]),
+  );
+  expect(r.data).toMatchObject({ status: 307, location: "/new", redirected: false });
+  expect(followed).toBe(0);
+});
 
 test("a GET follows a redirect, and its Response keeps the final url and redirected", async () => {
   let origin = "";
