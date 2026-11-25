@@ -21,6 +21,9 @@ const ABORT_GRACE_MS = 2000;
 /** How long each `dispose` may take before the call moves on without it. */
 const DISPOSE_GRACE_MS = 2000;
 
+/** How long a cancelled call takes at most to end, as `/testkit`'s sigterm-grace check allows: its grace, then one `dispose`'s. */
+export const SHUTDOWN_GRACE_MS: number = ABORT_GRACE_MS + DISPOSE_GRACE_MS;
+
 /** The signal a cancelled call names: its abort reason, `"SIGINT"` or else `"SIGTERM"`. */
 export const signalOf = (signal: AbortSignal): SignalName =>
   signal.reason === "SIGINT" ? "SIGINT" : "SIGTERM";
@@ -61,7 +64,7 @@ export interface ScopeOptions {
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
-  readonly cancellation: Pick<Cancellation, "adopt">;
+  readonly cancellation: Pick<Cancellation, "adopt" | "during">;
 }
 
 /** What the command's runner gets from the scope. */
@@ -139,12 +142,15 @@ export interface Cancellation {
   readonly expired: Promise<CancelledOutcome>;
   /** Has `close` run when the grace expires, so a scope still open is disposed. */
   adopt(close: () => Promise<void>): void;
+  during<T>(work: Promise<T>): Promise<T>;
+  drained(): Promise<void>;
   stop(): void;
 }
 
 export function watchCancellation(signal: AbortSignal): Cancellation {
   let timer: NodeJS.Timeout | undefined;
   let closers: readonly (() => Promise<void>)[] = [];
+  let works: readonly Promise<unknown>[] = [];
   let onAbort: () => void = () => undefined;
   const expired = new Promise<CancelledOutcome>((resolve) => {
     onAbort = () => {
@@ -160,6 +166,13 @@ export function watchCancellation(signal: AbortSignal): Cancellation {
     expired,
     adopt: (close) => {
       closers = [...closers, close];
+    },
+    during: (work) => {
+      works = [...works, work];
+      return work;
+    },
+    drained: async () => {
+      await Promise.allSettled(works);
     },
     stop: () => {
       clearTimeout(timer);
@@ -216,16 +229,20 @@ export async function inScope(
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
       if (signal.aborted || closing) return { kind: "cancelled", signal: signalOf(signal) };
-      const value = await resource.create({
-        ...valuesOf(resource.uses),
-        ...shared,
-        env: (resource.env && options.env.get(resource.env)) ?? {},
-      });
-      if (closing) {
-        // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
-        await disposeOne({ resource, value }, log);
-        return { kind: "cancelled", signal: signalOf(signal) };
-      }
+      const value = await options.cancellation.during(
+        Promise.resolve(
+          resource.create({
+            ...valuesOf(resource.uses),
+            ...shared,
+            env: (resource.env && options.env.get(resource.env)) ?? {},
+          }),
+        ).then(async (value) => {
+          // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
+          if (closing) await disposeOne({ resource, value }, log);
+          return value;
+        }),
+      );
+      if (closing) return { kind: "cancelled", signal: signalOf(signal) };
       values.set(resource.resource, value);
       created = [...created, { resource, value }];
     }

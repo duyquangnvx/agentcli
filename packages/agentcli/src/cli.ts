@@ -31,8 +31,8 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
-import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
-import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
+import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
+import { Cancelled, SHUTDOWN_GRACE_MS, signalOf, watchCancellation } from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
@@ -276,6 +276,7 @@ export function createCli(config: CliConfig): Cli {
       if (!ended) io.err(message);
     };
     const cancellation = watchCancellation(host.signal);
+    const signalled = whenSignalled(host.signal, host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
     let parsed: { readonly command: Compiled | undefined; readonly dryRun: boolean } = {
@@ -326,9 +327,15 @@ export function createCli(config: CliConfig): Cli {
     });
     const { onRunEnd } = config;
     if (onRunEnd) {
+      const durationMs = host.waitClock.now() - startedWait;
       const runOutcome: RunEndOutcome = failed
         ? { kind: "error", ...failed, exitCode: rest.exitCode }
         : { kind: "ok" };
+      const shutdownLeftMs = () => {
+        const at = signalled.at();
+        return at === undefined ? Infinity : SHUTDOWN_GRACE_MS - (host.waitClock.now() - at);
+      };
+      await settledWithin(cancellation.drained(), shutdownLeftMs());
       await reportRunEnd(
         onRunEnd,
         {
@@ -336,13 +343,20 @@ export function createCli(config: CliConfig): Cli {
           outcome: runOutcome,
           cliVersion: cli.version,
           startedAt,
-          durationMs: host.waitClock.now() - startedWait,
+          durationMs,
           dryRun: parsed.dryRun,
         },
-        { clock: host.clock, configDir: configDir(cli, host.env), log: io.err },
-        (signal) => createFetch(host.fetch, signal),
+        {
+          clock: host.clock,
+          configDir: configDir(cli, host.env),
+          log: io.err,
+          fetchUnder: (signal) => createFetch(host.fetch, signal),
+          measure: host.waitClock,
+          budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, shutdownLeftMs())),
+        },
       );
     }
+    signalled.stop();
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
@@ -449,4 +463,29 @@ function flushedWithin(
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   });
+}
+
+function whenSignalled(
+  signal: AbortSignal,
+  clock: Clock,
+): { at(): number | undefined; stop(): void } {
+  let at = signal.aborted ? clock.now() : undefined;
+  const onAbort = () => {
+    at = clock.now();
+  };
+  if (at === undefined) signal.addEventListener("abort", onAbort, { once: true });
+  return { at: () => at, stop: () => signal.removeEventListener("abort", onAbort) };
+}
+
+async function settledWithin(work: Promise<void>, ms: number): Promise<void> {
+  if (ms === Infinity) return work;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, ms));
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

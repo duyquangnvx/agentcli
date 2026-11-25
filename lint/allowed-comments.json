@@ -13,5 +13,10 @@
     "file": "packages/agentcli/src/auth/files.ts",
     "comment": "Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.",
     "reason": "Platform: Windows file semantics (MoveFileExW, delete-pending names) force retrying store operations."
+  },
+  {
+    "file": "packages/agentcli/src/run-end.ts",
+    "comment": "Node reports a throw from an abort listener as an uncaught exception, which ends the process, so each listener the hook adds runs under a catch.",
+    "reason": "Platform: Node's EventTarget turns a listener's throw into an uncaught exception that no caller can catch."
   }
 ]
