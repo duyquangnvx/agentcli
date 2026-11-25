@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -406,7 +406,7 @@ test(
 );
 
 test(
-  "a batch cancelled during its runs fails BATCH_CANCELLED even when removing its worktree is slow, and the next run removes what it left",
+  "a batch cancelled during its runs fails BATCH_CANCELLED even when removing its worktree is slow, and removes it after",
   async () => {
     await withClone(async (clone) => {
       const abort = new AbortController();
@@ -457,21 +457,39 @@ test(
       expect(broken.result.data).toMatchObject({ runs: 1, errors: 1 });
       const [run] = await broken.fake.started();
       expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
-      expect(await clone.leftovers()).toEqual([]);
+      await eventually(
+        async () => (await clone.leftovers()).length === 0,
+        "the cancelled batch's worktree is removed",
+      );
     });
   },
   TEST_TIMEOUT_MS,
 );
 
+const deadPid = (): number => {
+  const { pid } = spawnSync("/usr/bin/true");
+  if (pid === undefined) throw new Error("/usr/bin/true did not start");
+  return pid;
+};
+
 test(
-  "a --ref run first removes the worktrees an earlier batch left in TMPDIR, folder and git's entry",
+  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's or an unowned one",
   async () => {
     await withClone(async (clone) => {
-      const left = join(clone.env.TMPDIR ?? "", `${WORKTREE_PREFIX}left`);
-      execFileSync("git", ["worktree", "add", "--quiet", "--detach", join(left, "tree"), "HEAD"], {
-        cwd: clone.repo,
-      });
-      expect(await clone.leftovers()).toHaveLength(2);
+      const tmp = clone.env.TMPDIR ?? "";
+      const worktree = async (name: string, owner: number | null) => {
+        const folder = join(tmp, `${WORKTREE_PREFIX}${name}`);
+        execFileSync(
+          "git",
+          ["worktree", "add", "--quiet", "--detach", join(folder, "tree"), "HEAD"],
+          { cwd: clone.repo },
+        );
+        if (owner !== null) await writeFile(join(folder, "owner"), `${owner}\n`);
+        return folder;
+      };
+      const dead = await worktree("dead", deadPid());
+      const live = await worktree("live", process.pid);
+      const unowned = await worktree("unowned", null);
       const { result } = await batch(
         ["pass"],
         [
@@ -489,8 +507,12 @@ test(
         { env: clone.env, path: (f) => pathWith(f.bin) },
       );
       expect(result.data).toMatchObject({ runs: 1, passed: 1 });
-      expect(existsSync(left)).toBe(false);
-      expect(await clone.leftovers()).toEqual([]);
+      expect(existsSync(dead)).toBe(false);
+      expect(existsSync(join(live, "tree"))).toBe(true);
+      expect(existsSync(join(unowned, "tree"))).toBe(true);
+      const left = await clone.leftovers();
+      expect(left.filter((path) => path.includes(`${WORKTREE_PREFIX}dead`))).toEqual([]);
+      expect(left).toHaveLength(4);
     });
   },
   TEST_TIMEOUT_MS,
