@@ -85,12 +85,12 @@ interface Sent {
   readonly target: string;
 }
 
-function sentOf(input: string | URL, init: FetchInit | undefined): Sent {
-  const method = (init?.method ?? "GET").toUpperCase();
+function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): Sent {
+  const method = (init.method ?? "GET").toUpperCase();
   const url = new URL(input);
   return {
     method,
-    idempotent: init?.idempotent ?? IDEMPOTENT.has(method),
+    idempotent: idempotent ?? IDEMPOTENT.has(method),
     target: `${method} ${url.origin}${url.pathname}`,
   };
 }
@@ -234,9 +234,9 @@ interface Deadline {
 /** `fetch` under a deadline, cancelled with the call by `cancelled`. */
 export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetch {
   return async (input, init = {}) => {
-    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent: _idempotent, ...rest } = init;
+    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
-    const request = sentOf(input, init);
+    const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
     const deadline: Deadline = { signal, cancelled, timeoutMs };
     // Following a redirect resends or replaces a write that may already be applied, so the command decides.
@@ -262,13 +262,14 @@ export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetc
 
 /** For `plan`, which must change nothing: a method that is not safe fails as a bug before it is sent. See docs/adr/0001-dry-run-via-plan-apply.md. */
 export function readOnly(send: CtxFetch): CtxFetch {
-  return async (input, init) => {
-    const { method, target } = sentOf(input, init);
+  return async (input, init = {}) => {
+    const checked = { ...init };
+    const { method, target } = sentOf(input, checked);
     if (!SAFE.has(method)) {
       throw frameworkError("UNSAFE_METHOD_IN_PLAN", `plan sent ${target}; plan may only read.`, {
         hint: `${BUG_HINT} The request belongs in apply.`,
       });
     }
-    return send(input, init);
+    return send(input, checked);
   };
 }

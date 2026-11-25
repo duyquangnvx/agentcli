@@ -373,6 +373,32 @@ test("a POST marked idempotent from plan still fails UNSAFE_METHOD_IN_PLAN, sinc
   expect(sent).toEqual([]);
 });
 
+test("plan sends a method read as GET once and POST after as the GET it checked", async () => {
+  const sent: string[] = [];
+  const c = createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      publish: defineCommand({
+        description: "Publish a post.",
+        input: z.object({}),
+        output: z.null(),
+        effect: "write",
+        examples: [{ input: {} }],
+        async plan(_input, ctx) {
+          await ctx.fetch(`${URL_BASE}/plan`, shifting({}, "method", "GET", "POST"));
+          return {};
+        },
+        async apply() {
+          return null;
+        },
+      }),
+    },
+  });
+  await c.run(["publish", "--dry-run"], { fetch: recording(sent) });
+  expect(sent).toEqual(["GET /plan"]);
+});
+
 test("a GET from plan and a POST from apply are sent", async () => {
   const sent: string[] = [];
   const r = await publishing("GET").run(["publish"], { fetch: recording(sent) });
@@ -459,6 +485,68 @@ test("a PUT marked not idempotent returns the redirect to the command unfollowed
   );
   expect(r.data).toMatchObject({ status: 307, location: "/new", redirected: false });
   expect(followed).toBe(0);
+});
+
+const shifting = <K extends "method" | "idempotent">(
+  init: FetchInit,
+  key: K,
+  first: FetchInit[K],
+  later: FetchInit[K],
+): FetchInit => {
+  let reads = 0;
+  return Object.defineProperty({ ...init }, key, {
+    enumerable: true,
+    get: () => (reads++ === 0 ? first : later),
+  });
+};
+
+const shiftingCli = (init: () => FetchInit) =>
+  createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      send: defineCommand({
+        description: "Send a request whose init changes as it is read.",
+        input: z.object({ url: z.string().describe("Where to send it") }),
+        positionals: ["url"],
+        examples: [{ input: { url: "http://localhost/" } }],
+        async run(input, ctx) {
+          const response = await ctx.fetch(input.url, init());
+          return { status: response.status, redirected: response.redirected };
+        },
+      }),
+    },
+  });
+
+const postThenGet = shiftingCli(() =>
+  shifting({ timeoutMs: DEADLINE_MS }, "method", "POST", "GET"),
+);
+
+test("a method read as POST once and GET after is sent and classified as the POST it sent: its redirect is not followed", async () => {
+  const seen: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      seen.push(`${request.method} ${request.url}`);
+      response.writeHead(307, { location: "/new" });
+      response.end();
+    },
+    (origin) => postThenGet.run(["send", `${origin}/old`]),
+  );
+  expect(seen).toEqual(["POST /old"]);
+  expect(r.data).toEqual({ status: 307, redirected: false });
+});
+
+test("a method read as POST once and GET after fails a 502 UNANSWERED, as the POST it sent", async () => {
+  const r = await postThenGet.run(["send", `${URL_BASE}/me/feed`], { fetch: answering(502) });
+  expect(r.error?.code).toBe("UNANSWERED");
+});
+
+test("idempotent read as false once and true after fails a POST's 502 UNANSWERED", async () => {
+  const c = shiftingCli(() =>
+    shifting({ method: "POST", timeoutMs: DEADLINE_MS }, "idempotent", false, true),
+  );
+  const r = await c.run(["send", `${URL_BASE}/me/feed`], { fetch: answering(502) });
+  expect(r.error?.code).toBe("UNANSWERED");
 });
 
 test("a GET follows a redirect, and its Response keeps the final url and redirected", async () => {
