@@ -23,6 +23,8 @@ Run from the root.
 
 ## Conventions
 
+- agentcli follows industry standards and common patterns (POSIX, RFCs, `fetch`/undici behaviour, what `gh`, `npm` and `git` do), never a ZingPlay-specific stack.
+
 - `pnpm lint` fails only on violations over `lint-baseline.json`, which holds the comments written before `local/no-comments`, and on a baseline higher than the code: after removing a violation, run `pnpm lint:baseline` so the baseline shrinks with it. A comment forced by a dependency, platform or protocol goes in `lint/allowed-comments.json` with its reason.
 - A lesson a check can hold becomes a rule in `lint/rules/`, beside its `RuleTester` test, with a canary in `lint/canary/` named `<plugin>.<rule>.ts` that breaks it; `pnpm canaries` fails when a rule stops firing on its canary.
 - An invariant that must hold for every input gets a fast-check property test in a `*.property.test.ts` beside the suite it belongs to, as `command-line.property.test.ts` and `env.property.test.ts` show.
