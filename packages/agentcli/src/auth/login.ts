@@ -99,8 +99,7 @@ export function loginCommand({ clientId, scope, server, logout }: LoginOptions):
         }),
     };
     const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;
-    const { tokenEndpoint, deviceAuthorizationEndpoint } = ctx.server.metadata;
-    const client = { clientId, scope, tokenEndpoint, deviceAuthorizationEndpoint };
+    const client = { clientId, scope, ...ctx.server.metadata };
     return { ...tokenStore, provider, expired, client };
   };
   type Store = ReturnType<typeof store>;

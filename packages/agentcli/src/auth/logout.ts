@@ -91,16 +91,14 @@ export function logoutCommand({ clientId, server }: LogoutOptions): Command {
     uses: { server },
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
-      const { revocationEndpoint } = ctx.server.metadata;
       const { folder, tokens, device, lockDamaged } = await storeOf(ctx).inspect();
       if (folder !== "folder") return { revoke: false, clear: folder === "other" };
       return {
-        revoke: revocationEndpoint !== undefined && revocable(tokens, device) !== undefined,
+        revoke: revocable(tokens, device)?.endpoints.revocationEndpoint !== undefined,
         clear: stored(tokens) || stored(device) || lockDamaged,
       };
     },
     apply: async (_plan, ctx): Promise<Logout> => {
-      const { revocationEndpoint } = ctx.server.metadata;
       const store = storeOf(ctx);
       const { folder, lockDamaged } = await store.inspect();
       if (folder === "absent") return { revoked: false, cleared: false };
@@ -113,10 +111,9 @@ export function logoutCommand({ clientId, server }: LogoutOptions): Command {
       return store.locked(async (writer) => {
         const { tokens, device } = await store.inspect();
         const set = revocable(tokens, device);
+        const endpoint = set?.endpoints.revocationEndpoint;
         const revoked =
-          set !== undefined && revocationEndpoint !== undefined
-            ? await revoke(ctx, revocationEndpoint, set)
-            : false;
+          set !== undefined && endpoint !== undefined ? await revoke(ctx, endpoint, set) : false;
         movedAside(await writer.clearTokens());
         movedAside(await writer.clearDevice());
         return { revoked, cleared: stored(tokens) || stored(device) || lockDamaged };

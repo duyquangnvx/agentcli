@@ -18,6 +18,12 @@ export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-a
 export const SERVER_ENV = "ACME_SERVER";
 export const PROD = "https://id.example.com";
 
+/** The endpoints a Token Set signed in at `PROD` records; `storeTokens` adds them to a set without any. */
+export const PROD_ENDPOINTS = {
+  tokenEndpoint: `${PROD}/token`,
+  revocationEndpoint: `${PROD}/revoke`,
+};
+
 /** The scratch config home's store folder for the fixture CLI and one server, `PROD` by default. */
 export const authDir = (configHome: string, server = "https_id.example.com"): string =>
   join(configHome, CLI_NAME, "auth", server);
@@ -30,7 +36,14 @@ export const storeTokens = async (
 ): Promise<string> => {
   await mkdir(authDir(configHome, server), { recursive: true });
   const path = join(authDir(configHome, server), "tokens.json");
-  await writeFile(path, typeof contents === "string" ? contents : JSON.stringify(contents));
+  const signedInAtProd =
+    typeof contents === "object" && contents !== null && !("endpoints" in contents)
+      ? { ...contents, endpoints: PROD_ENDPOINTS }
+      : contents;
+  await writeFile(
+    path,
+    typeof signedInAtProd === "string" ? signedInAtProd : JSON.stringify(signedInAtProd),
+  );
   return path;
 };
 

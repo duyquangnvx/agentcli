@@ -35,7 +35,7 @@ interface AuthFailures {
 
 export interface StoredAuthOptions {
   readonly dir: string;
-  readonly client: RefreshClient;
+  readonly clientId: string;
   readonly fetch: CtxFetch;
   readonly clock: Clock;
   readonly signal: AbortSignal;
@@ -45,7 +45,7 @@ export interface StoredAuthOptions {
 /** `auth` for the Token Set in the store: refreshed under the lock, after reading it again, whenever it nears expiry. */
 export async function storedAuth({
   dir,
-  client,
+  clientId,
   fetch,
   clock,
   signal,
@@ -75,11 +75,13 @@ export async function storedAuth({
 
   /** Under the lock: a new set for `refreshToken`, stored; `end` is the failure for one the provider no longer takes. */
   const refreshed = async (
+    stored: TokenSet,
     refreshToken: string,
     afterRejection: boolean,
     writer: StoreWriter,
     end: (writer: StoreWriter) => Promise<CliError>,
   ): Promise<TokenSet> => {
+    const client: RefreshClient = { clientId, endpoints: stored.endpoints };
     const answer = await refreshTokenSet(provider, client, refreshToken, afterRejection);
     if (answer.kind === "invalid-grant") throw await end(writer);
     await writer.writeTokens(answer.set);
@@ -94,7 +96,7 @@ export async function storedAuth({
     end: (writer: StoreWriter) => Promise<CliError>,
   ): Promise<TokenSet> => {
     try {
-      return await refreshed(refreshToken, false, writer, end);
+      return await refreshed(stored, refreshToken, false, writer, end);
     } catch (error) {
       if (refusedInPlan(error)) return stored;
       throw error;
@@ -138,7 +140,7 @@ export async function storedAuth({
         if (stored.id !== sentFrom) return fail.rejected();
         // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
         if (stored.afterRejection || stored.refreshToken === undefined) return signOut(writer);
-        current = await refreshed(stored.refreshToken, true, writer, signOut);
+        current = await refreshed(stored, stored.refreshToken, true, writer, signOut);
         return fail.rejected();
       });
     },

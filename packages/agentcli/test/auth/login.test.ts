@@ -13,6 +13,7 @@ import {
   fakeClock,
   noServer,
   PROD,
+  PROD_ENDPOINTS,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -397,6 +398,7 @@ test("a token answer without expires_in or refresh_token is stored, and auth use
     issuedAt: expect.any(Number),
     id: expect.any(String),
     afterRejection: false,
+    endpoints: PROD_ENDPOINTS,
   });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: accessTokenOf(1),
@@ -485,7 +487,12 @@ test("an approval that finds a Token Set already stored returns signed-in and ke
   const { home, time, provider, run } = await setUp();
   await run();
   provider.approve();
-  const first = { accessToken: "secret-first", id: "set-1", afterRejection: false };
+  const first = {
+    accessToken: "secret-first",
+    id: "set-1",
+    afterRejection: false,
+    endpoints: PROD_ENDPOINTS,
+  };
   // Another login stored its set while this one's approving poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
@@ -587,6 +594,7 @@ const loginStoringOnNextSleep = (home: string, time: ReturnType<typeof fakeClock
           accessToken: "secret-access-other",
           id: "other-set",
           afterRejection: false,
+          endpoints: PROD_ENDPOINTS,
         });
         await rm(lock);
       }

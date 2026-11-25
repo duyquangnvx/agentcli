@@ -16,6 +16,7 @@ import {
   StoreFileBusy,
   type StoreFolder,
   storeFolder,
+  strayFolder,
 } from "./files.ts";
 import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
 import { ServerUrl } from "./server.ts";
@@ -24,6 +25,12 @@ const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
 // The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
 export const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/** The endpoints a Token Set was signed in with, the only ones its tokens are ever sent to. */
+export interface TokenEndpoints {
+  readonly tokenEndpoint: string;
+  readonly revocationEndpoint?: string | undefined;
+}
 
 export interface TokenSet {
   /** Unique to each set stored, so a call can tell whether the stored set is the one it sent a token from. */
@@ -34,6 +41,7 @@ export interface TokenSet {
   readonly issuedAt?: number | undefined;
   readonly refreshToken?: string | undefined;
   readonly afterRejection: boolean;
+  readonly endpoints: TokenEndpoints;
 }
 
 // isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
@@ -49,6 +57,7 @@ const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   issuedAt: EpochMs.optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
+  endpoints: z.object({ tokenEndpoint: ServerUrl, revocationEndpoint: ServerUrl.optional() }),
 });
 
 /** A device flow in progress (RFC 8628 §3.2): its codes, when it expires and how many seconds apart to poll. */
@@ -207,9 +216,9 @@ export function openStore(
       }
     },
     repair: async () => {
-      const folder = await storeFolder(dir);
-      if (folder === "other") await rm(dir, { force: true });
-      return folder === "folder" ? repairLock(dir, unreadable) : [];
+      const stray = await strayFolder(dir);
+      if (stray?.kind === "other") await rm(stray.path, { force: true });
+      return stray === null ? repairLock(dir, unreadable) : [];
     },
   };
 }

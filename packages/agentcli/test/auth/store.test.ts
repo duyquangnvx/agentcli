@@ -1,9 +1,9 @@
-import { mkdir, symlink } from "node:fs/promises";
+import { mkdir, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { authDir, cli, scratch, storeTokens } from "./fixture.ts";
+import { authDir, cli, noServer, scratch, storeTokens } from "./fixture.ts";
 
 const SECRET = "secret-access-token";
 
@@ -61,16 +61,26 @@ test.each(["token", "auth status"])(
   },
 );
 
-test.each(["token", "auth status"])(
-  "an auth/ that is a symlink fails %s with TOKEN_STORE_UNREADABLE, without reading through it",
-  async (command) => {
-    const home = await scratch();
-    const elsewhere = join(home, "elsewhere");
-    await storeTokens(elsewhere, { accessToken: SECRET, id: "set-1", afterRejection: false });
-    await mkdir(join(authDir(home), ".."), { recursive: true });
-    await symlink(authDir(elsewhere), authDir(home));
-    const r = await cli.run(command.split(" "), { env: { XDG_CONFIG_HOME: home } });
-    expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
-    expect(r.stderr).not.toContain(SECRET);
+test.each([
+  ["auth/", (dir: string) => join(dir, "..")],
+  ["server folder in auth/", (dir: string) => dir],
+])(
+  "a symlink in place of the %s fails token, auth status and auth login with TOKEN_STORE_UNREADABLE, without reading or writing through it",
+  async (_, linked) => {
+    for (const command of ["token", "auth status", "auth login"]) {
+      const home = await scratch();
+      const elsewhere = join(home, "elsewhere");
+      await storeTokens(elsewhere, { accessToken: SECRET, id: "set-1", afterRejection: false });
+      const before = await readdir(authDir(elsewhere));
+      await mkdir(join(linked(authDir(home)), ".."), { recursive: true });
+      await symlink(linked(authDir(elsewhere)), linked(authDir(home)));
+      const r = await cli.run(command.split(" "), {
+        env: { XDG_CONFIG_HOME: home },
+        fetch: noServer().fetch,
+      });
+      expect([command, r.exitCode, r.error?.code]).toEqual([command, 1, "TOKEN_STORE_UNREADABLE"]);
+      expect(r.stderr).not.toContain(SECRET);
+      expect(await readdir(authDir(elsewhere))).toEqual(before);
+    }
   },
 );

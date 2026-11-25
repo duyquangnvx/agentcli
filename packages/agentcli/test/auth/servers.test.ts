@@ -1,8 +1,12 @@
 import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
 
+import { oauth } from "../../src/auth/index.ts";
+import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { authDir, cli, fakeClock, PROD, scratch, SERVER_ENV, storeTokens } from "./fixture.ts";
 import { fakeProvider } from "./provider.ts";
@@ -119,4 +123,89 @@ test("a loopback server may send an http verification URI on its own host", asyn
     clock: fakeClock().clock,
   });
   expect(r.data).toMatchObject({ state: "pending", userCode: "USER-1", verificationUri });
+});
+
+const HOUR_MS = 3_600_000;
+
+const split = oauth({
+  clientId: "acme-cli",
+  env: z.object({
+    ACME_REVOKE: z.string().default(PROD).describe("The revocation server's origin"),
+    ACME_TOKEN_PATH: z.string().default("/token").describe("The token endpoint's path"),
+  }),
+  metadata: (env) => ({
+    tokenEndpoint: `${PROD}${env.ACME_TOKEN_PATH}`,
+    deviceAuthorizationEndpoint: `${PROD}/device`,
+    revocationEndpoint: `${env.ACME_REVOKE}/revoke`,
+  }),
+  tokenEnv: "ACME_TOKEN",
+});
+
+const splitCli = createCli({
+  name: "acme",
+  version: "1.0.0",
+  commands: {
+    login: split.login,
+    logout: split.logout,
+    token: defineCommand({
+      description: "Return the token.",
+      input: z.object({}),
+      uses: { auth: split.auth },
+      run: async (_input, ctx) => ({ token: await ctx.auth.token() }),
+    }),
+  },
+});
+
+const signedInToSplit = async () => {
+  const home = await scratch();
+  const servers = fakeServers([PROD, STAGING]);
+  const run = (argv: readonly string[], env: Readonly<Record<string, string>> = {}) =>
+    splitCli.run(argv, {
+      env: { XDG_CONFIG_HOME: home, ...env },
+      fetch: servers.fetch,
+      clock: servers.time.clock,
+    });
+  await run(["login"]);
+  servers.at(PROD).approve();
+  expect((await run(["login"])).data).toEqual({ state: "signed-in" });
+  return { servers, run };
+};
+
+test("logout revokes a Token Set at the revocation endpoint it was signed in with, never at one the env now names elsewhere", async () => {
+  const { servers, run } = await signedInToSplit();
+  const r = await run(["logout"], { ACME_REVOKE: STAGING });
+  expect(r.data).toEqual({ revoked: true, cleared: true });
+  expect(servers.at(STAGING).requests).toEqual([]);
+  expect(
+    servers
+      .at(PROD)
+      .revocations()
+      .map(({ body }) => body.token),
+  ).toEqual(["secret-refresh-1"]);
+});
+
+test("a Token Set is refreshed at the token endpoint it was signed in with, also when the env now names another", async () => {
+  const { servers, run } = await signedInToSplit();
+  servers.time.pass(HOUR_MS);
+  const r = await run(["token"], { ACME_TOKEN_PATH: "/elsewhere" });
+  expect(r.data).toEqual({ token: "secret-access-r1" });
+  expect(servers.at(PROD).refreshes()).toHaveLength(1);
+});
+
+const longHost = (last: string): string =>
+  ["a".repeat(63), "b".repeat(63), "c".repeat(63), `${"d".repeat(60)}${last}`].join(".");
+
+test("a server whose host is as long as DNS allows gets a store folder of at most 100 characters, distinct from a host that differs only in its last character", async () => {
+  const first = `https://${longHost("1")}`;
+  const second = `https://${longHost("2")}`;
+  const { home, run, signIn } = await setUp([first, second]);
+  expect((await signIn(first)).data).toEqual({ state: "signed-in" });
+  expect((await run(["auth", "status"], first)).data).toMatchObject({ signedIn: true });
+  expect((await run(["auth", "status"], second)).data).toEqual({
+    signedIn: false,
+    server: second,
+  });
+  for (const name of await readdir(join(authDir(home), ".."))) {
+    expect(name.length).toBeLessThanOrEqual(100);
+  }
 });

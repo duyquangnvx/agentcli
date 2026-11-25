@@ -59,3 +59,25 @@ test.each([
   expect(logout?.exitCode).toBe(0);
   expect(status?.data).toEqual({ signedIn: false, server });
 });
+
+test.each([
+  ["http://user:secret-pass@id.example.com/token?key=secret-query", "http://id.example.com"],
+  ["https://user:secret-pass@id.example.com/token?key=secret-query", "https://id.example.com"],
+])(
+  "an endpoint of %s fails INTERNAL naming only its field and origin, never its user name, password or query",
+  async (url, origin) => {
+    const { results } = await runWith({ ...secure, tokenEndpoint: url });
+    const [login] = results;
+    expect([login?.exitCode, login?.error?.code]).toEqual([1, "INTERNAL"]);
+    expect(login?.error?.message).toContain("tokenEndpoint");
+    expect(login?.error?.message).toContain(origin);
+    expect(login?.stderr).not.toContain("secret");
+  },
+);
+
+test("an endpoint that is not a URL fails INTERNAL without quoting it", async () => {
+  const { results } = await runWith({ ...secure, tokenEndpoint: "secret-not-a-url" });
+  const [login] = results;
+  expect(login?.error?.message).toContain("tokenEndpoint");
+  expect(login?.stderr).not.toContain("secret");
+});

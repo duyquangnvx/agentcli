@@ -107,8 +107,17 @@ test("with no refresh token stored, logout revokes the access token", async () =
   expect(stored("tokens.json")).toBe(false);
 });
 
-test("without revocationEndpoint, logout only clears", async () => {
-  const { logout } = oauth({
+test("a Token Set signed in without a revocationEndpoint is only cleared, also when the env now gives one", async () => {
+  const { home, provider, run, stored } = await setUp();
+  await storeTokens(home, { ...signedIn, endpoints: { tokenEndpoint: TOKEN_ENDPOINT } });
+  expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
+  expect((await run()).data).toEqual({ revoked: false, cleared: true });
+  expect(provider.requests).toEqual([]);
+  expect(stored("tokens.json")).toBe(false);
+});
+
+test("without revocationEndpoint, login and logout sign in and out without revoking", async () => {
+  const { login, logout } = oauth({
     clientId: "acme-cli",
     env: z.object({}),
     metadata: () => ({
@@ -117,17 +126,24 @@ test("without revocationEndpoint, logout only clears", async () => {
     }),
     tokenEnv: TOKEN_ENV,
   });
-  const plain = createCli({ name: CLI_NAME, version: "1.0.0", commands: { logout } });
+  const plain = createCli({ name: CLI_NAME, version: "1.0.0", commands: { login, logout } });
   const { home, provider, stored } = await setUp();
-  await storeTokens(home, signedIn);
-  const options = { env: { XDG_CONFIG_HOME: home }, fetch: provider.fetch };
+  const options = {
+    env: { XDG_CONFIG_HOME: home },
+    fetch: provider.fetch,
+    clock: fakeClock().clock,
+  };
+  await plain.run(["login"], options);
+  provider.approve();
+  expect((await plain.run(["login"], options)).data).toEqual({ state: "signed-in" });
+  const signingIn = provider.requests.length;
   expect((await plain.run(["logout", "--dry-run"], options)).data).toEqual({
     revoke: false,
     clear: true,
   });
   const r = await plain.run(["logout"], options);
   expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
-  expect(provider.requests).toEqual([]);
+  expect(provider.requests).toHaveLength(signingIn);
   expect(stored("tokens.json")).toBe(false);
 });
 
@@ -181,6 +197,22 @@ test("a symlink in place of the store folder is removed without touching its tar
   expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
   expect(provider.requests).toEqual([]);
   expect(existsSync(authDir(home))).toBe(false);
+  expect(existsSync(join(authDir(elsewhere), "tokens.json"))).toBe(true);
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
+});
+
+test("a symlink in place of auth/ is removed without touching its target, and not revoked from", async () => {
+  const { home, provider, run } = await setUp();
+  const elsewhere = await scratch();
+  await storeTokens(elsewhere, signedIn);
+  const linked = join(authDir(home), "..");
+  await mkdir(join(linked, ".."), { recursive: true });
+  await symlink(join(authDir(elsewhere), ".."), linked);
+  expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
+  const r = await run();
+  expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
+  expect(provider.requests).toEqual([]);
+  expect(existsSync(linked)).toBe(false);
   expect(existsSync(join(authDir(elsewhere), "tokens.json"))).toBe(true);
   expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
 });

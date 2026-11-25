@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { z } from "zod";
 
 import type { Resource } from "../index.ts";
@@ -20,11 +22,15 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "loca
 
 const isServerUrl = (url: string): boolean => {
   if (!URL.canParse(url)) return false;
-  const { protocol, hostname } = new URL(url);
+  const { protocol, hostname, username, password } = new URL(url);
+  if (username !== "" || password !== "") return false;
   return protocol === "https:" || (protocol === "http:" && LOOPBACK_HOSTS.has(hostname));
 };
 
-/** An absolute `https://` URL, or `http://` on a loopback host: the only ones the device code, tokens and the Operator's sign-in page travel over. */
+/**
+ * An absolute `https://` URL, or `http://` on a loopback host, with no user name or password: the only ones the device code, tokens and the Operator's sign-in page travel over.
+ * The host is judged as the URL parser normalizes it, so `http://127.1` counts as `127.0.0.1` and `http://LOCALHOST` as `localhost`.
+ */
 export const ServerUrl: z.ZodType<string> = z.string().refine(isServerUrl);
 
 const NOT_KEPT = /[^a-z0-9.-]/g;
@@ -38,14 +44,28 @@ const hostFolder = (hostname: string): string =>
     ? hostname.replaceAll(":", "-")
     : hostname.replaceAll(NOT_KEPT, percentEncoded);
 
-const folderOf = (url: URL): string =>
-  [
+const MAX_FOLDER = 100;
+const HASH_CHARS = 32;
+const HASHED = "~";
+
+const folderOf = (url: URL): string => {
+  const readable = [
     url.protocol.slice(0, -1),
     hostFolder(url.hostname),
     ...(url.port === "" ? [] : [url.port]),
   ].join("_");
+  if (readable.length <= MAX_FOLDER) return readable;
+  const hash = createHash("sha256").update(url.origin).digest("hex").slice(0, HASH_CHARS);
+  return `${readable.slice(0, MAX_FOLDER - HASH_CHARS - HASHED.length)}${HASHED}${hash}`;
+};
 
-/** The server `metadata` names, each endpoint checked, since the device code and tokens go to them: https, or http on a loopback host (RFC 8252 §8.3). Its store folder is named from the token endpoint's origin, such as `https_id.example.com` or `http_127.0.0.1_8080`, so no two origins share one. */
+const originIn = (url: string): string | undefined =>
+  URL.canParse(url) ? new URL(url).origin : undefined;
+
+/**
+ * The server `metadata` names, each endpoint checked to be a `ServerUrl`, since the device code and tokens go to them (RFC 8252 §8.3); an error names only the field and origin, as a user name, password or query may be secret.
+ * Its store folder is named from the token endpoint's origin, such as `https_id.example.com` or `http_127.0.0.1_8080`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the origin, and no two origins share one.
+ */
 export function serverOf(metadata: OAuthMetadata): Server {
   const endpoints: OAuthMetadata = Object.freeze({
     tokenEndpoint: metadata.tokenEndpoint,
@@ -56,8 +76,9 @@ export function serverOf(metadata: OAuthMetadata): Server {
   });
   for (const [field, url] of Object.entries(endpoints)) {
     if (typeof url !== "string" || !isServerUrl(url)) {
+      const origin = typeof url === "string" ? originIn(url) : undefined;
       throw new Error(
-        `oauth: metadata's ${field} must be an https:// URL, or http:// on 127.0.0.1, [::1] or localhost; it is ${JSON.stringify(url)}.`,
+        `oauth: metadata's ${field} must be an https:// URL, or http:// on 127.0.0.1, [::1] or localhost, with no user name or password; ${origin === undefined ? "it is not a URL" : `its origin is ${origin}`}.`,
       );
     }
   }

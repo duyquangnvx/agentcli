@@ -100,14 +100,18 @@ export function oauth<E extends z.ZodObject>({
           env: picked.env,
           token: async () => fromEnv,
           rejected: async (_token) =>
-            ctx.fail("AUTH_REQUIRED", `The API rejected the token in ${tokenEnv}.`, {
-              hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
-            }),
+            ctx.fail(
+              "AUTH_REQUIRED",
+              `The API rejected the token in ${tokenEnv}, used for ${picked.origin}.`,
+              {
+                hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
+              },
+            ),
         };
       }
       const tokens = await storedAuth({
         dir: storeDir(ctx.cli, ctx.env, picked),
-        client: { clientId, tokenEndpoint: picked.metadata.tokenEndpoint },
+        clientId,
         fetch: ctx.fetch,
         clock: ctx.clock,
         signal: ctx.signal,

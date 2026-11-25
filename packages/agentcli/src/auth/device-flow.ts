@@ -22,6 +22,7 @@ export interface Client {
   readonly scope?: string | undefined;
   readonly tokenEndpoint: string;
   readonly deviceAuthorizationEndpoint: string;
+  readonly revocationEndpoint?: string | undefined;
 }
 
 /** What one poll of the token endpoint answered (RFC 8628 §3.5). */
@@ -83,7 +84,18 @@ export async function pollDeviceFlow(
     ),
   );
   if (answer.ok) {
-    return { kind: "approved", set: tokenSetOf(call, answer.body, { afterRejection: false }) };
+    return {
+      kind: "approved",
+      set: tokenSetOf(call, answer.body, {
+        afterRejection: false,
+        endpoints: {
+          tokenEndpoint: client.tokenEndpoint,
+          ...(client.revocationEndpoint === undefined
+            ? {}
+            : { revocationEndpoint: client.revocationEndpoint }),
+        },
+      }),
+    };
   }
   switch (answer.error) {
     case "authorization_pending":
