@@ -1,3 +1,5 @@
+import { subscribe } from "node:diagnostics_channel";
+
 import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
@@ -50,9 +52,20 @@ const UNTRUSTED = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
-// OpenSSL's handshake failures, such as no shared protocol version, reach Node as `ERR_SSL_<reason>`.
-const isHandshakeFailure = (code: string): boolean =>
-  UNTRUSTED.has(code) || code.startsWith("ERR_SSL_");
+// OpenSSL's failures, such as no shared protocol version or a bad record, reach Node as `ERR_SSL_<reason>`, during the handshake or after it.
+const isTlsFailure = (code: string): boolean => UNTRUSTED.has(code) || code.startsWith("ERR_SSL_");
+
+const failedToConnect = new WeakSet<object>();
+
+// undici publishes on this channel each error it got while opening a connection, TLS handshake included, before it writes a request on it.
+subscribe("undici:client:connectError", (message) => {
+  if (typeof message !== "object" || message === null || !("error" in message)) return;
+  const { error } = message;
+  if (typeof error === "object" && error !== null) failedToConnect.add(error);
+});
+
+const failedBeforeWriting = (cause: unknown): boolean =>
+  typeof cause === "object" && cause !== null && failedToConnect.has(cause);
 
 // RFC 9110 §9.2.1: these request no change on the server.
 const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
@@ -190,7 +203,9 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
   if (code !== undefined && NOT_CONNECTED.has(code)) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && isHandshakeFailure(code)) return notSecure(request.target, error);
+  if (code !== undefined && isTlsFailure(code) && failedBeforeWriting(error.cause)) {
+    return notSecure(request.target, error);
+  }
   return unanswered(request, "lost its connection", { cause: error });
 }
 

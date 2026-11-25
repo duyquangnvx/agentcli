@@ -506,3 +506,29 @@ test.each(["PUT", "DELETE"])(
     expect(r.error?.message).not.toMatch(/could not be sent/);
   },
 );
+
+test("a TLS failure while connecting to a server that does not speak TLS fails CONNECTION_NOT_SECURE", async () => {
+  let reached = 0;
+  const plain = createServer((_request, response) => {
+    reached += 1;
+    response.end("{}");
+  });
+  const r = await listening(plain, "https", (origin) =>
+    sendTo.run(["send", "POST", `${origin}/me/feed`]),
+  );
+  expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
+  expect(reached).toBe(0);
+});
+
+test.each([
+  ["POST", "UNANSWERED"],
+  ["GET", "UNAVAILABLE"],
+])(
+  "a TLS failure undici did not report while connecting may follow the written request, so a %s fails %s",
+  async (method, code) => {
+    const r = await cli.run(["send", method, "/me/feed"], {
+      fetch: failingWith("ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC"),
+    });
+    expect(r.error?.code).toBe(code);
+  },
+);

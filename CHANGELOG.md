@@ -9,6 +9,11 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** a bare word right after an array flag's value fails `UNEXPECTED_ARGUMENT`, where it quietly became a positional: `todo add --tags home food` made a todo titled `food`. This holds for every array flag, `--confirm` of an array Target included. Put a positional first, after `--`, or after another flag, and pass several values by repeating the flag, separating them with commas (not for an array of objects or JSON), or as a JSON array; the error's hint and the flag's help row name these forms. Help no longer writes `...` after an array flag's type.
 - `ctx.openFile(path)` sets the `File`'s `type` from the extension, ignoring case, for common upload types: png, jpg/jpeg, gif, webp, svg, avif, pdf, txt, md, csv, json, xml, html, mp3, wav, ogg, mp4, webm, mov, zip and gz. Any other extension, or none, still gives `""`. A command that needs another type wraps it: `new File([file], file.name, { type })`.
 
+### Fixed
+
+- `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.
+- A TLS failure after the request was written, such as an OpenSSL `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent method. Only a failure undici reports while opening the connection is `CONNECTION_NOT_SECURE`; before, every `ERR_SSL_*` was.
+
 ## v0.4.1 (2026-11-24)
 
 ### Fixed

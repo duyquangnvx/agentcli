@@ -13,5 +13,10 @@
     "file": "packages/agentcli/src/auth/files.ts",
     "comment": "Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.",
     "reason": "Platform: Windows file semantics (MoveFileExW, delete-pending names) force retrying store operations."
+  },
+  {
+    "file": "packages/agentcli/src/fetch.ts",
+    "comment": "undici publishes on this channel each error it got while opening a connection, TLS handshake included, before it writes a request on it.",
+    "reason": "Dependency: fetch's errors do not say whether the request was written, and undici's connectError diagnostics channel is the only signal that the failure came before it."
   }
 ]
