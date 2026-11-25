@@ -1,8 +1,10 @@
+import { join } from "node:path";
+
 import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { type OAuthMetadata, oauth } from "../../src/auth/index.ts";
-import { createCli, defineCommand } from "../../src/index.ts";
+import { ConfigDirEnv, createCli, defineCommand } from "../../src/index.ts";
 import { CLI_NAME, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
 import { DEVICE_ENDPOINT, fakeProvider, TOKEN_ENDPOINT } from "./provider.ts";
 
@@ -83,4 +85,46 @@ test("--schema of login, logout, status and each command using auth lists env's 
       env: { properties: { ACME_STAGE: {}, ACME_REGION: { type: "string" } } },
     });
   }
+});
+
+test("login, status and a command using auth use one store when oauth()'s env also reads XDG_CONFIG_HOME and transforms it", async () => {
+  const normalizing = oauth({
+    clientId: "acme-cli",
+    env: ConfigDirEnv.overwrite((env) => ({
+      ...env,
+      XDG_CONFIG_HOME:
+        env.XDG_CONFIG_HOME === undefined ? undefined : join(env.XDG_CONFIG_HOME, "normalized"),
+    })),
+    metadata: () => ({
+      tokenEndpoint: TOKEN_ENDPOINT,
+      deviceAuthorizationEndpoint: DEVICE_ENDPOINT,
+    }),
+    tokenEnv: "ACME_TOKEN",
+  });
+  const normalizingCli = createCli({
+    name: CLI_NAME,
+    version: "1.0.0",
+    commands: {
+      login: normalizing.login,
+      status: normalizing.status,
+      token: defineCommand({
+        description: "Return the token.",
+        input: z.object({}),
+        uses: { auth: normalizing.auth },
+        run: async (_input, ctx) => ({ token: await ctx.auth.token() }),
+      }),
+    },
+  });
+  const time = fakeClock();
+  const provider = fakeProvider(time.clock);
+  const options = {
+    env: { XDG_CONFIG_HOME: await scratch() },
+    fetch: provider.fetch,
+    clock: time.clock,
+  };
+  await normalizingCli.run(["login"], options);
+  provider.approve();
+  expect((await normalizingCli.run(["login"], options)).data).toEqual({ state: "signed-in" });
+  expect((await normalizingCli.run(["status"], options)).data).toMatchObject({ signedIn: true });
+  expect((await normalizingCli.run(["token"], options)).data).toEqual({ token: "secret-access-1" });
 });

@@ -3,15 +3,14 @@ import { z } from "zod";
 import {
   type CliError,
   type Command,
-  ConfigDirEnv,
   type Context,
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
 import { type PollAnswer, pollDeviceFlow, SLOW_DOWN_S, startDeviceFlow } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import type { Server, ServerResource } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
+import type { PickedServer, ServerResource } from "./server.ts";
+import { STORE_UNREADABLE } from "./store-dir.ts";
 import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
@@ -77,12 +76,12 @@ export interface LoginOptions {
 }
 
 export function loginCommand({ clientId, scope, server, logout }: LoginOptions): Command {
-  type Ctx = Context<LoginErrors, StoreEnv> & { readonly server: Server };
+  type Ctx = Context<LoginErrors> & { readonly server: PickedServer };
   const signOut = { run: { command: logout, input: {} } };
 
   const store = (ctx: Ctx) => {
     const tokenStore = openStore(
-      storeAt(ctx.cli, ctx.env, ctx.server),
+      ctx.server.store,
       {
         unreadable: (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
         busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
@@ -232,7 +231,6 @@ export function loginCommand({ clientId, scope, server, logout }: LoginOptions):
     effect: "write",
     input: z.object({}),
     output: Login,
-    env: ConfigDirEnv,
     uses: { server },
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {

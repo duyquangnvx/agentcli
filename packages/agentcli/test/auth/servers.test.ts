@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -276,3 +276,32 @@ test("a sign-in records the revocation endpoint its flow started with, not one t
   expect(servers.at(STAGING).requests).toEqual([]);
   expect(servers.at(PROD).revocations()).toHaveLength(2);
 });
+
+test.each(["tokens.json", "device.json"])(
+  "a %s whose recorded token endpoint is not a URL is a damaged store that login refuses and logout clears",
+  async (file) => {
+    const { home, servers, run } = await setUp();
+    const endpoints = { tokenEndpoint: "not a url" };
+    const contents =
+      file === "tokens.json"
+        ? { accessToken: "secret-access-1", id: "set-1", afterRejection: false, endpoints }
+        : {
+            deviceCode: "secret-device-code-1",
+            userCode: "USER-1",
+            verificationUri: `${PROD}/activate`,
+            expiresAt: servers.time.clock.now() + 900_000,
+            interval: 5,
+            endpoints,
+          };
+    const path = await storeTokens(home, contents);
+    if (file === "device.json") await rename(path, join(authDir(home), "device.json"));
+    expect((await run(["auth", "login"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
+    expect((await run(["auth", "logout", "--dry-run"])).data).toEqual({
+      revoke: false,
+      clear: true,
+    });
+    expect((await run(["auth", "logout"])).data).toEqual({ revoked: false, cleared: true });
+    expect(await readdir(authDir(home))).toEqual([]);
+    expect(servers.at(PROD).requests).toEqual([]);
+  },
+);

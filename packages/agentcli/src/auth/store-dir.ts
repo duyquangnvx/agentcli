@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { type CliInfo, configDir } from "../index.ts";
+import { ConfigDirEnv, configDir, defineResource, type Resource } from "../index.ts";
 import type { Server } from "./server.ts";
 import type { StoreAt } from "./store.ts";
 
@@ -10,15 +10,18 @@ export interface StoreEnv {
   readonly XDG_CONFIG_HOME?: string | undefined;
 }
 
-const storeDir = (cli: CliInfo, env: StoreEnv, server: Server): string =>
-  join(
-    configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME }),
-    "auth",
-    server.folder,
-  );
+/** The CLI's config folder, read from `ConfigDirEnv` as its own schema parses it, so every command finds the same store whatever the CLI's `env` does with these variables. */
+export const configFolder: Resource<
+  string,
+  StoreEnv,
+  Readonly<Record<never, never>>
+> = defineResource({
+  env: ConfigDirEnv,
+  create: (ctx): string => configDir(ctx.cli, ctx.env),
+});
 
-export const storeAt = (cli: CliInfo, env: StoreEnv, server: Server): StoreAt => ({
-  dir: storeDir(cli, env, server),
+export const storeAt = (folder: string, server: Server): StoreAt => ({
+  dir: join(folder, "auth", server.folder),
   origin: server.origin,
 });
 

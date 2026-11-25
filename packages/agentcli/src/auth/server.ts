@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import type { Resource } from "../index.ts";
+import type { StoreAt } from "./store.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
 export interface OAuthMetadata {
@@ -86,5 +87,10 @@ export function serverOf(metadata: OAuthMetadata): Server {
   return { origin: token.origin, folder: folderOf(token), metadata: endpoints };
 }
 
-/** The Resource that picks the server for one call from the CLI's `env`. */
-export type ServerResource = Resource<Server, object, Readonly<Record<never, never>>>;
+/** A server picked for one call, with where its store is. */
+export interface PickedServer extends Server {
+  readonly store: StoreAt;
+}
+
+/** The Resource that picks the server for one call from the CLI's `env`, and the one place its store is found. */
+export type ServerResource = Resource<PickedServer, object, Readonly<Record<never, never>>>;

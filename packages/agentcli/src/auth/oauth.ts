@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import {
   type Command,
-  ConfigDirEnv,
   defineCommand,
   defineResource,
   type EnvOf,
@@ -12,8 +11,8 @@ import { type Auth, storedAuth } from "./auth.ts";
 import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
-import { type OAuthMetadata, type Server, serverOf } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
+import { type OAuthMetadata, type PickedServer, serverOf } from "./server.ts";
+import { configFolder, STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
 import { readStore } from "./store.ts";
 
 export type { OAuthMetadata } from "./server.ts";
@@ -62,7 +61,7 @@ const Status = z.discriminatedUnion("signedIn", [
   }),
 ]);
 
-interface Picked<V> extends Server {
+interface Picked<V> extends PickedServer {
   readonly env: V;
 }
 
@@ -75,13 +74,17 @@ export function oauth<E extends z.ZodObject>({
 }: OAuthOptions<E>): OAuth<EnvOf<E>> {
   const server = defineResource({
     env,
-    create: (ctx): Picked<EnvOf<E>> => ({ ...serverOf(metadata(ctx.env)), env: ctx.env }),
+    uses: { configFolder },
+    create: (ctx): Picked<EnvOf<E>> => {
+      const picked = serverOf(metadata(ctx.env));
+      return { ...picked, env: ctx.env, store: storeAt(ctx.configFolder, picked) };
+    },
   });
   const logout = logoutCommand({ clientId, server });
   const signOut = { run: { command: logout, input: {} } };
   const login = loginCommand({ clientId, scope, server, logout });
   const signIn = { run: { command: login, input: {} } };
-  const Env = ConfigDirEnv.extend({
+  const Env = z.object({
     [tokenEnv]: z
       .string()
       .optional()
@@ -110,7 +113,7 @@ export function oauth<E extends z.ZodObject>({
         };
       }
       const tokens = await storedAuth({
-        at: storeAt(ctx.cli, ctx.env, picked),
+        at: picked.store,
         clientId,
         fetch: ctx.fetch,
         clock: ctx.clock,
@@ -157,7 +160,7 @@ export function oauth<E extends z.ZodObject>({
       if (variableIn(ctx.env, tokenEnv) !== undefined) {
         return { signedIn: true, server: origin, source: "env" };
       }
-      const store = readStore(storeAt(ctx.cli, ctx.env, ctx.server), () =>
+      const store = readStore(ctx.server.store, () =>
         ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
       );
       const stored = await store.tokens();

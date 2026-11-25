@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-import { CliError, type Command, ConfigDirEnv, type Context, defineCommand } from "../index.ts";
+import { CliError, type Command, type Context, defineCommand } from "../index.ts";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
-import type { Server, ServerResource } from "./server.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
+import type { PickedServer, ServerResource } from "./server.ts";
+import { STORE_UNREADABLE } from "./store-dir.ts";
 import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { form, post } from "./token-endpoint.ts";
 
@@ -43,10 +43,10 @@ const revocable = (tokens: StoreFile<TokenSet>, device: StoreFile<unknown>): Tok
   tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
 
 export function logoutCommand({ clientId, server }: LogoutOptions): Command {
-  type Ctx = Context<LogoutErrors, StoreEnv> & { readonly server: Server };
+  type Ctx = Context<LogoutErrors> & { readonly server: PickedServer };
 
   const storeOf = (ctx: Ctx) => {
-    const at = storeAt(ctx.cli, ctx.env, ctx.server);
+    const at = ctx.server.store;
     return openStore(
       at,
       {
@@ -87,7 +87,6 @@ export function logoutCommand({ clientId, server }: LogoutOptions): Command {
     effect: "write",
     input: z.object({}),
     output: Logout,
-    env: ConfigDirEnv,
     uses: { server },
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {

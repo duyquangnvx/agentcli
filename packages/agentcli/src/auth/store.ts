@@ -96,7 +96,10 @@ const onOrigin = <T extends { readonly endpoints: TokenEndpoints }>(
   schema: z.ZodType<T>,
   origin: string,
 ): z.ZodType<T> =>
-  schema.refine((value) => new URL(value.endpoints.tokenEndpoint).origin === origin);
+  schema.refine(
+    ({ endpoints: { tokenEndpoint } }) =>
+      URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === origin,
+  );
 
 /** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
 export type StoreFile<T> =
