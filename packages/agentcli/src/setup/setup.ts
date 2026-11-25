@@ -26,7 +26,14 @@ import {
   placesOf,
   type SkillEnv,
 } from "./skills.ts";
-import { anyAdoptable, applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
+import {
+  anyAdoptable,
+  applySync,
+  clearLeftoversOf,
+  NO_SKILL_CHANGES,
+  planSync,
+  SkillChanges,
+} from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
@@ -113,6 +120,8 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
     installed: async (installedDir, record, log) => {
       const skills = installedSkills(installedDir);
+      await assertLinkFolders(folders, copyRoot);
+      await clearLeftoversOf(placesOf(skills, installedDir, copyRoot, folders), record);
       const changes = await plan(installedDir, skills, record);
       const { version } = readPackage(installedDir);
       return applySync(changes, record, recordPath, version, { cliName: cli.name, log });

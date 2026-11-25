@@ -225,8 +225,8 @@ export const siblingOf = (path: string, role: "new" | "old"): string =>
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const leftoverPattern = (path: string): RegExp =>
-  new RegExp(`^\\.${escapeRegExp(basename(path))}-(?:new|old)-${UUID}$`);
+const siblingPattern = (path: string, role: "new" | "old"): RegExp =>
+  new RegExp(`^${escapeRegExp(siblingName(path, role, ""))}${UUID}$`);
 
 const entriesOf = async (folder: string): Promise<readonly string[]> => {
   try {
@@ -237,14 +237,34 @@ const entriesOf = async (folder: string): Promise<readonly string[]> => {
   }
 };
 
+const siblingsOf = async (target: string, role: "new" | "old"): Promise<readonly string[]> => {
+  const pattern = siblingPattern(target, role);
+  return (await entriesOf(dirname(target)))
+    .filter((entry) => pattern.test(entry))
+    .map((entry) => join(dirname(target), entry));
+};
+
+const removeAll = async (paths: readonly string[]): Promise<void> => {
+  for (const path of paths) await rm(path, { recursive: true, force: true });
+};
+
+export const clearStaged = (target: string): Promise<void> =>
+  deniedAsWriteDenied(dirname(target), async () => removeAll(await siblingsOf(target, "new")));
+
+const lastModifiedOf = async (paths: readonly string[]): Promise<string | undefined> => {
+  const dated = await Promise.all(
+    paths.map(async (path) => ({ path, mtime: (await lstat(path)).mtimeMs })),
+  );
+  return dated.toSorted((a, b) => b.mtime - a.mtime || (a.path < b.path ? 1 : -1))[0]?.path;
+};
+
 export const clearLeftovers = (target: string): Promise<void> =>
   deniedAsWriteDenied(dirname(target), async () => {
-    const leftover = leftoverPattern(target);
-    for (const entry of await entriesOf(dirname(target))) {
-      if (leftover.test(entry)) {
-        await rm(join(dirname(target), entry), { recursive: true, force: true });
-      }
-    }
+    await removeAll(await siblingsOf(target, "new"));
+    const asides = await siblingsOf(target, "old");
+    const restored = (await exists(target)) ? undefined : await lastModifiedOf(asides);
+    if (restored !== undefined) await rename(restored, target);
+    await removeAll(asides.filter((path) => path !== restored));
   });
 
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
