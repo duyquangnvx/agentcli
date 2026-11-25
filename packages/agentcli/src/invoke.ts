@@ -377,6 +377,7 @@ export async function invoke(
         fail,
       },
       cancellation: runtime.cancellation,
+      waitClock: runtime.waitClock,
     },
     (scope) => {
       const call: Call = {
