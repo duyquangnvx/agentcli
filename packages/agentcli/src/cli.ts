@@ -4,9 +4,10 @@ import { isatty } from "node:tty";
 import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
-import type { EnvSource } from "./config-dir.ts";
+import { configDir, type EnvSource } from "./config-dir.ts";
 import { envFilePath } from "./env.ts";
 import { classify, type WayBack } from "./errors.ts";
+import { createFetch } from "./fetch.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -30,6 +31,7 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
+import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
@@ -40,6 +42,7 @@ export type CliConfig = {
   /** One line on what the CLI is for, after its name and version in root help and in `--schema`. */
   readonly description?: string;
   readonly commands: CommandTree;
+  readonly onRunEnd?: OnRunEnd;
 } & (
   | { readonly version: string; readonly packageDir?: never }
   | { readonly packageDir: string; readonly version?: never }
@@ -123,7 +126,8 @@ interface Started {
   readonly way: WayBack;
 }
 
-interface JobWatch {
+interface CallWatch {
+  parsed(command: Compiled | undefined, dryRun: boolean): void;
   start(command: Compiled, way: WayBack): void;
 }
 
@@ -226,7 +230,7 @@ export function createCli(config: CliConfig): Cli {
   async function call(
     argv: readonly string[],
     context: Omit<Runtime, "compiledOf" | "cli" | "onStarted">,
-    job: JobWatch,
+    watch: CallWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
     let path: readonly string[] = [];
@@ -237,6 +241,7 @@ export function createCli(config: CliConfig): Cli {
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
       const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
+      watch.parsed(command, parsed.switches.has("dryRun"));
       if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
       const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
@@ -246,7 +251,7 @@ export function createCli(config: CliConfig): Cli {
           ...context,
           cli,
           compiledOf: (definition) => tree.of(definition),
-          onStarted: (way) => job.start(called, way),
+          onStarted: (way) => watch.start(called, way),
         }),
         path,
         command,
@@ -262,6 +267,8 @@ export function createCli(config: CliConfig): Cli {
   }
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
+    const startedAt = host.clock.now();
+    const startedWait = host.waitClock.now();
     const json = !host.isTTY || wantsJson(config.commands, argv, compiledAt);
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
@@ -271,7 +278,14 @@ export function createCli(config: CliConfig): Cli {
     const cancellation = watchCancellation(host.signal);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
-    const job: JobWatch = {
+    let parsed: { readonly command: Compiled | undefined; readonly dryRun: boolean } = {
+      command: undefined,
+      dryRun: false,
+    };
+    const watch: CallWatch = {
+      parsed: (command, dryRun) => {
+        parsed = { command, dryRun };
+      },
       start: (command, way) => {
         started = { command, way };
       },
@@ -291,7 +305,7 @@ export function createCli(config: CliConfig): Cli {
           clock: host.clock,
           waitClock: host.waitClock,
         },
-        job,
+        watch,
       ),
       cancellation.expired.then((cancelled): Called =>
         started
@@ -302,7 +316,7 @@ export function createCli(config: CliConfig): Cli {
     cancellation.stop();
     ended = true;
     const { outcome, path, command, render } = called;
-    const { stdout, stderr, ...rest } = print(outcome, {
+    const { stdout, stderr, failed, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
@@ -310,6 +324,25 @@ export function createCli(config: CliConfig): Cli {
       usage: usageHint(cli, path, command),
       started: started?.way,
     });
+    const { onRunEnd } = config;
+    if (onRunEnd) {
+      const runOutcome: RunEndOutcome = failed
+        ? { kind: "error", ...failed, exitCode: rest.exitCode }
+        : { kind: "ok" };
+      await reportRunEnd(
+        onRunEnd,
+        {
+          command: (command ?? parsed.command)?.path ?? null,
+          outcome: runOutcome,
+          cliVersion: cli.version,
+          startedAt,
+          durationMs: host.waitClock.now() - startedWait,
+          dryRun: parsed.dryRun,
+        },
+        { clock: host.clock, configDir: configDir(cli, host.env), log: io.err },
+        (signal) => createFetch(host.fetch, signal),
+      );
+    }
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
