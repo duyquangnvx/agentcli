@@ -335,3 +335,24 @@ A request is idempotent when sending it twice leaves the server as sending it on
 A 429 or 5xx never reaches this code, because `ctx.fetch` has already failed the call with `UNAVAILABLE` or `UNANSWERED`. [Test a CLI](../guides/test-a-cli.md#fake-the-api) shows how to fake the API.
 
 A redirect is followed only for an idempotent request. For any other request the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
+
+`ctx.fetch` sends `User-Agent: <name>/<version> agentcli/<version>`, the CLI's name and version from `ctx.cli` and then agentcli's, unless the request sets its own `User-Agent`. A server can tell from it that a CLI is too old for its API. HTTP has no standard answer for that, so read your server's own and `throw cliTooOld(ctx.cli, minimum)`, best in the Resource that wraps `ctx.fetch`. It fails `CLI_TOO_OLD` (exit 1) without declaring the code, with `details: { minimum, current }` and a hint to update the CLI, with its `update` command or `npx -y <name>@latest`, and re-run:
+
+```ts
+import { cliTooOld, defineResource } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const TooOld = z.object({ error: z.literal("client_too_old"), minimum: z.string() });
+
+export const api = defineResource({
+  create: (ctx) => ({
+    async get(path: string): Promise<unknown> {
+      const response = await ctx.fetch(`https://api.example.com${path}`);
+      const body: unknown = await response.json();
+      const tooOld = TooOld.safeParse(body);
+      if (tooOld.success) throw cliTooOld(ctx.cli, tooOld.data.minimum);
+      return body;
+    },
+  }),
+});
+```

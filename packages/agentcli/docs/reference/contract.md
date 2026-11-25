@@ -94,6 +94,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `UNAVAILABLE` | 4 | framework | The server could not be reached, or turned the request away; re-running the same call is safe. |
 | `UNANSWERED` | 1 | framework | A request that changes data got no answer, so it may have taken effect; check before re-running. |
 | `CONNECTION_NOT_SECURE` | 1 | framework | The server's certificate failed verification during the TLS handshake; re-running is safe but fails the same way until it is fixed. |
+| `CLI_TOO_OLD` | 1 | framework | The CLI's server refuses this version as older than the minimum it names; update the CLI, then re-run. |
 | `UNSAFE_METHOD_IN_PLAN` | 1 | framework | The command's plan sent a request whose method may change data; a bug in the CLI. |
 | `FILE_NOT_FOUND` | 2 | framework | No file at the given path. |
 | `NOT_A_FILE` | 2 | framework | The given path is a directory or another non-file. |

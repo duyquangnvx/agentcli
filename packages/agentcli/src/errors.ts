@@ -1,3 +1,5 @@
+import type { CliInfo } from "./package.ts";
+
 export const ExitCode = {
   ok: 0,
   failure: 1,
@@ -36,6 +38,7 @@ export type FrameworkCode =
   | "UNAVAILABLE"
   | "UNANSWERED"
   | "CONNECTION_NOT_SECURE"
+  | "CLI_TOO_OLD"
   | "UNSAFE_METHOD_IN_PLAN"
   | "FILE_NOT_FOUND"
   | "NOT_A_FILE"
@@ -98,6 +101,11 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
     description:
       "The server's certificate failed verification during the TLS handshake; re-running is safe but fails the same way until it is fixed.",
   },
+  CLI_TOO_OLD: {
+    exit: "failure",
+    description:
+      "The CLI's server refuses this version as older than the minimum it names; update the CLI, then re-run.",
+  },
   UNSAFE_METHOD_IN_PLAN: {
     exit: "failure",
     description:
@@ -139,6 +147,19 @@ export function frameworkError(
   const error = new CliError(code, message, options);
   raisedByFramework.set(error, FRAMEWORK_ERRORS[code]);
   return error;
+}
+
+/** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
+export function cliTooOld(cli: Pick<CliInfo, "name" | "version">, minimum: string): CliError {
+  const { name, version } = cli;
+  return frameworkError(
+    "CLI_TOO_OLD",
+    `${name} ${version} is older than ${minimum}, the oldest version its server accepts.`,
+    {
+      hint: `Update ${name} to ${minimum} or later, then re-run: \`${name} update\` where it was installed with setup, or \`npx -y ${name}@latest\` with the same arguments.`,
+      details: { minimum, current: version },
+    },
+  );
 }
 
 /** The `code` Node and undici set on a system error, such as `ENOENT`. */
