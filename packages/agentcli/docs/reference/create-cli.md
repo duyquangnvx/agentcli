@@ -122,7 +122,7 @@ export const cli = createCli({
 });
 ```
 
-`run` holds what the run did, never its args, input, stdout or data:
+`run` is frozen, and holds what the run did, never its args, input, stdout or data:
 
 | Field | What it holds |
 |---|---|
@@ -137,15 +137,17 @@ An error's `message` can quote part of the input, such as an unknown flag's name
 
 `ctx` holds:
 
-- **`fetch`**: `ctx.fetch` as commands get it, cancelled when the deadline runs out.
+- **`fetch`**: `ctx.fetch` as commands get it, cancelled with `signal`. Await every request: one still running when the hook returns is cancelled, and a line says so.
 - **`clock`**: the run's clock, the one `cli.run`'s `clock` option replaces.
 - **`configDir`**: the [config folder](#the-config-folder), a place to keep the records until they are sent.
-- **`signal`**: aborts when the deadline runs out.
+- **`signal`**: aborts when the hook settles or its time runs out, whichever comes first.
 - **`log`**: writes a line to stderr.
 
 The hook has no `env` and no Resources. Anything else it needs comes from the module that calls `createCli`.
 
-The hook runs after the outcome is settled and the Resources are disposed, and before the output is printed. It gets 2 s. A hook that throws, or is still running after 2 s, is logged to stderr, as a failed `dispose` is, and never changes the exit code, the data, `next`, `dryRun` or the Error Line. Its log lines and its failure come before the Framework Line, which stays last. Storing runs and sending them in batches is up to the CLI: send them from the hook under its deadline, and keep the ones that fail in the config folder for the next run.
+The hook runs after the outcome is settled and the Resources are disposed, and before the output is printed. The run waits for it at most 2 s. A hook that throws, whose abort listener throws, or that is still running after 2 s, is logged to stderr, as a failed `dispose` is, and never changes the exit code, the data, `next`, `dryRun` or the Error Line. Its log lines and its failure come before the Framework Line, which stays last. The 2 s bound the wait, not synchronous work: a hook that blocks, such as a synchronous loop or file write, delays the output for as long as it blocks, and is logged as overrunning once it returns when it took longer than its time.
+
+A run cancelled by SIGINT or SIGTERM still ends within 4 s of the signal, the cancel grace then one `dispose`'s grace. The hook starts once the Resources are disposed or that grace runs out, and gets what is left of it, at most 2 s. When nothing is left, it is not called, and `onRunEnd was not called: the shutdown grace had run out.` is logged. Storing runs and sending them in batches is up to the CLI: send them from the hook under its deadline, and keep the ones that fail in the config folder for the next run.
 
 ## cli.schema
 
