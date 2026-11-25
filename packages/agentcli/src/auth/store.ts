@@ -120,8 +120,8 @@ const inspectFile = async <T>(
   let read: Regular;
   try {
     read = await readRegular(join(dir, name));
-    // oxlint-disable-next-line eslint/preserve-caught-error -- any failure to open or read it, such as EACCES, makes the file unusable as a store file
-  } catch {
+  } catch (error) {
+    if (error instanceof StoreFileBusy) throw error;
     return DAMAGED;
   }
   if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;
@@ -174,28 +174,42 @@ export interface TokenStore extends StoreReader {
   repair(): Promise<string[]>;
 }
 
-export function readStore({ dir, origin }: StoreAt, unreadable: () => CliError): StoreReader {
+const unlessBusy = async <T>(busy: () => CliError, read: () => Promise<T>): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof StoreFileBusy) throw Object.assign(busy(), { cause: error });
+    throw error;
+  }
+};
+
+export function readStore(
+  { dir, origin }: StoreAt,
+  { unreadable, busy }: StoreFailures,
+): StoreReader {
   const tokenSet = onOrigin(TokenSetSchema, origin);
   const deviceFlow = onOrigin(DeviceFlowSchema, origin);
-  const read = async <T>(name: string, schema: z.ZodType<T>): Promise<T | null> => {
-    const file = await inspectFile(dir, name, schema);
-    if (file.kind === "damaged") throw unreadable();
-    return file.kind === "found" ? file.value : null;
-  };
+  const read = <T>(name: string, schema: z.ZodType<T>): Promise<T | null> =>
+    unlessBusy(busy, async () => {
+      const file = await inspectFile(dir, name, schema);
+      if (file.kind === "damaged") throw unreadable();
+      return file.kind === "found" ? file.value : null;
+    });
   return {
     tokens: () => read(TOKENS_FILE, tokenSet),
     device: () => read(DEVICE_FILE, deviceFlow),
     mayHoldTokens: async () =>
       !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
-    inspect: async () => {
-      const folder = await storeFolder(dir);
-      return {
-        folder,
-        tokens: await inspectFile(dir, TOKENS_FILE, tokenSet),
-        device: await inspectFile(dir, DEVICE_FILE, deviceFlow),
-        lockDamaged: folder === "folder" && (await lockDamaged(dir)),
-      };
-    },
+    inspect: () =>
+      unlessBusy(busy, async () => {
+        const folder = await storeFolder(dir);
+        return {
+          folder,
+          tokens: await inspectFile(dir, TOKENS_FILE, tokenSet),
+          device: await inspectFile(dir, DEVICE_FILE, deviceFlow),
+          lockDamaged: folder === "folder" && (await lockDamaged(dir)),
+        };
+      }),
   };
 }
 
@@ -224,22 +238,18 @@ export function openStore(
     };
   };
   return {
-    ...readStore(at, unreadable),
-    locked: async (work, lockSignal = signal) => {
-      try {
-        return await withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
+    ...readStore(at, { unreadable, busy }),
+    locked: (work, lockSignal = signal) =>
+      unlessBusy(busy, () =>
+        withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
           let released = false;
           try {
             return await work(writerUntil(() => released));
           } finally {
             released = true;
           }
-        });
-      } catch (error) {
-        if (error instanceof StoreFileBusy) throw Object.assign(busy(), { cause: error });
-        throw error;
-      }
-    },
+        }),
+      ),
     repair: async () => {
       const stray = await strayFolder(dir);
       if (stray?.kind === "other") await rm(stray.path, { force: true });

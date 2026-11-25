@@ -1,10 +1,13 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
 
 import { type Auth, oauth } from "../../src/auth/index.ts";
+import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { API_URL } from "./provider.ts";
@@ -59,6 +62,29 @@ export function fakeClock(start = EPOCH_MS) {
     },
   };
   return { clock, sleeps, pass: (ms: number) => (now += ms) };
+}
+
+const YIELD_MS = 1;
+
+/**
+ * A fake clock of a call's own from `start` whose lock waits pass no time while a lock stands in `dir`, so a call waiting for another's lock fails busy only on fake time, never because the holder's real file work is slow.
+ * `onLockWait` runs as each lock wait starts.
+ */
+export function lockWaitClock(
+  dir: string,
+  start: number,
+  onLockWait: () => void = () => undefined,
+): Clock {
+  const own = fakeClock(start).clock;
+  return {
+    now: own.now,
+    sleep: async (ms, signal) => {
+      if (ms !== LOCK_POLL_MS) return own.sleep(ms, signal);
+      onLockWait();
+      if (existsSync(join(dir, "lock"))) return await delay(YIELD_MS);
+      return own.sleep(ms, signal);
+    },
+  };
 }
 
 /** A fetch that records every request and answers none. */

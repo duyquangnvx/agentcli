@@ -8,7 +8,13 @@ import {
   defineCommand,
 } from "../index.ts";
 import { type PollAnswer, pollDeviceFlow, SLOW_DOWN_S, startDeviceFlow } from "./device-flow.ts";
-import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
+import {
+  AUTH_ERRORS,
+  LOGIN_CANCELLED,
+  LOGIN_DENIED,
+  PROVIDER_INVALID,
+  STORE_BUSY,
+} from "./errors.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
 import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
@@ -23,6 +29,7 @@ const LOGIN_ERRORS = {
   TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
   AUTH_PROVIDER_INVALID: AUTH_ERRORS.AUTH_PROVIDER_INVALID,
   LOGIN_DENIED,
+  LOGIN_CANCELLED,
 } as const;
 type LoginErrors = typeof LOGIN_ERRORS;
 
@@ -133,18 +140,6 @@ export function loginCommand({
       return { kind: "pending", flow };
     });
 
-  /** Under the lock, keeping a set another call stored first. */
-  const keep = async (s: Store, set: TokenSet): Promise<Settled> =>
-    s.locked(
-      async (writer) => {
-        if ((await s.tokens()) === null) await writer.writeTokens(set);
-        await writer.clearDevice();
-        return signedIn;
-      },
-      // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
-      new AbortController().signal,
-    );
-
   const deny = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> => {
     const settled = await s.locked(async (writer): Promise<Settled | null> => {
       if ((await s.tokens()) !== null) return signedIn;
@@ -165,6 +160,30 @@ export function loginCommand({
     if ((await s.tokens()) === null) return null;
     await writer.clearDevice();
     return signedIn;
+  };
+
+  /** Under the lock, keeping a set another call stored first, and storing `set` only while device.json still holds `flow`, which a logout clears. */
+  const keep = async (s: Store, ctx: Ctx, flow: DeviceFlow, set: TokenSet): Promise<Settled> => {
+    const settled = await s.locked(
+      async (writer): Promise<Settled | null> => {
+        const stored = await signedInElsewhere(s, writer);
+        if (stored !== null) return stored;
+        if ((await s.device())?.deviceCode !== flow.deviceCode) return null;
+        await writer.writeTokens(set);
+        await writer.clearDevice();
+        return signedIn;
+      },
+      // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
+      new AbortController().signal,
+    );
+    if (settled !== null) return settled;
+    throw ctx.fail(
+      "LOGIN_CANCELLED",
+      "A logout cancelled the pending sign-in while it was polled.",
+      {
+        hint: "Run login again only if the Operator wants to sign in.",
+      },
+    );
   };
 
   const settledElsewhere = async (s: Store): Promise<Settled | null> =>
@@ -194,7 +213,7 @@ export function loginCommand({
       case "slow-down":
         return slowDown(s, flow);
       case "approved":
-        return keep(s, answer.set);
+        return keep(s, ctx, flow, answer.set);
       case "denied":
         return deny(s, ctx, flow);
       case "expired":

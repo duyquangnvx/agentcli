@@ -8,7 +8,7 @@ On Windows, libuv renames with `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, which c
 
 Every `open`, `rename`, `rm` and `unlink` of a store file therefore goes through one bounded retry in `src/auth/files.ts`. It retries only on win32 and only on `EPERM`, `EACCES` or `EBUSY`, backing off exponentially from 1 ms to at most 50 ms between tries, until a 5 s deadline. It fails at once when something other than a regular file stands at a path it touches, since that refusal is permanent. POSIX never retries: an `EPERM` there is permanent. The lock stays the `link` lock, and the logic in `lock.ts` (stale, guard, takeover) is the same on every platform; only the primitives it calls differ.
 
-Past the deadline, as when an antivirus or backup holds a file, a locked write fails `TOKEN_STORE_BUSY` and a read finds the store `TOKEN_STORE_UNREADABLE`; the rerun is the retry (ADR 0004).
+Past the deadline, as when an antivirus or backup holds a file, a locked write and a read both fail `TOKEN_STORE_BUSY`, never `TOKEN_STORE_UNREADABLE`, since a busy store is not a damaged one; the rerun is the retry (ADR 0004).
 
 On Windows, several concurrent renames of one name can each succeed by moving the same file in turn. `removeStaleGuard` is believed to still converge, and stress runs of 100 × 16 takeovers passed, but this is not proven.
 

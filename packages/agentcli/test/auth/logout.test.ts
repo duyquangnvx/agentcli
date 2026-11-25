@@ -1,13 +1,16 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { oauth } from "../../src/auth/index.ts";
 import { createCli } from "../../src/index.ts";
+import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
   cli,
@@ -306,4 +309,35 @@ test("a refresh token logout revoked is refused afterwards", async () => {
   const r = await run(["token"]);
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
   expect(provider.refreshes()).toHaveLength(1);
+});
+
+const bin = fileURLToPath(new URL("./bin.ts", import.meta.url));
+
+test("a logout in another process while a login's approving poll is on its way reports cleared, and that login then fails LOGIN_CANCELLED without writing tokens.json", async () => {
+  const { home, provider, run, stored } = await setUp();
+  await run(["auth", "login"]);
+  provider.approve();
+  let logout: unknown;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await provider.fetch(input, init);
+    if (urlOf(input) === TOKEN_ENDPOINT) {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ["--conditions=source", bin, ...LOGOUT],
+        { env: { ...process.env, XDG_CONFIG_HOME: home } },
+      );
+      logout = JSON.parse(stdout);
+    }
+    return response;
+  };
+  const r = await cli.run(["auth", "login"], {
+    env: { XDG_CONFIG_HOME: home },
+    fetch,
+    clock: fakeClock().clock,
+  });
+  expect(logout).toEqual({ revoked: false, cleared: true });
+  expect([r.exitCode, r.error?.code]).toEqual([1, "LOGIN_CANCELLED"]);
+  expect(r.error?.hint).toContain("login again");
+  expect(stored("tokens.json")).toBe(false);
+  expect(stored("device.json")).toBe(false);
 });
