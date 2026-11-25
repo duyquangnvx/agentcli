@@ -10,6 +10,7 @@ import {
   ensureDir,
   errnoOf,
   isDamagedEntry,
+  isEntryAbsent,
   moveFile,
   publish,
   readRegular,
@@ -76,6 +77,8 @@ const look = async (path: string): Promise<Held | null | "damaged"> => {
 
 const sameFile = (a: Held, b: Held): boolean =>
   a.ino === b.ino && a.text === b.text && a.modifiedAt === b.modifiedAt;
+
+export const isLockAbsent = (dir: string): Promise<boolean> => isEntryAbsent(join(dir, LOCK_FILE));
 
 /** Whether something other than a regular file stands where the lock or its takeover guard belongs. */
 export const lockDamaged = async (dir: string): Promise<boolean> =>

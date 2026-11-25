@@ -17,7 +17,7 @@ import {
 } from "./device-flow.ts";
 import { AUTH_ERRORS, LOGIN_DENIED, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
-import { type DeviceFlow, openStore, type TokenSet } from "./store.ts";
+import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
 import type { ProviderCall } from "./token-endpoint.ts";
 
 const MS_PER_S = 1000;
@@ -143,27 +143,31 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
     });
   };
 
-  /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
-  const slowDown = async (s: Store, flow: DeviceFlow): Promise<DeviceFlow> =>
-    s.locked(async (writer) => {
-      const stored = await s.device();
-      if (stored?.deviceCode !== flow.deviceCode) {
-        return { ...flow, interval: flow.interval + SLOW_DOWN_S };
-      }
-      const slower = { ...stored, interval: stored.interval + SLOW_DOWN_S };
-      await writer.writeDevice(slower);
-      return slower;
-    });
-
   /**
    * Under the lock: signed in when another call stored a set meanwhile, clearing the flow.
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
+  const signedInElsewhere = async (s: Store, writer: StoreWriter): Promise<Settled | null> => {
+    if ((await s.tokens()) === null) return null;
+    await writer.clearDevice();
+    return signedIn;
+  };
+
   const settledElsewhere = async (s: Store): Promise<Settled | null> =>
+    (await s.mayHoldTokens()) ? s.locked((writer) => signedInElsewhere(s, writer)) : null;
+
+  /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
+  const slowDown = async (s: Store, flow: DeviceFlow): Promise<Step> =>
     s.locked(async (writer) => {
-      if ((await s.tokens()) === null) return null;
-      await writer.clearDevice();
-      return signedIn;
+      const settled = await signedInElsewhere(s, writer);
+      if (settled !== null) return settled;
+      const stored = await s.device();
+      if (stored?.deviceCode !== flow.deviceCode) {
+        return { kind: "polling", flow: { ...flow, interval: flow.interval + SLOW_DOWN_S } };
+      }
+      const slower = { ...stored, interval: stored.interval + SLOW_DOWN_S };
+      await writer.writeDevice(slower);
+      return { kind: "polling", flow: slower };
     });
 
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
@@ -174,7 +178,7 @@ export function loginCommand({ client, logout }: LoginOptions): Command {
       case "pending":
         return (await settledElsewhere(s)) ?? { kind: "polling", flow };
       case "slow-down":
-        return (await settledElsewhere(s)) ?? { kind: "polling", flow: await slowDown(s, flow) };
+        return slowDown(s, flow);
       case "approved":
         return keep(s, answer.set);
       case "denied":

@@ -7,6 +7,7 @@ import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   ensureDir,
+  isEntryAbsent,
   isStoreDir,
   type Regular,
   readRegular,
@@ -16,7 +17,7 @@ import {
   type StoreFolder,
   storeFolder,
 } from "./files.ts";
-import { lockDamaged, repairLock, withLock } from "./lock.ts";
+import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
@@ -135,6 +136,7 @@ export interface StoreReader {
   tokens(): Promise<TokenSet | null>;
   /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
   device(): Promise<DeviceFlow | null>;
+  mayHoldTokens(): Promise<boolean>;
   inspect(): Promise<StoreInspection>;
 }
 
@@ -154,6 +156,8 @@ export function readStore(dir: string, unreadable: () => CliError): StoreReader 
   return {
     tokens: () => read(TOKENS_FILE, TokenSetSchema),
     device: () => read(DEVICE_FILE, DeviceFlowSchema),
+    mayHoldTokens: async () =>
+      !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: async () => {
       const folder = await storeFolder(dir);
       return {

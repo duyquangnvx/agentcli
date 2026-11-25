@@ -243,6 +243,15 @@ export const removeEntry = async (
   return aside;
 };
 
+export const isEntryAbsent = async (path: string): Promise<boolean> => {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    return errnoOf(error) === "ENOENT";
+  }
+};
+
 export const isDamagedEntry = async (path: string): Promise<boolean> => {
   try {
     return !(await lstatEntry(path)).isFile();
