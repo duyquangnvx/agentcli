@@ -11,6 +11,7 @@ import {
   cli,
   EPOCH_MS,
   fakeClock,
+  lockWaitClock,
   noServer,
   PROD,
   PROD_ENDPOINTS,
@@ -275,7 +276,13 @@ test("polls are 5 s apart without interval, and 5 s further apart after each slo
 });
 
 test("two concurrent first logins request one device code and return the same codes", async () => {
-  const { provider, run } = await setUp();
+  const { home, time, provider } = await setUp();
+  const run = () =>
+    cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: provider.fetch,
+      clock: lockWaitClock(authDir(home), time.clock.now()),
+    });
   const [a, b] = await Promise.all([run(), run()]);
   expect(provider.deviceRequests()).toHaveLength(1);
   expect(a.data).toEqual(b.data);
@@ -563,13 +570,12 @@ test("two pollers that both get slow_down store both increases", async () => {
     }
     return response;
   };
-  // Each call has a clock of its own, so one call's instant polling cannot run out the other's lock wait.
   const both = await Promise.all(
     [0, 1].map(() =>
       cli.run(LOGIN, {
         env: { XDG_CONFIG_HOME: home },
         fetch,
-        clock: fakeClock(time.clock.now()).clock,
+        clock: lockWaitClock(authDir(home), time.clock.now()),
       }),
     ),
   );

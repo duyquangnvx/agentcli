@@ -4,13 +4,13 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import type { Clock } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
   cli,
   EPOCH_MS,
   fakeClock,
+  lockWaitClock,
   PROD_ENDPOINTS,
   scratch,
   storeTokens,
@@ -43,10 +43,8 @@ export const setUp = async (
   return { home, time, provider, run, tokens, stored };
 };
 
-const LOCK_POLL_MS = 50;
-
 /**
- * Runs `argv` twice at once, each call on a fake clock of its own from the shared one's time, so one call's instant waits cannot run out the other's lock wait.
+ * Runs `argv` twice at once, each call on a `lockWaitClock` of its own from the shared one's time, so one call's lock wait cannot run out while the other holds the lock.
  * The first refresh answer is held until a call waits on the lock, so the other has read the store before that refresh is stored.
  */
 export const runTwice = async (
@@ -63,19 +61,13 @@ export const runTwice = async (
     if (isRefresh) await aCallWaits;
     return response;
   };
-  const clockOfItsOwn = (): Clock => {
-    const own = fakeClock(time.clock.now()).clock;
-    return {
-      now: own.now,
-      sleep: async (ms, signal) => {
-        if (ms === LOCK_POLL_MS) waiting();
-        await own.sleep(ms, signal);
-      },
-    };
-  };
   return Promise.all(
     [0, 1].map(() =>
-      cli.run(argv, { env: { XDG_CONFIG_HOME: home }, fetch, clock: clockOfItsOwn() }),
+      cli.run(argv, {
+        env: { XDG_CONFIG_HOME: home },
+        fetch,
+        clock: lockWaitClock(authDir(home), time.clock.now(), waiting),
+      }),
     ),
   );
 };
