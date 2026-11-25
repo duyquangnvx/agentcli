@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
@@ -19,9 +19,6 @@ import {
   skillFile,
   theirFolder,
 } from "./machine.ts";
-
-// oxlint-disable-next-line vitest/no-disabled-tests -- Windows has no mkfifo.
-const testWithFifos = test.skipIf(process.platform === "win32");
 
 const backupOf = (m: Machine): unknown => expect.stringContaining(join(backupRootOf(m), "tool-"));
 
@@ -118,6 +115,17 @@ test.each([
   ["a quoted name", `---\nname: "tool"\n---\nold`],
   ["a name with a comment", `---\ndescription: x\nname: tool # the CLI\n---\nold`],
   ["CRLF line ends", `---\r\nname: tool\r\n---\r\nold`],
+  ["a quoted name with a comment", `---\nname: "tool" # the CLI\n---\nold`],
+  [
+    "a description block holding a name line",
+    `---\nname: tool\ndescription: |\n  name: other\n---\nold`,
+  ],
+  [
+    "a multi-line quoted description holding a name line",
+    `---\ndescription: "first\n  name: other"\nname: tool\n---\nold`,
+  ],
+  ["an anchor", `---\nname: &a tool\n---\nold`],
+  ["a tag", `---\nname: !!str tool\n---\nold`],
 ])("setup adopts a copy whose frontmatter gives %s", async (_, text) => {
   const m = await machine();
   await earlierInstall(m, text);
@@ -186,20 +194,18 @@ test("update without skills.json leaves a same-named copy whose link points else
 
 test.each([
   ["a continuation line", "---\nname: tool\n  from another CLI\n---\nold"],
-  ["a continuation after a blank line", "---\nname: tool\n\n  from another CLI\n---\nold"],
   ["a literal block scalar", "---\nname: |\n  tool\n---\nold"],
-  ["a folded block scalar", "---\nname: >-\n  tool\n---\nold"],
   ["a flow sequence", "---\nname: [tool]\n---\nold"],
-  ["a flow mapping", "---\nname: {tool: 1}\n---\nold"],
-  ["an anchor", "---\nname: &a tool\n---\nold"],
-  ["an alias", "---\nother: &a tool\nname: *a\n---\nold"],
-  ["a tag", "---\nname: !!str tool\n---\nold"],
+  ["a boolean name", "---\nname: true\n---\nold"],
+  ["a number name", "---\nname: 123\n---\nold"],
   ["a duplicate name", "---\nname: tool\nname: tool\n---\nold"],
   ["a quoted name key beside it", '---\nname: tool\n"name": other\n---\nold'],
-  ["a complex key", "---\n? name\n: other\nname: tool\n---\nold"],
-  ["a merge key", "---\n<<: {name: other}\nname: tool\n---\nold"],
-  ["a tab-indented line", "---\nname: tool\n\tfrom another CLI\n---\nold"],
-  ["a quoted name with a continuation", '---\nname: "tool\n  other"\n---\nold'],
+  [
+    "a description block holding the name, and another name",
+    "---\nname: other\ndescription: |\n  name: tool\n---\nold",
+  ],
+  ["YAML that does not parse", "---\nname: tool\nbad: [\n---\nold"],
+  ["a list, not a mapping", "---\n- name: tool\n---\nold"],
   ["no closing fence", "---\nname: tool\nold"],
 ])("setup refuses a copy whose frontmatter has %s, and leaves it", async (_, text) => {
   const m = await machine();
@@ -264,41 +270,32 @@ const plannedBackup = async (m: Machine): Promise<string> => {
   return backup;
 };
 
-test("setup refuses a backup path already holding something else, and leaves it", async () => {
+test.each([
+  ["something else", "something else"],
+  ["the same copy", OLD],
+])("setup refuses a backup path already holding %s, and leaves it", async (_, text) => {
   const m = await machine();
   await earlierInstall(m);
   const backup = await plannedBackup(m);
-  await theirFolder(backup, "something else");
+  await theirFolder(backup, text);
 
   const r = await runOn(m, ["setup"]);
   expect(r.error?.code).toBe("SKILL_CONFLICT");
   expect(r.error?.details).toEqual({ path: backup });
-  expect(await skillText(backup)).toBe("something else");
+  expect(await skillText(backup)).toBe(text);
   expect(await skillText(m.copyOf("tool"))).toBe(OLD);
 });
 
-test("setup keeps a backup an earlier run already made of the same copy", async () => {
-  const m = await machine();
-  await earlierInstall(m);
-  const backup = await plannedBackup(m);
-  await theirFolder(backup, OLD);
-
-  const r = await runOn(m, ["setup"]);
-  expect(r.error).toBeUndefined();
-  expect(r.data).toMatchObject({ skills: { adopt: [{ backup }] } });
-  expect(await skillText(backup)).toBe(OLD);
-});
-
-testWithFifos.each(["setup", "setup --dry-run"])(
-  "%s refuses a copy holding something other than files, folders and links",
-  async (command) => {
+testWithFileModes(
+  "setup moves the old copy into the backup, keeping its files' modes",
+  async () => {
     const m = await machine();
     await earlierInstall(m);
-    execFileSync("mkfifo", [join(m.copyOf("tool"), "pipe")]);
+    await writeFile(join(m.copyOf("tool"), "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
 
-    const r = await runOn(m, command.split(" "));
-    expect(r.error?.code).toBe("SKILL_CONFLICT");
-    expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
-    expect(existsSync(backupRootOf(m))).toBe(false);
+    const r = await runOn(m, ["setup"]);
+    expect(r.error).toBeUndefined();
+    const backup = (r.data as { skills: { adopt: [{ backup: string }] } }).skills.adopt[0].backup;
+    expect((await stat(join(backup, "run.sh"))).mode & 0o777).toBe(0o755);
   },
 );

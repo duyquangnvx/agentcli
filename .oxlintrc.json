@@ -52,7 +52,6 @@
           "testWithSignalsAndPgrep.each",
           "testWithTestkit",
           "testWithPhysicalSymlinks",
-          "testWithFifos.each",
           "testWhereEvalRuns"
         ]
       }

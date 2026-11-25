@@ -18,6 +18,7 @@ export interface RecordedSkill {
   readonly copy: string;
   readonly hash: string;
   readonly links: readonly RecordedLink[];
+  readonly backup?: string | undefined;
 }
 
 export interface SkillsRecord {
@@ -67,6 +68,7 @@ const recordSchemaFor = (copyRoot: string): z.ZodType<SkillsRecord> =>
           copy: AbsolutePath,
           hash: Hash,
           links: z.array(z.object({ path: AbsolutePath, hash: Hash.nullable() })),
+          backup: AbsolutePath.optional(),
         }),
       ),
     })

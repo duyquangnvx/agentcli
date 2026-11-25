@@ -34,9 +34,8 @@ export interface SkillPlace {
 
 export type Claim =
   | { readonly kind: "copy"; readonly hash: string }
-  | { readonly kind: "adopted"; readonly hash: string }
   | { readonly kind: "link"; readonly copy: string }
-  | { readonly kind: "linkCopy"; readonly hash: string };
+  | { readonly kind: "linkCopy"; readonly hash: string; readonly copy: string };
 
 export interface SkillEnv {
   readonly HOME?: string | undefined;
@@ -180,7 +179,9 @@ const linkTargetOf = async (link: string, copy: string): Promise<string> =>
 export async function linksTo(at: string, copy: string): Promise<boolean> {
   const target = await realpathOrNull(at);
   if (target !== null) return target === (await realpathOrNull(copy));
-  return (await readlink(at)) === (await linkTargetOf(at, copy));
+  const text = await readlink(at);
+  if (isAbsolute(text)) return (await realpathLoose(text)) === (await realpathLoose(copy));
+  return text === (await linkTargetOf(at, copy));
 }
 
 export type Standing = "ours" | "changed" | "theirs";
@@ -188,12 +189,11 @@ export type Standing = "ours" | "changed" | "theirs";
 async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
   if (claim === undefined) return "theirs";
   const stats = await lstat(at);
-  if (claim.kind === "link") {
-    return stats.isSymbolicLink() && (await linksTo(at, claim.copy)) ? "ours" : "theirs";
+  if (claim.kind !== "copy" && stats.isSymbolicLink()) {
+    return (await linksTo(at, claim.copy)) ? "ours" : "theirs";
   }
-  if (!stats.isDirectory()) return "theirs";
-  if ((await hashOf(at)) === claim.hash) return "ours";
-  return claim.kind === "adopted" ? "theirs" : "changed";
+  if (claim.kind === "link" || !stats.isDirectory()) return "theirs";
+  return (await hashOf(at)) === claim.hash ? "ours" : "changed";
 }
 
 const standingAside = async (
