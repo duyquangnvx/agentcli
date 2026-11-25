@@ -3,6 +3,7 @@ import {
   cp,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   readlink,
@@ -11,7 +12,7 @@ import {
   rm,
   symlink,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
@@ -35,7 +36,7 @@ export interface SkillPlace {
 export type Claim =
   | { readonly kind: "copy"; readonly hash: string }
   | { readonly kind: "link"; readonly copy: string }
-  | { readonly kind: "linkCopy"; readonly hash: string };
+  | { readonly kind: "linkCopy"; readonly hash: string; readonly copy: string };
 
 export interface SkillEnv {
   readonly HOME?: string | undefined;
@@ -176,10 +177,12 @@ const realpathOrNull = async (path: string): Promise<string | null> => {
 const linkTargetOf = async (link: string, copy: string): Promise<string> =>
   relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
 
-async function linksTo(at: string, copy: string): Promise<boolean> {
+export async function linksTo(at: string, copy: string): Promise<boolean> {
   const target = await realpathOrNull(at);
   if (target !== null) return target === (await realpathOrNull(copy));
-  return (await readlink(at)) === (await linkTargetOf(at, copy));
+  const text = await readlink(at);
+  if (isAbsolute(text)) return (await realpathLoose(text)) === (await realpathLoose(copy));
+  return text === (await linkTargetOf(at, copy));
 }
 
 export type Standing = "ours" | "changed" | "theirs";
@@ -187,10 +190,10 @@ export type Standing = "ours" | "changed" | "theirs";
 async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
   if (claim === undefined) return "theirs";
   const stats = await lstat(at);
-  if (claim.kind === "link") {
-    return stats.isSymbolicLink() && (await linksTo(at, claim.copy)) ? "ours" : "theirs";
+  if (claim.kind !== "copy" && stats.isSymbolicLink()) {
+    return (await linksTo(at, claim.copy)) ? "ours" : "theirs";
   }
-  if (!stats.isDirectory()) return "theirs";
+  if (claim.kind === "link" || !stats.isDirectory()) return "theirs";
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
 }
 
@@ -217,7 +220,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const siblingName = (path: string, role: "new" | "old", id: string): string =>
   `.${basename(path)}-${role}-${id}`;
 
-const siblingOf = (path: string, role: "new" | "old"): string =>
+export const siblingOf = (path: string, role: "new" | "old"): string =>
   join(dirname(path), siblingName(path, role, randomUUID()));
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -336,6 +339,18 @@ const linkOrCopy = async (source: string, path: string, folder: string): Promise
   return linked;
 };
 
+const COPYING = { recursive: true, dereference: true } as const;
+
+export const placedHashOf = async (from: string): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-skill-"));
+  try {
+    await cp(from, join(dir, "skill"), COPYING);
+    return await hashOf(join(dir, "skill"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
 export interface PlacedCopy extends Swap {
   readonly hash: string;
 }
@@ -346,7 +361,7 @@ export const placeCopy = (
   cliName: string,
 ): Promise<PlacedCopy> =>
   staging(copy, async (staged) => {
-    await cp(from, staged, { recursive: true, dereference: true });
+    await cp(from, staged, COPYING);
     const hash = await hashOf(staged);
     return { ...(await swapIn(staged, copy, claim, cliName)), hash };
   });

@@ -4,6 +4,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 import { type CliInfo, type Command, ConfigDirEnv, configDir, defineCommand } from "../index.ts";
+import { backupRootIn } from "./adopt.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
   isDenied,
@@ -25,7 +26,7 @@ import {
   placesOf,
   type SkillEnv,
 } from "./skills.ts";
-import { applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
+import { anyAdoptable, applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
@@ -84,6 +85,7 @@ interface Sync {
     skills: readonly string[],
     record: SkillsRecord | null,
   ) => Promise<SkillChanges>;
+  readonly adopts: (packageDir: string, skills: readonly string[]) => Promise<boolean>;
   readonly installed: (
     installedDir: string,
     record: SkillsRecord | null,
@@ -95,16 +97,20 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   const home = homeOf(env);
   const copyRoot = copyRootOf(home);
   const folders = linkFoldersOf(links, env, home);
-  const recordPath = recordPathIn(
-    configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME }),
-  );
+  const config = configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
+  const recordPath = recordPathIn(config);
+  const backupRoot = backupRootIn(config);
   const plan: Sync["plan"] = async (packageDir, skills, record) => {
     await assertLinkFolders(folders, copyRoot);
-    return planSync(placesOf(skills, packageDir, copyRoot, folders), record, cli.name);
+    return planSync(placesOf(skills, packageDir, copyRoot, folders), record, {
+      cliName: cli.name,
+      backupRoot,
+    });
   };
   return {
     record: () => readRecord(recordPath, cli.name, copyRoot),
     plan,
+    adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
     installed: async (installedDir, record, log) => {
       const skills = installedSkills(installedDir);
       const changes = await plan(installedDir, skills, record);
@@ -132,7 +138,7 @@ const installPlanned = async (
 };
 
 const SetUp = Installed.extend({
-  skills: SkillChanges.describe("The Skills setup adds, replaces, removes and keeps"),
+  skills: SkillChanges.describe("The Skills setup adds, adopts, replaces, removes and keeps"),
 });
 
 export function setupCommand({ registry, links }: SetupOptions): Command {
@@ -177,7 +183,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
 const Updated = Installed.extend({
   latest: z.string().describe("The registry's latest version, which update installs when newer"),
   upToDate: z.boolean().describe("Whether the running version is the latest or newer"),
-  skills: SkillChanges.describe("The Skills update adds, replaces, removes and keeps"),
+  skills: SkillChanges.describe("The Skills update adds, adopts, replaces, removes and keeps"),
   changelog: z
     .string()
     .nullable()
@@ -235,13 +241,14 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const plan = { package: pkg.name, from: pkg.version, latest, prefix, registry: pkg.registry };
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
-      if (record === null || (upToDate && record.version === pkg.version)) {
-        return { ...plan, upToDate, skills: NO_SKILL_CHANGES, changelog: null };
-      }
+      const unchanged = { ...plan, upToDate, skills: NO_SKILL_CHANGES, changelog: null };
+      if (record !== null && upToDate && record.version === pkg.version) return unchanged;
       const declared = upToDate
         ? installedSkills(packageDir)
         : await registrySkills(calls, pkg.name, latest);
-      const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, record);
+      const globalDir = globalDirOf(prefix, pkg.name);
+      if (record === null && !(await sync.adopts(globalDir, declared))) return unchanged;
+      const skills = await sync.plan(globalDir, declared, record);
       return { ...plan, upToDate, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
@@ -250,9 +257,11 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const record = await sync.record();
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const { version, changelog } = readPackage(installedDir);
-      if (record === null || record.version === version) {
-        return { ...plan, skills: NO_SKILL_CHANGES, changelog };
-      }
+      const synced =
+        record === null
+          ? await sync.adopts(installedDir, installedSkills(installedDir))
+          : record.version !== version;
+      if (!synced) return { ...plan, skills: NO_SKILL_CHANGES, changelog };
       return { ...plan, skills: await sync.installed(installedDir, record, ctx.log), changelog };
     },
   });
