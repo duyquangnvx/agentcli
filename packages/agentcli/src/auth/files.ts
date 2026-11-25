@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { CliError } from "../index.ts";
@@ -77,14 +77,29 @@ const lstatEntry = (path: string): Promise<BigIntStats> =>
 /** What stands where the store folder belongs: nothing, a real directory, or something else. */
 export type StoreFolder = "absent" | "folder" | "other";
 
-export const storeFolder = async (dir: string): Promise<StoreFolder> => {
+const folderAt = async (path: string): Promise<StoreFolder> => {
   try {
-    return (await lstat(dir)).isDirectory() ? "folder" : "other";
+    return (await lstat(path)).isDirectory() ? "folder" : "other";
   } catch (error) {
     if (NOTHING_THERE.has(errnoOf(error) ?? "")) return "absent";
     throw error;
   }
 };
+
+/** The first of the store folder `dir` and the `auth` folder holding it that is not a real directory, with what stands there. */
+export const strayFolder = async (
+  dir: string,
+): Promise<{ readonly path: string; readonly kind: "absent" | "other" } | null> => {
+  for (const path of [dirname(dir), dir]) {
+    const kind = await folderAt(path);
+    if (kind !== "folder") return { path, kind };
+  }
+  return null;
+};
+
+/** What stands at the store folder `dir`: a link or file in place of it or of the `auth` folder holding it is `other`, so nothing is read or written through it. */
+export const storeFolder = async (dir: string): Promise<StoreFolder> =>
+  (await strayFolder(dir))?.kind ?? "folder";
 
 /** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
 export const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
@@ -241,6 +256,15 @@ export const removeEntry = async (
     throw Object.assign(unreadable(), { cause: error });
   }
   return aside;
+};
+
+export const isEntryAbsent = async (path: string): Promise<boolean> => {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    return errnoOf(error) === "ENOENT";
+  }
 };
 
 export const isDamagedEntry = async (path: string): Promise<boolean> => {

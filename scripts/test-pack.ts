@@ -134,10 +134,11 @@ import { z } from "zod";
 
 const { login, logout, status, auth } = oauth({
   clientId: "acme-cli",
-  metadata: {
+  env: z.object({}),
+  metadata: () => ({
     tokenEndpoint: "https://id.example.com/token",
     deviceAuthorizationEndpoint: "https://id.example.com/device",
-  },
+  }),
   tokenEnv: "ACME_TOKEN",
 });
 const whoami = defineCommand({
@@ -149,7 +150,7 @@ const whoami = defineCommand({
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
 const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
 const signedOut = await cli.run(["status"], { env });
-if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false })) {
+if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false, server: "https://id.example.com" })) {
   throw new Error(\`status signed out: \${signedOut.stdout}\${signedOut.stderr}\`);
 }
 const required = await cli.run(["whoami"], { env });

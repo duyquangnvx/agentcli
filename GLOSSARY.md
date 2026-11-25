@@ -73,7 +73,7 @@ An opaque string a List Command returns when more items remain, and takes back a
 _Avoid_: page token, offset, truncation
 
 **Unanswered Request**:
-A request with a non-idempotent method, such as POST or PATCH, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
+A request that is not idempotent, such as a POST or PATCH not marked `idempotent`, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
 _Avoid_: failed request, lost request
 
 **Operator**:
@@ -89,12 +89,16 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Token Set**:
-What signing in leaves on the machine for one CLI: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+What signing in leaves on the machine for one CLI and one server: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state
 
 **Skill**:
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.
 _Avoid_: manual, prompt, agent docs
+
+**Adopt**:
+What `setup` or `update` does to a Skill it finds installed but unrecorded, when it is the same Skill: record it as the CLI's own and replace it, keeping the old copy aside.
+_Avoid_: take over, claim, import
 
 **Skill Header**:
 The part of a Skill that asks the installed CLI for its version and docs folder each time the Skill loads, names the docs file to read first, and gives the Setup Line for when the CLI is missing.

@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0023
 ---
+
+Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per server.
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 

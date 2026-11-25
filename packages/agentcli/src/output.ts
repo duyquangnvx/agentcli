@@ -96,6 +96,7 @@ export interface Printed {
   readonly error?: ErrorBody;
   readonly next?: Next;
   readonly dryRun?: DryRun;
+  readonly failed?: Pick<Failure, "code" | "message">;
 }
 
 /** A value as its JSON shows it: a File or Blob, whose contents never print, as what describes it. */
@@ -139,15 +140,17 @@ function printFailure(failure: Failure, json: boolean): Printed {
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
   const { line, body } = errorLine(bodyOf(failure));
+  const failed = { code: failure.code, message: failure.message };
   if (!json) {
     const hint = body.hint ? `\n  hint: ${body.hint}` : "";
     return {
       stdout: [],
       stderr: [`error [${body.code}]: ${body.message}${hint}`, ...stack],
       exitCode,
+      failed,
     };
   }
-  return { stdout: [], stderr: [...stack, line], exitCode, error: body };
+  return { stdout: [], stderr: [...stack, line], exitCode, error: body, failed };
 }
 
 /** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */
@@ -203,7 +206,10 @@ function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
 /** No Framework Line, unless the call started a job: then an Error Line names the way back to it. */
 function printCancelled(signal: SignalName, mode: Mode): Printed {
   const exitCode = SIGNAL_EXIT[signal];
-  if (!mode.started) return { stdout: [], stderr: [], exitCode };
+  if (!mode.started) {
+    const failed = { code: CANCELLED, message: `"${mode.label}" was cancelled by ${signal}.` };
+    return { stdout: [], stderr: [], exitCode, failed };
+  }
   const failure = hinted(
     {
       code: CANCELLED,

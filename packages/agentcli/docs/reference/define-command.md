@@ -270,7 +270,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `fetch(url, init)` | `fetch` with a deadline and failure classification. See [ctx.fetch](#ctxfetch). |
 | `openFile(path)` | A `File` for the path, read only when `fetch` sends it as a body or `FormData` part. Its `type` comes from the extension, ignoring case, for common upload types (images, PDF, text, JSON, audio, video, zip, gzip), and is `""` for any other; override it with `new File([file], file.name, { type })`, which stays unread too. A missing path fails as `FILE_NOT_FOUND` (exit 2), a folder as `NOT_A_FILE` (2), and an unreadable file as `FILE_ACCESS_DENIED` (5). Printed data shows a `File` as `{ name, size, type }`. |
 | `signal` | An `AbortSignal` that aborts when SIGINT or SIGTERM cancels the call. `ctx.fetch` already follows it; pass it to anything else that can be cancelled. |
-| `cli` | `{ name, version, packageDir, docs, changelog }`. The paths are absolute, or `null` when `createCli` got `version` instead of `packageDir`, and `docs` and `changelog` are `null` when `package.json` declares none. |
+| `cli` | `{ name, version, packageName, packageDir, docs, changelog }`. `packageName` is the npm package's `name` from `package.json`. It and the paths are `null` when `createCli` got `version` instead of `packageDir`, and the paths are absolute otherwise; `packageName` is also `null` when `package.json` names no package, and `docs` and `changelog` are `null` when `package.json` declares none. |
 | `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
 | `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
 | `page(items, cursor)` | List Commands only. |
@@ -280,16 +280,17 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 
 ### ctx.fetch
 
-`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
 
 | What happened | Outcome |
 |---|---|
 | Any status other than those below | Returned to your code. Handle 4xx yourself, for example by turning 404 into your own `notFound` code. |
 | 429 or 503 | `UNAVAILABLE` (exit 4, retryable), with `details.retryAt` from `Retry-After` when the server sent it. |
-| Another 5xx, a timeout, or a lost connection, for `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE` | `UNAVAILABLE` (exit 4): re-sending is safe. |
-| The same for `POST`, `PATCH` or another non-idempotent method | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
+| Another 5xx, a timeout, or a lost connection, for an idempotent request | `UNAVAILABLE` (exit 4): re-sending is safe. |
+| The same for a request that is not idempotent | `UNANSWERED` (exit 1): the request may have been applied, so check before re-running. |
 | The connection never opened | `UNAVAILABLE` (exit 4). |
-| The certificate or TLS handshake failed | `CONNECTION_NOT_SECURE` (exit 1). Nothing was sent. |
+| The server's certificate failed verification, on the first request or a followed redirect | `CONNECTION_NOT_SECURE` (exit 1): re-running is safe, but fails the same way until the certificate verifies. |
+| Another TLS failure (an OpenSSL `ERR_SSL_*` code), which can come before or after the request is written | The same as a lost connection. |
 | The call was cancelled while the request was in flight | The same as a timeout. |
 
 Give every status your command can get its own declared code, so that no API answer ends as `INTERNAL`:
@@ -329,6 +330,29 @@ export const current = defineCommand({
 });
 ```
 
+A request is idempotent when sending it twice leaves the server as sending it once would (RFC 9110). By default the method decides: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE` are, `POST`, `PATCH` and any other method are not. Set `idempotent: true` on a request the server applies once however often it arrives, such as a `POST` that carries an `Idempotency-Key` you set, so that a lost answer fails `UNAVAILABLE` instead of `UNANSWERED`. Set `idempotent: false` on a `PUT` or `DELETE` the server does not treat so. `ctx.fetch` still sends the request once either way. In `plan`, an idempotent `POST` still fails `UNSAFE_METHOD_IN_PLAN`: idempotent is not read-only. A CLI whose writes are all idempotent sets it in the Resource that wraps `ctx.fetch`.
+
 A 429 or 5xx never reaches this code, because `ctx.fetch` has already failed the call with `UNAVAILABLE` or `UNANSWERED`. [Test a CLI](../guides/test-a-cli.md#fake-the-api) shows how to fake the API.
 
-A redirect is followed only for idempotent methods. For any other method the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
+A redirect is followed only for an idempotent request. For any other request the 3xx response is returned to you. Error messages name the method, origin and path, never the query string.
+
+`ctx.fetch` sends `User-Agent: <name>/<version> agentcli/<version>`, the CLI's name and version from `ctx.cli` and then agentcli's, unless the request sets its own `User-Agent`. When the CLI's name or version is not an RFC 9110 token, such as a name with a space or a non-ASCII letter, it sends `agentcli/<version>` alone. A server can tell from it that a CLI is too old for its API. HTTP has no standard answer for that, so read your server's own and `throw cliTooOld(ctx.cli, minimum)`, best in the Resource that wraps `ctx.fetch`. It fails `CLI_TOO_OLD` (exit 1) without declaring the code, with `details: { minimum, current }` and a hint to update the CLI and re-run: with its `update` command where it was installed with setup, or `npx -y <package>@latest` with the package `ctx.cli.packageName` names. A CLI created with `version` has no package name, so its hint names only `update`:
+
+```ts
+import { cliTooOld, defineResource } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+const TooOld = z.object({ error: z.literal("client_too_old"), minimum: z.string() });
+
+export const api = defineResource({
+  create: (ctx) => ({
+    async get(path: string): Promise<unknown> {
+      const response = await ctx.fetch(`https://api.example.com${path}`);
+      const body: unknown = await response.json();
+      const tooOld = TooOld.safeParse(body);
+      if (tooOld.success) throw cliTooOld(ctx.cli, tooOld.data.minimum);
+      return body;
+    },
+  }),
+});
+```

@@ -55,11 +55,13 @@ export const cli = createCli({
 
 1. It asks the registry for the latest version and installs it globally, using the npm that sits beside the running Node, so the CLI lands on the same `PATH` as that Node.
 2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
-3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone.
+3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone, unless it is the same Skill, which it adopts.
 
-A link counts as its own by where it leads. Windows resolves `..` in a link's target before following the links in it, so a hand-made link such as `alias/../../.agents/skills/<name>` can lead to `setup`'s own copy there, and to another folder on Linux and macOS.
+### Adopting a Skill installed earlier
 
-It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
+An agentcli 0.1.x version of the same CLI, or another installer that uses the same layout, can leave a declared Skill in `~/.agents/skills/<name>` with no record. `setup` and `update` adopt it when its copy holds a UTF-8 `SKILL.md` whose YAML frontmatter has untagged string keys, plain or quoted, and one string `name` equal to the Skill's name, and each link path is missing, a link to that copy, or a folder whose `SKILL.md` has the same bytes as the copy's. They record the Skill, move the old copy to `<config folder>/skills-backup/<name>-<hash>/copy` and each folder they replace at a link path to `links/<n>` beside it, then place and link the new copy, and list the Skill under `skills.adopt` with that `backup` folder. A move across file systems copies, keeping modes, then removes the original. Anything else at those paths, a `skills-backup` that is a link or a file, or anything already at a backup target fails as `SKILL_CONFLICT`. `update` with no record syncs only when it has a Skill to adopt; otherwise it leaves the paths as they are and succeeds. A run stopped partway is finished by the next one, which refuses instead if anything other than the old copy or the new one stands at the copy path.
+
+After adoption, the other installer may overwrite the copy on its own next update. The CLI's next `setup`, or next `update` that installs a new version, puts its own copy back and lists the path as `overwritten`.
 
 ## update
 

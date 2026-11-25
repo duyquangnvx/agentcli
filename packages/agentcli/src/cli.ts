@@ -1,12 +1,13 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
-import { GROUP_GRAMMAR, hasHelpAlias, parse, resolve, wantsJson } from "./command-line.ts";
+import { GROUP_GRAMMAR, hasHelpAlias, read, resolve, switchedOn } from "./command-line.ts";
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
-import type { EnvSource } from "./config-dir.ts";
-import { envFilePath } from "./env.ts";
+import { configDir, type EnvSource } from "./config-dir.ts";
+import { envFilePath, envSource } from "./env.ts";
 import { classify, type WayBack } from "./errors.ts";
+import { createFetch } from "./fetch.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -30,7 +31,14 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import type { Replacement } from "./resource.ts";
-import { Cancelled, signalOf, watchCancellation } from "./scope.ts";
+import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
+import {
+  ABORT_GRACE_MS,
+  Cancelled,
+  SHUTDOWN_GRACE_MS,
+  signalOf,
+  watchCancellation,
+} from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
@@ -40,6 +48,7 @@ export type CliConfig = {
   /** One line on what the CLI is for, after its name and version in root help and in `--schema`. */
   readonly description?: string;
   readonly commands: CommandTree;
+  readonly onRunEnd?: OnRunEnd;
 } & (
   | { readonly version: string; readonly packageDir?: never }
   | { readonly packageDir: string; readonly version?: never }
@@ -123,7 +132,9 @@ interface Started {
   readonly way: WayBack;
 }
 
-interface JobWatch {
+interface CallWatch {
+  resolved(command: Compiled): void;
+  read(switches: ReadonlySet<SwitchName>): void;
   start(command: Compiled, way: WayBack): void;
 }
 
@@ -133,6 +144,7 @@ function knownPackage(config: CliConfig): CliPackage {
     const info = {
       name: config.name,
       version: config.version,
+      packageName: null,
       packageDir: null,
       docs: null,
       changelog: null,
@@ -226,7 +238,7 @@ export function createCli(config: CliConfig): Cli {
   async function call(
     argv: readonly string[],
     context: Omit<Runtime, "compiledOf" | "cli" | "onStarted">,
-    job: JobWatch,
+    watch: CallWatch,
   ): Promise<Called> {
     let command: Compiled | undefined;
     let path: readonly string[] = [];
@@ -236,7 +248,11 @@ export function createCli(config: CliConfig): Cli {
       path = resolved.path;
       const label = labelOf(path);
       command = isCommand(node) ? compiledAt(path) : undefined;
-      const parsed = parse(command ?? GROUP_GRAMMAR, rest, label);
+      if (command) watch.resolved(command);
+      const words = read(command ?? GROUP_GRAMMAR, rest, label);
+      watch.read(words.ok ? words.parsed.switches : words.switches);
+      if (!words.ok) throw words.failure;
+      const { parsed } = words;
       if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
       const called = command;
       const reply = commandReply(command, parsed.switches, context.envFile);
@@ -246,7 +262,7 @@ export function createCli(config: CliConfig): Cli {
           ...context,
           cli,
           compiledOf: (definition) => tree.of(definition),
-          onStarted: (way) => job.start(called, way),
+          onStarted: (way) => watch.start(called, way),
         }),
         path,
         command,
@@ -262,16 +278,26 @@ export function createCli(config: CliConfig): Cli {
   }
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
-    const json = !host.isTTY || wantsJson(config.commands, argv, compiledAt);
+    const { onRunEnd } = config;
+    const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
+    const json = !host.isTTY || switchedOn(config.commands, argv, compiledAt, "json");
     let ended = false;
     // A task the command left running may still log; the framework's own line must stay last on stderr.
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const cancellation = watchCancellation(host.signal);
+    const cancellation = watchCancellation(host.signal, onRunEnd && host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
-    const job: JobWatch = {
+    let resolved: Compiled | undefined;
+    let dryRun = false;
+    const watch: CallWatch = {
+      resolved: (command) => {
+        resolved = command;
+      },
+      read: (switches) => {
+        dryRun = switches.has("dryRun");
+      },
       start: (command, way) => {
         started = { command, way };
       },
@@ -291,7 +317,7 @@ export function createCli(config: CliConfig): Cli {
           clock: host.clock,
           waitClock: host.waitClock,
         },
-        job,
+        watch,
       ),
       cancellation.expired.then((cancelled): Called =>
         started
@@ -302,7 +328,7 @@ export function createCli(config: CliConfig): Cli {
     cancellation.stop();
     ended = true;
     const { outcome, path, command, render } = called;
-    const { stdout, stderr, ...rest } = print(outcome, {
+    const { stdout, stderr, failed, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
@@ -310,6 +336,36 @@ export function createCli(config: CliConfig): Cli {
       usage: usageHint(cli, path, command),
       started: started?.way,
     });
+    if (onRunEnd && timed) {
+      const runOutcome: RunEndOutcome = failed
+        ? { kind: "error", ...failed, exitCode: rest.exitCode }
+        : { kind: "ok" };
+      const graceMs = outcome.kind === "cancelled" && !started ? SHUTDOWN_GRACE_MS : ABORT_GRACE_MS;
+      const graceLeftMs = () => {
+        const at = cancellation.signalledAt();
+        return at === undefined ? Infinity : graceMs - (host.waitClock.now() - at);
+      };
+      await settledWithin(cancellation.drained(), graceLeftMs());
+      await reportRunEnd(
+        onRunEnd,
+        {
+          command: (command ?? resolved)?.path ?? null,
+          outcome: runOutcome,
+          cliVersion: cli.version,
+          startedAt: timed.startedAt,
+          dryRun,
+        },
+        {
+          startedWait: timed.startedWait,
+          clock: host.clock,
+          configDir: async () => configDir(cli, await envSource(host.env, host.envFile)),
+          log: io.err,
+          fetchUnder: (signal) => createFetch(host.fetch, signal, cli),
+          measure: host.waitClock,
+          budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, graceLeftMs())),
+        },
+      );
+    }
     stderr.forEach(io.err);
     if (stdout.length) await io.flushed();
     stdout.forEach(io.out);
@@ -416,4 +472,17 @@ function flushedWithin(
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   });
+}
+
+async function settledWithin(work: Promise<void>, ms: number): Promise<void> {
+  if (ms === Infinity) return work;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, ms));
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

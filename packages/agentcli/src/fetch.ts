@@ -1,8 +1,11 @@
+import agentcli from "../package.json" with { type: "json" };
 import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
+import type { CliInfo } from "./package.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
   readonly timeoutMs?: number;
+  readonly idempotent?: boolean;
 };
 
 export type CtxFetch = (input: string | URL, init?: FetchInit) => Promise<Response>;
@@ -50,10 +53,6 @@ const UNTRUSTED = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
-// OpenSSL's handshake failures, such as no shared protocol version, reach Node as `ERR_SSL_<reason>`.
-const isHandshakeFailure = (code: string): boolean =>
-  UNTRUSTED.has(code) || code.startsWith("ERR_SSL_");
-
 // RFC 9110 §9.2.1: these request no change on the server.
 const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 
@@ -66,14 +65,19 @@ const SERVER_ERROR = 500;
 
 interface Sent {
   readonly method: string;
+  readonly idempotent: boolean;
   /** Method, origin and path: never the query, which may carry a token. */
   readonly target: string;
 }
 
-function sentOf(input: string | URL, init: FetchInit | undefined): Sent {
-  const method = (init?.method ?? "GET").toUpperCase();
+function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): Sent {
+  const method = (init.method ?? "GET").toUpperCase();
   const url = new URL(input);
-  return { method, target: `${method} ${url.origin}${url.pathname}` };
+  return {
+    method,
+    idempotent: idempotent ?? IDEMPOTENT.has(method),
+    target: `${method} ${url.origin}${url.pathname}`,
+  };
 }
 
 // undici rejects a network failure as a TypeError whose cause holds the socket error.
@@ -108,17 +112,17 @@ function unavailable(target: string, why: string, { cause, retryAt }: Failure): 
 function notSecure(target: string, cause: unknown): CliError {
   return frameworkError(
     "CONNECTION_NOT_SECURE",
-    `${target} could not be sent: the connection could not be secured.`,
+    `${target} failed: the connection could not be secured.`,
     {
-      hint: "Nothing was sent. Re-running fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
+      hint: "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
       cause,
     },
   );
 }
 
-/** What the server may or may not have applied: a re-run is only safe for an idempotent method. See docs/adr/0004-the-rerun-is-the-retry.md. */
-function unanswered({ method, target }: Sent, why: string, failure: Failure): CliError {
-  if (IDEMPOTENT.has(method)) return unavailable(target, why, failure);
+/** What the server may or may not have applied: a re-run is only safe for an idempotent request. See docs/adr/0004-the-rerun-is-the-retry.md. */
+function unanswered({ idempotent, target }: Sent, why: string, failure: Failure): CliError {
+  if (idempotent) return unavailable(target, why, failure);
   return frameworkError("UNANSWERED", `${target} ${why}.`, {
     hint: "The request may have taken effect; check before re-running, or it may be applied twice.",
     cause: failure.cause,
@@ -190,7 +194,7 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
   if (code !== undefined && NOT_CONNECTED.has(code)) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && isHandshakeFailure(code)) return notSecure(request.target, error);
+  if (code !== undefined && UNTRUSTED.has(code)) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 
@@ -210,19 +214,45 @@ interface Deadline {
   readonly timeoutMs: number;
 }
 
-/** `fetch` under a deadline, cancelled with the call by `cancelled`. */
-export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetch {
+const RFC9110_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+const userAgentOf = ({ name, version }: Pick<CliInfo, "name" | "version">): string => {
+  const framework = `agentcli/${agentcli.version}`;
+  return RFC9110_TOKEN.test(name) && RFC9110_TOKEN.test(version)
+    ? `${name}/${version} ${framework}`
+    : framework;
+};
+
+function withUserAgent(headers: RequestInit["headers"], userAgent: string): Headers {
+  const merged = new Headers(headers);
+  if (!merged.has("user-agent")) merged.set("user-agent", userAgent);
+  return merged;
+}
+
+/** `fetch` under a deadline, cancelled with the call by `cancelled`, naming `cli` in its User-Agent unless the command sets one. */
+export function createFetch(
+  send: typeof fetch,
+  cancelled: AbortSignal,
+  cli: Pick<CliInfo, "name" | "version">,
+): CtxFetch {
+  const userAgent = userAgentOf(cli);
   return async (input, init = {}) => {
-    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, ...rest } = init;
+    const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
-    const request = sentOf(input, rest);
+    const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
     const deadline: Deadline = { signal, cancelled, timeoutMs };
     // Following a redirect resends or replaces a write that may already be applied, so the command decides.
-    const redirect = IDEMPOTENT.has(request.method) ? rest.redirect : "manual";
+    const redirect = request.idempotent ? rest.redirect : "manual";
     let response: Response;
     try {
-      response = await send(input, { ...rest, ...(redirect ? { redirect } : {}), signal });
+      const headers = withUserAgent(rest.headers, userAgent);
+      response = await send(input, {
+        ...rest,
+        headers,
+        ...(redirect ? { redirect } : {}),
+        signal,
+      });
     } catch (error) {
       throw failureOf(request, error, deadline);
     }
@@ -241,13 +271,14 @@ export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetc
 
 /** For `plan`, which must change nothing: a method that is not safe fails as a bug before it is sent. See docs/adr/0001-dry-run-via-plan-apply.md. */
 export function readOnly(send: CtxFetch): CtxFetch {
-  return async (input, init) => {
-    const { method, target } = sentOf(input, init);
+  return async (input, init = {}) => {
+    const checked = { ...init };
+    const { method, target } = sentOf(input, checked);
     if (!SAFE.has(method)) {
       throw frameworkError("UNSAFE_METHOD_IN_PLAN", `plan sent ${target}; plan may only read.`, {
         hint: `${BUG_HINT} The request belongs in apply.`,
       });
     }
-    return send(input, init);
+    return send(input, checked);
   };
 }

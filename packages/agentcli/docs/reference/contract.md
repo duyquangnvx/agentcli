@@ -92,8 +92,9 @@ These are the codes the framework raises for every command, and the codes the su
 | `ENV_INVALID` | 2 | framework | A variable the command reads has a malformed value. |
 | `ENV_FILE_UNREADABLE` | 5 | framework | The env file in the CLI's config folder exists but cannot be read. |
 | `UNAVAILABLE` | 4 | framework | The server could not be reached, or turned the request away; re-running the same call is safe. |
-| `UNANSWERED` | 1 | framework | A request that changes data got no answer, so it may have taken effect; check before re-running. |
-| `CONNECTION_NOT_SECURE` | 1 | framework | The server's certificate or TLS handshake failed, so nothing was sent; re-running fails the same way until it is fixed. |
+| `UNANSWERED` | 1 | framework | A request that is not idempotent got no answer, so it may have taken effect; check before re-running. |
+| `CONNECTION_NOT_SECURE` | 1 | framework | The server's certificate failed verification during the TLS handshake; re-running is safe but fails the same way until it is fixed. |
+| `CLI_TOO_OLD` | 1 | framework | The CLI's server refuses this version as older than the minimum it names; update the CLI, then re-run. |
 | `UNSAFE_METHOD_IN_PLAN` | 1 | framework | The command's plan sent a request whose method may change data; a bug in the CLI. |
 | `FILE_NOT_FOUND` | 2 | framework | No file at the given path. |
 | `NOT_A_FILE` | 2 | framework | The given path is a directory or another non-file. |
@@ -107,7 +108,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |
 | `PACKAGE_NOT_FOUND` | 1 | `setup`, `update` | The registry has no such package; details name the package and the registry. |
 | `WRITE_DENIED` | 5 | `setup`, `update` | The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json. |
-| `SKILL_CONFLICT` | 1 | `setup`, `update` | A Skill's copy or link path is in the way: skills.json does not record it, or a recorded link points elsewhere; details.path names it. |
+| `SKILL_CONFLICT` | 1 | `setup`, `update` | A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, or the backup of a Skill to adopt would go through something other than a real folder or over something already there; details.path names it. |
 | `SKILL_MISSING` | 1 | `setup`, `update` | The installed package lacks a declared Skill's SKILL.md, so the Skills on the machine were left as they were. |
 | `RECORD_INVALID` | 1 | `setup`, `update` | skills.json is not JSON of the record's shape; details.path names it. |
 | `SKILL_INVALID` | 1 | `setup`, `update` | The running package, the registry or the installed package declares Skills or a docs folder that cannot be installed; details.issues lists them. |

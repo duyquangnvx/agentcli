@@ -39,7 +39,7 @@ export interface Runtime {
   readonly signal: AbortSignal;
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
-  readonly cancellation: Pick<Cancellation, "adopt">;
+  readonly cancellation: Pick<Cancellation, "adopt" | "track">;
   /** What `ctx.clock` holds. */
   readonly clock: Clock;
   /** What a Job Command's wait is measured and slept with: the clock `cli.run` was given, else a monotonic one. */
@@ -370,7 +370,7 @@ export async function invoke(
       env,
       shared: {
         log: runtime.log,
-        fetch: createFetch(runtime.fetch, runtime.signal),
+        fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),
         signal: runtime.signal,
         clock: runtime.clock,
         cli: runtime.cli,

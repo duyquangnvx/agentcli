@@ -7,6 +7,7 @@ import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   ensureDir,
+  isEntryAbsent,
   isStoreDir,
   type Regular,
   readRegular,
@@ -15,13 +16,21 @@ import {
   StoreFileBusy,
   type StoreFolder,
   storeFolder,
+  strayFolder,
 } from "./files.ts";
-import { lockDamaged, repairLock, withLock } from "./lock.ts";
+import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
+import { ServerUrl } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
 // The range of a JavaScript Date (ECMA-262 §21.4.1.1), so a stored time always converts.
 export const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/** The endpoints a Token Set was signed in with, the only ones its tokens are ever sent to. */
+export interface TokenEndpoints {
+  readonly tokenEndpoint: string;
+  readonly revocationEndpoint?: string | undefined;
+}
 
 export interface TokenSet {
   /** Unique to each set stored, so a call can tell whether the stored set is the one it sent a token from. */
@@ -32,18 +41,19 @@ export interface TokenSet {
   readonly issuedAt?: number | undefined;
   readonly refreshToken?: string | undefined;
   readonly afterRejection: boolean;
+  readonly endpoints: TokenEndpoints;
 }
 
 // isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
 // RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry.
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
 
-/** An absolute `https://` URL, the only scheme the device code, tokens and the Operator's sign-in page travel over. */
-export const HttpsUrl: z.ZodType<string> = z
-  .string()
-  .refine((url) => URL.canParse(url) && new URL(url).protocol === "https:");
-
 const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
+
+const TokenEndpointsSchema = z.object({
+  tokenEndpoint: ServerUrl,
+  revocationEndpoint: ServerUrl.optional(),
+});
 
 const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   id: z.string().min(1),
@@ -52,6 +62,7 @@ const TokenSetSchema: z.ZodType<TokenSet> = z.object({
   issuedAt: EpochMs.optional(),
   refreshToken: z.string().min(1).optional(),
   afterRejection: z.boolean(),
+  endpoints: TokenEndpointsSchema,
 });
 
 /** A device flow in progress (RFC 8628 §3.2): its codes, when it expires and how many seconds apart to poll. */
@@ -62,16 +73,33 @@ export interface DeviceFlow {
   readonly verificationUriComplete?: string | undefined;
   readonly expiresAt: number;
   readonly interval: number;
+  readonly endpoints: TokenEndpoints;
 }
 
 const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
   deviceCode: z.string().min(1),
   userCode: z.string().min(1),
-  verificationUri: HttpsUrl,
-  verificationUriComplete: HttpsUrl.optional(),
+  verificationUri: ServerUrl,
+  verificationUriComplete: ServerUrl.optional(),
   expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
   interval: z.number().positive(),
+  endpoints: TokenEndpointsSchema,
 });
+
+/** Where a server's store is: its folder, and the origin it is keyed by, the only one a stored token endpoint may be on. */
+export interface StoreAt {
+  readonly dir: string;
+  readonly origin: string;
+}
+
+const onOrigin = <T extends { readonly endpoints: TokenEndpoints }>(
+  schema: z.ZodType<T>,
+  origin: string,
+): z.ZodType<T> =>
+  schema.refine(
+    ({ endpoints: { tokenEndpoint } }) =>
+      URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === origin,
+  );
 
 /** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
 export type StoreFile<T> =
@@ -135,6 +163,7 @@ export interface StoreReader {
   tokens(): Promise<TokenSet | null>;
   /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
   device(): Promise<DeviceFlow | null>;
+  mayHoldTokens(): Promise<boolean>;
   inspect(): Promise<StoreInspection>;
 }
 
@@ -145,21 +174,25 @@ export interface TokenStore extends StoreReader {
   repair(): Promise<string[]>;
 }
 
-export function readStore(dir: string, unreadable: () => CliError): StoreReader {
+export function readStore({ dir, origin }: StoreAt, unreadable: () => CliError): StoreReader {
+  const tokenSet = onOrigin(TokenSetSchema, origin);
+  const deviceFlow = onOrigin(DeviceFlowSchema, origin);
   const read = async <T>(name: string, schema: z.ZodType<T>): Promise<T | null> => {
     const file = await inspectFile(dir, name, schema);
     if (file.kind === "damaged") throw unreadable();
     return file.kind === "found" ? file.value : null;
   };
   return {
-    tokens: () => read(TOKENS_FILE, TokenSetSchema),
-    device: () => read(DEVICE_FILE, DeviceFlowSchema),
+    tokens: () => read(TOKENS_FILE, tokenSet),
+    device: () => read(DEVICE_FILE, deviceFlow),
+    mayHoldTokens: async () =>
+      !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: async () => {
       const folder = await storeFolder(dir);
       return {
         folder,
-        tokens: await inspectFile(dir, TOKENS_FILE, TokenSetSchema),
-        device: await inspectFile(dir, DEVICE_FILE, DeviceFlowSchema),
+        tokens: await inspectFile(dir, TOKENS_FILE, tokenSet),
+        device: await inspectFile(dir, DEVICE_FILE, deviceFlow),
         lockDamaged: folder === "folder" && (await lockDamaged(dir)),
       };
     },
@@ -167,10 +200,11 @@ export function readStore(dir: string, unreadable: () => CliError): StoreReader 
 }
 
 export function openStore(
-  dir: string,
+  at: StoreAt,
   { unreadable, busy }: StoreFailures,
   { clock, signal }: StoreCall,
 ): TokenStore {
+  const { dir } = at;
   const write = async (name: string, value: TokenSet | DeviceFlow): Promise<void> => {
     await ensureDir(dir, unreadable);
     await replaceWith(dir, name, JSON.stringify(value));
@@ -190,7 +224,7 @@ export function openStore(
     };
   };
   return {
-    ...readStore(dir, unreadable),
+    ...readStore(at, unreadable),
     locked: async (work, lockSignal = signal) => {
       try {
         return await withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
@@ -207,9 +241,9 @@ export function openStore(
       }
     },
     repair: async () => {
-      const folder = await storeFolder(dir);
-      if (folder === "other") await rm(dir, { force: true });
-      return folder === "folder" ? repairLock(dir, unreadable) : [];
+      const stray = await strayFolder(dir);
+      if (stray?.kind === "other") await rm(stray.path, { force: true });
+      return stray === null ? repairLock(dir, unreadable) : [];
     },
   };
 }

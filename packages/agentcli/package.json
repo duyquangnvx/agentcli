@@ -47,5 +47,8 @@
       "./testkit": "./dist/testkit.mjs",
       "./package.json": "./package.json"
     }
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
   }
 }

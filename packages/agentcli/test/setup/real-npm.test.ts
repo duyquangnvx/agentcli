@@ -78,7 +78,7 @@ test(
       latest: "1.1.0",
       prefix: m.prefix,
       registry: m.registry,
-      skills: { add: [], replace: [], remove: [], kept: [], overwritten: [] },
+      skills: { add: [], adopt: [], replace: [], remove: [], kept: [], overwritten: [] },
     });
   },
   REAL_NPM_TIMEOUT_MS,

@@ -5,7 +5,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from "n
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type CtxFetch, createCli, defineCommand } from "../src/index.ts";
+import { type CtxFetch, createCli, defineCommand, type FetchInit } from "../src/index.ts";
 import { urlOf } from "./fetch-input.ts";
 
 const URL_BASE = "https://api.example.com";
@@ -28,13 +28,15 @@ const send = defineCommand({
   input: z.object({
     method: z.string().describe("HTTP method"),
     path: z.string().describe("Path to send to"),
+    idempotent: z.boolean().optional().describe("Mark the request safe or unsafe to resend"),
   }),
   positionals: ["method", "path"],
   examples: [{ input: { method: "POST", path: "/me/feed" } }],
-  async run(input, ctx) {
+  async run({ idempotent, ...input }, ctx) {
     const response = await ctx.fetch(`${URL_BASE}${input.path}`, {
       method: input.method,
       timeoutMs: DEADLINE_MS,
+      ...(idempotent === undefined ? {} : { idempotent }),
     });
     return { status: response.status };
   },
@@ -93,6 +95,24 @@ test.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])(
   },
 );
 
+test.each(["POST", "PATCH"])(
+  "a dropped connection on a %s marked idempotent fails exit 4 UNAVAILABLE, since re-running it is safe",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me/feed", "--idempotent"], { fetch: dropped });
+    expect(r.exitCode).toBe(4);
+    expect(r.error).toMatchObject({ code: "UNAVAILABLE", retryable: true });
+  },
+);
+
+test.each(["PUT", "DELETE"])(
+  "a dropped connection on a %s marked not idempotent fails exit 1 UNANSWERED",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me", "--no-idempotent"], { fetch: dropped });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({ code: "UNANSWERED", retryable: false });
+  },
+);
+
 test.each([429, 503])(
   "a %i fails exit 4 UNAVAILABLE even for a POST, since the server turned it away",
   async (status) => {
@@ -109,6 +129,17 @@ test("another 5xx is UNANSWERED for a POST and UNAVAILABLE for a GET", async () 
   const read = await cli.run(["send", "GET", "/me"], { fetch: answering(500) });
   expect(read.exitCode).toBe(4);
   expect(read.error?.code).toBe("UNAVAILABLE");
+});
+
+test("another 5xx is UNAVAILABLE for a POST marked idempotent and UNANSWERED for a PUT marked not", async () => {
+  const post = await cli.run(["send", "POST", "/me/feed", "--idempotent"], {
+    fetch: answering(502),
+  });
+  expect(post.exitCode).toBe(4);
+  expect(post.error?.code).toBe("UNAVAILABLE");
+  const put = await cli.run(["send", "PUT", "/me", "--no-idempotent"], { fetch: answering(500) });
+  expect(put.exitCode).toBe(1);
+  expect(put.error?.code).toBe("UNANSWERED");
 });
 
 test("a 4xx other than 429 returns to the command", async () => {
@@ -194,13 +225,15 @@ const sendTo = createCli({
       input: z.object({
         method: z.string().describe("HTTP method"),
         url: z.string().describe("Where to send it"),
+        idempotent: z.boolean().optional().describe("Mark the request safe or unsafe to resend"),
       }),
       positionals: ["method", "url"],
       examples: [{ input: { method: "GET", url: "http://localhost/" } }],
-      async run(input, ctx) {
+      async run({ idempotent, ...input }, ctx) {
         const response = await ctx.fetch(input.url, {
           method: input.method,
           timeoutMs: DEADLINE_MS,
+          ...(idempotent === undefined ? {} : { idempotent }),
         });
         return {
           status: response.status,
@@ -286,7 +319,7 @@ test("the thrown error keeps the underlying error as its cause", async () => {
   expect(seen[0]).toBeInstanceOf(TypeError);
 });
 
-const publishing = (planMethod: string) =>
+const publishing = (planMethod: string, planInit: FetchInit = {}) =>
   createCli({
     name: "api",
     version: "1.0.0",
@@ -298,7 +331,7 @@ const publishing = (planMethod: string) =>
         effect: "write",
         examples: [{ input: {} }],
         async plan(_input, ctx) {
-          await ctx.fetch(`${URL_BASE}/plan?token=${SECRET}`, { method: planMethod });
+          await ctx.fetch(`${URL_BASE}/plan?token=${SECRET}`, { ...planInit, method: planMethod });
           return {};
         },
         async apply(_changes, ctx) {
@@ -330,6 +363,41 @@ test.each([[["publish"]], [["publish", "--dry-run"]]])(
     expect(sent).toEqual([]);
   },
 );
+
+test("a POST marked idempotent from plan still fails UNSAFE_METHOD_IN_PLAN, since idempotent is not safe", async () => {
+  const sent: string[] = [];
+  const r = await publishing("POST", { idempotent: true }).run(["publish"], {
+    fetch: recording(sent),
+  });
+  expect(r.error?.code).toBe("UNSAFE_METHOD_IN_PLAN");
+  expect(sent).toEqual([]);
+});
+
+test("plan sends a method read as GET once and POST after as the GET it checked", async () => {
+  const sent: string[] = [];
+  const c = createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      publish: defineCommand({
+        description: "Publish a post.",
+        input: z.object({}),
+        output: z.null(),
+        effect: "write",
+        examples: [{ input: {} }],
+        async plan(_input, ctx) {
+          await ctx.fetch(`${URL_BASE}/plan`, shifting({}, "method", "GET", "POST"));
+          return {};
+        },
+        async apply() {
+          return null;
+        },
+      }),
+    },
+  });
+  await c.run(["publish", "--dry-run"], { fetch: recording(sent) });
+  expect(sent).toEqual(["GET /plan"]);
+});
 
 test("a GET from plan and a POST from apply are sent", async () => {
   const sent: string[] = [];
@@ -390,6 +458,97 @@ test.each([
   },
 );
 
+test("a POST marked idempotent follows a redirect", async () => {
+  const r = await withServer(
+    (request, response) => {
+      if (request.url === "/old") {
+        response.writeHead(307, { location: "/new" });
+        response.end();
+        return;
+      }
+      response.end(`${request.method} ${request.url}`);
+    },
+    (origin) => sendTo.run(["send", "POST", `${origin}/old`, "--idempotent"]),
+  );
+  expect(r.data).toMatchObject({ status: 200, redirected: true, body: "POST /new" });
+});
+
+test("a PUT marked not idempotent returns the redirect to the command unfollowed", async () => {
+  let followed = 0;
+  const r = await withServer(
+    (request, response) => {
+      if (request.url === "/new") followed += 1;
+      response.writeHead(307, { location: "/new" });
+      response.end();
+    },
+    (origin) => sendTo.run(["send", "PUT", `${origin}/old`, "--no-idempotent"]),
+  );
+  expect(r.data).toMatchObject({ status: 307, location: "/new", redirected: false });
+  expect(followed).toBe(0);
+});
+
+const shifting = <K extends "method" | "idempotent">(
+  init: FetchInit,
+  key: K,
+  first: FetchInit[K],
+  later: FetchInit[K],
+): FetchInit => {
+  let reads = 0;
+  return Object.defineProperty({ ...init }, key, {
+    enumerable: true,
+    get: () => (reads++ === 0 ? first : later),
+  });
+};
+
+const shiftingCli = (init: () => FetchInit) =>
+  createCli({
+    name: "api",
+    version: "1.0.0",
+    commands: {
+      send: defineCommand({
+        description: "Send a request whose init changes as it is read.",
+        input: z.object({ url: z.string().describe("Where to send it") }),
+        positionals: ["url"],
+        examples: [{ input: { url: "http://localhost/" } }],
+        async run(input, ctx) {
+          const response = await ctx.fetch(input.url, init());
+          return { status: response.status, redirected: response.redirected };
+        },
+      }),
+    },
+  });
+
+const postThenGet = shiftingCli(() =>
+  shifting({ timeoutMs: DEADLINE_MS }, "method", "POST", "GET"),
+);
+
+test("a method read as POST once and GET after is sent and classified as the POST it sent: its redirect is not followed", async () => {
+  const seen: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      seen.push(`${request.method} ${request.url}`);
+      response.writeHead(307, { location: "/new" });
+      response.end();
+    },
+    (origin) => postThenGet.run(["send", `${origin}/old`]),
+  );
+  expect(seen).toEqual(["POST /old"]);
+  expect(r.data).toEqual({ status: 307, redirected: false });
+});
+
+test("a method read as POST once and GET after fails a 502 UNANSWERED, as the POST it sent", async () => {
+  const r = await postThenGet.run(["send", `${URL_BASE}/me/feed`], { fetch: answering(502) });
+  expect(r.error?.code).toBe("UNANSWERED");
+});
+
+test("idempotent read as false once and true after fails a POST's 502 UNANSWERED", async () => {
+  const c = shiftingCli(() =>
+    shifting({ method: "POST", timeoutMs: DEADLINE_MS }, "idempotent", false, true),
+  );
+  const r = await c.run(["send", `${URL_BASE}/me/feed`], { fetch: answering(502) });
+  expect(r.error?.code).toBe("UNANSWERED");
+});
+
 test("a GET follows a redirect, and its Response keeps the final url and redirected", async () => {
   let origin = "";
   const r = await withServer(
@@ -449,8 +608,9 @@ test.each(["99999999999999999", "soon", "Thu, 99 Foo 2026 99:99:99 GMT"])(
   },
 );
 
-test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE, saying nothing was sent", async () => {
-  const fixtures = new URL("fixtures/", import.meta.url);
+const fixtures = new URL("fixtures/", import.meta.url);
+
+async function untrusted(): Promise<{ server: HttpsServer; reached: () => number }> {
   let reached = 0;
   const server = createHttpsServer(
     {
@@ -462,11 +622,152 @@ test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_
       response.end("{}");
     },
   );
-  const r = await listening(server, "https", (origin) =>
+  return { server, reached: () => reached };
+}
+
+const NOT_SECURE_HINT =
+  "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.";
+
+test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE before the request reaches it", async () => {
+  const { server, reached } = await untrusted();
+  let origin = "";
+  const r = await listening(server, "https", (at) => {
+    origin = at;
+    return sendTo.run(["send", "POST", `${at}/me/feed`]);
+  });
+  expect(r.exitCode).toBe(1);
+  expect(r.error).toMatchObject({
+    code: "CONNECTION_NOT_SECURE",
+    retryable: false,
+    message: `POST ${origin}/me/feed failed: the connection could not be secured.`,
+    hint: NOT_SECURE_HINT,
+  });
+  expect(reached()).toBe(0);
+});
+
+test.each(["PUT", "DELETE"])(
+  "a %s redirected to a server whose certificate fails verification fails CONNECTION_NOT_SECURE without saying nothing was sent",
+  async (method) => {
+    const { server, reached } = await untrusted();
+    let first = 0;
+    const r = await listening(server, "https", (secure) =>
+      withServer(
+        (_request, response) => {
+          first += 1;
+          response.writeHead(307, { location: `${secure}/moved` }).end();
+        },
+        (origin) => sendTo.run(["send", method, `${origin}/me/feed`]),
+      ),
+    );
+    expect(first).toBe(1);
+    expect(reached()).toBe(0);
+    expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
+    expect(r.error?.message).not.toMatch(/could not be sent/);
+  },
+);
+
+test.each([
+  ["POST", "UNANSWERED"],
+  ["PATCH", "UNANSWERED"],
+  ["GET", "UNAVAILABLE"],
+  ["PUT", "UNAVAILABLE"],
+])(
+  "an OpenSSL failure, which may come before or after the request is written, makes a %s fail %s",
+  async (method, code) => {
+    const r = await cli.run(["send", method, "/me/feed"], {
+      fetch: failingWith("ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC"),
+    });
+    expect(r.error?.code).toBe(code);
+  },
+);
+
+test("a POST to a server that does not speak TLS fails UNANSWERED, as any OpenSSL failure does", async () => {
+  const plain = createServer((_request, response) => response.end("{}"));
+  const r = await listening(plain, "https", (origin) =>
     sendTo.run(["send", "POST", `${origin}/me/feed`]),
   );
+  expect(r.error?.code).toBe("UNANSWERED");
+});
+
+test.each(["POST", "GET"])(
+  "a certificate that fails verification, which can only fail the handshake, makes a %s fail CONNECTION_NOT_SECURE",
+  async (method) => {
+    const r = await cli.run(["send", method, "/me/feed"], {
+      fetch: failingWith("CERT_HAS_EXPIRED"),
+    });
+    expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
+  },
+);
+
+const AGENTCLI_VERSION = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))).version;
+
+const withHeaders = defineCommand({
+  description: "Send a GET with the given headers and return the User-Agent the server saw.",
+  input: z.object({
+    url: z.string().describe("Where to send it"),
+    userAgent: z.string().optional().describe("A User-Agent to set"),
+  }),
+  positionals: ["url"],
+  examples: [{ input: { url: "http://localhost/" } }],
+  async run({ url, userAgent }, ctx) {
+    const response = await ctx.fetch(
+      url,
+      userAgent === undefined ? {} : { headers: { "User-Agent": userAgent } },
+    );
+    return { seen: await response.text() };
+  },
+});
+
+const echoingUserAgent: Handler = (request, response) => {
+  response.end(request.headers["user-agent"] ?? "");
+};
+
+const agentCli = createCli({ name: "todo", version: "2.3.0", commands: { get: withHeaders } });
+
+test("ctx.fetch names the CLI and agentcli in the User-Agent it sends", async () => {
+  const r = await withServer(echoingUserAgent, (origin) => agentCli.run(["get", `${origin}/`]));
+  expect(r.data).toEqual({ seen: `todo/2.3.0 agentcli/${AGENTCLI_VERSION}` });
+});
+
+test("a User-Agent the command sets wins over the one ctx.fetch names", async () => {
+  const r = await withServer(echoingUserAgent, (origin) =>
+    agentCli.run(["get", `${origin}/`, "--user-agent", "custom/1"]),
+  );
+  expect(r.data).toEqual({ seen: "custom/1" });
+});
+
+test.each(["my tool", "工具"])(
+  "a CLI named %j, not an RFC 9110 token, sends the request with agentcli alone in its User-Agent",
+  async (name) => {
+    const named = createCli({ name, version: "2.3.0", commands: { get: withHeaders } });
+    const r = await withServer(echoingUserAgent, (origin) => named.run(["get", `${origin}/`]));
+    expect(r.data).toEqual({ seen: `agentcli/${AGENTCLI_VERSION}` });
+  },
+);
+
+test("a CLI version that is not an RFC 9110 token leaves the CLI out of the User-Agent", async () => {
+  const spaced = createCli({ name: "todo", version: "2.3.0 beta", commands: { get: withHeaders } });
+  const r = await withServer(echoingUserAgent, (origin) => spaced.run(["get", `${origin}/`]));
+  expect(r.data).toEqual({ seen: `agentcli/${AGENTCLI_VERSION}` });
+});
+
+const withToken = defineCommand({
+  description: "Send a GET with a bearer token.",
+  input: z.object({ url: z.string().describe("Where to send it") }),
+  positionals: ["url"],
+  examples: [{ input: { url: "http://localhost/" } }],
+  async run({ url }, ctx) {
+    await ctx.fetch(url, { headers: { Authorization: `Bearer ${SECRET}\nX-Injected: 1` } });
+    return {};
+  },
+});
+
+test("a header value fetch cannot send fails without printing it", async () => {
+  const tokenCli = createCli({ name: "api", version: "1.0.0", commands: { get: withToken } });
+  const r = await tokenCli.run(["get", `${URL_BASE}/me`]);
   expect(r.exitCode).toBe(1);
-  expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", retryable: false });
-  expect(r.error?.hint).toMatch(/nothing was sent/i);
-  expect(reached).toBe(0);
+  expect(r.error?.message).toBe(`GET ${URL_BASE}/me could not be sent.`);
+  expect(leaks(r)).toBe(false);
 });

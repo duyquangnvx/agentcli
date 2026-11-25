@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { type DeviceFlow, HttpsUrl, type TokenSet } from "./store.ts";
+import { ServerUrl } from "./server.ts";
+import { type DeviceFlow, type TokenSet } from "./store.ts";
 import {
   form,
   type ProviderCall,
@@ -21,6 +22,7 @@ export interface Client {
   readonly scope?: string | undefined;
   readonly tokenEndpoint: string;
   readonly deviceAuthorizationEndpoint: string;
+  readonly revocationEndpoint?: string | undefined;
 }
 
 /** What one poll of the token endpoint answered (RFC 8628 §3.5). */
@@ -34,8 +36,8 @@ export type PollAnswer =
 const DeviceAnswer = z.object({
   device_code: z.string().min(1),
   user_code: z.string().min(1),
-  verification_uri: HttpsUrl,
-  verification_uri_complete: HttpsUrl.optional(),
+  verification_uri: ServerUrl,
+  verification_uri_complete: ServerUrl.optional(),
   expires_in: z.number().positive(),
   interval: z.number().positive().optional(),
 });
@@ -62,6 +64,12 @@ export async function startDeviceFlow(call: ProviderCall, client: Client): Promi
       : { verificationUriComplete: flow.verification_uri_complete }),
     expiresAt: timeIn(call, flow.expires_in),
     interval: flow.interval ?? DEFAULT_INTERVAL_S,
+    endpoints: {
+      tokenEndpoint: client.tokenEndpoint,
+      ...(client.revocationEndpoint === undefined
+        ? {}
+        : { revocationEndpoint: client.revocationEndpoint }),
+    },
   };
 }
 
@@ -76,13 +84,16 @@ export async function pollDeviceFlow(
     call,
     await post(
       call.fetch,
-      client.tokenEndpoint,
+      flow.endpoints.tokenEndpoint,
       form({ grant_type: DEVICE_GRANT, device_code: flow.deviceCode, client_id: client.clientId }),
       timeoutMs,
     ),
   );
   if (answer.ok) {
-    return { kind: "approved", set: tokenSetOf(call, answer.body, { afterRejection: false }) };
+    return {
+      kind: "approved",
+      set: tokenSetOf(call, answer.body, { afterRejection: false, endpoints: flow.endpoints }),
+    };
   }
   switch (answer.error) {
     case "authorization_pending":

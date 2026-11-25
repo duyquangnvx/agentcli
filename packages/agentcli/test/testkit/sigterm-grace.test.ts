@@ -54,6 +54,20 @@ test.each([
   SPAWN_TEST_MS,
 );
 
+const hookCli = fileURLToPath(new URL("./fixtures/hook-cli.ts", import.meta.url));
+
+test(
+  "a CLI whose command ends 1.2 s after SIGTERM, with an onRunEnd that waits for its signal, passes sigterm-grace",
+  async () => {
+    const { ran, failures } = await checkConformance({
+      command: [process.execPath, "--conditions=source", hookCli],
+    });
+    expect(failures).toEqual([]);
+    expect(ran).toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);
+
 const SHOW_ONLY = { ...SCHEMA, commands: SCHEMA.commands.filter((c) => c.command === "show") };
 const SHOW = ["show", "a b"];
 const ERROR_LINE = JSON.stringify({
