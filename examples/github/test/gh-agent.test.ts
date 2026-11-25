@@ -59,7 +59,7 @@ const setUp = async () => {
     expectNoSecrets(r.stdout + r.stderr);
     return r;
   };
-  const tokensFile = join(home, "gh-agent", "auth", "tokens.json");
+  const tokensFile = join(home, "gh-agent", "auth", "https_github.com", "tokens.json");
   return { time, github, run, tokensFile };
 };
 
@@ -99,6 +99,7 @@ test("login returns GitHub's code, then waits through authorization_pending and 
   ]);
   expect((await run(["auth", "status"])).data).toEqual({
     signedIn: true,
+    server: "https://github.com",
     source: "store",
     expiresAt: new Date(time.clock.now() + ACCESS_TOKEN_EXPIRES_S * MS_PER_S).toISOString(),
   });
@@ -192,7 +193,10 @@ test("a refresh rotates both tokens: the old access token gets 401, and a refres
     "AUTH_REQUIRED",
     "Run: gh-agent auth login",
   ]);
-  expect((await setup.run(["auth", "status"])).data).toEqual({ signedIn: false });
+  expect((await setup.run(["auth", "status"])).data).toEqual({
+    signedIn: false,
+    server: "https://github.com",
+  });
 });
 
 const RESET_EPOCH_S = 1_800_003_600;

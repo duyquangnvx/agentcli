@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
 
 import { oauth } from "../../src/auth/index.ts";
 import { createCli } from "../../src/index.ts";
@@ -13,6 +14,7 @@ import {
   cli,
   EPOCH_MS,
   fakeClock,
+  PROD,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -90,7 +92,7 @@ test("logout revokes the refresh token with token_type_hint and clears both file
   const second = await run();
   expect([second.exitCode, second.data]).toEqual([0, { revoked: false, cleared: false }]);
   expect(provider.revocations()).toHaveLength(1);
-  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
 });
 
 test("with no refresh token stored, logout revokes the access token", async () => {
@@ -108,7 +110,11 @@ test("with no refresh token stored, logout revokes the access token", async () =
 test("without revocationEndpoint, logout only clears", async () => {
   const { logout } = oauth({
     clientId: "acme-cli",
-    metadata: { tokenEndpoint: TOKEN_ENDPOINT, deviceAuthorizationEndpoint: DEVICE_ENDPOINT },
+    env: z.object({}),
+    metadata: () => ({
+      tokenEndpoint: TOKEN_ENDPOINT,
+      deviceAuthorizationEndpoint: DEVICE_ENDPOINT,
+    }),
     tokenEnv: TOKEN_ENV,
   });
   const plain = createCli({ name: CLI_NAME, version: "1.0.0", commands: { logout } });
@@ -159,14 +165,14 @@ test.each([
   expect(provider.requests).toEqual([]);
   expect(r.stdout + r.stderr).not.toContain("secret-");
   expect(stored(name)).toBe(false);
-  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
 });
 
 test("a symlink in place of the store folder is removed without touching its target, and not revoked from", async () => {
   const { home, provider, run } = await setUp();
   const elsewhere = await scratch();
   await storeTokens(elsewhere, signedIn);
-  await mkdir(join(home, CLI_NAME), { recursive: true });
+  await mkdir(join(authDir(home), ".."), { recursive: true });
   await symlink(authDir(elsewhere), authDir(home));
   expect((await run(["auth", "status"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
 
@@ -176,7 +182,7 @@ test("a symlink in place of the store folder is removed without touching its tar
   expect(provider.requests).toEqual([]);
   expect(existsSync(authDir(home))).toBe(false);
   expect(existsSync(join(authDir(elsewhere), "tokens.json"))).toBe(true);
-  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
 });
 
 test("a symlinked tokens.json is a damaged store: logout removes the link without revoking, and its target is untouched", async () => {
@@ -237,7 +243,7 @@ test("a directory named tokens.json is moved aside within auth/, logged, with it
   const moved = join(authDir(home), aside[0] ?? "");
   expect(await readFile(join(moved, "keep.txt"), "utf8")).toBe("kept");
   expect(r.stderr).toContain(moved);
-  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false });
+  expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
 });
 
 test.skipIf(process.platform !== "darwin")(

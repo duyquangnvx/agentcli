@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0023
 ---
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource

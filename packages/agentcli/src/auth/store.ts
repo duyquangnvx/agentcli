@@ -18,6 +18,7 @@ import {
   storeFolder,
 } from "./files.ts";
 import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
+import { ServerUrl } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
@@ -38,11 +39,6 @@ export interface TokenSet {
 // isolatedDeclarations needs TokenSet spelled out; the annotation keeps the schema in step with it.
 // RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry.
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
-
-/** An absolute `https://` URL, the only scheme the device code, tokens and the Operator's sign-in page travel over. */
-export const HttpsUrl: z.ZodType<string> = z
-  .string()
-  .refine((url) => URL.canParse(url) && new URL(url).protocol === "https:");
 
 const EpochMs = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
 
@@ -68,8 +64,8 @@ export interface DeviceFlow {
 const DeviceFlowSchema: z.ZodType<DeviceFlow> = z.object({
   deviceCode: z.string().min(1),
   userCode: z.string().min(1),
-  verificationUri: HttpsUrl,
-  verificationUriComplete: HttpsUrl.optional(),
+  verificationUri: ServerUrl,
+  verificationUriComplete: ServerUrl.optional(),
   expiresAt: z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS),
   interval: z.number().positive(),
 });

@@ -10,12 +10,17 @@ const MS_PER_S = 1000;
 const refusedInPlan = (error: unknown): boolean =>
   error instanceof CliError && error.code === "UNSAFE_METHOD_IN_PLAN";
 
-/** What `ctx.auth` holds on a command that uses `auth`. */
-export interface Auth {
+/** How a command gets the token to send and the error for one the API rejected. */
+export interface Tokens {
   /** A fresh access token to send, refreshed once within `REFRESH_MARGIN_S` of expiry; inside `plan`, which may only read, the token as it is. */
   token(): Promise<string>;
   /** The error to throw when the API answered 401 to `token`, the one `token()` returned for that request: `TOKEN_REJECTED` once a fresh set is stored, else `AUTH_REQUIRED`. */
   rejected(token: string): Promise<CliError>;
+}
+
+/** What `ctx.auth` holds on a command that uses `auth`: its tokens, and the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too. */
+export interface Auth<V = unknown> extends Tokens {
+  readonly env: V;
 }
 
 /** The failures `auth` raises, each made by the Resource's `fail` captured in `create`. */
@@ -45,7 +50,7 @@ export async function storedAuth({
   clock,
   signal,
   fail,
-}: StoredAuthOptions): Promise<Auth> {
+}: StoredAuthOptions): Promise<Tokens> {
   const provider = { fetch, clock, invalid: fail.invalid };
   const store = openStore(dir, fail, { clock, signal });
   // A token that lives less than twice the margin is refreshed halfway, not on every call.

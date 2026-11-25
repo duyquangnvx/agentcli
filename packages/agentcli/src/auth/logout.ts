@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { CliError, type Command, ConfigDirEnv, type Context, defineCommand } from "../index.ts";
 import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
+import type { Server, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE, type StoreEnv, storeDir } from "./store-dir.ts";
 import { openStore, type StoreFile, type TokenSet } from "./store.ts";
 import { form, post } from "./token-endpoint.ts";
@@ -14,10 +15,9 @@ type LogoutErrors = typeof LOGOUT_ERRORS;
 
 const OK = 200;
 
-/** Where RFC 7009 revocation goes, when the provider has an endpoint for it. */
-export interface Revocation {
+export interface LogoutOptions {
   readonly clientId: string;
-  readonly revocationEndpoint: string | undefined;
+  readonly server: ServerResource;
 }
 
 const Plan = z.object({
@@ -42,11 +42,11 @@ const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
 const revocable = (tokens: StoreFile<TokenSet>, device: StoreFile<unknown>): TokenSet | undefined =>
   tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
 
-export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Command {
-  type Ctx = Context<LogoutErrors, StoreEnv>;
+export function logoutCommand({ clientId, server }: LogoutOptions): Command {
+  type Ctx = Context<LogoutErrors, StoreEnv> & { readonly server: Server };
 
   const storeOf = (ctx: Ctx) => {
-    const dir = storeDir(ctx.cli, ctx.env);
+    const dir = storeDir(ctx.cli, ctx.env, ctx.server);
     return openStore(
       dir,
       {
@@ -88,8 +88,10 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
     input: z.object({}),
     output: Logout,
     env: ConfigDirEnv,
+    uses: { server },
     errors: LOGOUT_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
+      const { revocationEndpoint } = ctx.server.metadata;
       const { folder, tokens, device, lockDamaged } = await storeOf(ctx).inspect();
       if (folder !== "folder") return { revoke: false, clear: folder === "other" };
       return {
@@ -98,6 +100,7 @@ export function logoutCommand({ clientId, revocationEndpoint }: Revocation): Com
       };
     },
     apply: async (_plan, ctx): Promise<Logout> => {
+      const { revocationEndpoint } = ctx.server.metadata;
       const store = storeOf(ctx);
       const { folder, lockDamaged } = await store.inspect();
       if (folder === "absent") return { revoked: false, cleared: false };

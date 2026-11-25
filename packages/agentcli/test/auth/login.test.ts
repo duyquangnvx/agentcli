@@ -12,6 +12,7 @@ import {
   EPOCH_MS,
   fakeClock,
   noServer,
+  PROD,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -697,6 +698,7 @@ test.each([
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(false);
   expect((await cli.run(["auth", "status"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     signedIn: false,
+    server: PROD,
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { type DeviceFlow, HttpsUrl, type TokenSet } from "./store.ts";
+import { ServerUrl } from "./server.ts";
+import { type DeviceFlow, type TokenSet } from "./store.ts";
 import {
   form,
   type ProviderCall,
@@ -34,8 +35,8 @@ export type PollAnswer =
 const DeviceAnswer = z.object({
   device_code: z.string().min(1),
   user_code: z.string().min(1),
-  verification_uri: HttpsUrl,
-  verification_uri_complete: HttpsUrl.optional(),
+  verification_uri: ServerUrl,
+  verification_uri_complete: ServerUrl.optional(),
   expires_in: z.number().positive(),
   interval: z.number().positive().optional(),
 });

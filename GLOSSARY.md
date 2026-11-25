@@ -89,7 +89,7 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Token Set**:
-What signing in leaves on the machine for one CLI: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+What signing in leaves on the machine for one CLI and one server: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state
 
 **Skill**:
