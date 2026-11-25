@@ -21,6 +21,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- The `defineCommand` reference no longer says `ctx.fetch` takes the same arguments as `fetch`: it takes a `string` or `URL`, not a `Request`, as its type always did.
 - `ctx.fetch` no longer follows a redirect for a request whose body is a stream (a `ReadableStream` or an async iterable), `idempotent: true` included, since a stream cannot be sent again: the 3xx returns to the command, where a 307 or 308 failed as a lost connection.
 - `ctx.fetch` reads the error codes along the whole `cause` chain, so an error a dispatcher wraps in its own is classified by what failed underneath: a server certificate that fails verification behind an HTTPS proxy (`UND_ERR_PRX_TLS`) fails `CONNECTION_NOT_SECURE`, and a refused connection `UNAVAILABLE`, instead of a lost connection.
 - `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.

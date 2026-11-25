@@ -280,7 +280,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 
 ### ctx.fetch
 
-`ctx.fetch` takes the same arguments as `fetch`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
+`ctx.fetch(url, init)` takes a `string` or `URL`, not a `Request`, and the `init` that `fetch` takes, without `signal`, plus `timeoutMs` and `idempotent`. It sends each request once, under a deadline of 30 s by default for the whole exchange, body included, with extra time allowed to upload a large body. It reads the whole response body before it returns. It never retries: the caller re-runs the call, and the Error Code tells them whether that is safe.
 
 | What happened | Outcome |
 |---|---|
