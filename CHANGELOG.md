@@ -6,7 +6,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Added
 
-- `setup` and `update` adopt a declared Skill installed earlier without a record, by an agentcli 0.1.x version of the same CLI or by another installer using the `~/.agents/skills` copy-plus-links layout, instead of failing `SKILL_CONFLICT` or, in `update`, leaving the old Skill in place. They adopt it when its copy holds a `SKILL.md` whose frontmatter `name` is the Skill's name, and each link is missing, points at that copy, or is a folder whose `SKILL.md` matches it. The old copy is kept in `<config folder>/skills-backup/`, and the result lists the Skill under `skills.adopt` with that `backup` path. Anything else at those paths still fails `SKILL_CONFLICT`. Users of a CLI that moved from agentcli 0.1.x no longer move its Skill aside by hand before `setup`.
+- `setup` and `update` adopt a declared Skill installed earlier without a record, by an agentcli 0.1.x version of the same CLI or by another installer using the `~/.agents/skills` copy-plus-links layout, instead of failing `SKILL_CONFLICT` or, in `update`, leaving the old Skill in place. They adopt it when its copy holds only files, folders and links, with a `SKILL.md` whose frontmatter `name` is the Skill's name on one plain `name:` line, and each link is missing, points at that copy, or is a folder whose `SKILL.md` has the same bytes. The old copy is kept in `<config folder>/skills-backup/`, which must be a real folder, and the result lists the Skill under `skills.adopt` with that `backup` path. Anything else at those paths still fails `SKILL_CONFLICT`. Users of a CLI that moved from agentcli 0.1.x no longer move its Skill aside by hand before `setup`.
 
 ### Changed
 

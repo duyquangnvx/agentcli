@@ -59,13 +59,9 @@ export const cli = createCli({
 
 ### Adopting a Skill installed earlier
 
-An agentcli 0.1.x version of the same CLI, or another installer that uses the same layout, can leave a declared Skill in `~/.agents/skills/<name>` with no record. `setup` and `update` adopt it when its copy holds a `SKILL.md` whose frontmatter `name` is the Skill's name, and each link path is missing, a link to that copy, or a folder whose `SKILL.md` matches the copy's. They copy the old copy to `<config folder>/skills-backup/<name>-<hash>`, record the Skill and replace it, and list it under `skills.adopt` with that `backup` path. Anything else at those paths still fails as `SKILL_CONFLICT`. `update` with no record syncs only when it has a Skill to adopt.
+An agentcli 0.1.x version of the same CLI, or another installer that uses the same layout, can leave a declared Skill in `~/.agents/skills/<name>` with no record. `setup` and `update` adopt it when its copy holds only files, folders and links, with a `SKILL.md` whose frontmatter `name` is the Skill's name on one plain `name:` line, and each link path is missing, a link to that copy, or a folder whose `SKILL.md` has the same bytes as the copy's. They copy the old copy to `<config folder>/skills-backup/<name>-<hash>`, record the Skill and replace it, and list it under `skills.adopt` with that `backup` path. Anything else at those paths, a `skills-backup` that is a link or a file, or something else already at the backup path fails as `SKILL_CONFLICT`. `update` with no record syncs only when it has a Skill to adopt.
 
-After adoption, the other installer may overwrite the copy on its own next update. The CLI's next `update` puts its own copy back and lists the path as `overwritten`.
-
-A link counts as its own by where it leads. Windows resolves `..` in a link's target before following the links in it, so a hand-made link such as `alias/../../.agents/skills/<name>` can lead to `setup`'s own copy there, and to another folder on Linux and macOS.
-
-It prints `{ package, from, latest, prefix, registry, skills }`, where `skills` lists the Skills it added, adopted, replaced, removed and kept. `setup --dry-run` prints the same plan without installing anything.
+After adoption, the other installer may overwrite the copy on its own next update. The CLI's next `setup`, or next `update` that installs a new version, puts its own copy back and lists the path as `overwritten`.
 
 ## update
 

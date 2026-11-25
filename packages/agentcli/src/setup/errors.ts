@@ -18,7 +18,7 @@ export const SETUP_ERRORS = {
   SKILL_CONFLICT: {
     exit: "failure",
     description:
-      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, or a recorded link points elsewhere; details.path names it.",
+      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, or the backup of a Skill to adopt cannot be made safely; details.path names it.",
   },
   SKILL_MISSING: {
     exit: "failure",

@@ -1,6 +1,6 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expect } from "vitest";
 
@@ -239,3 +239,17 @@ export const setUpAt = async (
   expect(r.error).toBeUndefined();
   return m;
 };
+
+export const skillFile = (name: string, body: string): string =>
+  `---\nname: ${name}\ndescription: Use the tool.\n---\n\n${body}\n`;
+
+export const OLD = skillFile("tool", "the earlier install's tool");
+
+export const earlierInstall = async (m: Machine, text: string | Buffer = OLD): Promise<void> => {
+  await mkdir(m.copyOf("tool"), { recursive: true });
+  await writeFile(join(m.copyOf("tool"), "SKILL.md"), text);
+  await mkdir(dirname(m.linkOf("tool")), { recursive: true });
+  await symlink("../../.agents/skills/tool", m.linkOf("tool"), "dir");
+};
+
+export const backupRootOf = (m: Machine): string => join(m.home, ".config/tool/skills-backup");

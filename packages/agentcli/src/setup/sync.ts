@@ -1,6 +1,8 @@
+import { dirname } from "node:path";
+
 import { z } from "zod";
 
-import { adoptionOf, backUp, backupPathOf } from "./adopt.ts";
+import { adoptionOf, assertBackupFree, backUp, backupPathOf } from "./adopt.ts";
 import { skillConflict } from "./errors.ts";
 import {
   EMPTY_RECORD,
@@ -124,7 +126,7 @@ const adoptionsOf = async (
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
   { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
-): Promise<{ readonly adopt: AdoptedPlace[]; readonly claims: Map<string, Claim> }> => {
+): Promise<{ readonly adopt: AdoptedPlace[]; readonly claims: ReadonlyMap<string, Claim> }> => {
   const adopt: AdoptedPlace[] = [];
   const claims = new Map<string, Claim>();
   for (const place of declared) {
@@ -132,7 +134,9 @@ const adoptionsOf = async (
     const adoption = await adoptionOf(place);
     if (adoption.kind === "other") throw skillConflict(adoption.path, cliName);
     if (adoption.kind === "nothing") continue;
-    adopt.push({ ...place, backup: backupPathOf(backupRoot, place.name, adoption.hash) });
+    const backup = backupPathOf(backupRoot, place.name, adoption.hash);
+    await assertBackupFree(backup, adoption.hash, cliName);
+    adopt.push({ ...place, backup });
     for (const [path, claim] of adoption.claims) claims.set(path, claim);
   }
   return { adopt, claims };
@@ -143,16 +147,52 @@ export const anyAdoptable = async (declared: readonly SkillPlace[]): Promise<boo
   return false;
 };
 
-const adoptedClaimsOf = async (adopt: readonly AdoptedPlace[], cliName: string) => {
-  const claims = new Map<string, Claim>();
+interface Adopting {
+  readonly hash: string;
+  readonly backup: string;
+  readonly claims: ReadonlyMap<string, Claim>;
+}
+
+const adoptingOf = async (
+  adopt: readonly AdoptedPlace[],
+  cliName: string,
+): Promise<ReadonlyMap<string, Adopting>> => {
+  const adopting = new Map<string, Adopting>();
   for (const place of adopt) {
     const adoption = await adoptionOf(place);
     if (adoption.kind === "other") throw skillConflict(adoption.path, cliName);
-    if (adoption.kind === "nothing") throw skillConflict(place.copy, cliName);
-    for (const [path, claim] of adoption.claims) claims.set(path, claim);
+    const { backup } = place;
+    if (
+      adoption.kind === "nothing" ||
+      backupPathOf(dirname(backup), place.name, adoption.hash) !== backup
+    ) {
+      throw skillConflict(place.copy, cliName);
+    }
+    adopting.set(place.name, { hash: adoption.hash, backup, claims: adoption.claims });
   }
-  return claims;
+  return adopting;
 };
+
+const adoptedClaimsOf = (adopting: ReadonlyMap<string, Adopting>): ReadonlyMap<string, Claim> =>
+  new Map([...adopting.values()].flatMap(({ claims }) => [...claims]));
+
+const recordedLinkOf = (path: string, claim: Claim | undefined): RecordedLink[] => {
+  if (claim?.kind === "link") return [{ path, hash: null }];
+  if (claim?.kind === "linkCopy") return [{ path, hash: claim.hash }];
+  return [];
+};
+
+const withAdopted = (
+  record: SkillsRecord,
+  { name, copy, links }: SkillPlace,
+  { hash, claims }: Adopting,
+): SkillsRecord => ({
+  ...record,
+  skills: {
+    ...record.skills,
+    [name]: { copy, hash, links: links.flatMap((path) => recordedLinkOf(path, claims.get(path))) },
+  },
+});
 
 export async function planSync(
   declared: readonly SkillPlace[],
@@ -233,7 +273,8 @@ export async function applySync(
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.adopt, ...changes.replace];
   await assertShipped(declared);
-  const claims = new Map([...claimsOf(record), ...(await adoptedClaimsOf(changes.adopt, cliName))]);
+  const adopting = await adoptingOf(changes.adopt, cliName);
+  const claims = new Map([...claimsOf(record), ...adoptedClaimsOf(adopting)]);
   const touched = [
     ...changes.remove.flatMap(({ paths }) => paths),
     ...declared.flatMap(({ copy, links }) => [copy, ...links]),
@@ -265,11 +306,18 @@ export async function applySync(
     await step(withoutPath(current, path));
   }
   const overwritten: string[] = [];
-  const backups = new Map(changes.adopt.map(({ copy, backup }) => [copy, backup]));
   for (const skill of declared) {
-    const backup = backups.get(skill.copy);
-    if (backup !== undefined) await backUp(skill.copy, backup);
-    const copy = await placeCopy(skill, claims.get(skill.copy), cliName);
+    const adopted = adopting.get(skill.name);
+    if (adopted !== undefined) {
+      await backUp(skill.copy, adopted.backup, adopted.hash, cliName);
+      await step(withAdopted(current, skill, adopted));
+    }
+    const copy = await placeCopy(skill, claims.get(skill.copy), cliName).catch(
+      async (error: unknown) => {
+        if (adopted !== undefined) await step(withoutPath(current, skill.copy));
+        throw error;
+      },
+    );
     await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);
     for (const path of skill.links) {

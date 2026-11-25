@@ -1,34 +1,29 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
 import {
+  backupRootOf,
+  earlierInstall,
   HASH,
   isInstall,
   type Machine,
   machine,
+  OLD,
   readJson,
   runOn,
   skillText,
+  skillFile,
   theirFolder,
 } from "./machine.ts";
 
-const skillFile = (name: string, body: string): string =>
-  `---\nname: ${name}\ndescription: Use the tool.\n---\n\n${body}\n`;
+// oxlint-disable-next-line vitest/no-disabled-tests -- Windows has no mkfifo.
+const testWithFifos = test.skipIf(process.platform === "win32");
 
-const OLD = skillFile("tool", "the earlier install's tool");
-
-const earlierInstall = async (m: Machine, text = OLD): Promise<void> => {
-  await mkdir(m.copyOf("tool"), { recursive: true });
-  await writeFile(join(m.copyOf("tool"), "SKILL.md"), text);
-  await mkdir(dirname(m.linkOf("tool")), { recursive: true });
-  await symlink("../../.agents/skills/tool", m.linkOf("tool"), "dir");
-};
-
-const backupOf = (m: Machine): unknown =>
-  expect.stringContaining(join(m.home, ".config/tool/skills-backup/tool-"));
+const backupOf = (m: Machine): unknown => expect.stringContaining(join(backupRootOf(m), "tool-"));
 
 test("setup adopts an unrecorded copy whose SKILL.md names the Skill, keeping the old copy in the config folder", async () => {
   const m = await machine();
@@ -188,3 +183,122 @@ test("update without skills.json leaves a same-named copy whose link points else
   expect(await skillText(m.copyOf("tool"))).toBe(OLD);
   expect(existsSync(m.recordPath)).toBe(false);
 });
+
+test.each([
+  ["a continuation line", "---\nname: tool\n  from another CLI\n---\nold"],
+  ["a continuation after a blank line", "---\nname: tool\n\n  from another CLI\n---\nold"],
+  ["a literal block scalar", "---\nname: |\n  tool\n---\nold"],
+  ["a folded block scalar", "---\nname: >-\n  tool\n---\nold"],
+  ["a flow sequence", "---\nname: [tool]\n---\nold"],
+  ["a flow mapping", "---\nname: {tool: 1}\n---\nold"],
+  ["an anchor", "---\nname: &a tool\n---\nold"],
+  ["an alias", "---\nother: &a tool\nname: *a\n---\nold"],
+  ["a tag", "---\nname: !!str tool\n---\nold"],
+  ["a duplicate name", "---\nname: tool\nname: tool\n---\nold"],
+  ["a quoted name key beside it", '---\nname: tool\n"name": other\n---\nold'],
+  ["a complex key", "---\n? name\n: other\nname: tool\n---\nold"],
+  ["a merge key", "---\n<<: {name: other}\nname: tool\n---\nold"],
+  ["a tab-indented line", "---\nname: tool\n\tfrom another CLI\n---\nold"],
+  ["a quoted name with a continuation", '---\nname: "tool\n  other"\n---\nold'],
+  ["no closing fence", "---\nname: tool\nold"],
+])("setup refuses a copy whose frontmatter has %s, and leaves it", async (_, text) => {
+  const m = await machine();
+  await earlierInstall(m, text);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(await skillText(m.copyOf("tool"))).toBe(text);
+});
+
+test("setup refuses a link folder whose SKILL.md differs from the copy's only in bytes that decode alike", async () => {
+  const m = await machine();
+  const head = Buffer.from("---\nname: tool\n---\nold ");
+  await earlierInstall(m, Buffer.concat([head, Buffer.from([0x80])]));
+  await rm(m.linkOf("tool"));
+  await mkdir(m.linkOf("tool"));
+  const theirs = Buffer.concat([head, Buffer.from([0x81])]);
+  await writeFile(join(m.linkOf("tool"), "SKILL.md"), theirs);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.linkOf("tool") });
+  expect(await readFile(join(m.linkOf("tool"), "SKILL.md"))).toEqual(theirs);
+});
+
+test.each(["setup", "setup --dry-run"])(
+  "%s refuses a backup folder that is a symlink, and writes nothing through it",
+  async (command) => {
+    const m = await machine();
+    await earlierInstall(m);
+    await theirFolder(m.copyOf("tool-tool"), "someone else's Skill");
+    await mkdir(join(m.home, ".config/tool"), { recursive: true });
+    await symlink(join(m.home, ".agents/skills"), backupRootOf(m), "dir");
+
+    const r = await runOn(m, command.split(" "));
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: backupRootOf(m) });
+    expect((await readdir(join(m.home, ".agents/skills"))).toSorted()).toEqual([
+      "tool",
+      "tool-tool",
+    ]);
+    expect(await skillText(m.copyOf("tool"))).toBe(OLD);
+  },
+);
+
+test("setup refuses a backup folder that is a file", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await mkdir(join(m.home, ".config/tool"), { recursive: true });
+  await writeFile(backupRootOf(m), "a file");
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: backupRootOf(m) });
+});
+
+const plannedBackup = async (m: Machine): Promise<string> => {
+  const r = await runOn(m, ["setup", "--dry-run"]);
+  const backup = (r.data as { skills: { adopt: { backup: string }[] } }).skills.adopt[0]?.backup;
+  if (backup === undefined) throw new Error("The dry run planned no adoption.");
+  return backup;
+};
+
+test("setup refuses a backup path already holding something else, and leaves it", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  const backup = await plannedBackup(m);
+  await theirFolder(backup, "something else");
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: backup });
+  expect(await skillText(backup)).toBe("something else");
+  expect(await skillText(m.copyOf("tool"))).toBe(OLD);
+});
+
+test("setup keeps a backup an earlier run already made of the same copy", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  const backup = await plannedBackup(m);
+  await theirFolder(backup, OLD);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { adopt: [{ backup }] } });
+  expect(await skillText(backup)).toBe(OLD);
+});
+
+testWithFifos.each(["setup", "setup --dry-run"])(
+  "%s refuses a copy holding something other than files, folders and links",
+  async (command) => {
+    const m = await machine();
+    await earlierInstall(m);
+    execFileSync("mkfifo", [join(m.copyOf("tool"), "pipe")]);
+
+    const r = await runOn(m, command.split(" "));
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+    expect(existsSync(backupRootOf(m))).toBe(false);
+  },
+);

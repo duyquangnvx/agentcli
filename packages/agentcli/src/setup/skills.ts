@@ -34,6 +34,7 @@ export interface SkillPlace {
 
 export type Claim =
   | { readonly kind: "copy"; readonly hash: string }
+  | { readonly kind: "adopted"; readonly hash: string }
   | { readonly kind: "link"; readonly copy: string }
   | { readonly kind: "linkCopy"; readonly hash: string };
 
@@ -191,7 +192,8 @@ async function standingOf(at: string, claim: Claim | undefined): Promise<Standin
     return stats.isSymbolicLink() && (await linksTo(at, claim.copy)) ? "ours" : "theirs";
   }
   if (!stats.isDirectory()) return "theirs";
-  return (await hashOf(at)) === claim.hash ? "ours" : "changed";
+  if ((await hashOf(at)) === claim.hash) return "ours";
+  return claim.kind === "adopted" ? "theirs" : "changed";
 }
 
 const standingAside = async (
