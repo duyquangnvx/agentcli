@@ -13,9 +13,9 @@ const RUN_TIMEOUT_MS = 600_000;
 export const DEFAULT_MODEL = "claude-opus-5-5";
 // Skill descriptions reach the model only through the Skill tool, so both modes get it and differ only in the Skill installed.
 const AGENT_TOOLS = "Bash,Read,Skill";
-const KILL_GRACE_MS = 1_000;
+const KILL_GRACE_MS = 500;
+const TREE_READ_MS = 250;
 const VERSION_TIMEOUT_MS = 10_000;
-const PS_TIMEOUT_MS = 10_000;
 // By absolute path, so a run's PATH or the caller's cannot swap it.
 const PS = "/bin/ps";
 const FIRST_USER_PID = 2;
@@ -62,10 +62,19 @@ interface ProcessRow {
   readonly pgid: number;
 }
 
-async function processTable(): Promise<ProcessRow[]> {
-  const { stdout } = await execFileAsync(PS, ["-A", "-o", "pid=,ppid=,pgid="], {
-    timeout: PS_TIMEOUT_MS,
-  });
+const timedOut = (error: unknown): boolean =>
+  error instanceof Error && "killed" in error && error.killed === true;
+
+async function processTable(): Promise<ProcessRow[] | null> {
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(PS, ["-A", "-o", "pid=,ppid=,pgid="], {
+      timeout: TREE_READ_MS,
+    }));
+  } catch (error) {
+    if (timedOut(error)) return null;
+    throw error;
+  }
   return stdout
     .split("\n")
     .map((line) => line.trim().split(/\s+/).map(Number))
@@ -96,10 +105,12 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * Claude Code's Bash tool starts each command detached, in a group of its own, so killing claude's group misses
- * them: every group in claude's process tree is signalled, read before anything is killed.
+ * them: every group in claude's process tree is signalled, read before anything is killed. SIGKILL follows SIGTERM
+ * KILL_GRACE_MS after the call starts; when `ps` is slower than TREE_READ_MS only `root`'s own group is signalled.
  */
 export async function killTree(root: number): Promise<void> {
-  const rows = await processTable();
+  const startedAt = performance.now();
+  const rows = (await processTable()) ?? [];
   const own = rows.find((row) => row.pid === process.pid)?.pgid;
   const tree = descendants(root, rows);
   const groups = [...new Set([root, ...tree.map((row) => row.pgid)])].filter(
@@ -111,7 +122,7 @@ export async function killTree(root: number): Promise<void> {
     for (const pid of pids) signal(pid, name);
   };
   send("SIGTERM");
-  await sleep(KILL_GRACE_MS);
+  await sleep(Math.max(0, KILL_GRACE_MS - (performance.now() - startedAt)));
   send("SIGKILL");
 }
 

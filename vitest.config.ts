@@ -18,6 +18,8 @@ const EVAL_RUNS = [
   "packages/eval/test/runs.test.ts",
   "packages/eval/test/probe.test.ts",
   "packages/eval/test/refs.test.ts",
+  "packages/eval/test/ref-cleanup.test.ts",
+  "packages/eval/test/kill.test.ts",
   "packages/eval/test/worktrees.test.ts",
   "packages/eval/test/suite.test.ts",
 ];

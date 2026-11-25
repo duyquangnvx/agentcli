@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -17,15 +17,8 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 import { cli } from "../src/cli.ts";
-import {
-  batch,
-  eventually,
-  FIXTURE,
-  PROMPT,
-  TEST_TIMEOUT_MS,
-  TOKEN,
-  whenHanging,
-} from "./eval-batch.ts";
+import { fakePnpm, pathWith, withClone, worktreeOf } from "./clone.ts";
+import { batch, FIXTURE, PROMPT, TEST_TIMEOUT_MS, TOKEN } from "./eval-batch.ts";
 import { fakeClaude } from "./fake-claude.ts";
 
 // The last commit before the example moved to examples/todo, and one after it whose example has no `remove`.
@@ -34,54 +27,6 @@ const WITHOUT_REMOVE = "8b84b37";
 
 const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
-
-const CHECKOUT = git("rev-parse", "--show-toplevel");
-const WORKTREE_PREFIX = "agentcli-eval-ref-";
-const IDENTITY = ["-c", "user.name=eval-test", "-c", "user.email=eval-test@example.invalid"];
-
-interface Clone {
-  readonly repo: string;
-  /** Commits `edit`'s change to the clone's HEAD on a detached branch of its own and returns the commit. */
-  readonly commit: (edit: (tree: string) => Promise<void>) => Promise<string>;
-  readonly env: Readonly<Record<string, string>>;
-  readonly leftovers: () => Promise<string[]>;
-}
-
-/** Runs `use` on a scratch clone of this repo, removed afterwards, so test commits never reach the real `.git`. */
-async function withClone(use: (clone: Clone) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "eval-clone-"));
-  const repo = join(root, "repo");
-  const tmp = join(root, "tmp");
-  await mkdir(tmp);
-  const inClone = (...args: string[]) =>
-    execFileSync("git", [...IDENTITY, ...args], { encoding: "utf8", cwd: repo }).trim();
-  execFileSync("git", ["clone", "--quiet", "--no-local", CHECKOUT, repo]);
-  const head = inClone("rev-parse", "HEAD");
-  const clone: Clone = {
-    repo,
-    async commit(edit) {
-      inClone("checkout", "--quiet", "--detach", head);
-      await edit(repo);
-      inClone("add", "--all");
-      inClone("commit", "--quiet", "--no-verify", "--allow-empty", "-m", "eval test ref");
-      return inClone("rev-parse", "HEAD");
-    },
-    env: { HOME: process.env.HOME ?? "", EVAL_REPO: repo, TMPDIR: tmp },
-    leftovers: async () => [
-      ...inClone("worktree", "list", "--porcelain")
-        .split("\n")
-        .filter((line) => line.startsWith("worktree ") && line.includes(WORKTREE_PREFIX)),
-      ...(await readdir(tmp))
-        .filter((name) => name.startsWith(WORKTREE_PREFIX))
-        .map((name) => join(tmp, name)),
-    ],
-  };
-  try {
-    await use(clone);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}
 
 /** Makes the tree's todo example a CLI that declares no Skill, as one from before its Skill. */
 async function withoutSkill(tree: string): Promise<void> {
@@ -210,11 +155,6 @@ test(
   TEST_TIMEOUT_MS,
 );
 
-const worktreeOf = (shim: string): string => {
-  const example = /'([^']*\/examples\/todo\/todo\.ts)'/.exec(shim)?.[1] ?? "";
-  return example.slice(0, -"/examples/todo/todo.ts".length);
-};
-
 test(
   "each ref runs the same tasks on its own worktree's todo, side by side in the report, and the worktrees are removed after",
   async () => {
@@ -282,45 +222,6 @@ test(
   TEST_TIMEOUT_MS,
 );
 
-const realPnpm = execFileSync("/usr/bin/which", ["pnpm"], { encoding: "utf8" }).trim();
-
-/** A `pnpm` first on PATH that runs `script` for the nth install, after writing `<dir>/install-<n>`; the others go to the real one. */
-async function fakePnpm(nth: number, script: string): Promise<{ bin: string; dir: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "fake-pnpm-"));
-  const bin = join(dir, "bin");
-  await mkdir(bin);
-  await writeFile(
-    join(bin, "pnpm"),
-    `#!/bin/sh
-n=$(ls ${dir} | grep -c install-)
-n=$((n + 1))
-touch ${dir}/install-$n
-if [ "$n" = "${nth}" ]; then ${script}; fi
-exec ${realPnpm} "$@"
-`,
-    { mode: 0o755 },
-  );
-  return { bin, dir };
-}
-
-const pathWith = (...bins: string[]) => [...bins, process.env.PATH ?? ""].join(":");
-
-const SLOW_REMOVE_S = 5;
-const realGit = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
-
-async function slowRemoveGit(): Promise<string> {
-  const bin = await mkdtemp(join(tmpdir(), "slow-git-"));
-  await writeFile(
-    join(bin, "git"),
-    `#!/bin/sh
-case " $* " in *" worktree remove "*) sleep ${SLOW_REMOVE_S} ;; esac
-exec ${realGit} "$@"
-`,
-    { mode: 0o755 },
-  );
-  return bin;
-}
-
 test(
   "a ref whose install fails stops the batch with REF_BUILD_FAILED naming it, before any run, and every worktree is removed",
   async () => {
@@ -355,164 +256,6 @@ test(
       });
       expect(await fake.started()).toEqual([]);
       expect(await clone.leftovers()).toEqual([]);
-    });
-  },
-  TEST_TIMEOUT_MS,
-);
-
-test(
-  "a batch cancelled while a ref installs fails BATCH_CANCELLED, starts no run, and removes the worktrees",
-  async () => {
-    await withClone(async (clone) => {
-      const pnpm = await fakePnpm(1, "exec sleep 1000");
-      const abort = new AbortController();
-      let watched: Promise<void> = Promise.resolve();
-      const { fake, result } = await batch(
-        ["pass"],
-        [
-          "--task",
-          "2",
-          "--mode",
-          "without-skill",
-          "--repeats",
-          "1",
-          "--ref",
-          "HEAD",
-          "--runs",
-          "1",
-        ],
-        {
-          env: clone.env,
-          path: (f) => pathWith(f.bin, pnpm.bin),
-          signal: () => {
-            watched = eventually(
-              () => existsSync(join(pnpm.dir, "install-1")),
-              "the install starts",
-            ).then(() => abort.abort("SIGINT"));
-            return abort.signal;
-          },
-        },
-      );
-      await watched;
-      expect(result.error?.code).toBe("BATCH_CANCELLED");
-      expect(await fake.started()).toEqual([]);
-      await eventually(
-        async () => (await clone.leftovers()).length === 0,
-        "the cancelled batch's worktree is removed",
-      );
-    });
-  },
-  TEST_TIMEOUT_MS,
-);
-
-test(
-  "a batch cancelled during its runs fails BATCH_CANCELLED even when removing its worktree is slow, and removes it after",
-  async () => {
-    await withClone(async (clone) => {
-      const abort = new AbortController();
-      let watched: Promise<void> = Promise.resolve();
-      const { env } = clone;
-      const slowGit = await slowRemoveGit();
-      const cancelled = await batch(
-        ["hang"],
-        [
-          "--task",
-          "2",
-          "--mode",
-          "without-skill",
-          "--repeats",
-          "1",
-          "--ref",
-          "HEAD",
-          "--runs",
-          "1",
-        ],
-        {
-          env,
-          path: (f) => pathWith(slowGit, f.bin),
-          signal: (fake) => {
-            watched = whenHanging(fake, 1).then(() => abort.abort("SIGINT"));
-            return abort.signal;
-          },
-        },
-      );
-      await watched;
-      expect(cancelled.result.error?.code).toBe("BATCH_CANCELLED");
-      const broken = await batch(
-        ["breakStore"],
-        [
-          "--task",
-          "2",
-          "--mode",
-          "without-skill",
-          "--repeats",
-          "1",
-          "--ref",
-          "HEAD",
-          "--runs",
-          "1",
-        ],
-        { env, path: (f) => pathWith(f.bin) },
-      );
-      expect(broken.result.data).toMatchObject({ runs: 1, errors: 1 });
-      const [run] = await broken.fake.started();
-      expect(existsSync(dirname(worktreeOf(run?.shim ?? "")))).toBe(false);
-      await eventually(
-        async () => (await clone.leftovers()).length === 0,
-        "the cancelled batch's worktree is removed",
-      );
-    });
-  },
-  TEST_TIMEOUT_MS,
-);
-
-const deadPid = (): number => {
-  const { pid } = spawnSync("/usr/bin/true");
-  if (pid === undefined) throw new Error("/usr/bin/true did not start");
-  return pid;
-};
-
-test(
-  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's or an unowned one",
-  async () => {
-    await withClone(async (clone) => {
-      const tmp = clone.env.TMPDIR ?? "";
-      const worktree = async (name: string, owner: number | null) => {
-        const folder = join(tmp, `${WORKTREE_PREFIX}${name}`);
-        execFileSync(
-          "git",
-          ["worktree", "add", "--quiet", "--detach", join(folder, "tree"), "HEAD"],
-          { cwd: clone.repo },
-        );
-        if (owner !== null) await writeFile(join(folder, "owner"), `${owner}\n`);
-        return folder;
-      };
-      const dead = await worktree("dead", deadPid());
-      const live = await worktree("live", process.pid);
-      const unowned = await worktree("unowned", null);
-      const { result } = await batch(
-        ["pass"],
-        [
-          "--task",
-          "2",
-          "--mode",
-          "without-skill",
-          "--repeats",
-          "1",
-          "--ref",
-          "HEAD",
-          "--runs",
-          "1",
-        ],
-        { env: clone.env, path: (f) => pathWith(f.bin) },
-      );
-      expect(result.data).toMatchObject({ runs: 1, passed: 1 });
-      expect(existsSync(dead)).toBe(false);
-      expect(existsSync(join(live, "tree"))).toBe(true);
-      expect(existsSync(join(unowned, "tree"))).toBe(true);
-      const left = await clone.leftovers();
-      expect(left.filter((path) => path.includes(`${WORKTREE_PREFIX}dead`))).toEqual([]);
-      expect(left).toHaveLength(4);
     });
   },
   TEST_TIMEOUT_MS,

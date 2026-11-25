@@ -6,7 +6,8 @@ import { z } from "zod";
 
 /**
  * What one run of the fake does. `pass` and `fail` run `todo done` on the right or a wrong todo; `hang` starts a
- * child in its group and a detached grandchild in a group of its own, then never ends; `rateLimit` ends on a
+ * child in its group and a detached grandchild in a group of its own, then never ends; `hangDeaf` does so with
+ * itself, the child and the grandchild ignoring SIGTERM; `rateLimit` ends on a
  * rejected rate limit; `errorResult` leaves a passing store but ends on an error result; `extraTool`, `mcp` and
  * `todoSkill` report an init event that is not isolated, and `hideSkill` leaves the installed `todo` Skill out of it,
  * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
@@ -23,6 +24,7 @@ export type Behaviour =
   | "pass"
   | "fail"
   | "hang"
+  | "hangDeaf"
   | "rateLimit"
   | "errorResult"
   | "extraTool"
@@ -298,6 +300,12 @@ const usage = { input_tokens: 100 * n, cache_creation_input_tokens: 1000 * n, ca
 if (behaviour === "hang") {
   const child = spawn("sleep", ["1000"], { stdio: "ignore" });
   const shell = spawn("/bin/sh", ["-c", "sleep 1000 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  shell.stdout.once("data", (pid) => log({ event: "hanging", child: child.pid, grandchild: Number(String(pid).trim()) }));
+  hangForever();
+} else if (behaviour === "hangDeaf") {
+  process.on("SIGTERM", () => {});
+  const child = spawn("/bin/sh", ["-c", "trap '' TERM; exec sleep 1000"], { stdio: "ignore" });
+  const shell = spawn("/bin/sh", ["-c", "trap '' TERM; sleep 1000 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   shell.stdout.once("data", (pid) => log({ event: "hanging", child: child.pid, grandchild: Number(String(pid).trim()) }));
   hangForever();
 } else if (behaviour === "rateLimit") {

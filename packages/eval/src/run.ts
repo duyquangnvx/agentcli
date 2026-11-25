@@ -516,7 +516,7 @@ export const run = defineCommand({
         hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
       });
     const cancelledAt = abortTime(ctx.signal);
-    await sweepWorktrees(builder, tempBase);
+    await sweepWorktrees(builder, tempBase, log);
     const worktrees: Worktree[] = [];
     try {
       const keep = (worktree: Worktree) => worktrees.push(worktree);
@@ -553,13 +553,17 @@ export const run = defineCommand({
         validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
       return await report(records, version, startedAt);
     } finally {
-      const removing = removeWorktrees(builder, worktrees);
+      const removing = removeWorktrees(builder, worktrees).catch((error: unknown) => {
+        log(
+          `could not remove the worktrees: ${String(error)}; the next --ref run removes those left in ${tempBase}`,
+        );
+        return [];
+      });
       const at = cancelledAt.at();
       const removed =
         at === null ? await removing : await within(removing, at + CANCEL_ANSWER_MS - now());
       cancelledAt.stop();
       if (removed === LATE) {
-        removing.catch((error: unknown) => log(`removing the worktrees failed: ${String(error)}`));
         log(`the worktrees left in ${tempBase} are removed by the next --ref run`);
       } else {
         for (const left of removed) {
