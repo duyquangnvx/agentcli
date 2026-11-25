@@ -84,6 +84,21 @@ function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): S
 const isNetworkError = (error: unknown): error is TypeError =>
   error instanceof TypeError && error.cause !== undefined;
 
+const MAX_CAUSE_DEPTH = 8;
+
+function codesAlongCauseChain(cause: unknown): readonly string[] {
+  const codes: string[] = [];
+  const seen = new Set<unknown>();
+  let current = cause;
+  while (current instanceof Error && !seen.has(current) && seen.size < MAX_CAUSE_DEPTH) {
+    seen.add(current);
+    const code = errnoOf(current);
+    if (code !== undefined) codes.push(code);
+    current = current.cause;
+  }
+  return codes;
+}
+
 interface Failure {
   readonly cause?: unknown;
   readonly retryAt?: string | undefined;
@@ -190,11 +205,11 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
   if (!isNetworkError(error)) {
     return new Error(`${request.target} could not be sent.`, { cause: error });
   }
-  const code = errnoOf(error.cause);
-  if (code !== undefined && NOT_CONNECTED.has(code)) {
+  const codes = codesAlongCauseChain(error.cause);
+  if (codes.some((code) => NOT_CONNECTED.has(code))) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && UNTRUSTED.has(code)) return notSecure(request.target, error);
+  if (codes.some((code) => UNTRUSTED.has(code))) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 

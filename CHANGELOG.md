@@ -21,6 +21,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- `ctx.fetch` reads the error codes along the whole `cause` chain, so an error a dispatcher wraps in its own is classified by what failed underneath: a server certificate that fails verification behind an HTTPS proxy (`UND_ERR_PRX_TLS`) fails `CONNECTION_NOT_SECURE`, and a refused connection `UNAVAILABLE`, instead of a lost connection.
 - `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.
 - Only a server certificate that fails verification is `CONNECTION_NOT_SECURE`. An OpenSSL failure (`ERR_SSL_*`), which can come after the request was written, such as `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a request that is not idempotent, such as a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent one. This includes one that comes before the write, such as `ERR_SSL_WRONG_VERSION_NUMBER` from a server that does not speak TLS, so a POST there reports `UNANSWERED` although nothing was sent.
 
