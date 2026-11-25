@@ -50,10 +50,6 @@ const UNTRUSTED = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
-// OpenSSL's handshake failures, such as no shared protocol version, reach Node as `ERR_SSL_<reason>`.
-const isHandshakeFailure = (code: string): boolean =>
-  UNTRUSTED.has(code) || code.startsWith("ERR_SSL_");
-
 // RFC 9110 §9.2.1: these request no change on the server.
 const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 
@@ -108,9 +104,9 @@ function unavailable(target: string, why: string, { cause, retryAt }: Failure): 
 function notSecure(target: string, cause: unknown): CliError {
   return frameworkError(
     "CONNECTION_NOT_SECURE",
-    `${target} could not be sent: the connection could not be secured.`,
+    `${target} failed: the connection could not be secured.`,
     {
-      hint: "Nothing was sent. Re-running fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
+      hint: "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.",
       cause,
     },
   );
@@ -190,7 +186,7 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
   if (code !== undefined && NOT_CONNECTED.has(code)) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && isHandshakeFailure(code)) return notSecure(request.target, error);
+  if (code !== undefined && UNTRUSTED.has(code)) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 
