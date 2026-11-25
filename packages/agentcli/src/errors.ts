@@ -96,7 +96,7 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   CONNECTION_NOT_SECURE: {
     exit: "failure",
     description:
-      "The server's certificate or TLS handshake failed before the request was written; re-running is safe but fails the same way until it is fixed.",
+      "The server's certificate failed verification during the TLS handshake; re-running is safe but fails the same way until it is fixed.",
   },
   UNSAFE_METHOD_IN_PLAN: {
     exit: "failure",

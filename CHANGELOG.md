@@ -12,7 +12,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Fixed
 
 - `CONNECTION_NOT_SECURE` no longer says nothing was sent: a PUT or DELETE that `ctx.fetch` follows through a redirect can reach the server before the next hop fails TLS. Its message is `<target> failed: the connection could not be secured.`, and its hint says re-running is safe but fails the same way until the server's certificate verifies.
-- A TLS failure after the request was written, such as an OpenSSL `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent method. Only a failure undici reports while opening the connection is `CONNECTION_NOT_SECURE`; before, every `ERR_SSL_*` was.
+- Only a server certificate that fails verification is `CONNECTION_NOT_SECURE`. An OpenSSL failure (`ERR_SSL_*`), which can come after the request was written, such as `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent method. This includes one that comes before the write, such as `ERR_SSL_WRONG_VERSION_NUMBER` from a server that does not speak TLS, so a POST there reports `UNANSWERED` although nothing was sent.
 
 ## v0.4.1 (2026-11-24)
 
