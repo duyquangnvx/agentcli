@@ -698,3 +698,42 @@ test.each(["POST", "GET"])(
     expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
   },
 );
+
+const AGENTCLI_VERSION = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))).version;
+
+const withHeaders = defineCommand({
+  description: "Send a GET with the given headers and return the User-Agent the server saw.",
+  input: z.object({
+    url: z.string().describe("Where to send it"),
+    userAgent: z.string().optional().describe("A User-Agent to set"),
+  }),
+  positionals: ["url"],
+  examples: [{ input: { url: "http://localhost/" } }],
+  async run({ url, userAgent }, ctx) {
+    const response = await ctx.fetch(
+      url,
+      userAgent === undefined ? {} : { headers: { "User-Agent": userAgent } },
+    );
+    return { seen: await response.text() };
+  },
+});
+
+const echoingUserAgent: Handler = (request, response) => {
+  response.end(request.headers["user-agent"] ?? "");
+};
+
+const agentCli = createCli({ name: "todo", version: "2.3.0", commands: { get: withHeaders } });
+
+test("ctx.fetch names the CLI and agentcli in the User-Agent it sends", async () => {
+  const r = await withServer(echoingUserAgent, (origin) => agentCli.run(["get", `${origin}/`]));
+  expect(r.data).toEqual({ seen: `todo/2.3.0 agentcli/${AGENTCLI_VERSION}` });
+});
+
+test("a User-Agent the command sets wins over the one ctx.fetch names", async () => {
+  const r = await withServer(echoingUserAgent, (origin) =>
+    agentCli.run(["get", `${origin}/`, "--user-agent", "custom/1"]),
+  );
+  expect(r.data).toEqual({ seen: "custom/1" });
+});

@@ -18,6 +18,7 @@ ruleTester.run("relative-import-ts", rule, {
     'import { z } from "zod";',
     'import { readFile } from "node:fs/promises";',
     "const a = await import(name);",
+    'import pkg from "../package.json" with { type: "json" };',
   ],
   invalid: [
     { code: 'import { a } from "./a.js";', errors: [{ messageId: "extension" }] },

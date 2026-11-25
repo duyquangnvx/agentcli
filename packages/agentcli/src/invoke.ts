@@ -370,7 +370,7 @@ export async function invoke(
       env,
       shared: {
         log: runtime.log,
-        fetch: createFetch(runtime.fetch, runtime.signal),
+        fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),
         signal: runtime.signal,
         clock: runtime.clock,
         cli: runtime.cli,
