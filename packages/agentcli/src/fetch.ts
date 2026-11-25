@@ -1,6 +1,7 @@
 import agentcli from "../package.json" with { type: "json" };
-import { BUG_HINT, CliError, errnoOf, frameworkError } from "./errors.ts";
+import { BUG_HINT, type CliError, frameworkError } from "./errors.ts";
 import type { CliInfo } from "./package.ts";
+import { isProxyConfigError } from "./proxy.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
@@ -86,15 +87,25 @@ const isNetworkError = (error: unknown): error is TypeError =>
 
 const MAX_CAUSE_DEPTH = 8;
 
-function codesAlongCauseChain(cause: unknown): readonly string[] {
+const codeOf = (layer: object): string | undefined =>
+  "code" in layer && typeof layer.code === "string" ? layer.code : undefined;
+
+const causeOf = (layer: object): unknown => ("cause" in layer ? layer.cause : undefined);
+
+function codesAlongCauseChain(error: unknown): readonly string[] {
   const codes: string[] = [];
-  const seen = new Set<unknown>();
-  let current = cause;
-  while (current instanceof Error && !seen.has(current) && seen.size < MAX_CAUSE_DEPTH) {
+  const seen = new Set<object>();
+  let current = error;
+  while (
+    typeof current === "object" &&
+    current !== null &&
+    !seen.has(current) &&
+    seen.size < MAX_CAUSE_DEPTH
+  ) {
     seen.add(current);
-    const code = errnoOf(current);
+    const code = codeOf(current);
     if (code !== undefined) codes.push(code);
-    current = current.cause;
+    current = causeOf(current);
   }
   return codes;
 }
@@ -191,7 +202,10 @@ function sizeOf(body: RequestInit["body"] | File): number {
 
 const isStream = (body: RequestInit["body"]): boolean =>
   body instanceof ReadableStream ||
-  (typeof body === "object" && body !== null && Symbol.asyncIterator in body);
+  ((typeof body === "object" || typeof body === "function") &&
+    body !== null &&
+    Symbol.asyncIterator in body &&
+    typeof body[Symbol.asyncIterator] === "function");
 
 const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
@@ -205,16 +219,16 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
       : `did not answer within ${deadline.timeoutMs} ms`;
     return unanswered(request, why, { cause: error });
   }
-  if (error instanceof CliError) return error;
+  if (isProxyConfigError(error)) return error;
+  const codes = codesAlongCauseChain(error);
+  if (codes.some((code) => UNTRUSTED.has(code))) return notSecure(request.target, error);
   // undici's own message can quote the whole URL, credentials and query included.
   if (!isNetworkError(error)) {
     return new Error(`${request.target} could not be sent.`, { cause: error });
   }
-  const codes = codesAlongCauseChain(error.cause);
   if (codes.some((code) => NOT_CONNECTED.has(code))) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (codes.some((code) => UNTRUSTED.has(code))) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 
