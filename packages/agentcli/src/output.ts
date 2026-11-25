@@ -122,12 +122,12 @@ function bodyOf(failure: Failure): ErrorBody {
 function errorLine(body: ErrorBody): { lines: readonly string[]; body: ErrorBody } {
   try {
     return { lines: [JSON.stringify({ error: body }, describeBlob)], body };
-  } catch (error) {
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the details threw may quote their data or throw again, so it is dropped
+  } catch {
     const { details: _, ...kept } = body;
-    const reason = error instanceof Error ? error.message : String(error);
     return {
       lines: [
-        `The details of ${body.code} could not be serialised and were left out: ${reason}`,
+        `The details of ${body.code} could not be serialised and were left out.`,
         JSON.stringify({ error: kept }),
       ],
       body: kept,

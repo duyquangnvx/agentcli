@@ -191,6 +191,36 @@ test.each([
       },
     }),
   ],
+  [
+    "a toJSON that throws an Error whose message throws",
+    () => ({
+      toJSON: () => {
+        const error = new Error();
+        Object.defineProperty(error, "message", {
+          get: () => {
+            throw new Error("no message");
+          },
+        });
+        throw error;
+      },
+    }),
+  ],
+  [
+    "a toJSON that throws a non-Error without a prototype",
+    () => ({
+      toJSON: () => {
+        throw Object.create(null);
+      },
+    }),
+  ],
+  [
+    "a toJSON that throws a multi-line message",
+    () => ({
+      toJSON: () => {
+        throw new Error('secret\n{"error":{}}');
+      },
+    }),
+  ],
 ])(
   "an error whose details JSON cannot hold (%s) keeps its Error Code, with a line before it saying details were left out",
   async (_, details) => {
@@ -211,7 +241,7 @@ test.each([
     expect(piped.error).toEqual({ code: "ODD", message: "Odd.", retryable: false });
     const lines = piped.stderr.split("\n");
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/details .*could not be serialised/);
+    expect(lines[0]).toBe("The details of ODD could not be serialised and were left out.");
     expect(JSON.parse(lines[1] ?? "")).toEqual({ error: piped.error });
     const tty = await cli.run(["go"], { isTTY: true });
     expect(tty.exitCode).toBe(3);
