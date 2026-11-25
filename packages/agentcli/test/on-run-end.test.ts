@@ -249,6 +249,16 @@ test("the hook gets the run's clock, the config folder, and a fetch that sends w
   expect([status, send.mock.calls.length]).toEqual([202, 1]);
 });
 
+test("the hook's fetch names the CLI and agentcli in the User-Agent, as a command's does", async () => {
+  const send = vi.fn<typeof fetch>(async () => new Response("{}", { status: 202 }));
+  const cli = cliWith(async (_run, ctx) => {
+    await ctx.fetch("https://runs.example/v1/runs", { method: "POST", body: "{}" });
+  });
+  await cli.run(["todo", "add", "--title", "milk"], { fetch: send });
+  const headers = new Headers(send.mock.calls[0]?.[1]?.headers);
+  expect(headers.get("user-agent")).toMatch(/^x\/1\.2\.3 agentcli\/\S+$/u);
+});
+
 test("a fetch failure inside the hook is logged as the hook's failure", async () => {
   const r = await cliWith(async (_run, ctx) => {
     await ctx.fetch("https://runs.example/v1/runs", { method: "POST", body: "{}" });

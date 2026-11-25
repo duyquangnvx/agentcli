@@ -1,4 +1,6 @@
+import agentcli from "../package.json" with { type: "json" };
 import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
+import type { CliInfo } from "./package.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
@@ -212,8 +214,28 @@ interface Deadline {
   readonly timeoutMs: number;
 }
 
-/** `fetch` under a deadline, cancelled with the call by `cancelled`. */
-export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetch {
+const RFC9110_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+const userAgentOf = ({ name, version }: Pick<CliInfo, "name" | "version">): string => {
+  const framework = `agentcli/${agentcli.version}`;
+  return RFC9110_TOKEN.test(name) && RFC9110_TOKEN.test(version)
+    ? `${name}/${version} ${framework}`
+    : framework;
+};
+
+function withUserAgent(headers: RequestInit["headers"], userAgent: string): Headers {
+  const merged = new Headers(headers);
+  if (!merged.has("user-agent")) merged.set("user-agent", userAgent);
+  return merged;
+}
+
+/** `fetch` under a deadline, cancelled with the call by `cancelled`, naming `cli` in its User-Agent unless the command sets one. */
+export function createFetch(
+  send: typeof fetch,
+  cancelled: AbortSignal,
+  cli: Pick<CliInfo, "name" | "version">,
+): CtxFetch {
+  const userAgent = userAgentOf(cli);
   return async (input, init = {}) => {
     const { timeoutMs: base = DEFAULT_TIMEOUT_MS, idempotent, ...rest } = init;
     const timeoutMs = base + uploadMs(rest.body);
@@ -224,7 +246,13 @@ export function createFetch(send: typeof fetch, cancelled: AbortSignal): CtxFetc
     const redirect = request.idempotent ? rest.redirect : "manual";
     let response: Response;
     try {
-      response = await send(input, { ...rest, ...(redirect ? { redirect } : {}), signal });
+      const headers = withUserAgent(rest.headers, userAgent);
+      response = await send(input, {
+        ...rest,
+        headers,
+        ...(redirect ? { redirect } : {}),
+        signal,
+      });
     } catch (error) {
       throw failureOf(request, error, deadline);
     }

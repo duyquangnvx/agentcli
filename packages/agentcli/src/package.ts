@@ -10,6 +10,7 @@ import { parseJson } from "./internal/json.ts";
 export interface CliInfo {
   readonly name: string;
   readonly version: string;
+  readonly packageName: string | null;
   /** The package root, absolute, or null when `createCli` was given a `version` instead. */
   readonly packageDir: string | null;
   /** The declared docs folder, absolute, or null when none is declared. */
@@ -42,6 +43,7 @@ export const AgentcliFields: z.ZodObject<{
 });
 
 const Manifest = z.object({
+  name: z.string().min(1).optional(),
   version: z.string().min(1),
   files: z.array(z.string()).optional(),
   agentcli: AgentcliFields.optional(),
@@ -191,7 +193,7 @@ function checkChangelog(
   return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
 }
 
-/** Reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files. */
+/** Reads `name`, `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files. */
 export function readPackage(name: string, givenDir: string): CliPackage {
   const packageDir = resolve(givenDir);
   const path = join(packageDir, "package.json");
@@ -204,7 +206,7 @@ export function readPackage(name: string, givenDir: string): CliPackage {
       issues: parsed.error.issues.map((issue) => `${path}: ${issueLine(issue)}`),
     };
   }
-  const { version, files, agentcli = {} } = parsed.data;
+  const { name: packageName = null, version, files, agentcli = {} } = parsed.data;
   const docs = agentcli.docs === undefined ? null : checkDocs(packageDir, files, agentcli.docs);
   const changelog =
     agentcli.changelog === undefined ? null : checkChangelog(packageDir, files, agentcli.changelog);
@@ -213,6 +215,7 @@ export function readPackage(name: string, givenDir: string): CliPackage {
   const info = {
     name,
     version,
+    packageName,
     packageDir,
     docs: docs?.path ?? null,
     changelog: changelog?.path ?? null,

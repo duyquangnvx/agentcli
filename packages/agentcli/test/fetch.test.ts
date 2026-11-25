@@ -698,3 +698,76 @@ test.each(["POST", "GET"])(
     expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
   },
 );
+
+const AGENTCLI_VERSION = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))).version;
+
+const withHeaders = defineCommand({
+  description: "Send a GET with the given headers and return the User-Agent the server saw.",
+  input: z.object({
+    url: z.string().describe("Where to send it"),
+    userAgent: z.string().optional().describe("A User-Agent to set"),
+  }),
+  positionals: ["url"],
+  examples: [{ input: { url: "http://localhost/" } }],
+  async run({ url, userAgent }, ctx) {
+    const response = await ctx.fetch(
+      url,
+      userAgent === undefined ? {} : { headers: { "User-Agent": userAgent } },
+    );
+    return { seen: await response.text() };
+  },
+});
+
+const echoingUserAgent: Handler = (request, response) => {
+  response.end(request.headers["user-agent"] ?? "");
+};
+
+const agentCli = createCli({ name: "todo", version: "2.3.0", commands: { get: withHeaders } });
+
+test("ctx.fetch names the CLI and agentcli in the User-Agent it sends", async () => {
+  const r = await withServer(echoingUserAgent, (origin) => agentCli.run(["get", `${origin}/`]));
+  expect(r.data).toEqual({ seen: `todo/2.3.0 agentcli/${AGENTCLI_VERSION}` });
+});
+
+test("a User-Agent the command sets wins over the one ctx.fetch names", async () => {
+  const r = await withServer(echoingUserAgent, (origin) =>
+    agentCli.run(["get", `${origin}/`, "--user-agent", "custom/1"]),
+  );
+  expect(r.data).toEqual({ seen: "custom/1" });
+});
+
+test.each(["my tool", "工具"])(
+  "a CLI named %j, not an RFC 9110 token, sends the request with agentcli alone in its User-Agent",
+  async (name) => {
+    const named = createCli({ name, version: "2.3.0", commands: { get: withHeaders } });
+    const r = await withServer(echoingUserAgent, (origin) => named.run(["get", `${origin}/`]));
+    expect(r.data).toEqual({ seen: `agentcli/${AGENTCLI_VERSION}` });
+  },
+);
+
+test("a CLI version that is not an RFC 9110 token leaves the CLI out of the User-Agent", async () => {
+  const spaced = createCli({ name: "todo", version: "2.3.0 beta", commands: { get: withHeaders } });
+  const r = await withServer(echoingUserAgent, (origin) => spaced.run(["get", `${origin}/`]));
+  expect(r.data).toEqual({ seen: `agentcli/${AGENTCLI_VERSION}` });
+});
+
+const withToken = defineCommand({
+  description: "Send a GET with a bearer token.",
+  input: z.object({ url: z.string().describe("Where to send it") }),
+  positionals: ["url"],
+  examples: [{ input: { url: "http://localhost/" } }],
+  async run({ url }, ctx) {
+    await ctx.fetch(url, { headers: { Authorization: `Bearer ${SECRET}\nX-Injected: 1` } });
+    return {};
+  },
+});
+
+test("a header value fetch cannot send fails without printing it", async () => {
+  const tokenCli = createCli({ name: "api", version: "1.0.0", commands: { get: withToken } });
+  const r = await tokenCli.run(["get", `${URL_BASE}/me`]);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.message).toBe(`GET ${URL_BASE}/me could not be sent.`);
+  expect(leaks(r)).toBe(false);
+});
