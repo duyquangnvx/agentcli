@@ -12,14 +12,18 @@ import {
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
+import type { Clock } from "./job.ts";
 import type { Outcome, SignalName } from "./output.ts";
 import type { Resource, ResourceContext } from "./resource.ts";
 
 /** How long a call may take to end on its own after a signal, before it exits 130 or 143. */
-const ABORT_GRACE_MS = 2000;
+export const ABORT_GRACE_MS = 2000;
 
 /** How long each `dispose` may take before the call moves on without it. */
 const DISPOSE_GRACE_MS = 2000;
+
+/** How long a cancelled call takes at most to end, as `/testkit`'s sigterm-grace check allows: its grace, then one `dispose`'s. */
+export const SHUTDOWN_GRACE_MS: number = ABORT_GRACE_MS + DISPOSE_GRACE_MS;
 
 /** The signal a cancelled call names: its abort reason, `"SIGINT"` or else `"SIGTERM"`. */
 export const signalOf = (signal: AbortSignal): SignalName =>
@@ -61,7 +65,7 @@ export interface ScopeOptions {
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
-  readonly cancellation: Pick<Cancellation, "adopt">;
+  readonly cancellation: Pick<Cancellation, "adopt" | "track">;
 }
 
 /** What the command's runner gets from the scope. */
@@ -139,15 +143,22 @@ export interface Cancellation {
   readonly expired: Promise<CancelledOutcome>;
   /** Has `close` run when the grace expires, so a scope still open is disposed. */
   adopt(close: () => Promise<void>): void;
+  track(work: Promise<unknown>): void;
+  drained(): Promise<void>;
+  signalledAt(): number | undefined;
   stop(): void;
 }
 
-export function watchCancellation(signal: AbortSignal): Cancellation {
+/** Watches `signal` for the call; given a `clock`, it also notes when the signal came. */
+export function watchCancellation(signal: AbortSignal, clock?: Clock): Cancellation {
   let timer: NodeJS.Timeout | undefined;
   let closers: readonly (() => Promise<void>)[] = [];
+  let works: readonly Promise<unknown>[] = [];
+  let abortedAt: number | undefined;
   let onAbort: () => void = () => undefined;
   const expired = new Promise<CancelledOutcome>((resolve) => {
     onAbort = () => {
+      abortedAt = clock?.now();
       timer = setTimeout(async () => {
         for (const close of closers) await close();
         resolve({ kind: "cancelled", signal: signalOf(signal) });
@@ -161,6 +172,17 @@ export function watchCancellation(signal: AbortSignal): Cancellation {
     adopt: (close) => {
       closers = [...closers, close];
     },
+    track: (work) => {
+      works = [...works, work];
+    },
+    drained: async () => {
+      let waited: readonly Promise<unknown>[] = [];
+      while (waited.length < works.length) {
+        waited = works;
+        await Promise.allSettled(waited);
+      }
+    },
+    signalledAt: () => abortedAt,
     stop: () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
@@ -216,14 +238,20 @@ export async function inScope(
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
       if (signal.aborted || closing) return { kind: "cancelled", signal: signalOf(signal) };
-      const value = await resource.create({
-        ...valuesOf(resource.uses),
-        ...shared,
-        env: (resource.env && options.env.get(resource.env)) ?? {},
-      });
+      const creating = Promise.resolve(
+        resource.create({
+          ...valuesOf(resource.uses),
+          ...shared,
+          env: (resource.env && options.env.get(resource.env)) ?? {},
+        }),
+      );
+      options.cancellation.track(creating);
+      const value = await creating;
       if (closing) {
         // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
-        await disposeOne({ resource, value }, log);
+        const disposing = disposeOne({ resource, value }, log);
+        options.cancellation.track(disposing);
+        await disposing;
         return { kind: "cancelled", signal: signalOf(signal) };
       }
       values.set(resource.resource, value);
