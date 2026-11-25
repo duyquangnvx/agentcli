@@ -66,6 +66,7 @@ export interface ScopeOptions {
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
   readonly cancellation: Pick<Cancellation, "adopt" | "track">;
+  readonly waitClock: Pick<Clock, "now">;
 }
 
 /** What the command's runner gets from the scope. */
@@ -83,12 +84,13 @@ const messageOf = (error: unknown): string =>
 
 interface Created {
   readonly resource: CompiledResource;
-  readonly value: unknown;
+  readonly value: Promise<unknown>;
 }
 
 /** Ends once `dispose` does; logs its failure, never throws. */
 async function disposeOne(
-  { resource, value }: Created,
+  resource: CompiledResource,
+  value: unknown,
   log: (m: string) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -101,36 +103,61 @@ async function disposeOne(
   }
 }
 
-async function disposeAll(created: readonly Created[], log: (m: string) => void): Promise<void> {
+const createdValue = (value: Promise<unknown>): Promise<{ readonly value: unknown } | undefined> =>
+  value.then(
+    (created) => ({ value: created }),
+    () => undefined,
+  );
+
+type Released = ReadonlySet<CompiledResource>;
+
+async function disposeAll(
+  created: readonly Created[],
+  log: (m: string) => void,
+  clock: Pick<Clock, "now">,
+): Promise<Released> {
   const grace = new AbortController();
+  const deadline = clock.now() + DISPOSE_GRACE_MS;
+  let released: Released = new Set(
+    created.flatMap(({ resource }) => (resource.dispose ? [] : [resource])),
+  );
+  let disposed: Released = released;
+  const release = async (each: Created, users: readonly Promise<void>[]): Promise<void> => {
+    await Promise.all(users);
+    const settled = await createdValue(each.value);
+    if (settled === undefined) {
+      released = new Set([...released, each.resource]);
+      disposed = new Set([...disposed, each.resource]);
+      return;
+    }
+    if (grace.signal.aborted || clock.now() >= deadline) return;
+    released = new Set([...released, each.resource]);
+    await disposeOne(each.resource, settled.value, log, grace.signal);
+    disposed = new Set([...disposed, each.resource]);
+  };
   const ended = created
     .toReversed()
     .reduce<ReadonlyMap<Resource, Promise<void>>>((started, each) => {
       const users = created
         .filter(({ resource }) => resource.uses.some(([, used]) => used === each.resource.resource))
         .flatMap(({ resource }) => started.get(resource.resource) ?? []);
-      const disposed = Promise.all(users).then(() =>
-        grace.signal.aborted ? undefined : disposeOne(each, log, grace.signal),
-      );
-      return new Map([...started, [each.resource.resource, disposed]]);
+      return new Map([...started, [each.resource.resource, release(each, users)]]);
     }, new Map());
-  const pending = new Set(created.filter(({ resource }) => resource.dispose));
-  for (const each of pending)
-    void ended.get(each.resource.resource)?.then(() => pending.delete(each));
   let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<"expired">((resolve) => {
-    timer = setTimeout(() => resolve("expired"), DISPOSE_GRACE_MS);
+  const expired = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, DISPOSE_GRACE_MS);
   });
   try {
-    const outcome = await Promise.race([Promise.all(ended.values()), expired]);
-    if (outcome !== "expired") return;
-    grace.abort();
-    for (const { resource } of created.toReversed().filter((each) => pending.has(each))) {
-      log(`Resource "${resource.name}" was not disposed within ${DISPOSE_GRACE_MS} ms; moving on.`);
-    }
+    await Promise.race([Promise.all(ended.values()), expired]);
   } finally {
     clearTimeout(timer);
   }
+  const left = created.toReversed().filter(({ resource }) => !disposed.has(resource));
+  if (left.length > 0) grace.abort();
+  for (const { resource } of left) {
+    log(`Resource "${resource.name}" was not disposed within ${DISPOSE_GRACE_MS} ms; moving on.`);
+  }
+  return released;
 }
 
 /** Thrown to stop a call that a signal cancelled before its command started. */
@@ -221,7 +248,7 @@ export async function inScope(
   const { signal, log } = options.shared;
   const values = new Map<Resource, unknown>(options.replaced);
   let created: readonly Created[] = [];
-  let closing: Promise<void> | undefined;
+  let closing: Promise<Released> | undefined;
   let planning = false;
   const fetch: CtxFetch = (input, init) =>
     (planning ? readOnly(options.shared.fetch) : options.shared.fetch)(input, init);
@@ -247,13 +274,14 @@ export async function inScope(
       }
     },
   };
-  const close = (): Promise<void> => {
-    closing ??= (async () => {
-      await disposeAll(created, log);
-    })();
+  const closingNow = (): Promise<Released> | undefined => closing;
+  const close = (): Promise<Released> => {
+    closing ??= disposeAll(created, log, options.waitClock);
     return closing;
   };
-  options.cancellation.adopt(close);
+  options.cancellation.adopt(async () => {
+    await close();
+  });
 
   const run = async (): Promise<Outcome> => {
     for (const resource of options.resources) {
@@ -266,16 +294,20 @@ export async function inScope(
         }),
       );
       options.cancellation.track(creating);
+      created = [...created, { resource, value: creating }];
       const value = await creating;
-      if (closing) {
-        // Created after the scope closed, past the grace: released all the same. Its logs come after the call ended, so the CLI drops them.
-        const disposing = disposeAll([{ resource, value }], log);
-        options.cancellation.track(disposing);
-        await disposing;
+      const closed = closingNow();
+      if (closed) {
+        const released = await closed;
+        if (!released.has(resource)) {
+          // Created past the scope's dispose grace: released all the same. Its logs come after the call ended, so the CLI drops them.
+          const disposing = disposeAll([{ resource, value: creating }], log, options.waitClock);
+          options.cancellation.track(disposing);
+          await disposing;
+        }
         return { kind: "cancelled", signal: signalOf(signal) };
       }
       values.set(resource.resource, value);
-      created = [...created, { resource, value }];
     }
     if (signal.aborted) return { kind: "cancelled", signal: signalOf(signal) };
     return work(scope);
