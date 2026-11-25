@@ -77,6 +77,14 @@ type Settled =
 
 const signedIn: Settled = { kind: "signed-in" };
 
+interface Cancelled {
+  readonly kind: "cancelled";
+}
+type Judged = Settled | { readonly kind: "own"; readonly stored: DeviceFlow } | Cancelled;
+
+const CANCELLED: Cancelled = { kind: "cancelled" };
+const isCancelled = (value: unknown): value is Cancelled => value === CANCELLED;
+
 /** Where a poll leaves a call: settled, or still polling this flow. */
 type Step = Settled | { readonly kind: "polling"; readonly flow: DeviceFlow };
 
@@ -127,17 +135,19 @@ export function loginCommand({
   };
   type Store = ReturnType<typeof store>;
 
-  /** Under the lock: the flow in device.json, unless it is `stale` or expired; else a new one, requested and stored. */
-  const flowAfter = async (s: Store, stale: string | undefined): Promise<Settled> =>
+  const started = async (s: Store, writer: StoreWriter): Promise<Settled> => {
+    const flow = await startDeviceFlow(s.provider, s.client);
+    await writer.writeDevice(flow);
+    return { kind: "pending", flow };
+  };
+
+  /** Under the lock: the flow in device.json, unless it is expired; else a new one. */
+  const flowNow = async (s: Store): Promise<Settled> =>
     s.locked(async (writer) => {
       if ((await s.tokens()) !== null) return signedIn;
       const current = await s.device();
-      if (current !== null && current.deviceCode !== stale && !s.expired(current)) {
-        return { kind: "pending", flow: current };
-      }
-      const flow = await startDeviceFlow(s.provider, s.client);
-      await writer.writeDevice(flow);
-      return { kind: "pending", flow };
+      if (current !== null && !s.expired(current)) return { kind: "pending", flow: current };
+      return started(s, writer);
     });
 
   const deny = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> => {
@@ -162,46 +172,79 @@ export function loginCommand({
     return signedIn;
   };
 
-  /** Under the lock, keeping a set another call stored first, and storing `set` only while device.json still holds `flow`, which a logout clears. */
-  const keep = async (s: Store, ctx: Ctx, flow: DeviceFlow, set: TokenSet): Promise<Settled> => {
-    const settled = await s.locked(
-      async (writer): Promise<Settled | null> => {
-        const stored = await signedInElsewhere(s, writer);
-        if (stored !== null) return stored;
-        if ((await s.device())?.deviceCode !== flow.deviceCode) return null;
-        await writer.writeTokens(set);
-        await writer.clearDevice();
-        return signedIn;
-      },
-      // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
-      new AbortController().signal,
-    );
+  const judge = async (s: Store, writer: StoreWriter, flow: DeviceFlow): Promise<Judged> => {
+    const settled = await signedInElsewhere(s, writer);
     if (settled !== null) return settled;
+    const stored = await s.device();
+    return stored?.deviceCode === flow.deviceCode ? { kind: "own", stored } : CANCELLED;
+  };
+
+  const unlessCancelled = <T>(ctx: Ctx, judged: T | Cancelled): T => {
+    if (!isCancelled(judged)) return judged;
     throw ctx.fail(
       "LOGIN_CANCELLED",
-      "A logout cancelled the pending sign-in while it was polled.",
-      {
-        hint: "Run login again only if the Operator wants to sign in.",
-      },
+      "The pending sign-in was cleared or replaced while this call polled it.",
+      { hint: "Run login again only if the Operator wants to sign in." },
     );
   };
 
-  const settledElsewhere = async (s: Store): Promise<Settled | null> =>
-    (await s.mayHoldTokens()) ? s.locked((writer) => signedInElsewhere(s, writer)) : null;
+  /** Stores the approved `set` while device.json still holds `flow`, keeping a set another call stored first. */
+  const storeApproved = async (
+    s: Store,
+    ctx: Ctx,
+    flow: DeviceFlow,
+    set: TokenSet,
+  ): Promise<Settled> =>
+    unlessCancelled(
+      ctx,
+      await s.locked(
+        async (writer) => {
+          const judged = await judge(s, writer, flow);
+          if (judged.kind !== "own") return judged;
+          await writer.writeTokens(set);
+          await writer.clearDevice();
+          return signedIn;
+        },
+        // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
+        new AbortController().signal,
+      ),
+    );
+
+  const stillPending = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Step> => {
+    const polling: Step = { kind: "polling", flow };
+    if ((await s.device())?.deviceCode === flow.deviceCode && !(await s.mayHoldTokens())) {
+      return polling;
+    }
+    const judged = unlessCancelled(ctx, await s.locked((writer) => judge(s, writer, flow)));
+    return judged.kind === "own" ? polling : judged;
+  };
 
   /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
-  const slowDown = async (s: Store, flow: DeviceFlow): Promise<Step> =>
-    s.locked(async (writer) => {
-      const settled = await signedInElsewhere(s, writer);
-      if (settled !== null) return settled;
-      const stored = await s.device();
-      if (stored?.deviceCode !== flow.deviceCode) {
-        return { kind: "polling", flow: { ...flow, interval: flow.interval + SLOW_DOWN_S } };
-      }
-      const slower = { ...stored, interval: stored.interval + SLOW_DOWN_S };
-      await writer.writeDevice(slower);
-      return { kind: "polling", flow: slower };
-    });
+  const slowDown = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Step> =>
+    unlessCancelled(
+      ctx,
+      await s.locked(async (writer): Promise<Step | Cancelled> => {
+        const judged = await judge(s, writer, flow);
+        if (judged.kind !== "own") return judged;
+        const slower = { ...judged.stored, interval: judged.stored.interval + SLOW_DOWN_S };
+        await writer.writeDevice(slower);
+        return { kind: "polling", flow: slower };
+      }),
+    );
+
+  const restarted = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> =>
+    unlessCancelled(
+      ctx,
+      await s.locked(async (writer): Promise<Settled | Cancelled> => {
+        const judged = await judge(s, writer, flow);
+        if (judged.kind === "own") return started(s, writer);
+        if (judged.kind !== "cancelled") return judged;
+        const current = await s.device();
+        return current !== null && !s.expired(current)
+          ? { kind: "pending", flow: current }
+          : judged;
+      }),
+    );
 
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
   const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {
@@ -209,15 +252,15 @@ export function loginCommand({
     if (ctx.signal.aborted && answer.kind !== "approved") return { kind: "polling", flow };
     switch (answer.kind) {
       case "pending":
-        return (await settledElsewhere(s)) ?? { kind: "polling", flow };
+        return stillPending(s, ctx, flow);
       case "slow-down":
-        return slowDown(s, flow);
+        return slowDown(s, ctx, flow);
       case "approved":
-        return keep(s, ctx, flow, answer.set);
+        return storeApproved(s, ctx, flow, answer.set);
       case "denied":
         return deny(s, ctx, flow);
       case "expired":
-        return flowAfter(s, flow.deviceCode);
+        return restarted(s, ctx, flow);
     }
   };
 
@@ -253,7 +296,7 @@ export function loginCommand({
       const end = Math.min(waitEnd, flow.expiresAt);
       if (ctx.signal.aborted) return { kind: "pending", flow };
       if (ctx.clock.now() >= end) {
-        return s.expired(flow) ? flowAfter(s, flow.deviceCode) : { kind: "pending", flow };
+        return s.expired(flow) ? restarted(s, ctx, flow) : { kind: "pending", flow };
       }
       const next = await step(s, ctx, flow, end);
       if (next.kind !== "polling") return next;
@@ -281,7 +324,7 @@ export function loginCommand({
       // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
       const flow = step === "start" ? null : await s.device();
       const settled =
-        flow === null || s.expired(flow) ? await flowAfter(s, undefined) : await poll(s, ctx, flow);
+        flow === null || s.expired(flow) ? await flowNow(s) : await poll(s, ctx, flow);
       return settled.kind === "signed-in"
         ? SIGNED_IN
         : ctx.again(pendingOf(settled.flow, ctx.server.origin, sameEnvironment));

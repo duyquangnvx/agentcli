@@ -5,7 +5,7 @@
 - Run `gh-agent --help` for the commands and `gh-agent <command> --help` for a command's flags. `gh-agent --schema` prints all of it as JSON Schema. Don't guess a flag; read it there.
 - Piped, every command prints JSON on stdout. A failure prints nothing on stdout and ends stderr with a JSON Error Line whose `hint` says what to do next.
 - Signing in takes two calls. The first `gh-agent auth login` returns `userCode` and `verificationUri`: tell the Operator to open the URL and enter the code, then run the `next.command` it ends with, which waits for their approval and returns `{"state":"signed-in"}`. If it returns `pending` again, pass on the codes it returns, which change when the old ones expire, and run `next.command` again.
-- `LOGIN_DENIED` means the Operator refused at GitHub, and `LOGIN_CANCELLED` that a `logout` cancelled the pending sign-in: tell them, and sign in again only if they ask.
+- `LOGIN_DENIED` means the Operator refused at GitHub, and `LOGIN_CANCELLED` that the pending sign-in was cleared or replaced: tell them, and sign in again only if they ask.
 - `gh-agent auth status` says whether it is signed in without calling GitHub. Check it before acting as the Operator.
 - `TOKEN_REJECTED` means GitHub refused the token and a fresh one is stored: run the same call again. `AUTH_REQUIRED` means sign in again with the call its hint names.
 - `GITHUB_TOKEN`, when set, is sent instead of the stored sign-in.
