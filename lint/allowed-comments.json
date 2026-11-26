@@ -27,6 +27,6 @@
   {
     "file": "packages/agentcli/src/testkit/call.ts",
     "comment": "Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.",
-    "reason": "Dependency: Node reports a child's exit and the data on its pipes as separate events in no fixed order."
+    "reason": "Dependency: Node reports a child's exit and the data on the readiness socket as separate events in no fixed order."
   }
 ]

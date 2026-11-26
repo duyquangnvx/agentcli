@@ -37,20 +37,22 @@ function run(argv: readonly string[], readySocket: string) {
   return { child, stdout: text(child.stdout), stderr: text(child.stderr), exited, logs };
 }
 
-async function listening() {
+async function listening({ holdOpen = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ready-"));
   const path = join(dir, "s");
   const received: string[] = [];
-  let connected: (payload: string) => void = () => undefined;
+  const connections = new Set<Socket>();
+  let delivered: (payload: string) => void = () => undefined;
   const first = new Promise<string>((resolve) => {
-    connected = resolve;
+    delivered = resolve;
   });
-  const server = createServer((socket: Socket) => {
+  const server = createServer({ allowHalfOpen: holdOpen }, (socket: Socket) => {
+    connections.add(socket);
     const index = received.push("") - 1;
     socket.on("data", (chunk: Buffer) => {
       received[index] += chunk.toString("utf8");
+      delivered(received[index] ?? "");
     });
-    socket.on("end", () => connected(received[index] ?? ""));
   });
   await new Promise<void>((resolve) => server.listen(path, resolve));
   return {
@@ -58,6 +60,7 @@ async function listening() {
     received,
     first,
     close: async () => {
+      for (const socket of connections) socket.destroy();
       server.close();
       await rm(dir, { recursive: true, force: true });
     },
@@ -65,21 +68,49 @@ async function listening() {
 }
 
 testWithSignals(
-  "main sends one newline to AGENTCLI_READY_SOCKET once its SIGTERM handler is installed, and unsets the variable",
+  "main handles a SIGTERM sent the moment its newline reaches AGENTCLI_READY_SOCKET",
   async () => {
     const ready = await listening();
     try {
       const call = run(["ready-env"], ready.path);
       expect(await ready.first).toBe("\n");
-      await call.logs("AGENTCLI_READY_SOCKET is unset\n");
       call.child.kill("SIGTERM");
       expect(await call.exited).toEqual({ code: 143, signal: null });
-      expect(await call.stderr).toMatch(/^AGENTCLI_READY_SOCKET is unset\n/);
       expect(ready.received).toEqual(["\n"]);
     } finally {
       await ready.close();
     }
   },
+);
+
+testWithSignals("main removes AGENTCLI_READY_SOCKET before the command runs", async () => {
+  const ready = await listening();
+  try {
+    const call = run(["ready-env"], ready.path);
+    await call.logs("AGENTCLI_READY_SOCKET is unset\n");
+    call.child.kill("SIGTERM");
+    expect(await call.exited).toEqual({ code: 143, signal: null });
+  } finally {
+    await ready.close();
+  }
+});
+
+const HELD_OPEN_TEST_MS = 20_000;
+
+testWithSignals(
+  "a listener that keeps the connection open after reading the newline does not hold the call",
+  async () => {
+    const ready = await listening({ holdOpen: true });
+    try {
+      const call = run(["echo", "--text", "hi"], ready.path);
+      expect(await call.exited).toEqual({ code: 0, signal: null });
+      expect(await call.stdout).toBe('"hi"\n');
+      expect(ready.received).toEqual(["\n"]);
+    } finally {
+      await ready.close();
+    }
+  },
+  HELD_OPEN_TEST_MS,
 );
 
 test.each(["", "ready.sock", "./ready.sock"])(

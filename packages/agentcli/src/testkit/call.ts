@@ -8,6 +8,7 @@ import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { withCleanup } from "./cleanup.ts";
 import { listenForReady, READY_SOCKET_VARIABLE, type ReadySocket } from "./ready-socket.ts";
 
 export const CALL_DEADLINE_MS = 10_000;
@@ -110,16 +111,16 @@ export async function call(
   }: CallOptions = {},
 ): Promise<Call> {
   const readySocket = await listenForReady();
-  try {
-    return await callListening(spawner, argv, readySocket, {
-      condition,
-      deadlineMs,
-      sigtermAfterMs,
-      killAfterSigtermMs,
-    });
-  } finally {
-    await readySocket.close();
-  }
+  return withCleanup(
+    () =>
+      callListening(spawner, argv, readySocket, {
+        condition,
+        deadlineMs,
+        sigtermAfterMs,
+        killAfterSigtermMs,
+      }),
+    readySocket.close,
+  );
 }
 
 async function callListening(
