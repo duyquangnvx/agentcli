@@ -164,12 +164,14 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
 
 export type InstalledFrom = (name: string) => string | null;
 
+type ResumedPlace = Pick<SkillPlace, "name" | "copy" | "links">;
+
 type CopyResume =
   | { readonly resumable: false }
   | { readonly resumable: true; readonly hash: string | null };
 
 const isCopyToResume = async (
-  { name, copy }: SkillPlace,
+  { name, copy }: ResumedPlace,
   { hash }: RecordedSkill,
   moved: boolean,
   installedFrom: InstalledFrom,
@@ -193,7 +195,7 @@ const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Pro
 };
 
 const provenCopyOf = async (
-  place: SkillPlace,
+  place: ResumedPlace,
   entry: RecordedSkill & { readonly backup: string },
   { cliName, installedFrom }: { readonly cliName: string; readonly installedFrom: InstalledFrom },
 ): Promise<string | null> =>
@@ -220,7 +222,7 @@ export async function provenCopiesOf(
     const { backup } = entry;
     if (backup === undefined) continue;
     const links = linkFolders.map((folder) => join(folder, name));
-    const place = { name, from: "", copy: entry.copy, links };
+    const place = { name, copy: entry.copy, links };
     proven.set(name, await provenCopyOf(place, { ...entry, backup }, options));
   }
   return proven;
@@ -240,7 +242,7 @@ interface PlanOptions {
 }
 
 const provenHashOf = async (
-  place: SkillPlace,
+  place: ResumedPlace,
   entry: RecordedSkill & { readonly backup: string },
   { cliName, resume }: PlanOptions,
 ): Promise<string | null> => {
@@ -249,7 +251,9 @@ const provenHashOf = async (
   }
   const hash = resume.copies.get(place.name);
   if (hash === undefined) {
-    throw new Error(`The adoption of "${place.name}" was not checked before installing.`);
+    throw new Error(
+      `Expected a hash proven before installing for the adopted copy at ${place.copy}, but none was checked.`,
+    );
   }
   return hash;
 };
