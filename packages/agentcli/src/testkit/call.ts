@@ -175,12 +175,13 @@ async function callListening(
   } catch (error) {
     throw cannotRun(error);
   }
-  const group = child.pid;
-  if (group === undefined) {
+  const pid = child.pid;
+  if (pid === undefined) {
     const emitted: readonly unknown[] = await once(child, "error");
     const [error] = emitted;
     throw cannotRun(error);
   }
+  const group = pid;
   const pipes = pipesOf(child, file);
   if (condition === "stdout-closed") pipes.stdout.destroy();
   if (condition === "stderr-closed") pipes.stderr.destroy();
@@ -205,7 +206,7 @@ async function callListening(
   });
   let timer = setTimeout(() => timedOut({ kind: "deadline" }), deadlineMs);
   const sigterm = sigtermLater(
-    group,
+    pid,
     sigtermAfterMs,
     () => exit !== undefined,
     () => {
@@ -319,12 +320,12 @@ function exited(
 interface SigtermTimer {
   readonly start: () => void;
   readonly cancel: () => void;
-  /** When SIGTERM reached the group; undefined while none did. */
+  /** When SIGTERM reached the spawned process; undefined while none did. */
   readonly sentAt: () => number | undefined;
 }
 
 function sigtermLater(
-  group: number,
+  pid: number,
   afterMs: number | undefined,
   hasExited: () => boolean,
   onSent: () => void,
@@ -337,7 +338,7 @@ function sigtermLater(
     timer = setTimeout(() => {
       if (hasExited()) return;
       const at = performance.now();
-      if (!signalGroup(group, "SIGTERM")) return;
+      if (!signalProcess(pid, "SIGTERM")) return;
       sentAt = at;
       onSent();
     }, afterMs);
@@ -402,10 +403,13 @@ const signalNumber = (signal: NodeJS.Signals | null): number =>
 const codeOf = (error: unknown): unknown =>
   error instanceof Error && "code" in error ? error.code : undefined;
 
-/** Whether the group still existed to take the signal. */
-function signalGroup(group: number, signal: NodeJS.Signals): boolean {
+const signalGroup = (group: number, signal: NodeJS.Signals): boolean =>
+  signalProcess(-group, signal);
+
+/** Whether the process, or the group for a negative pid, still existed to take the signal. */
+function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
   try {
-    process.kill(-group, signal);
+    process.kill(pid, signal);
     return true;
   } catch (error) {
     if (codeOf(error) !== "ESRCH") throw error;

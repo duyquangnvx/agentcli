@@ -46,7 +46,7 @@ On a terminal, without `--json`, the same outcomes print as text for a person. T
 
 ## Cancelling a call
 
-SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, their disposes sharing one 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once.
+SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, their disposes sharing one 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once; a launcher that forwards signals, such as `npm` or `npx`, can deliver one Ctrl-C twice.
 
 This section holds on POSIX only. On Windows, `child.kill()` ends the process at once (TerminateProcess), with no grace and none of these exit codes.
 
