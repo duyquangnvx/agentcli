@@ -202,6 +202,12 @@ const registrySkills = async (calls: PackageNpm, name: string, version: string) 
   return skills;
 };
 
+const assertRunningSkills = (cli: CliInfo): void => {
+  const packageDir = runningDir(cli);
+  const issues = skillIssues(packageDir);
+  if (issues.length > 0) throw skillInvalid(issues, `This CLI's ${packageDir}`);
+};
+
 const plannedNpm = (plan: z.infer<typeof Installed>, ctx: InstallContext): PackageNpm =>
   packageNpm({
     run: ctx.npm,
@@ -234,15 +240,14 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
     uses: { npm },
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, registry);
-      const packageDir = runningDir(ctx.cli);
-      const issues = skillIssues(packageDir);
-      if (issues.length > 0) throw skillInvalid(issues, `This CLI's ${packageDir}`);
+      const sync = syncFor(ctx.cli, ctx.env, links);
+      const record = await sync.record();
+      if (!anyLeftovers(await sync.leftovers(record))) assertRunningSkills(ctx.cli);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const latest = await calls.latestVersion();
       const prefix = await calls.globalPrefix();
       const declared = () => registrySkills(calls, pkg.name, latest);
-      const sync = syncFor(ctx.cli, ctx.env, links);
-      const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, await sync.record());
+      const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, record);
       return {
         package: pkg.name,
         from: pkg.version,
@@ -257,7 +262,10 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const declared = once(() => registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest));
-      if (anyLeftovers(cleared)) await sync.judge(installedDir, await declared());
+      if (anyLeftovers(cleared)) {
+        assertRunningSkills(ctx.cli);
+        await sync.judge(installedDir, await declared());
+      }
       const proven = await sync.provenCopies(installedDir, declared);
       await installPlanned(plan, ctx);
       return { ...plan, skills: await sync.installed(installedDir, cleared, proven, ctx.log) };
