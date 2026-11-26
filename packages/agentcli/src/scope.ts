@@ -148,7 +148,10 @@ async function disposeAll(
     timer = setTimeout(resolve, DISPOSE_GRACE_MS);
   });
   try {
-    await Promise.race([Promise.all(ended.values()), expired]);
+    const disposing = created.flatMap(({ resource }) =>
+      resource.dispose ? (ended.get(resource.resource) ?? []) : [],
+    );
+    await Promise.race([Promise.all(disposing), expired]);
   } finally {
     clearTimeout(timer);
   }
