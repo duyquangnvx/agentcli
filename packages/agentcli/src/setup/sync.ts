@@ -96,13 +96,11 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
       restore: z
         .array(z.object({ aside: z.string(), path: z.string() }))
         .describe(
-          "Folders an earlier run moved aside from a recorded path that is now empty, the last modified of each path's, renamed back to it; a restored copy changed since it was written is kept or fails SKILL_CONFLICT, never replaced",
+          "Folders an earlier run moved aside from a recorded path that is now empty, the last modified of each path's, renamed back to it and then treated as the recorded copy",
         ),
       delete: z
         .array(z.string())
-        .describe(
-          "The other folders an earlier run staged or moved aside beside recorded paths, deleted",
-        ),
+        .describe("The other folders an earlier run moved aside beside recorded paths, deleted"),
     })
     .describe("What earlier runs that stopped partway left beside the recorded Skills"),
 });
@@ -133,28 +131,17 @@ const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
   copy,
 ];
 
-export type Restoring =
-  | { readonly kind: "pending"; readonly leftovers: Leftovers }
-  | { readonly kind: "done"; readonly leftovers: Leftovers };
-
-const asidesOf = ({ kind, leftovers }: Restoring): ReadonlyMap<string, string> =>
-  new Map(leftovers.restore.map(({ aside, path }) => [path, kind === "pending" ? aside : path]));
-
 const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
-  restoring: Restoring,
+  readAt: ReadonlyMap<string, string>,
   cliName: string,
 ): Promise<string[]> => {
-  const restored = asidesOf(restoring);
   const overwritten: string[] = [];
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
-    if (restoring.kind === "pending" && restored.has(path)) continue;
-    const standing = await standingAt(path, claims.get(path));
+    const standing = await standingAt(readAt.get(path) ?? path, claims.get(path));
     if (standing === "theirs") throw skillConflict(path, cliName);
-    if (standing !== "changed") continue;
-    if (restored.has(path)) throw skillConflict(path, cliName);
-    overwritten.push(path);
+    if (standing === "changed") overwritten.push(path);
   }
   return overwritten;
 };
@@ -270,13 +257,13 @@ export async function planSync(
   {
     cliName,
     backupRoot,
-    restoring,
-  }: { readonly cliName: string; readonly backupRoot: string; readonly restoring: Restoring },
+    leftovers,
+  }: { readonly cliName: string; readonly backupRoot: string; readonly leftovers: Leftovers },
 ): Promise<SkillChanges> {
   const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
   const claims = new Map([...claimsOf(record), ...adoptions.claims]);
-  const overwritten = await overwrittenOf(declared, claims, restoring, cliName);
-  const readAt = asidesOf(restoring);
+  const readAt = new Map(leftovers.restore.map(({ aside, path }) => [path, aside]));
+  const overwritten = await overwrittenOf(declared, claims, readAt, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
@@ -302,7 +289,7 @@ export async function planSync(
     remove,
     kept,
     overwritten,
-    leftovers: restoring.leftovers,
+    leftovers,
   };
 }
 

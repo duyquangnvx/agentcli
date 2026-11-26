@@ -157,7 +157,7 @@ test("update deletes a moved-aside copy an earlier run left beside a recorded Sk
   expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
 });
 
-test("update at the installed version still clears what an earlier run left beside a recorded Skill", async () => {
+test("update at the installed version still deletes a moved-aside copy beside a recorded Skill, and leaves a staged one", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   const skills = join(m.home, ".agents/skills");
   await theirFolder(join(skills, `.tool-old-${LEFT}`), "moved aside earlier");
@@ -165,8 +165,11 @@ test("update at the installed version still clears what an earlier run left besi
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
-  expect(r.data).toMatchObject({ upToDate: true });
-  expect(await readdir(skills)).toEqual(["tool"]);
+  expect(r.data).toMatchObject({
+    upToDate: true,
+    skills: { leftovers: { restore: [], delete: [join(skills, `.tool-old-${LEFT}`)] } },
+  });
+  expect((await readdir(skills)).toSorted()).toEqual([`.tool-new-${LEFT}`, "tool"]);
 });
 
 test("setup clears what an earlier run left beside a recorded Skill although npm install fails", async () => {
@@ -212,19 +215,29 @@ test("update puts back a dropped Skill's changed copy an earlier run left moved 
   expect(await isGone(aside)).toBe(true);
 });
 
-test("update puts back a declared Skill's changed copy an earlier run left moved aside, and fails SKILL_CONFLICT instead of overwriting it", async () => {
+test("update puts back a declared Skill's changed copy an earlier run left moved aside, replaces it and lists it as overwritten, as --dry-run says", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
   const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
   await rename(m.copyOf("tool"), aside);
   m.release("1.1.0", [SKILL]);
+  const expected = {
+    skills: {
+      overwritten: [m.copyOf("tool")],
+      leftovers: { restore: [{ aside, path: m.copyOf("tool") }], delete: [] },
+    },
+  };
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject(expected);
+  expect(await isGone(m.copyOf("tool"))).toBe(true);
 
   const r = await runOn(m, ["update"]);
-  expect(r.error?.code).toBe("SKILL_CONFLICT");
-  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
-  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
-  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
-  expect(await isGone(aside)).toBe(true);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject(expected);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
 });
 
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
@@ -257,7 +270,7 @@ test("update --dry-run lists what it would put back and delete beside recorded S
     skills: {
       leftovers: {
         restore: [{ aside, path: m.copyOf("tracker-old") }],
-        delete: expect.arrayContaining([beside, staged]),
+        delete: [beside],
       },
     },
   });

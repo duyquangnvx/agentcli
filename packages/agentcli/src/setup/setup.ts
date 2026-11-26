@@ -25,6 +25,7 @@ import {
   homeOf,
   type Leftovers,
   linkFoldersOf,
+  NO_LEFTOVERS,
   placesOf,
   type SkillEnv,
 } from "./skills.ts";
@@ -34,7 +35,6 @@ import {
   leftoversIn,
   NO_SKILL_CHANGES,
   planSync,
-  type Restoring,
   SkillChanges,
 } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
@@ -117,13 +117,13 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     packageDir: string,
     skills: readonly string[],
     recorded: SkillsRecord | null,
-    restoring: Restoring,
+    leftovers: Leftovers,
   ): Promise<SkillChanges> => {
     await assertLinkFolders(folders, copyRoot);
     return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
-      restoring,
+      leftovers,
     });
   };
   return {
@@ -135,18 +135,18 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
       return leftovers;
     },
     plan: async (packageDir, skills, recorded) =>
-      planned(packageDir, skills, recorded, {
-        kind: "pending",
-        leftovers: await leftoversIn(recorded),
-      }),
+      planned(packageDir, skills, recorded, await leftoversIn(recorded)),
     adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
     installed: async (installedDir, cleared, log) => {
       const recorded = await record();
       const skills = installedSkills(installedDir);
-      const restoring = { kind: "done", leftovers: cleared } as const;
-      const changes = await planned(installedDir, skills, recorded, restoring);
+      const changes = await planned(installedDir, skills, recorded, NO_LEFTOVERS);
       const { version } = readPackage(installedDir);
-      return applySync(changes, recorded, recordPath, version, { cliName: cli.name, log });
+      const synced = await applySync(changes, recorded, recordPath, version, {
+        cliName: cli.name,
+        log,
+      });
+      return { ...synced, leftovers: cleared };
     },
   };
 };
