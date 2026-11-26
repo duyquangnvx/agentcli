@@ -91,18 +91,25 @@ interface SyncEnv extends SkillEnv {
   readonly XDG_CONFIG_HOME?: string | undefined;
 }
 
+type Declared = () => Promise<readonly string[]>;
+
+const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
+  let made: Promise<T> | undefined;
+  return () => (made ??= make());
+};
+
 interface Sync {
   readonly record: () => Promise<SkillsRecord | null>;
   readonly leftovers: (record: SkillsRecord | null) => Promise<Leftovers>;
   readonly clear: () => Promise<Leftovers>;
   readonly plan: (
     packageDir: string,
-    skills: readonly string[],
+    declared: Declared,
     record: SkillsRecord | null,
   ) => Promise<SkillChanges>;
   readonly judge: (packageDir: string, skills: readonly string[]) => Promise<void>;
   readonly adopts: (packageDir: string, skills: readonly string[]) => Promise<boolean>;
-  readonly provenCopies: (installedDir: string) => Promise<ProvenCopies>;
+  readonly provenCopies: (installedDir: string, declared: Declared) => Promise<ProvenCopies>;
   readonly installed: (
     installedDir: string,
     cleared: Leftovers,
@@ -140,19 +147,23 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
       await clearLeftovers(leftovers);
       return leftovers;
     },
-    plan: async (packageDir, skills, recorded) => {
+    plan: async (packageDir, declared, recorded) => {
       const leftovers = await leftoversIn(recorded);
       if (anyLeftovers(leftovers)) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
-      return { ...(await planned(packageDir, skills, recorded)), leftovers };
+      return { ...(await planned(packageDir, await declared(), recorded)), leftovers };
     },
     judge: async (packageDir, skills) => {
       await planned(packageDir, skills, await record());
     },
     adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
-    provenCopies: async (installedDir) =>
+    provenCopies: async (installedDir, declared) =>
       provenCopiesOf(await record(), folders, {
         cliName: cli.name,
         installedFrom: installedFromIn(installedDir),
+        declared: async () =>
+          new Set(
+            placesOf(await declared(), installedDir, copyRoot, folders).map(({ name }) => name),
+          ),
       }),
     installed: async (installedDir, cleared, proven, log) => {
       const recorded = await record();
@@ -229,7 +240,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const latest = await calls.latestVersion();
       const prefix = await calls.globalPrefix();
-      const declared = await registrySkills(calls, pkg.name, latest);
+      const declared = () => registrySkills(calls, pkg.name, latest);
       const sync = syncFor(ctx.cli, ctx.env, links);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, await sync.record());
       return {
@@ -245,11 +256,9 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      if (anyLeftovers(cleared)) {
-        const declared = await registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest);
-        await sync.judge(installedDir, declared);
-      }
-      const proven = await sync.provenCopies(installedDir);
+      const declared = once(() => registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest));
+      if (anyLeftovers(cleared)) await sync.judge(installedDir, await declared());
+      const proven = await sync.provenCopies(installedDir, declared);
       await installPlanned(plan, ctx);
       return { ...plan, skills: await sync.installed(installedDir, cleared, proven, ctx.log) };
     },
@@ -321,28 +330,31 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const skillsLeft = { ...NO_SKILL_CHANGES, leftovers, deferred: anyLeftovers(leftovers) };
       const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
       if (record !== null && upToDate && record.version === pkg.version) return unchanged;
+      if (anyLeftovers(leftovers)) return unchanged;
       const declared = upToDate
         ? installedSkills(packageDir)
         : await registrySkills(calls, pkg.name, latest);
       const globalDir = globalDirOf(prefix, pkg.name);
       if (record === null && !(await sync.adopts(globalDir, declared))) return unchanged;
-      const skills = await sync.plan(globalDir, declared, record);
+      const skills = await sync.plan(globalDir, async () => declared, record);
       return { ...plan, upToDate, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
+      const declared = once(async () =>
+        plan.upToDate
+          ? installedSkills(runningDir(ctx.cli))
+          : registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest),
+      );
       const judged = async (record: SkillsRecord | null): Promise<ProvenCopies> => {
         if (anyLeftovers(cleared)) {
-          const declared = plan.upToDate
-            ? installedSkills(runningDir(ctx.cli))
-            : await registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest);
-          if (record !== null || (await sync.adopts(installedDir, declared))) {
-            await sync.judge(installedDir, declared);
+          if (record !== null || (await sync.adopts(installedDir, await declared()))) {
+            await sync.judge(installedDir, await declared());
           }
         }
-        return sync.provenCopies(installedDir);
+        return sync.provenCopies(installedDir, declared);
       };
       const before = await sync.record();
       const willSync = before === null || !plan.upToDate || before.version !== plan.from;
