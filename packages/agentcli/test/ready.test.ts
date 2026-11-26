@@ -11,6 +11,7 @@ import { testWithDevNull, testWithSignals } from "./platform.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));
 const READY_FD = 3;
+const UNOPENED_FD = "1000";
 
 function run(argv: readonly string[], readyFd: string) {
   const child = spawn(process.execPath, [fixture, ...argv], {
@@ -41,21 +42,24 @@ testWithSignals(
   },
 );
 
-test.each(["x", "-1", "3.5", "", " 3"])("AGENTCLI_READY_FD=%j fails ENV_INVALID", async (value) => {
-  const call = run(["echo", "--text", "hi"], value);
-  expect(await call.exited).toEqual({ code: 2, signal: null });
-  expect(await call.stdout).toBe("");
-  expect(await call.stderr).toMatch(
-    /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD .*non-negative integer/,
-  );
-});
+test.each(["x", "-1", "3.5", "", " 3", "0", "1", "2", "2147483648"])(
+  "AGENTCLI_READY_FD=%j fails ENV_INVALID",
+  async (value) => {
+    const call = run(["echo", "--text", "hi"], value);
+    expect(await call.exited).toEqual({ code: 2, signal: null });
+    expect(await call.stdout).toBe("");
+    expect(await call.stderr).toMatch(
+      /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD is .*, not a file descriptor from 3 to 2147483647/,
+    );
+  },
+);
 
-test("an AGENTCLI_READY_FD that cannot be written fails ENV_INVALID", async () => {
-  const call = run(["echo", "--text", "hi"], "9");
+test("an AGENTCLI_READY_FD that can be neither written nor closed fails ENV_INVALID, naming both failures", async () => {
+  const call = run(["echo", "--text", "hi"], UNOPENED_FD);
   expect(await call.exited).toEqual({ code: 2, signal: null });
   expect(await call.stdout).toBe("");
   expect(await call.stderr).toMatch(
-    /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD names file descriptor 9/,
+    /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD names file descriptor 1000, which could not be written: [^"]*write; then [^"]*close"/,
   );
 });
 

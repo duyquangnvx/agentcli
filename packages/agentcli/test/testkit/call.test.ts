@@ -1,14 +1,15 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
 import { call, type Spawner } from "../../src/testkit/call.ts";
 import { testWithTestkit } from "../platform.ts";
 
-const DEADLINE_MS = 800;
-const SIGTERM_AFTER_MS = 2_000;
 const QUICK_MS = 5_000;
 const SHELL = "/bin/sh";
 
@@ -27,8 +28,6 @@ const withScript = async <T>(source: string, use: (spawner: Spawner) => Promise<
     await rm(dir, { recursive: true, force: true });
   }
 };
-
-const timeouts = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
 
 testWithTestkit(
   "a call that exits 0 while a grandchild still holds fd 3 is reported as exited",
@@ -69,20 +68,31 @@ exit 0
   },
 );
 
+const settlingRunner = fileURLToPath(new URL("./fixtures/settling-runner.ts", import.meta.url));
+const PROMPT_EXIT_MS = 1_500;
+const SETTLING_TEST_MS = 30_000;
+
 testWithTestkit(
-  "a readiness byte that arrives after the deadline arms no timer once the call returns",
+  "a readiness byte that arrives after the deadline keeps nothing running once the call returns",
   async () => {
-    const c = await withScript(
-      `import { writeSync } from "node:fs";
-process.on("SIGTERM", () => {
-  writeSync(3, "\\n");
-  setTimeout(() => process.exit(143), 100);
-});
-setInterval(() => {}, 1000);`,
-      (spawner) =>
-        call(spawner, ["show"], { deadlineMs: DEADLINE_MS, sigtermAfterMs: SIGTERM_AFTER_MS }),
-    );
-    expect(c.kind).toBe("killed");
-    expect(timeouts()).toBe(0);
+    const dir = await mkdtemp(join(tmpdir(), "testkit-settling-"));
+    try {
+      const child = spawn(process.execPath, [settlingRunner, dir], {
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      let output = "";
+      let returnedAt: number | undefined;
+      child.stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString("utf8");
+        returnedAt ??= performance.now();
+      });
+      const [code]: readonly unknown[] = await once(child, "exit");
+      const exitedAt = performance.now();
+      expect([code, output]).toEqual([0, "killed\n"]);
+      expect(exitedAt - (returnedAt ?? exitedAt)).toBeLessThan(PROMPT_EXIT_MS);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   },
+  SETTLING_TEST_MS,
 );
