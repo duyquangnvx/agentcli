@@ -22,6 +22,7 @@ const GATED_EXEC = 'read gate; exec "$@" </dev/null';
 const MERGED_EXEC = 'exec "$@" 2>&1';
 const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
 const READY_FD = 3;
+const READY_BYTE = 0x0a;
 
 export type Stream = "stdout" | "stderr";
 
@@ -30,7 +31,7 @@ type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
-  /** Sends SIGTERM to the call's process group this long after its readiness signal, unless its process has exited or the group is gone; never when it does not signal ready. */
+  /** Sends SIGTERM to the call's process group this long after its readiness signal, a first byte `\n` on fd 3, unless its process has exited or the group is gone; never when it does not signal ready. With it, `deadlineMs` counts from the readiness signal once it arrives. */
   readonly sigtermAfterMs?: number;
   /** Once SIGTERM is sent, replaces `deadlineMs`: the group gets SIGKILL this long after the signal. */
   readonly killAfterSigtermMs?: number;
@@ -183,8 +184,13 @@ export async function call(
       timer = setTimeout(() => timedOut({ kind: "deadline-after-sigterm" }), killAfterSigtermMs);
     },
   );
-  ready.once("data", () => {
+  ready.once("data", (chunk: Buffer) => {
+    if (chunk[0] !== READY_BYTE) return;
     readyAt = performance.now();
+    if (sigtermAfterMs !== undefined) {
+      clearTimeout(timer);
+      timer = setTimeout(() => timedOut({ kind: "deadline" }), deadlineMs);
+    }
     sigterm.start();
   });
   ready.resume();

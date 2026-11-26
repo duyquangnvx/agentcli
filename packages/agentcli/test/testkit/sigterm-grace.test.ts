@@ -301,6 +301,79 @@ setTimeout(() => {
   SPAWN_TEST_MS,
 );
 
+test(
+  "a call that writes something other than a newline on AGENTCLI_READY_FD is not ready, so not picked for sigterm-grace",
+  async ({ at }) => {
+    const { ran, failures } = await check(
+      at,
+      `writeSync(Number(process.env.AGENTCLI_READY_FD), "not a newline");
+setTimeout(() => out("{}"), 3500);`,
+      { schema: SHOW_ONLY, signalsReady: false },
+    );
+    expect(failures).toEqual([]);
+    expect(ran).not.toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "a signalled call that never signals ready fails as never ready, though its own call exited 143 with no signal",
+  async ({ at }) => {
+    const { failures } = await check(
+      at,
+      `const ENDED = LOG + ".ended";
+if (!existsSync(ENDED)) ready();
+process.on("SIGTERM", () => {});
+setTimeout(() => {
+  fail("NOT_FOUND", 3);
+  appendFileSync(ENDED, "");
+  process.exit(143);
+}, 3200);`,
+      { schema: SHOW_ONLY, signalsReady: false },
+    );
+    const sigtermGrace = failures.filter((f) => f.check === "sigterm-grace");
+    expect(sigtermGrace).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: SHOW,
+        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
+        actual: "never signalled ready; exit code 143",
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
+const MAKE_ONLY = { ...SCHEMA, commands: SCHEMA.commands.filter((c) => c.command === "make") };
+const LATE_READY_MS = 9_000;
+
+test(
+  "a signalled call that signals ready 9 s after it starts still gets SIGTERM 2 s after the signal, and the full grace after it",
+  async ({ at }) => {
+    const { ran, failures } = await check(
+      at,
+      `const ENDED = LOG + ".ended";
+const run = () => {
+  ready();
+  const done = setTimeout(() => {
+    out("{}");
+    appendFileSync(ENDED, "");
+  }, 3500);
+  process.on("SIGTERM", () => {
+    clearTimeout(done);
+    process.exit(143);
+  });
+};
+if (existsSync(ENDED)) setTimeout(run, ${LATE_READY_MS});
+else run();`,
+      { schema: MAKE_ONLY, signalsReady: false },
+    );
+    expect(failures).toEqual([]);
+    expect(ran).toContain("sigterm-grace");
+  },
+  SPAWN_TEST_MS,
+);
+
 const BLOCKED_MS = 3_500;
 const POLL_MS = 10;
 

@@ -43,16 +43,16 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
   const fail = (expected: string, actual: string): SigtermFinding[] => [
     { check: "sigterm-grace", expected, actual },
   ];
-  if (own.signal === undefined && own.exitCode === SIGTERM_EXIT_CODE) {
-    return fail(
-      `an exit code other than ${SIGTERM_EXIT_CODE} when no signal is sent`,
-      `exit code ${SIGTERM_EXIT_CODE} with no signal sent`,
-    );
-  }
   if (signalled.readyMs === undefined) {
     return fail(
       "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
       `never signalled ready; exit code ${signalled.exitCode}`,
+    );
+  }
+  if (own.signal === undefined && own.exitCode === SIGTERM_EXIT_CODE) {
+    return fail(
+      `an exit code other than ${SIGTERM_EXIT_CODE} when no signal is sent`,
+      `exit code ${SIGTERM_EXIT_CODE} with no signal sent`,
     );
   }
   const afterMs = Math.round(signalled.afterSigtermMs ?? 0);
