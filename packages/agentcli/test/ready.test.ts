@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, openSync } from "node:fs";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
@@ -55,4 +57,26 @@ test("an AGENTCLI_READY_FD that cannot be written fails ENV_INVALID", async () =
   expect(await call.stderr).toMatch(
     /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD names file descriptor 9/,
   );
+});
+
+const hookFixture = fileURLToPath(new URL("./fixtures/ready-hook-cli.ts", import.meta.url));
+
+test("an AGENTCLI_READY_FD that cannot be written is closed before onRunEnd runs", async () => {
+  const devNull = openSync("/dev/null", "r");
+  try {
+    const child = spawn(process.execPath, [hookFixture, "echo", "--text", "hi"], {
+      stdio: ["ignore", "pipe", "pipe", devNull],
+      env: { ...process.env, AGENTCLI_READY_FD: String(READY_FD) },
+    });
+    const [, , pipe] = child.stdio;
+    if (!(pipe instanceof Readable)) throw new Error("Expected a readable pipe at fd 2.");
+    const stderr = text(pipe);
+    const [code]: readonly unknown[] = await once(child, "exit");
+    expect(code).toBe(2);
+    const lines = (await stderr).trimEnd().split("\n");
+    expect(lines[0]).toBe(`fd ${READY_FD} is closed`);
+    expect(lines.at(-1)).toMatch(/^\{"error":\{"code":"ENV_INVALID"/);
+  } finally {
+    closeSync(devNull);
+  }
 });

@@ -19,15 +19,23 @@ export function signalReady(env: NodeJS.ProcessEnv): CliError | undefined {
     );
   }
   const fd = Number(value);
+  const unwritten = failureOf(() => writeSync(fd, "\n"));
+  const unclosed = failureOf(() => closeSync(fd));
+  const error = unwritten ?? unclosed;
+  if (error === undefined) return undefined;
+  return frameworkError(
+    "ENV_INVALID",
+    `${READY_FD} names file descriptor ${value}, which could not be written and closed: ${error.message}`,
+    { hint: HINT, cause: error },
+  );
+}
+
+function failureOf(effect: () => void): Error | undefined {
   try {
-    writeSync(fd, "\n");
-    closeSync(fd);
+    effect();
     return undefined;
   } catch (error) {
-    return frameworkError(
-      "ENV_INVALID",
-      `${READY_FD} names file descriptor ${value}, which could not be written and closed: ${error instanceof Error ? error.message : String(error)}`,
-      { hint: HINT, cause: error },
-    );
+    if (error instanceof Error) return error;
+    throw error;
   }
 }
