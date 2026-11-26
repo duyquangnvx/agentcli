@@ -7,7 +7,8 @@ import { z } from "zod";
 /**
  * What one run of the fake does. `pass` and `fail` run `todo done` on the right or a wrong todo; `hang` starts a
  * child in its group and a detached grandchild in a group of its own, then never ends; `hangDeaf` does so with
- * itself, the child and the grandchild ignoring SIGTERM; `rateLimit` ends on a
+ * itself, the child and the grandchild ignoring SIGTERM; `hangOrphan` leaves a `sleep` holding its stdout that no process
+ * tree or group of its leads to, logged as both child and grandchild, then never ends; `rateLimit` ends on a
  * rejected rate limit; `errorResult` leaves a passing store but ends on an error result; `extraTool`, `mcp` and
  * `todoSkill` report an init event that is not isolated, and `hideSkill` leaves the installed `todo` Skill out of it,
  * then each ends by itself after 10 s unless stopped; `agent` acts only when it has the `Skill` tool and loaded the `todo` Skill: it adds "Buy milk"
@@ -25,6 +26,7 @@ export type Behaviour =
   | "fail"
   | "hang"
   | "hangDeaf"
+  | "hangOrphan"
   | "rateLimit"
   | "errorResult"
   | "extraTool"
@@ -169,6 +171,7 @@ const FILE_TAXES_ID = 3;
 const OTHER_ID = 1;
 const BARRIER_DEADLINE_MS = 30_000;
 const UNSTOPPED_EXIT_MS = 10_000;
+const ORPHAN_SLEEP_S = 20;
 
 const Started = z.object({
   event: z.literal("start"),
@@ -307,6 +310,12 @@ if (behaviour === "hang") {
   const child = spawn("/bin/sh", ["-c", "trap '' TERM; exec sleep 1000"], { stdio: "ignore" });
   const shell = spawn("/bin/sh", ["-c", "trap '' TERM; sleep 1000 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
   shell.stdout.once("data", (pid) => log({ event: "hanging", child: child.pid, grandchild: Number(String(pid).trim()) }));
+  hangForever();
+} else if (behaviour === "hangOrphan") {
+  const pidFile = dir + "/orphan-" + n;
+  spawnSync("/bin/sh", ["-c", "sleep ${ORPHAN_SLEEP_S} & echo $! > '" + pidFile + "'"], { stdio: ["ignore", "inherit", "inherit"], detached: true });
+  const orphan = Number(readFileSync(pidFile, "utf8").trim());
+  log({ event: "hanging", child: orphan, grandchild: orphan });
   hangForever();
 } else if (behaviour === "rateLimit") {
   emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour" }, uuid: "u", session_id: "s" });

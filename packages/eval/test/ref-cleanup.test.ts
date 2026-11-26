@@ -194,7 +194,7 @@ const deadPid = (): number => {
 };
 
 test(
-  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's, an unowned one or one whose owner is not a pid in digits",
+  "a --ref run first removes the worktrees a dead batch left in TMPDIR, folder and git's entry, and keeps a live batch's, an unowned one or one whose owner is not a pid in digits or past every pid",
   async () => {
     await withClone(async (clone) => {
       const tmp = clone.env.TMPDIR ?? "";
@@ -212,6 +212,7 @@ test(
       const live = await worktree("live", `${process.pid}\n`);
       const unowned = await worktree("unowned", null);
       const notDigits = await worktree("hex", `0x${deadPid().toString(16)}\n`);
+      const pastPids = await worktree("past", "2147483648\n");
       const { result } = await batch(
         ["pass"],
         [
@@ -233,9 +234,10 @@ test(
       expect(existsSync(join(live, "tree"))).toBe(true);
       expect(existsSync(join(unowned, "tree"))).toBe(true);
       expect(existsSync(join(notDigits, "tree"))).toBe(true);
+      expect(existsSync(join(pastPids, "tree"))).toBe(true);
       const left = await clone.leftovers();
       expect(left.filter((path) => path.includes(`${WORKTREE_PREFIX}dead`))).toEqual([]);
-      expect(left).toHaveLength(6);
+      expect(left).toHaveLength(8);
     });
   },
   TEST_TIMEOUT_MS,
@@ -278,6 +280,93 @@ test(
       expect(result.data).toMatchObject({ runs: 1, passed: 1 });
       expect(result.stderr).toContain("git worktree prune exited 3");
       expect(result.stderr).toContain("prune broke");
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a batch whose worktree cleanup fails, uncancelled, fails rather than reporting success",
+  async () => {
+    await withClone(async (clone) => {
+      const lostGit = await gitLostAfterAdd();
+      const { result } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "without-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          "HEAD",
+          "--runs",
+          "1",
+        ],
+        { env: clone.env, path: (f) => pathWith(lostGit, f.bin) },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.error).toBeDefined();
+    });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+const CANCEL_ANSWER_MS = 1_500;
+
+async function slowPruneGit(): Promise<{ bin: string; pruning: string }> {
+  const bin = await mkdtemp(join(tmpdir(), "slow-prune-git-"));
+  const pruning = join(bin, "pruning");
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh
+case " $* " in *" worktree prune "*) touch '${pruning}'; sleep ${SLOW_REMOVE_S} ;; esac
+exec ${realGit} "$@"
+`,
+    { mode: 0o755 },
+  );
+  return { bin, pruning };
+}
+
+test(
+  "a batch cancelled while git worktree prune runs fails BATCH_CANCELLED within 1.5 s",
+  async () => {
+    await withClone(async (clone) => {
+      const git = await slowPruneGit();
+      const abort = new AbortController();
+      let abortedAt = Number.POSITIVE_INFINITY;
+      let watched: Promise<void> = Promise.resolve();
+      const { result } = await batch(
+        ["pass"],
+        [
+          "--task",
+          "2",
+          "--mode",
+          "without-skill",
+          "--repeats",
+          "1",
+          "--ref",
+          "HEAD",
+          "--runs",
+          "1",
+        ],
+        {
+          env: clone.env,
+          path: (f) => pathWith(git.bin, f.bin),
+          signal: () => {
+            watched = eventually(() => existsSync(git.pruning), "the prune starts").then(() => {
+              abortedAt = performance.now();
+              abort.abort("SIGINT");
+            });
+            return abort.signal;
+          },
+        },
+      );
+      const answeredMs = performance.now() - abortedAt;
+      await watched;
+      expect(result.error?.code).toBe("BATCH_CANCELLED");
+      expect(answeredMs).toBeLessThanOrEqual(CANCEL_ANSWER_MS);
     });
   },
   TEST_TIMEOUT_MS,

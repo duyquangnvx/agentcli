@@ -284,32 +284,31 @@ async function checkedSkills(
   return { kind: "ok", sources };
 }
 
-const LATE = Symbol("late");
+type Cleanup =
+  | { readonly kind: "done"; readonly left: readonly string[] }
+  | { readonly kind: "failed"; readonly error: unknown }
+  | { readonly kind: "late" };
 
-const now = (): number => performance.now();
-
-function abortTime(signal: AbortSignal): {
-  readonly at: () => number | null;
-  readonly stop: () => void;
-} {
-  let at: number | null = signal.aborted ? now() : null;
-  const record = () => {
-    at = now();
-  };
-  signal.addEventListener("abort", record, { once: true });
-  return { at: () => at, stop: () => signal.removeEventListener("abort", record) };
-}
-
-async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+function lateAfterAbort(
+  signal: AbortSignal,
+  ms: number,
+): { readonly late: Promise<Cleanup>; readonly stop: () => void } {
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<typeof LATE>((resolveLate) => {
-    timer = setTimeout(() => resolveLate(LATE), Math.max(0, ms));
+  let onAbort = () => {};
+  const late = new Promise<Cleanup>((resolveLate) => {
+    onAbort = () => {
+      timer = setTimeout(() => resolveLate({ kind: "late" }), ms);
+    };
   });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    late,
+    stop: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    },
+  };
 }
 
 export const run = defineCommand({
@@ -515,10 +514,32 @@ export const run = defineCommand({
       ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
         hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
       });
-    const cancelledAt = abortTime(ctx.signal);
-    await sweepWorktrees(builder, tempBase, log);
     const worktrees: Worktree[] = [];
+    const deadline = lateAfterAbort(ctx.signal, CANCEL_ANSWER_MS);
+    const cleanUp = async () => {
+      const cleanup = await Promise.race<Cleanup>([
+        removeWorktrees(builder, worktrees).then(
+          (left) => ({ kind: "done", left }),
+          (error: unknown) => ({ kind: "failed", error }),
+        ),
+        deadline.late,
+      ]);
+      deadline.stop();
+      if (cleanup.kind === "failed" && !ctx.signal.aborted) throw cleanup.error;
+      if (cleanup.kind === "failed") {
+        log(
+          `could not remove the worktrees: ${String(cleanup.error)}; the next --ref run removes those left in ${tempBase}`,
+        );
+      } else if (cleanup.kind === "late") {
+        log(`the worktrees left in ${tempBase} are removed by the next --ref run`);
+      } else {
+        for (const left of cleanup.left) {
+          log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
+        }
+      }
+    };
     try {
+      await sweepWorktrees(builder, tempBase, log, ctx.signal);
       const keep = (worktree: Worktree) => worktrees.push(worktree);
       const rel = inRepo(suite) ?? "";
       const built = await buildRefs(builder, variants, tempBase, ctx.signal, keep, log, rel);
@@ -553,23 +574,7 @@ export const run = defineCommand({
         validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
       return await report(records, version, startedAt);
     } finally {
-      const removing = removeWorktrees(builder, worktrees).catch((error: unknown) => {
-        log(
-          `could not remove the worktrees: ${String(error)}; the next --ref run removes those left in ${tempBase}`,
-        );
-        return [];
-      });
-      const at = cancelledAt.at();
-      const removed =
-        at === null ? await removing : await within(removing, at + CANCEL_ANSWER_MS - now());
-      cancelledAt.stop();
-      if (removed === LATE) {
-        log(`the worktrees left in ${tempBase} are removed by the next --ref run`);
-      } else {
-        for (const left of removed) {
-          log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
-        }
-      }
+      await cleanUp();
     }
   },
 });
