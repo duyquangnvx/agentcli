@@ -87,22 +87,20 @@ const isNetworkError = (error: unknown): error is TypeError =>
 
 const MAX_CAUSE_DEPTH = 8;
 
-function codeOf(layer: object): string | undefined {
+type Read = { readonly kind: "value"; readonly value: unknown } | { readonly kind: "threw" };
+
+function read(layer: object, key: "code" | "cause"): Read {
   try {
-    return "code" in layer && typeof layer.code === "string" ? layer.code : undefined;
-    // oxlint-disable-next-line eslint/preserve-caught-error -- a code getter threw, and its error may quote the URL, so it is dropped and the walk ends
+    return { kind: "value", value: key in layer ? Reflect.get(layer, key) : undefined };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a getter threw, and its error may quote the URL, so it is dropped and the walk ends
   } catch {
-    return undefined;
+    return { kind: "threw" };
   }
 }
 
 function causeOf(layer: object): unknown {
-  try {
-    return "cause" in layer ? layer.cause : undefined;
-    // oxlint-disable-next-line eslint/preserve-caught-error -- a cause getter threw, and its error may quote the URL, so it is dropped and the walk ends
-  } catch {
-    return undefined;
-  }
+  const cause = read(layer, "cause");
+  return cause.kind === "value" ? cause.value : undefined;
 }
 
 function codesAlongCauseChain(error: unknown): readonly string[] {
@@ -116,9 +114,12 @@ function codesAlongCauseChain(error: unknown): readonly string[] {
     seen.size < MAX_CAUSE_DEPTH
   ) {
     seen.add(current);
-    const code = codeOf(current);
-    if (code !== undefined) codes.push(code);
-    current = causeOf(current);
+    const code = read(current, "code");
+    if (code.kind === "threw") break;
+    if (typeof code.value === "string") codes.push(code.value);
+    const cause = read(current, "cause");
+    if (cause.kind === "threw") break;
+    current = cause.value;
   }
   return codes;
 }

@@ -135,3 +135,24 @@ test.each([
     expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
   },
 );
+
+test("a code getter that throws ends the walk, so a certificate code under it is not read", async () => {
+  const layer = Object.defineProperty(
+    new Error("proxy failed", {
+      cause: Object.assign(new Error("socket failed"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }),
+    }),
+    "code",
+    {
+      get: () => {
+        throw new Error(`https://api.example.com/me?token=${SECRET}`);
+      },
+    },
+  );
+  const r = await cli.run(["send", "POST"], {
+    fetch: async () => {
+      throw new TypeError("fetch failed", { cause: layer });
+    },
+  });
+  expect(r.error?.code).not.toBe("CONNECTION_NOT_SECURE");
+  expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
+});
