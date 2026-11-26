@@ -163,20 +163,21 @@ export function loginCommand({
   };
 
   /**
-   * Under the lock: signed in when another call stored a set meanwhile, clearing the flow.
+   * Under the lock: signed in when another call stored a set meanwhile, clearing `flow` only if device.json still holds it; else whether it still does.
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
-  const signedInElsewhere = async (s: Store, writer: StoreWriter): Promise<Settled | null> => {
-    if ((await s.tokens()) === null) return null;
-    await writer.clearDevice();
-    return signedIn;
-  };
-
-  const judge = async (s: Store, writer: StoreWriter, flow: DeviceFlow): Promise<Judged> => {
-    const settled = await signedInElsewhere(s, writer);
-    if (settled !== null) return settled;
+  const checkFlowIsCurrent = async (
+    s: Store,
+    writer: StoreWriter,
+    flow: DeviceFlow,
+  ): Promise<Judged> => {
     const stored = await s.device();
-    return stored?.deviceCode === flow.deviceCode ? { kind: "own", stored } : CANCELLED;
+    const current = stored !== null && stored.deviceCode === flow.deviceCode ? stored : null;
+    if ((await s.tokens()) !== null) {
+      if (current !== null) await writer.clearDevice();
+      return signedIn;
+    }
+    return current === null ? CANCELLED : { kind: "own", stored: current };
   };
 
   const unlessCancelled = <T>(ctx: Ctx, judged: T | Cancelled): T => {
@@ -199,7 +200,7 @@ export function loginCommand({
       ctx,
       await s.locked(
         async (writer) => {
-          const judged = await judge(s, writer, flow);
+          const judged = await checkFlowIsCurrent(s, writer, flow);
           if (judged.kind !== "own") return judged;
           await writer.writeTokens(set);
           await writer.clearDevice();
@@ -215,7 +216,10 @@ export function loginCommand({
     if ((await s.device())?.deviceCode === flow.deviceCode && !(await s.mayHoldTokens())) {
       return polling;
     }
-    const judged = unlessCancelled(ctx, await s.locked((writer) => judge(s, writer, flow)));
+    const judged = unlessCancelled(
+      ctx,
+      await s.locked((writer) => checkFlowIsCurrent(s, writer, flow)),
+    );
     return judged.kind === "own" ? polling : judged;
   };
 
@@ -224,7 +228,7 @@ export function loginCommand({
     unlessCancelled(
       ctx,
       await s.locked(async (writer): Promise<Step | Cancelled> => {
-        const judged = await judge(s, writer, flow);
+        const judged = await checkFlowIsCurrent(s, writer, flow);
         if (judged.kind !== "own") return judged;
         const slower = { ...judged.stored, interval: judged.stored.interval + SLOW_DOWN_S };
         await writer.writeDevice(slower);
@@ -236,7 +240,7 @@ export function loginCommand({
     unlessCancelled(
       ctx,
       await s.locked(async (writer): Promise<Settled | Cancelled> => {
-        const judged = await judge(s, writer, flow);
+        const judged = await checkFlowIsCurrent(s, writer, flow);
         if (judged.kind === "own") return started(s, writer);
         if (judged.kind !== "cancelled") return judged;
         const current = await s.device();
