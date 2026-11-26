@@ -213,30 +213,6 @@ test("globalSetup refuses a links folder that is neither absolute nor under ~/",
   );
 });
 
-test.each([
-  ["the copy folder itself", "~/.agents/skills"],
-  ["a folder inside the copy folder", "~/.agents/skills/more"],
-])("setup refuses a links folder that is %s, and changes nothing", async (_, folder) => {
-  const m = await setUpAt("1.0.0", [SKILL]);
-  m.release("1.1.0", [SKILL]);
-  const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache());
-  expect(r.exitCode).toBe(1);
-  expect(r.error?.code).toBe("INTERNAL");
-  expect(r.error?.message).toContain(join(".agents/skills"));
-  expect(m.calls.filter(isInstall)).toHaveLength(1);
-  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
-});
-
-test("setup links relatively from where the links folder really is, when it is reached through a symlink", async () => {
-  const m = await machine();
-  const deep = join(m.root, "elsewhere/deeper/claude");
-  await mkdir(deep, { recursive: true });
-  await symlink(deep, join(m.home, ".claude"), "dir");
-  const r = await runOn(m, ["setup"], {}, await m.npxCache());
-  expect(r.error).toBeUndefined();
-  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
-});
-
 test("setup --help and update --help list CLAUDE_CONFIG_DIR", async () => {
   const m = await machine();
   for (const command of ["setup", "update"]) {

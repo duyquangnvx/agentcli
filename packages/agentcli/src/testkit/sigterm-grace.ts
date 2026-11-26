@@ -74,7 +74,7 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
   if (signalled.signal !== undefined) {
     return fail(
       "an exit of its own after SIGTERM, not death by the signal",
-      `killed by ${signalled.signal} after ${afterMs} ms`,
+      `killed by ${signalled.signal} after ${afterMs} ms: the command's own process died from the signal; a wrapper in \`command\` must exec the CLI or forward signals to it`,
     );
   }
   const actual = `exit code ${signalled.exitCode} after ${afterMs} ms: ${lastLine(signalled.stderr)}`;

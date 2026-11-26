@@ -13,10 +13,12 @@ import {
   symlink,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
 import {
+  claudeConfigInCopies,
+  claudeConfigUnresolvable,
   deniedAsWriteDenied,
   errnoOf,
   isNothingThere,
@@ -43,7 +45,7 @@ export interface SkillEnv {
   readonly CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
-export const homeOf = (env: SkillEnv): string => env.HOME || homedir();
+export const homeOf = (env: SkillEnv): string => resolve(env.HOME || homedir());
 
 export const copyRootOf = (home: string): string => join(home, ".agents", "skills");
 
@@ -53,9 +55,9 @@ export const isLinkFolder = (folder: string): boolean =>
   folder === "~" || folder.startsWith(HOME_PREFIX) || isAbsolute(folder);
 
 const expandHome = (folder: string, home: string): string => {
-  if (folder === "~") return home;
+  if (folder === "~") return normalize(home);
   if (folder.startsWith(HOME_PREFIX)) return join(home, folder.slice(HOME_PREFIX.length));
-  return folder;
+  return normalize(folder);
 };
 
 export const linkFoldersOf = (
@@ -68,15 +70,53 @@ export const linkFoldersOf = (
   return [CLAUDE_CONFIG_DIR ? join(CLAUDE_CONFIG_DIR, "skills") : join(home, ".claude", "skills")];
 };
 
+export type LinkFoldersFrom = "links" | "CLAUDE_CONFIG_DIR";
+
+export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFoldersFrom =>
+  links === undefined ? "CLAUDE_CONFIG_DIR" : "links";
+
+const CLAUDE_SKILLS = "$CLAUDE_CONFIG_DIR/skills";
+
+const UNRESOLVABLE = new Map([
+  ["ELOOP", "is reached through too many symlinks or a symlink loop"],
+  ["ENAMETOOLONG", "has a path component longer than the file system allows"],
+]);
+
+type ResolvedFolder =
+  | { readonly kind: "path"; readonly path: string }
+  | { readonly kind: "unresolvable"; readonly reason: string };
+
+const resolvedFolder = async (folder: string): Promise<ResolvedFolder> => {
+  try {
+    return { kind: "path", path: await realpath(folder) };
+  } catch (error) {
+    const reason = UNRESOLVABLE.get(errnoOf(error) ?? "");
+    if (reason !== undefined) return { kind: "unresolvable", reason };
+    if (!isNothingThere(error)) throw error;
+  }
+  return { kind: "path", path: await realpathLoose(folder) };
+};
+
+const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<string> => {
+  const resolved = await deniedAsWriteDenied(from === "links" ? folder : CLAUDE_SKILLS, () =>
+    resolvedFolder(folder),
+  );
+  if (resolved.kind === "path") return resolved.path;
+  if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigUnresolvable(resolved.reason);
+  throw new Error(`The Skill links folder ${folder} ${resolved.reason}.`);
+};
+
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
+  from: LinkFoldersFrom,
 ): Promise<void> {
   const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
   const seen = new Map<string, string>();
   for (const folder of folders) {
-    const real = await deniedAsWriteDenied(folder, () => realpathLoose(folder));
+    const real = await realLinkFolder(folder, from);
     if (isWithin(real, realRoot)) {
+      if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigInCopies();
       throw new Error(
         `The Skill links folder ${folder} is ${realRoot} or lies inside it, where the Skills are copied.`,
       );

@@ -175,12 +175,13 @@ async function callListening(
   } catch (error) {
     throw cannotRun(error);
   }
-  const group = child.pid;
-  if (group === undefined) {
+  const pid = child.pid;
+  if (pid === undefined) {
     const emitted: readonly unknown[] = await once(child, "error");
     const [error] = emitted;
     throw cannotRun(error);
   }
+  const group = pid;
   const pipes = pipesOf(child, file);
   if (condition === "stdout-closed") pipes.stdout.destroy();
   if (condition === "stderr-closed") pipes.stderr.destroy();
@@ -205,7 +206,7 @@ async function callListening(
   });
   let timer = setTimeout(() => timedOut({ kind: "deadline" }), deadlineMs);
   const sigterm = sigtermLater(
-    group,
+    pid,
     sigtermAfterMs,
     () => exit !== undefined,
     () => {
@@ -242,15 +243,15 @@ async function callListening(
         await stopGroup(group, gone);
         // A ChildProcess emits `exit` before `close`.
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
-        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentAt());
+        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentToChildAt());
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentAt(), exit);
+        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentAt(), exit);
+        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
       case "overflowed":
         await stopGroup(group, gone);
         return { kind: "overflowed", argv, stream: ending.stream };
@@ -319,17 +320,16 @@ function exited(
 interface SigtermTimer {
   readonly start: () => void;
   readonly cancel: () => void;
-  /** When SIGTERM reached the group; undefined while none did. */
-  readonly sentAt: () => number | undefined;
+  readonly sentToChildAt: () => number | undefined;
 }
 
 function sigtermLater(
-  group: number,
+  pid: number,
   afterMs: number | undefined,
   hasExited: () => boolean,
   onSent: () => void,
 ): SigtermTimer {
-  let sentAt: number | undefined;
+  let sentToChildAt: number | undefined;
   let timer: NodeJS.Timeout | undefined;
   let cancelled = false;
   const start = () => {
@@ -337,8 +337,8 @@ function sigtermLater(
     timer = setTimeout(() => {
       if (hasExited()) return;
       const at = performance.now();
-      if (!signalGroup(group, "SIGTERM")) return;
-      sentAt = at;
+      if (!signalProcess(pid, "SIGTERM")) return;
+      sentToChildAt = at;
       onSent();
     }, afterMs);
   };
@@ -346,7 +346,7 @@ function sigtermLater(
     cancelled = true;
     clearTimeout(timer);
   };
-  return { start, cancel, sentAt: () => sentAt };
+  return { start, cancel, sentToChildAt: () => sentToChildAt };
 }
 
 const PATH_SEPARATOR = ":";
@@ -402,10 +402,12 @@ const signalNumber = (signal: NodeJS.Signals | null): number =>
 const codeOf = (error: unknown): unknown =>
   error instanceof Error && "code" in error ? error.code : undefined;
 
-/** Whether the group still existed to take the signal. */
-function signalGroup(group: number, signal: NodeJS.Signals): boolean {
+const signalGroup = (group: number, signal: NodeJS.Signals): boolean =>
+  signalProcess(-group, signal);
+
+function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
   try {
-    process.kill(-group, signal);
+    process.kill(pid, signal);
     return true;
   } catch (error) {
     if (codeOf(error) !== "ESRCH") throw error;

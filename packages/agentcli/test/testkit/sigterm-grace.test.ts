@@ -63,6 +63,44 @@ test.each([
   SPAWN_TEST_MS,
 );
 
+const forwardingLauncher = fileURLToPath(
+  new URL("./fixtures/forwarding-launcher.ts", import.meta.url),
+);
+
+test(
+  "a CLI on the kernel run through a launcher that forwards SIGTERM gets one SIGTERM, completes its shutdown, and passes sigterm-grace",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "testkit-launcher-"));
+    try {
+      const traceFile = join(dir, "trace.ndjson");
+      const { ran, failures } = await checkConformance({
+        command: [
+          process.execPath,
+          forwardingLauncher,
+          process.execPath,
+          "--conditions=source",
+          slowCli,
+        ],
+        env: { SLOW_CLI_TRACE: traceFile, SLOW_CLI_DISPOSE_MS: String(SLOW_DISPOSE_MS) },
+      });
+      expect(failures).toEqual([]);
+      expect(ran).toContain("sigterm-grace");
+      const signalled = (await readFile(traceFile, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line))
+        .filter((line) => z.object({ sigtermAt: z.number() }).safeParse(line).success)
+        .map((line) => Trace.parse(line));
+      const [{ sigtermAt, exitAt, exitCode }] = z.tuple([Trace]).parse(signalled);
+      expect(exitAt - sigtermAt).toBeGreaterThanOrEqual(CANCEL_GRACE_MS + SLOW_DISPOSE_MS);
+      expect(exitCode).toBe(143);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
 const slowStartCli = fileURLToPath(new URL("./fixtures/slow-start-cli.ts", import.meta.url));
 
 test(
@@ -141,6 +179,34 @@ process.on("SIGTERM", () => {
   SPAWN_TEST_MS,
 );
 
+const KILLED_BY_SIGTERM =
+  /^killed by SIGTERM after \d+ ms: the command's own process died from the signal; a wrapper in `command` must exec the CLI or forward signals to it$/;
+
+test(
+  "a CLI run by a shell that does not exec it fails sigterm-grace, saying the command's own process died from the signal",
+  async () => {
+    const { failures } = await checkConformance({
+      command: [
+        "/bin/sh",
+        "-c",
+        '"$0" "$@"; exit $?',
+        process.execPath,
+        "--conditions=source",
+        slowCli,
+      ],
+    });
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: ["slow"],
+        expected: "an exit of its own after SIGTERM, not death by the signal",
+        actual: expect.stringMatching(KILLED_BY_SIGTERM),
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
 test(
   "a call killed by SIGTERM's default action fails sigterm-grace",
   async ({ at }) => {
@@ -152,7 +218,7 @@ test(
         check: "sigterm-grace",
         argv: SHOW,
         expected: "an exit of its own after SIGTERM, not death by the signal",
-        actual: expect.stringMatching(/^killed by SIGTERM after \d+ ms$/),
+        actual: expect.stringMatching(KILLED_BY_SIGTERM),
       },
     ]);
   },

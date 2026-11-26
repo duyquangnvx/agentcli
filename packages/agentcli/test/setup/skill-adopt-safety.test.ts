@@ -18,6 +18,7 @@ import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
+  isGone,
   isInstall,
   type Machine,
   machine,
@@ -461,5 +462,43 @@ test.each(RUNS)(
     expect(r.error?.code).toBe("SKILL_CONFLICT");
     expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
     expect(m.calls.filter(isInstall).length).toBe(installs);
+  },
+);
+
+test.each(RUNS)(
+  "%s keeps an adoption's copy, left %s and changed since, when the new version drops the Skill, as --dry-run says",
+  async (command, state, leave) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await earlierInstall(m);
+    await stopAt(m, (_, to) => isMoveToBackup(to, m));
+    await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+    await leave(m);
+    m.release("1.2.0", []);
+
+    const synced = {
+      kept: [m.copyOf("tool")],
+      remove: [{ name: "tool", paths: [m.linkOf("tool")] }],
+    };
+
+    const planned = await runOn(m, [command, "--dry-run"]);
+    expect(planned.error).toBeUndefined();
+    expect(planned.data).toMatchObject({
+      skills:
+        state === "at its path"
+          ? { ...synced, deferred: false }
+          : {
+              deferred: true,
+              kept: [],
+              remove: [],
+              leftovers: { restore: [{ path: m.copyOf("tool") }] },
+            },
+    });
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { ...synced, deferred: false } });
+    expect(await isGone(m.linkOf("tool"))).toBe(true);
+    expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+    expect(await readJson(m.recordPath)).toEqual(expect.objectContaining({ skills: {} }));
   },
 );
