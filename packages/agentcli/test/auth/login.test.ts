@@ -761,3 +761,39 @@ test.each([
     expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
   },
 );
+
+test.each(["authorization_pending", "slow_down", "expired_token"] as const)(
+  "a poll that gets %s and finds a set stored returns signed-in and leaves another login's flow in device.json",
+  async (answer) => {
+    const { home, time, provider } = await setUp();
+    await cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: provider.fetch,
+      clock: time.clock,
+    });
+    provider.answerPolls(answer);
+    const other = {
+      deviceCode: "secret-other-device-code",
+      userCode: "OTHER-1",
+      verificationUri: VERIFICATION_URI,
+      expiresAt: time.clock.now() + 900_000,
+      interval: 5,
+      endpoints: PROD_ENDPOINTS,
+    };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      if (urlOf(input) === TOKEN_ENDPOINT) {
+        await storeTokens(home, {
+          accessToken: "secret-access-other",
+          id: "other-set",
+          afterRejection: false,
+        });
+        await writeFile(join(authDir(home), "device.json"), JSON.stringify(other));
+      }
+      return response;
+    };
+    const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
+    expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+    expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toEqual(other);
+  },
+);
