@@ -236,3 +236,31 @@ test("setup with a relative HOME judges the links folder from where HOME really 
     process.chdir(before);
   }
 });
+
+const TOO_LONG_COMPONENT = "x".repeat(256);
+
+test.each([
+  ["CLAUDE_CONFIG_DIR", "ENV_INVALID", 2],
+  ["links", "INTERNAL", 1],
+] as const)(
+  "setup refuses a %s folder with a path component longer than the file system allows as %s before npm install",
+  async (source, code, exitCode) => {
+    const m = await machine();
+    const value = join(m.root, TOO_LONG_COMPONENT);
+    const r =
+      source === "links"
+        ? await runOn(m, ["setup"], { links: [value] }, await m.npxCache())
+        : await runOn(m, ["setup"], {}, await m.npxCache(), { ...m.env, CLAUDE_CONFIG_DIR: value });
+    expect(r.exitCode).toBe(exitCode);
+    expect(r.error?.code).toBe(code);
+    expect(m.calls.filter(isInstall)).toHaveLength(0);
+    if (source === "links") {
+      expect(r.error?.message).toBe(
+        `The Skill links folder ${value} has a path component longer than the file system allows.`,
+      );
+    } else {
+      expect(r.error?.message).toContain("CLAUDE_CONFIG_DIR");
+      expect(r.stdout + r.stderr).not.toContain(TOO_LONG_COMPONENT);
+    }
+  },
+);

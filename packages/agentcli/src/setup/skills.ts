@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
-  claudeConfigTooManySymlinks,
+  claudeConfigUnresolvable,
   deniedAsWriteDenied,
   errnoOf,
   isNothingThere,
@@ -77,15 +77,21 @@ export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFolde
 
 const CLAUDE_SKILLS = "$CLAUDE_CONFIG_DIR/skills";
 
+const UNRESOLVABLE = new Map([
+  ["ELOOP", "is reached through too many symlinks or a symlink loop"],
+  ["ENAMETOOLONG", "has a path component longer than the file system allows"],
+]);
+
 type ResolvedFolder =
   | { readonly kind: "path"; readonly path: string }
-  | { readonly kind: "too many symlinks" };
+  | { readonly kind: "unresolvable"; readonly reason: string };
 
 const resolvedFolder = async (folder: string): Promise<ResolvedFolder> => {
   try {
     return { kind: "path", path: await realpath(folder) };
   } catch (error) {
-    if (errnoOf(error) === "ELOOP") return { kind: "too many symlinks" };
+    const reason = UNRESOLVABLE.get(errnoOf(error) ?? "");
+    if (reason !== undefined) return { kind: "unresolvable", reason };
     if (!isNothingThere(error)) throw error;
   }
   return { kind: "path", path: await realpathLoose(folder) };
@@ -96,10 +102,8 @@ const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<st
     resolvedFolder(folder),
   );
   if (resolved.kind === "path") return resolved.path;
-  if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigTooManySymlinks();
-  throw new Error(
-    `The Skill links folder ${folder} is reached through too many symlinks or a symlink loop.`,
-  );
+  if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigUnresolvable(resolved.reason);
+  throw new Error(`The Skill links folder ${folder} ${resolved.reason}.`);
 };
 
 export async function assertLinkFolders(
