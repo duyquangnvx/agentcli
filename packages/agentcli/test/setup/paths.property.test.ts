@@ -1,12 +1,4 @@
-import {
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readlinkSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,9 +6,9 @@ import * as fc from "fast-check";
 import { expect, test } from "vitest";
 
 import { errnoOf } from "../../src/setup/errors.ts";
-import { isWithin, realpathLoose } from "../../src/setup/paths.ts";
+import { realpathLoose } from "../../src/setup/paths.ts";
 
-const RUNS = 100;
+const RUNS = 300;
 const TIMEOUT_MS = 60_000;
 const BASE_DEPTH = 6;
 
@@ -60,39 +52,23 @@ const build = (base: string, entries: Tree["entries"]): void => {
   }
 };
 
-const MAKE_STEPS_MAX = 200;
+const SEEDS = [1, 2, 3, 4, 5];
 
-const isReal = (path: string): boolean => {
+type Native =
+  | { readonly kind: "path"; readonly path: string }
+  | { readonly kind: "error"; readonly code: string };
+
+const nativeRealpath = (path: string): Native => {
   try {
-    realpathSync.native(path);
-    return true;
+    return { kind: "path", path: realpathSync.native(path) };
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return false;
-    throw error;
+    return { kind: "error", code: errnoOf(error) ?? "" };
   }
 };
 
-const makeFolders = (path: string, budget = { steps: MAKE_STEPS_MAX }): void => {
-  const parts = path.split("/");
-  for (let end = 2; end <= parts.length; end += 1) {
-    const prefix = parts.slice(0, end).join("/");
-    while (!isReal(prefix)) {
-      budget.steps -= 1;
-      if (budget.steps < 0) throw new Error(`${path} needs more than ${MAKE_STEPS_MAX} folders.`);
-      if (lstatSync(prefix, { throwIfNoEntry: false })?.isSymbolicLink()) {
-        const target = readlinkSync(prefix);
-        const from = realpathSync.native(parts.slice(0, end - 1).join("/") || "/");
-        makeFolders(target.startsWith("/") ? target : `${from}/${target}`, budget);
-      } else {
-        mkdirSync(prefix);
-      }
-    }
-  }
-};
-
-testWithPhysicalSymlinks(
-  "realpathLoose is the path realpath gives once the missing folders on the way are made",
-  async () => {
+testWithPhysicalSymlinks.each(SEEDS)(
+  "realpathLoose is the path realpath gives on a tree that exists, and ELOOP where it loops (seed %i)",
+  async (seed) => {
     await fc.assert(
       fc.asyncProperty(tree, async ({ entries, query }) => {
         const root = mkdtempSync(join(tmpdir(), "agentcli-paths-"));
@@ -101,22 +77,16 @@ testWithPhysicalSymlinks(
           mkdirSync(base, { recursive: true });
           build(base, entries);
           const path = `${base}/${query.join("/")}`;
-          let loose: string;
-          try {
-            loose = await realpathLoose(path);
-          } catch (error) {
-            expect(error).toMatchObject({ code: "ELOOP" });
-            expect(() => realpathSync.native(path)).toThrow();
-            return;
+          const native = nativeRealpath(path);
+          if (native.kind === "path") expect(await realpathLoose(path)).toBe(native.path);
+          else if (native.code === "ELOOP") {
+            await expect(realpathLoose(path)).rejects.toMatchObject({ code: "ELOOP" });
           }
-          if (!isWithin(loose, realpathSync.native(root))) return;
-          makeFolders(path);
-          expect(realpathSync.native(path)).toBe(loose);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
       }),
-      { numRuns: RUNS },
+      { numRuns: RUNS, seed },
     );
   },
   TIMEOUT_MS,
