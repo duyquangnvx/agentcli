@@ -1,4 +1,4 @@
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
 
 import { z } from "zod";
@@ -11,14 +11,15 @@ const HINT = `Set ${READY_SOCKET_VARIABLE} to the absolute path of a Unix socket
 
 const ReadySocket = z.string().refine(isAbsolute);
 
-/** The socket path a value of `AGENTCLI_READY_SOCKET` names, or undefined when it is not an absolute path. */
 export const readySocketOf = (value: string): string | undefined => {
   const parsed = ReadySocket.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 };
 
-/** Sends one newline to the socket a value of `AGENTCLI_READY_SOCKET` names and closes the connection, so the process that spawned this one knows its signal handlers are installed. */
-export async function signalReady(value: string): Promise<CliError | undefined> {
+export async function signalReady(
+  value: string,
+  signal: AbortSignal,
+): Promise<CliError | undefined> {
   const path = readySocketOf(value);
   if (path === undefined) {
     return frameworkError(
@@ -27,7 +28,7 @@ export async function signalReady(value: string): Promise<CliError | undefined> 
       { hint: HINT },
     );
   }
-  const failure = await sent(path);
+  const failure = await sent(path, signal);
   return (
     failure &&
     frameworkError(
@@ -38,20 +39,26 @@ export async function signalReady(value: string): Promise<CliError | undefined> 
   );
 }
 
-function sent(path: string): Promise<Error | undefined> {
-  return new Promise((resolve, reject) => {
+function sent(path: string, signal: AbortSignal): Promise<Error | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise<Error | undefined>((resolve, reject) => {
+    let socket: Socket;
+    const done = (failure: Error | undefined) => {
+      signal.removeEventListener("abort", onAbort);
+      socket.destroy();
+      resolve(failure);
+    };
+    const onAbort = () => done(undefined);
     try {
-      const socket = createConnection({ path }, () => socket.end(READY_BYTE));
-      socket.once("error", (error) => {
-        socket.destroy();
-        resolve(error);
-      });
-      socket.once("close", (hadError) => {
-        if (!hadError) resolve(undefined);
+      socket = createConnection({ path }, () => {
+        socket.write(READY_BYTE, (error) => done(error ?? undefined));
       });
     } catch (error) {
       if (error instanceof Error) resolve(error);
       else reject(error);
+      return;
     }
+    socket.once("error", done);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }

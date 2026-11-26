@@ -430,7 +430,8 @@ export function createCli(config: CliConfig): Cli {
       process.on("SIGTERM", onSigterm);
       const readySocket = process.env[READY_SOCKET_VARIABLE];
       Reflect.deleteProperty(process.env, READY_SOCKET_VARIABLE);
-      const notReady = readySocket === undefined ? undefined : await signalReady(readySocket);
+      const notReady =
+        readySocket === undefined ? undefined : await signalReady(readySocket, cancel.signal);
       // A signal while output waits on a reader ends the call, as a cancelled one ends.
       const settled = async (stream: NodeJS.WriteStream): Promise<void> => {
         if ((await flushedWithin(stream, cancel.signal)) === "signal") {

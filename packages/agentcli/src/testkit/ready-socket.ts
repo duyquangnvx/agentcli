@@ -1,7 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+import { withCleanup } from "./cleanup.ts";
 
 export const READY_SOCKET_VARIABLE = "AGENTCLI_READY_SOCKET";
 const READY_BYTE = 0x0a;
@@ -22,9 +24,9 @@ const fits = (base: string): boolean =>
     join(base, `${FOLDER_PREFIX}${"x".repeat(MKDTEMP_SUFFIX_BYTES)}`, SOCKET_NAME),
   ) < MACOS_SUN_PATH_BYTES;
 
-/** Listens on a Unix socket in a new temporary folder short enough for any platform's socket path limit. */
 export async function listenForReady(): Promise<ReadySocket> {
-  const base = fits(tmpdir()) ? tmpdir() : SHORT_TMPDIR;
+  const temporary = resolve(tmpdir());
+  const base = fits(temporary) ? temporary : SHORT_TMPDIR;
   const dir = await mkdtemp(join(base, FOLDER_PREFIX));
   const path = join(dir, SOCKET_NAME);
   const connections = new Set<Socket>();
@@ -42,6 +44,7 @@ export async function listenForReady(): Promise<ReadySocket> {
       listeners = [];
     });
   });
+  const removeDir = () => rm(dir, { recursive: true, force: true });
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -51,8 +54,9 @@ export async function listenForReady(): Promise<ReadySocket> {
       });
     });
   } catch (error) {
-    await rm(dir, { recursive: true, force: true });
-    throw new Error(`Cannot listen for readiness on ${path}: ${String(error)}`, { cause: error });
+    await withCleanup(async () => {
+      throw new Error(`Cannot listen for readiness on ${path}.`, { cause: error });
+    }, removeDir);
   }
   return {
     path,
@@ -60,10 +64,12 @@ export async function listenForReady(): Promise<ReadySocket> {
       if (ready) listener();
       else listeners.push(listener);
     },
-    close: async () => {
-      for (const socket of connections) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rm(dir, { recursive: true, force: true });
-    },
+    close: () =>
+      withCleanup(async () => {
+        for (const socket of connections) socket.destroy();
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }, removeDir),
   };
 }

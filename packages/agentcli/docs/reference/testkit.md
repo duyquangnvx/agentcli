@@ -53,7 +53,7 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 
 For each call the testkit listens on a Unix domain socket at a short temporary path and sets `AGENTCLI_READY_SOCKET` to that path. A call signals ready by connecting and sending a newline; only a first byte `\n` on a connection counts. The variable survives launchers such as `npx tsx`, as systemd's `NOTIFY_SOCKET` does.
 
-`main` does this right after installing its SIGINT and SIGTERM handlers: it removes `AGENTCLI_READY_SOCKET` from `process.env`, so child processes do not inherit it, checks that the value is an absolute path, connects, sends `\n`, closes, and waits for that before reading the env file. A value that is not an absolute path, or a socket it cannot reach, fails the call `ENV_INVALID` (exit 2) with stdout and stderr untouched. A CLI not built on `main` must do the same once its SIGTERM handler is installed to be checked by `sigterm-grace`.
+`main` does this right after installing its SIGINT and SIGTERM handlers: it removes `AGENTCLI_READY_SOCKET` from `process.env`, so child processes do not inherit it, checks that the value is an absolute path, connects, sends `\n`, and closes its side once the byte is written, without waiting for the listener, all before reading the env file; a SIGINT or SIGTERM meanwhile cancels the call as usual. A value that is not an absolute path, or a socket it cannot reach, fails the call `ENV_INVALID` (exit 2) with its Error Line on stderr and nothing on stdout. A CLI not built on `main` must do the same once its SIGTERM handler is installed to be checked by `sigterm-grace`.
 
 ## What it calls
 
