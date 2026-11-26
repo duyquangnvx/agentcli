@@ -22,9 +22,9 @@ interface SigtermFinding {
   readonly actual: string;
 }
 
-/** An own call this long is probed; one that then ends before `SIGTERM_AFTER_MS` gets no verdict. */
+/** An own call this long after its readiness signal is probed; one that then ends before `SIGTERM_AFTER_MS` gets no verdict. */
 export const outlivesSigterm = (c: Call): c is Exited =>
-  c.kind === "exited" && c.ms >= CANDIDATE_MS;
+  c.kind === "exited" && c.readyMs !== undefined && c.readyMs >= CANDIDATE_MS;
 
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",
@@ -47,6 +47,12 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
     return fail(
       `an exit code other than ${SIGTERM_EXIT_CODE} when no signal is sent`,
       `exit code ${SIGTERM_EXIT_CODE} with no signal sent`,
+    );
+  }
+  if (signalled.readyMs === undefined) {
+    return fail(
+      "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
+      `never signalled ready; exit code ${signalled.exitCode}`,
     );
   }
   const afterMs = Math.round(signalled.afterSigtermMs ?? 0);

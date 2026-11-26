@@ -1,10 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants as fsConstants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { resolve } from "node:path";
-import type { Readable, Writable } from "node:stream";
+import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -21,6 +21,7 @@ const ENV = "/usr/bin/env";
 const GATED_EXEC = 'read gate; exec "$@" </dev/null';
 const MERGED_EXEC = 'exec "$@" 2>&1';
 const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
+const READY_FD = 3;
 
 export type Stream = "stdout" | "stderr";
 
@@ -29,7 +30,7 @@ type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
-  /** Sends SIGTERM to the call's process group this long after the start, unless its process has exited or the group is gone. */
+  /** Sends SIGTERM to the call's process group this long after its readiness signal, unless its process has exited or the group is gone; never when it does not signal ready. */
   readonly sigtermAfterMs?: number;
   /** Once SIGTERM is sent, replaces `deadlineMs`: the group gets SIGKILL this long after the signal. */
   readonly killAfterSigtermMs?: number;
@@ -44,8 +45,8 @@ export type Call =
       readonly stderr: string;
       /** The signal that ended the process, whose `exitCode` is then 128 plus its number; absent when it exited on its own. */
       readonly signal?: NodeJS.Signals;
-      /** From the start until the process exited, on a monotonic clock. */
-      readonly ms: number;
+      /** From the readiness signal on `AGENTCLI_READY_FD` until the process exited, on a monotonic clock; absent when it never signalled ready. */
+      readonly readyMs?: number;
       /** From SIGTERM until the process exited; absent when no SIGTERM was sent. */
       readonly afterSigtermMs?: number;
     }
@@ -107,7 +108,11 @@ export async function call(
     });
   const closes = condition === "stdout-closed" || condition === "stderr-closed";
   const start = () => {
-    const options = { cwd: spawner.cwd, env: spawner.env, detached: true };
+    const options = {
+      cwd: spawner.cwd,
+      env: { ...spawner.env, AGENTCLI_READY_FD: String(READY_FD) },
+      detached: true,
+    };
     const throughShell = (script: string) => {
       const given = SHELL_EXPORTS.filter((name) => Object.hasOwn(spawner.env, name));
       const unset = SHELL_EXPORTS.filter((name) => !given.includes(name)).flatMap((name) => [
@@ -120,18 +125,18 @@ export async function call(
     if (closes) {
       return spawn(SHELL, throughShell(GATED_EXEC), {
         ...options,
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe", "pipe"],
       });
     }
     if (condition === "merged") {
       return spawn(SHELL, throughShell(MERGED_EXEC), {
         ...options,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe", "pipe"],
       });
     }
     return condition === "stdin-open"
-      ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe"] })
-      : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe"] });
+      ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe", "pipe"] })
+      : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe", "pipe"] });
   };
   let child: ReturnType<typeof start>;
   try {
@@ -145,12 +150,14 @@ export async function call(
     const [error] = emitted;
     throw cannotRun(error);
   }
-  if (condition === "stdout-closed") child.stdout.destroy();
-  if (condition === "stderr-closed") child.stderr.destroy();
-  if (closes) child.stdin?.destroy();
-  const stdout = capture(child.stdout, "stdout");
-  const stderr = capture(child.stderr, "stderr");
-  const startedAt = performance.now();
+  const pipes = pipesOf(child, file);
+  if (condition === "stdout-closed") pipes.stdout.destroy();
+  if (condition === "stderr-closed") pipes.stderr.destroy();
+  if (closes) pipes.stdin?.destroy();
+  const stdout = capture(pipes.stdout, "stdout");
+  const stderr = capture(pipes.stderr, "stderr");
+  const { ready } = pipes;
+  let readyAt: number | undefined;
   let exit: Exit | undefined;
   child.on("exit", (code, signal) => {
     exit = { code, signal, at: performance.now() };
@@ -176,6 +183,11 @@ export async function call(
       timer = setTimeout(() => timedOut({ kind: "deadline-after-sigterm" }), killAfterSigtermMs);
     },
   );
+  ready.once("data", () => {
+    readyAt = performance.now();
+    sigterm.start();
+  });
+  ready.resume();
   const ending = await Promise.race([
     closing,
     timeout,
@@ -194,7 +206,7 @@ export async function call(
         await stopGroup(group, gone);
         // A ChildProcess emits `exit` before `close`.
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
-        return exited(argv, exit, stdout.text(), stderr.text(), startedAt, sigterm.sentAt());
+        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentAt());
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
@@ -211,8 +223,23 @@ export async function call(
     signalGroup(group, "SIGKILL");
     throw error;
   } finally {
-    release(child.stdin, child.stdout, child.stderr);
+    release(pipes.stdin, pipes.stdout, pipes.stderr, ready);
   }
+}
+
+interface Pipes {
+  readonly stdin: Writable | null;
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  readonly ready: Readable;
+}
+
+function pipesOf(child: ChildProcess, file: string): Pipes {
+  const [stdin, stdout, stderr, ready] = child.stdio;
+  if (!(stdout instanceof Readable && stderr instanceof Readable && ready instanceof Readable)) {
+    throw new Error(`${file} was spawned without pipes at fds 1, 2 and ${READY_FD}.`);
+  }
+  return { stdin, stdout, stderr, ready };
 }
 
 function exited(
@@ -220,7 +247,7 @@ function exited(
   { code, signal, at }: Exit,
   stdout: string,
   stderr: string,
-  startedAt: number,
+  readyAt: number | undefined,
   sigtermAt: number | undefined,
 ): Exited {
   return {
@@ -230,12 +257,14 @@ function exited(
     stdout,
     stderr,
     ...(signal === null ? {} : { signal }),
-    ms: at - startedAt,
+    // Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.
+    ...(readyAt === undefined ? {} : { readyMs: Math.max(0, at - readyAt) }),
     ...(sigtermAt === undefined ? {} : { afterSigtermMs: at - sigtermAt }),
   };
 }
 
 interface SigtermTimer {
+  readonly start: () => void;
   readonly cancel: () => void;
   /** When SIGTERM reached the group; undefined while none did. */
   readonly sentAt: () => number | undefined;
@@ -248,17 +277,23 @@ function sigtermLater(
   onSent: () => void,
 ): SigtermTimer {
   let sentAt: number | undefined;
-  const timer =
-    afterMs === undefined
-      ? undefined
-      : setTimeout(() => {
-          if (hasExited()) return;
-          const at = performance.now();
-          if (!signalGroup(group, "SIGTERM")) return;
-          sentAt = at;
-          onSent();
-        }, afterMs);
-  return { cancel: () => clearTimeout(timer), sentAt: () => sentAt };
+  let timer: NodeJS.Timeout | undefined;
+  let cancelled = false;
+  const start = () => {
+    if (afterMs === undefined || cancelled) return;
+    timer = setTimeout(() => {
+      if (hasExited()) return;
+      const at = performance.now();
+      if (!signalGroup(group, "SIGTERM")) return;
+      sentAt = at;
+      onSent();
+    }, afterMs);
+  };
+  const cancel = () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+  return { start, cancel, sentAt: () => sentAt };
 }
 
 const PATH_SEPARATOR = ":";

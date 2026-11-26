@@ -34,7 +34,6 @@ const exited = (fields: Partial<Exited> = {}): Exited => ({
   exitCode: 0,
   stdout: "",
   stderr: "",
-  ms: 0,
   ...fields,
 });
 

@@ -86,6 +86,15 @@ const cli = createCli({
         return { state: "running" };
       },
     }),
+    "ready-env": defineCommand({
+      description: "Log whether AGENTCLI_READY_FD is set, then wait.",
+      input: z.object({}),
+      examples: [{ input: {} }],
+      run: (_input, ctx) => {
+        ctx.log(`AGENTCLI_READY_FD is ${process.env.AGENTCLI_READY_FD ?? "unset"}`);
+        return new Promise((resolve) => setTimeout(resolve, FOREVER_MS));
+      },
+    }),
     wait: defineCommand({
       description: "Wait, ignoring the signal.",
       input: z.object({}),
