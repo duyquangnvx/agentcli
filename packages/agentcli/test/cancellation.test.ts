@@ -585,3 +585,41 @@ test("a dispose that blocks the event loop past the grace starts no dispose afte
   expect(events).toEqual(["dispose repo"]);
   expect(r.stderr).toBe('Resource "repo.db" was not disposed within 2000 ms; moving on.');
 });
+
+test("a create still running at the grace, of a resource with no dispose, is not waited for", async () => {
+  vi.useFakeTimers();
+  let creating: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    creating = resolve;
+  });
+  const conn = defineResource({
+    create: () => {
+      creating();
+      return new Promise<never>(() => undefined);
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Go.",
+        input: z.object({}),
+        uses: { conn },
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  const cancel = new AbortController();
+  let ended = false;
+  const call = cli.run(["go"], { signal: cancel.signal }).finally(() => {
+    ended = true;
+  });
+  await started;
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS);
+  expect(ended).toBe(true);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+});
