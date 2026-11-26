@@ -18,6 +18,7 @@ import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
+  isGone,
   isInstall,
   type Machine,
   machine,
@@ -464,11 +465,6 @@ test.each(RUNS)(
   },
 );
 
-interface SkillChangesOut {
-  readonly kept: readonly string[];
-  readonly remove: readonly unknown[];
-}
-
 test.each(RUNS)(
   "%s keeps an adoption's copy, left %s and changed since, when the new version drops the Skill, as --dry-run says",
   async (command, state, leave) => {
@@ -479,18 +475,29 @@ test.each(RUNS)(
     await leave(m);
     m.release("1.2.0", []);
 
+    const synced = {
+      kept: [m.copyOf("tool")],
+      remove: [{ name: "tool", paths: [m.linkOf("tool")] }],
+    };
+
     const planned = await runOn(m, [command, "--dry-run"]);
     expect(planned.error).toBeUndefined();
+    expect(planned.data).toMatchObject({
+      skills:
+        state === "at its path"
+          ? { ...synced, deferred: false }
+          : {
+              deferred: true,
+              kept: [],
+              remove: [],
+              leftovers: { restore: [{ path: m.copyOf("tool") }] },
+            },
+    });
 
     const r = await runOn(m, [command]);
     expect(r.error).toBeUndefined();
-    const { kept, remove } = (r.data as { skills: SkillChangesOut }).skills;
-    expect(kept).toEqual([m.copyOf("tool")]);
-    expect((planned.data as { skills: SkillChangesOut }).skills).toMatchObject(
-      state === "at its path"
-        ? { kept, remove }
-        : { deferred: true, leftovers: { restore: [{ path: m.copyOf("tool") }] } },
-    );
+    expect(r.data).toMatchObject({ skills: { ...synced, deferred: false } });
+    expect(await isGone(m.linkOf("tool"))).toBe(true);
     expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
     expect(await readJson(m.recordPath)).toEqual(expect.objectContaining({ skills: {} }));
   },
