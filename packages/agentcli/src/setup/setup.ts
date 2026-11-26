@@ -104,7 +104,7 @@ interface Sync {
   readonly clear: () => Promise<Leftovers>;
   readonly plan: (
     packageDir: string,
-    skills: readonly string[],
+    declared: Declared,
     record: SkillsRecord | null,
   ) => Promise<SkillChanges>;
   readonly judge: (packageDir: string, skills: readonly string[]) => Promise<void>;
@@ -147,10 +147,10 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
       await clearLeftovers(leftovers);
       return leftovers;
     },
-    plan: async (packageDir, skills, recorded) => {
+    plan: async (packageDir, declared, recorded) => {
       const leftovers = await leftoversIn(recorded);
       if (anyLeftovers(leftovers)) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
-      return { ...(await planned(packageDir, skills, recorded)), leftovers };
+      return { ...(await planned(packageDir, await declared(), recorded)), leftovers };
     },
     judge: async (packageDir, skills) => {
       await planned(packageDir, skills, await record());
@@ -240,7 +240,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const latest = await calls.latestVersion();
       const prefix = await calls.globalPrefix();
-      const declared = await registrySkills(calls, pkg.name, latest);
+      const declared = () => registrySkills(calls, pkg.name, latest);
       const sync = syncFor(ctx.cli, ctx.env, links);
       const skills = await sync.plan(globalDirOf(prefix, pkg.name), declared, await sync.record());
       return {
@@ -330,12 +330,13 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const skillsLeft = { ...NO_SKILL_CHANGES, leftovers, deferred: anyLeftovers(leftovers) };
       const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
       if (record !== null && upToDate && record.version === pkg.version) return unchanged;
+      if (anyLeftovers(leftovers)) return unchanged;
       const declared = upToDate
         ? installedSkills(packageDir)
         : await registrySkills(calls, pkg.name, latest);
       const globalDir = globalDirOf(prefix, pkg.name);
       if (record === null && !(await sync.adopts(globalDir, declared))) return unchanged;
-      const skills = await sync.plan(globalDir, declared, record);
+      const skills = await sync.plan(globalDir, async () => declared, record);
       return { ...plan, upToDate, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
