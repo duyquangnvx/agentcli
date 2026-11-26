@@ -179,6 +179,34 @@ process.on("SIGTERM", () => {
   SPAWN_TEST_MS,
 );
 
+const KILLED_BY_SIGTERM =
+  /^killed by SIGTERM after \d+ ms: the command's own process died from the signal; a wrapper in `command` must exec the CLI or forward signals to it$/;
+
+test(
+  "a CLI run by a shell that does not exec it fails sigterm-grace, saying the command's own process died from the signal",
+  async () => {
+    const { failures } = await checkConformance({
+      command: [
+        "/bin/sh",
+        "-c",
+        '"$0" "$@"; exit $?',
+        process.execPath,
+        "--conditions=source",
+        slowCli,
+      ],
+    });
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: ["slow"],
+        expected: "an exit of its own after SIGTERM, not death by the signal",
+        actual: expect.stringMatching(KILLED_BY_SIGTERM),
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
 test(
   "a call killed by SIGTERM's default action fails sigterm-grace",
   async ({ at }) => {
@@ -190,7 +218,7 @@ test(
         check: "sigterm-grace",
         argv: SHOW,
         expected: "an exit of its own after SIGTERM, not death by the signal",
-        actual: expect.stringMatching(/^killed by SIGTERM after \d+ ms$/),
+        actual: expect.stringMatching(KILLED_BY_SIGTERM),
       },
     ]);
   },
