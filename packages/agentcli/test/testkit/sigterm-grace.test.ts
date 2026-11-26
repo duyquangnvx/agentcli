@@ -63,6 +63,44 @@ test.each([
   SPAWN_TEST_MS,
 );
 
+const forwardingLauncher = fileURLToPath(
+  new URL("./fixtures/forwarding-launcher.ts", import.meta.url),
+);
+
+test(
+  "a CLI on the kernel run through a launcher that forwards SIGTERM gets one SIGTERM, completes its shutdown, and passes sigterm-grace",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "testkit-launcher-"));
+    try {
+      const traceFile = join(dir, "trace.ndjson");
+      const { ran, failures } = await checkConformance({
+        command: [
+          process.execPath,
+          forwardingLauncher,
+          process.execPath,
+          "--conditions=source",
+          slowCli,
+        ],
+        env: { SLOW_CLI_TRACE: traceFile, SLOW_CLI_DISPOSE_MS: String(SLOW_DISPOSE_MS) },
+      });
+      expect(failures).toEqual([]);
+      expect(ran).toContain("sigterm-grace");
+      const signalled = (await readFile(traceFile, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line))
+        .filter((line) => z.object({ sigtermAt: z.number() }).safeParse(line).success)
+        .map((line) => Trace.parse(line));
+      const [{ sigtermAt, exitAt, exitCode }] = z.tuple([Trace]).parse(signalled);
+      expect(exitAt - sigtermAt).toBeGreaterThanOrEqual(CANCEL_GRACE_MS + SLOW_DISPOSE_MS);
+      expect(exitCode).toBe(143);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
 const slowStartCli = fileURLToPath(new URL("./fixtures/slow-start-cli.ts", import.meta.url));
 
 test(
