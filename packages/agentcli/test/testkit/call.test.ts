@@ -30,14 +30,19 @@ const withScript = async <T>(source: string, use: (spawner: Spawner) => Promise<
   }
 };
 
-testWithTestkit("a readiness byte sent just before exit still counts as ready", async () => {
-  const c = await withScript(
-    `import { createConnection } from "node:net";
-createConnection(process.env.AGENTCLI_READY_SOCKET).end("\\n", () => process.exit(0));`,
-    (spawner) => call(spawner, ["show"]),
-  );
-  expect(c).toMatchObject({ kind: "exited", readyMs: expect.any(Number) });
-});
+const READY_THEN_EXIT = `import { createConnection } from "node:net";
+const socket = createConnection(process.env.AGENTCLI_READY_SOCKET);
+socket.on("error", () => undefined);
+socket.on("close", () => process.exit(0));
+socket.write("\\n");`;
+
+testWithTestkit(
+  "readiness the testkit received before the CLI exited counts, however soon the exit follows",
+  async () => {
+    const c = await withScript(READY_THEN_EXIT, (spawner) => call(spawner, ["show"]));
+    expect(c).toMatchObject({ kind: "exited", exitCode: 0, readyMs: expect.any(Number) });
+  },
+);
 
 testWithTestkit(
   "a readiness byte a grandchild holding stdout sends after the CLI exited still counts as ready",

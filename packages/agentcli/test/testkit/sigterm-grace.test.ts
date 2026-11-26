@@ -10,6 +10,9 @@ import { z } from "zod";
 import { checkConformance } from "../../src/testkit/index.ts";
 import { check, SCHEMA, SPAWN_TEST_MS, test } from "./fake.ts";
 
+const CANDIDATE_MS = 3_000;
+const CANDIDATE_MARGIN_MS = 200;
+const JUST_PAST_CANDIDATE_MS = CANDIDATE_MS + CANDIDATE_MARGIN_MS;
 const OUTLASTS_CANDIDATE_MS = 3_500;
 const KEEP_ALIVE_MS = 1_000;
 
@@ -162,7 +165,7 @@ test(
     const { failures } = await check(
       at,
       `process.on("SIGTERM", () => {});
-setTimeout(() => { fail("NOT_FOUND", 3); process.exit(143); }, 3200);`,
+setTimeout(() => { fail("NOT_FOUND", 3); process.exit(143); }, ${JUST_PAST_CANDIDATE_MS});`,
       { schema: SHOW_ONLY },
     );
     expect(failures).toContainEqual({
@@ -251,7 +254,7 @@ test(
     const { ran, failures } = await check(
       at,
       `const shows = readFileSync(LOG, "utf8").split("\\n").filter((line) => line.includes('"argv":["show"')).length;
-setTimeout(() => out("{}"), shows === 1 ? 3200 : 1500);`,
+setTimeout(() => out("{}"), shows === 1 ? ${JUST_PAST_CANDIDATE_MS} : 1500);`,
       { schema: SHOW_ONLY },
     );
     expect(failures).toEqual([]);
@@ -349,7 +352,7 @@ setTimeout(() => {
   fail("NOT_FOUND", 3);
   appendFileSync(ENDED, "");
   process.exit(143);
-}, 3200);`,
+}, ${JUST_PAST_CANDIDATE_MS});`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
     expect(failures.filter((f) => f.check === "sigterm-grace")).toEqual([]);

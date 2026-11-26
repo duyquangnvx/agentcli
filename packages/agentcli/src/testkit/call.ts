@@ -32,9 +32,7 @@ type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
-  /** Sends SIGTERM to the call's process group this long after its readiness signal, a first byte `\n` on a connection to the socket `AGENTCLI_READY_SOCKET` names, unless its process has exited or the group is gone; never when it does not signal ready. With it, `deadlineMs` counts from the readiness signal once it arrives. */
   readonly sigtermAfterMs?: number;
-  /** Once SIGTERM is sent, replaces `deadlineMs`: the group gets SIGKILL this long after the signal. */
   readonly killAfterSigtermMs?: number;
 }
 
