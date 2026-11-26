@@ -76,4 +76,4 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 | `destructive-guard` | A dry run lacks its `dryRun` line, or a destructive call without `--confirm` is not refused with `CONFIRMATION_REQUIRED`. |
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
-| `sigterm-grace` | A call that runs for 3 s or more is sent SIGTERM after 2 s. It fails when it is killed by the signal instead of exiting on its own, or when it is still running 5 s later. |
+| `sigterm-grace` | A call that runs for 3 s or more after it signals ready is sent SIGTERM 2 s after it signals ready. It fails when it never signals ready, when it is killed by the signal instead of exiting on its own, or when it is still running 5 s later. Each call gets a pipe at fd 3 and `AGENTCLI_READY_FD=3`; `main` writes a newline to it once its signal handlers are installed, then closes it and unsets the variable. |

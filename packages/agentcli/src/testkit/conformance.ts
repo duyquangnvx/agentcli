@@ -197,7 +197,7 @@ async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
   });
   switch (c.kind) {
     case "exited":
-      return c.afterSigtermMs === undefined
+      return c.readyMs !== undefined && c.afterSigtermMs === undefined
         ? { ran: [], failures: [] }
         : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
     case "killed":

@@ -175,7 +175,7 @@ const withParentEnv = async (vars: Record<string, string>, body: () => Promise<u
 };
 
 test(
-  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME and the caller's env, and destructive-guard's not even that",
+  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME, AGENTCLI_READY_FD and the caller's env, and destructive-guard's not even that",
   async ({ at }) => {
     await withParentEnv({ TESTKIT_LEAK: "secret" }, async () =>
       checkConformance({ command: await at.fake('out("{}")'), env: { MINE: "1" } }),
@@ -189,8 +189,11 @@ test(
           .filter((key) => !NODE_ADDED.has(key))
           .toSorted(),
       ).toEqual(
-        guard ? ["HOME", "PATH", "XDG_CONFIG_HOME"] : ["HOME", "MINE", "PATH", "XDG_CONFIG_HOME"],
+        guard
+          ? ["AGENTCLI_READY_FD", "HOME", "PATH", "XDG_CONFIG_HOME"]
+          : ["AGENTCLI_READY_FD", "HOME", "MINE", "PATH", "XDG_CONFIG_HOME"],
       );
+      expect(env.AGENTCLI_READY_FD).toBe("3");
       expect(env.HOME).not.toBe(homedir());
       expect(env.PATH).toBe(process.env.PATH);
     }
