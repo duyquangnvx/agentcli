@@ -13,19 +13,19 @@ import {
   symlink,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
-  claudeConfigLoop,
+  claudeConfigTooManySymlinks,
   deniedAsWriteDenied,
   errnoOf,
   isNothingThere,
   skillConflict,
   skillMissing,
 } from "./errors.ts";
-import { isWithin, realpathLoose, SymlinkLoopError } from "./paths.ts";
+import { isWithin, realpathLoose, TooManySymlinksError } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
 
 export interface SkillPlace {
@@ -55,9 +55,9 @@ export const isLinkFolder = (folder: string): boolean =>
   folder === "~" || folder.startsWith(HOME_PREFIX) || isAbsolute(folder);
 
 const expandHome = (folder: string, home: string): string => {
-  if (folder === "~") return home;
+  if (folder === "~") return normalize(home);
   if (folder.startsWith(HOME_PREFIX)) return join(home, folder.slice(HOME_PREFIX.length));
-  return folder;
+  return normalize(folder);
 };
 
 export const linkFoldersOf = (
@@ -82,7 +82,7 @@ const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<st
   try {
     return await deniedAsWriteDenied(CLAUDE_SKILLS, () => realpathLoose(folder));
   } catch (error) {
-    if (error instanceof SymlinkLoopError) throw claudeConfigLoop();
+    if (error instanceof TooManySymlinksError) throw claudeConfigTooManySymlinks();
     throw error;
   }
 };

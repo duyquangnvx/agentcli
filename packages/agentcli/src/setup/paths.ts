@@ -15,23 +15,21 @@ const stepsOf = (path: string, root: string): string[] =>
 
 const MISSING = new Set(["ENOENT", "ENOTDIR"]);
 
-const kindAt = async (path: string): Promise<"link" | "folder" | "missing"> => {
+const isSymlink = async (path: string): Promise<boolean> => {
   try {
-    const stats = await lstat(path);
-    if (stats.isSymbolicLink()) return "link";
-    return stats.isDirectory() ? "folder" : "missing";
+    return (await lstat(path)).isSymbolicLink();
   } catch (error) {
-    if (MISSING.has(errnoOf(error) ?? "")) return "missing";
+    if (MISSING.has(errnoOf(error) ?? "")) return false;
     throw error;
   }
 };
 
-export class SymlinkLoopError extends Error {
+export class TooManySymlinksError extends Error {
   readonly code = "ELOOP";
 
   constructor(path: string) {
     super(`More than ${SYMLINK_HOPS_MAX} symlinks to follow in ${path}.`);
-    this.name = "SymlinkLoopError";
+    this.name = "TooManySymlinksError";
   }
 }
 
@@ -49,17 +47,15 @@ export async function realpathLoose(path: string): Promise<string> {
       continue;
     }
     const next = join(real, step);
-    const found = await kindAt(next);
-    if (found === "link") {
+    if (await isSymlink(next)) {
       hops += 1;
-      if (hops > SYMLINK_HOPS_MAX) throw new SymlinkLoopError(path);
+      if (hops > SYMLINK_HOPS_MAX) throw new TooManySymlinksError(path);
       const target = await readlink(next);
       const targetRoot = parse(target).root;
       if (isAbsolute(target)) real = targetRoot;
       steps = [...stepsOf(target, isAbsolute(target) ? targetRoot : ""), ...steps];
       continue;
     }
-    if (found === "missing") return join(next, ...steps);
     real = next;
   }
   return real;

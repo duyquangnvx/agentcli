@@ -136,6 +136,7 @@ test("setup refuses a CLAUDE_CONFIG_DIR whose skills folder is a symlink loop as
   const r = await refusedQuietly((elsewhere) => symlink("skills", join(elsewhere, "skills")));
   expect(r.error?.code).toBe("ENV_INVALID");
   expect(r.error?.message).toContain("CLAUDE_CONFIG_DIR");
+  expect(r.error?.message).toContain("too many symlinks");
 });
 
 testDenyingByMode(
@@ -147,5 +148,34 @@ testDenyingByMode(
     );
     expect(r.error?.code).toBe("WRITE_DENIED");
     expect(r.error?.message).toContain("CLAUDE_CONFIG_DIR");
+  },
+);
+
+testWithPhysicalSymlinks.each([
+  ["CLAUDE_CONFIG_DIR", "ENV_INVALID", 2],
+  ["links", "INTERNAL", 1],
+] as const)(
+  "setup refuses a %s folder whose .. follows a symlink out of the copy folder but which it would write inside it, as %s",
+  async (source, code, exitCode) => {
+    const m = await machine();
+    const copyRoot = join(m.home, ".agents", "skills");
+    const outside = join(m.root, "outside");
+    await mkdir(copyRoot, { recursive: true });
+    await mkdir(outside);
+    await symlink(outside, join(copyRoot, "hop"), "dir");
+    const folder = `${copyRoot}/hop/../nested`;
+    const r =
+      source === "links"
+        ? await runOn(m, ["setup"], { links: [folder] }, await m.npxCache())
+        : await runOn(m, ["setup"], {}, await m.npxCache(), {
+            ...m.env,
+            CLAUDE_CONFIG_DIR: folder,
+          });
+    expect(r.exitCode).toBe(exitCode);
+    expect(r.error?.code).toBe(code);
+    expect(m.calls.filter(isInstall)).toHaveLength(0);
+    expect(await readdir(copyRoot)).toEqual(["hop"]);
+    expect(await readdir(outside)).toEqual([]);
+    expect(await isGone(m.recordPath)).toBe(true);
   },
 );
