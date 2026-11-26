@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { z } from "zod";
 
 import {
@@ -107,7 +109,7 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
   deferred: z
     .boolean()
     .describe(
-      "With --dry-run, true when leftovers.restore lists folders to put back: the Skills are planned only once they are back, so the other lists are empty",
+      "With --dry-run, true when leftovers lists any folder to put back or delete: the Skills are planned only once those are handled, so the other lists are empty",
     ),
 });
 
@@ -160,16 +162,26 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
   return standing === "ours" ? "remove" : "keep";
 };
 
+export type InstalledFrom = (name: string) => string | null;
+
+type CopyResume =
+  | { readonly resumable: false }
+  | { readonly resumable: true; readonly hash: string | null };
+
 const isCopyToResume = async (
-  { copy, from }: SkillPlace,
+  { name, copy }: SkillPlace,
   { hash }: RecordedSkill,
   moved: boolean,
-): Promise<boolean> => {
+  installedFrom: InstalledFrom,
+): Promise<CopyResume> => {
   const stats = await lstatOrNull(copy);
-  if (stats === null) return true;
-  if (!stats.isDirectory()) return false;
+  if (stats === null) return { resumable: true, hash: null };
+  if (!stats.isDirectory()) return { resumable: false };
   const found = await hashOf(copy);
-  return found === hash || (moved && found === (await placedHashOf(from)));
+  if (found === hash) return { resumable: true, hash: found };
+  const from = moved ? installedFrom(name) : null;
+  const placed = from === null ? null : await placedHashOf(from);
+  return found === placed ? { resumable: true, hash: found } : { resumable: false };
 };
 
 const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Promise<boolean> => {
@@ -180,23 +192,46 @@ const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Pro
   return stats.isDirectory() && recorded === (await hashOf(link));
 };
 
-const assertResumable = async (
+const provenCopyOf = async (
   place: SkillPlace,
   entry: RecordedSkill & { readonly backup: string },
-  cliName: string,
-): Promise<void> => {
-  await assertBackupFolders(entry.backup, cliName);
-  const moved = (await lstatOrNull(copyBackupIn(entry.backup))) !== null;
-  if (!(await isCopyToResume(place, entry, moved))) throw skillConflict(place.copy, cliName);
-  for (const link of place.links) {
-    if (!(await isLinkToResume(link, entry))) throw skillConflict(link, cliName);
+  { cliName, installedFrom }: { readonly cliName: string; readonly installedFrom: InstalledFrom },
+): Promise<string | null> =>
+  deniedAsWriteDenied(place.copy, async () => {
+    await assertBackupFolders(entry.backup, cliName);
+    const moved = (await lstatOrNull(copyBackupIn(entry.backup))) !== null;
+    const copy = await isCopyToResume(place, entry, moved, installedFrom);
+    if (!copy.resumable) throw skillConflict(place.copy, cliName);
+    for (const link of place.links) {
+      if (!(await isLinkToResume(link, entry))) throw skillConflict(link, cliName);
+    }
+    return copy.hash;
+  });
+
+export type ProvenCopies = ReadonlyMap<string, string | null>;
+
+export async function provenCopiesOf(
+  record: SkillsRecord | null,
+  linkFolders: readonly string[],
+  options: { readonly cliName: string; readonly installedFrom: InstalledFrom },
+): Promise<ProvenCopies> {
+  const proven = new Map<string, string | null>();
+  for (const [name, entry] of Object.entries(record?.skills ?? {})) {
+    const { backup } = entry;
+    if (backup === undefined) continue;
+    const links = linkFolders.map((folder) => join(folder, name));
+    const place = { name, from: "", copy: entry.copy, links };
+    proven.set(name, await provenCopyOf(place, { ...entry, backup }, options));
   }
-};
+  return proven;
+}
 
-const claimOfFound = async (path: string): Promise<Claim | undefined> =>
-  (await lstatOrNull(path)) === null ? undefined : { kind: "copy", hash: await hashOf(path) };
+const claimOfProven = (hash: string | null): Claim | undefined =>
+  hash === null ? undefined : { kind: "copy", hash };
 
-export type Resume = "check" | "checked";
+export type Resume =
+  | { readonly kind: "check"; readonly installedFrom: InstalledFrom }
+  | { readonly kind: "proven"; readonly copies: ProvenCopies };
 
 interface PlanOptions {
   readonly cliName: string;
@@ -204,11 +239,27 @@ interface PlanOptions {
   readonly resume: Resume;
 }
 
+const provenHashOf = async (
+  place: SkillPlace,
+  entry: RecordedSkill & { readonly backup: string },
+  { cliName, resume }: PlanOptions,
+): Promise<string | null> => {
+  if (resume.kind === "check") {
+    return provenCopyOf(place, entry, { cliName, installedFrom: resume.installedFrom });
+  }
+  const hash = resume.copies.get(place.name);
+  if (hash === undefined) {
+    throw new Error(`The adoption of "${place.name}" was not checked before installing.`);
+  }
+  return hash;
+};
+
 const adoptionsOf = async (
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  { cliName, backupRoot, resume }: PlanOptions,
+  options: PlanOptions,
 ): Promise<{ readonly adopt: AdoptedPlace[]; readonly claims: ReadonlyMap<string, Claim> }> => {
+  const { cliName, backupRoot } = options;
   const adopt: AdoptedPlace[] = [];
   const claims = new Map<string, Claim>();
   for (const place of declared) {
@@ -216,14 +267,9 @@ const adoptionsOf = async (
     if (entry !== undefined) {
       const { backup } = entry;
       if (backup === undefined) continue;
-      if (resume === "check") {
-        await deniedAsWriteDenied(place.copy, () =>
-          assertResumable(place, { ...entry, backup }, cliName),
-        );
-      }
+      const proven = claimOfProven(await provenHashOf(place, { ...entry, backup }, options));
       adopt.push({ ...place, backup });
-      const found = await claimOfFound(place.copy);
-      if (found !== undefined) claims.set(place.copy, found);
+      if (proven !== undefined) claims.set(place.copy, proven);
       continue;
     }
     const adoption = await adoptionOf(place);
@@ -383,7 +429,15 @@ export async function applySync(
   record: SkillsRecord | null,
   recordPath: string,
   version: string,
-  { cliName, log }: { readonly cliName: string; readonly log: (message: string) => void },
+  {
+    cliName,
+    log,
+    proven,
+  }: {
+    readonly cliName: string;
+    readonly log: (message: string) => void;
+    readonly proven: ProvenCopies;
+  },
 ): Promise<SkillChanges> {
   const declared = [...changes.add, ...changes.adopt, ...changes.replace];
   await assertShipped(declared);
@@ -419,12 +473,16 @@ export async function applySync(
     if ((await removeOwned(path, claim, log)) === "kept") kept.push(path);
     await step(withoutPath(current, path));
   }
+  const adoptingClaim = ({ hash }: RecordedSkill, name: string): Claim | undefined => {
+    const found = proven.get(name);
+    return found === undefined ? { kind: "copy", hash } : claimOfProven(found);
+  };
   const overwritten: string[] = [];
   for (const skill of declared) {
     const entry = current.skills[skill.name];
     const adopting = entry?.backup === undefined ? null : { ...entry, backup: entry.backup };
     if (adopting !== null) await moveAside(skill, adopting, cliName);
-    const claim = adopting === null ? claims.get(skill.copy) : await claimOfFound(skill.copy);
+    const claim = adopting === null ? claims.get(skill.copy) : adoptingClaim(adopting, skill.name);
     const copy = await placeCopy(skill, claim, cliName);
     await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
     if (copy.overwrote) overwritten.push(skill.copy);
