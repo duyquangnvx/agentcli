@@ -34,6 +34,7 @@ import {
   leftoversIn,
   NO_SKILL_CHANGES,
   planSync,
+  type Resume,
   SkillChanges,
 } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
@@ -117,11 +118,13 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     packageDir: string,
     skills: readonly string[],
     recorded: SkillsRecord | null,
+    resume: Resume = "check",
   ): Promise<SkillChanges> => {
     await assertLinkFolders(folders, copyRoot);
     return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
+      resume,
     });
   };
   return {
@@ -134,7 +137,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     },
     plan: async (packageDir, skills, recorded) => {
       const leftovers = await leftoversIn(recorded);
-      if (leftovers.restore.length > 0) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
+      if (anyLeftovers(leftovers)) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
       return { ...(await planned(packageDir, skills, recorded)), leftovers };
     },
     judge: async (packageDir, skills) => {
@@ -144,7 +147,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     installed: async (installedDir, cleared, log) => {
       const recorded = await record();
       const skills = installedSkills(installedDir);
-      const changes = await planned(installedDir, skills, recorded);
+      const changes = await planned(installedDir, skills, recorded, "checked");
       const { version } = readPackage(installedDir);
       const synced = await applySync(changes, recorded, recordPath, version, {
         cliName: cli.name,
@@ -154,6 +157,9 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     },
   };
 };
+
+const anyLeftovers = ({ restore, delete: deleted }: Leftovers): boolean =>
+  restore.length > 0 || deleted.length > 0;
 
 const registrySkills = async (calls: PackageNpm, name: string, version: string) => {
   const skills = await calls.skillsOf(version);
@@ -216,7 +222,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      if (plan.skills.deferred) {
+      if (anyLeftovers(cleared)) {
         const declared = await registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest);
         await sync.judge(installedDir, declared);
       }
@@ -287,7 +293,8 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const plan = { package: pkg.name, from: pkg.version, latest, prefix, registry: pkg.registry };
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
-      const skillsLeft = { ...NO_SKILL_CHANGES, leftovers: await sync.leftovers(record) };
+      const leftovers = await sync.leftovers(record);
+      const skillsLeft = { ...NO_SKILL_CHANGES, leftovers, deferred: anyLeftovers(leftovers) };
       const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
       if (record !== null && upToDate && record.version === pkg.version) return unchanged;
       const declared = upToDate
@@ -302,11 +309,16 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const sync = syncFor(ctx.cli, ctx.env, links);
       const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      if (plan.skills.deferred) {
+      if (anyLeftovers(cleared)) {
+        const record = await sync.record();
         const declared = plan.upToDate
           ? installedSkills(runningDir(ctx.cli))
           : await registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest);
-        await sync.judge(installedDir, declared);
+        const syncs =
+          record === null
+            ? await sync.adopts(installedDir, declared)
+            : !plan.upToDate || record.version !== plan.from;
+        if (syncs) await sync.judge(installedDir, declared);
       }
       if (!plan.upToDate) await installPlanned(plan, ctx);
       const record = await sync.record();

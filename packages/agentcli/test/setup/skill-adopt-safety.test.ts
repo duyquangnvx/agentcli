@@ -370,3 +370,25 @@ test("setup puts back an adoption's copy that a second stopped run left moved as
   expect(await skillText(m.copyOf("tool"))).toBe(OLD);
   expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
 });
+
+test.each(["setup", "update"])(
+  "%s puts back an adoption's placed copy whose hash was not recorded, judges it against the version that placed it, then replaces it with the new version",
+  async (command) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await earlierInstall(m);
+    await stopAt(m, (from, to) => isPlacing(from, to, m.copyOf("tool")));
+    await cp(join(m.packageDir, "skills/tool"), m.copyOf("tool"), { recursive: true });
+    await rename(
+      m.copyOf("tool"),
+      join(m.home, ".agents/skills/.tool-old-0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f"),
+    );
+    m.release("1.2.0", ["skills/tool"]);
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.2.0");
+    expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.2.0");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+    expect(await readJson(m.recordPath)).not.toHaveProperty(["skills", "tool", "backup"]);
+  },
+);
