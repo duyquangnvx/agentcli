@@ -65,7 +65,7 @@ After adoption, the other installer may overwrite the copy on its own next updat
 
 ### What a run stopped partway leaves
 
-A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>` or `.<name>-new-<uuid>` folder beside a path in `skills.json`. Every `setup` and `update`, before anything else, even when npm install then fails or the version is unchanged, puts the last modified `-old-` folder back at the path when nothing is there, and deletes the rest. A copy put back that changed since it was written is listed under `kept` if no declared Skill uses its path, and fails as `SKILL_CONFLICT` if one does; it is never replaced. The output lists both under `skills.leftovers`, as `restore` and `delete`, and `--dry-run` lists them without changing anything. Folders beside a path not in `skills.json` are left alone.
+A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>` folder beside a path in `skills.json`. Every `setup` and `update` first, even when npm install then fails or the version is unchanged, puts the last modified `-old-` folder back at the path when nothing is there, and deletes the other `-old-` folders beside it. A folder put back is then treated like any recorded copy: replaced and listed under `overwritten` if it changed and a declared Skill uses its path, listed under `kept` if it changed and no declared Skill does. The output lists the folders under `skills.leftovers`, as `restore` and `delete`, and `--dry-run` lists them and the plan that follows without changing anything. Folders beside a path not in `skills.json` are left alone, and a `.<name>-new-<uuid>` folder is deleted only when a sync places or removes that path.
 
 ## update
 

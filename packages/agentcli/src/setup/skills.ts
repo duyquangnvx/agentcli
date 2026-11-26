@@ -271,12 +271,11 @@ export interface Leftovers {
 export const NO_LEFTOVERS: Leftovers = { restore: [], delete: [] };
 
 const leftoversAt = async (target: string): Promise<Leftovers> => {
-  const staged = await siblingsOf(target, "new");
   const asides = await siblingsOf(target, "old");
   const aside = (await exists(target)) ? undefined : await lastModifiedOf(asides);
   return {
     restore: aside === undefined ? [] : [{ aside, path: target }],
-    delete: [...staged, ...asides.filter((path) => path !== aside)],
+    delete: asides.filter((path) => path !== aside),
   };
 };
 
