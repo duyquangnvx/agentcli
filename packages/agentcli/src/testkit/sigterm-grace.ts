@@ -35,6 +35,18 @@ export const neverReadyWithin = (deadlineMs: number): SigtermFinding => ({
   actual: `never signalled ready within ${deadlineMs} ms; killed`,
 });
 
+export const killedWithoutSigterm = (
+  deadlineMs: number,
+  exitCode: number | undefined,
+): SigtermFinding => ({
+  check: "sigterm-grace",
+  expected: `exits within ${deadlineMs} ms`,
+  actual:
+    exitCode === undefined
+      ? `still running at the ${deadlineMs} ms deadline, before SIGTERM was sent; killed`
+      : `exit code ${exitCode}, but its stdout or stderr stayed open until the ${deadlineMs} ms deadline; killed`,
+});
+
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",
   expected: `exits within ${KILL_AFTER_SIGTERM_MS} ms after SIGTERM`,
@@ -52,9 +64,6 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
   const fail = (expected: string, actual: string): SigtermFinding[] => [
     { check: "sigterm-grace", expected, actual },
   ];
-  if (signalled.readyMs === undefined) {
-    return fail(NEVER_READY, `never signalled ready; exit code ${signalled.exitCode}`);
-  }
   if (own.signal === undefined && own.exitCode === SIGTERM_EXIT_CODE) {
     return fail(
       `an exit code other than ${SIGTERM_EXIT_CODE} when no signal is sent`,
