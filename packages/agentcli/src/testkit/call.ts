@@ -55,10 +55,13 @@ export type Call =
       readonly kind: "killed";
       readonly argv: readonly string[];
       readonly signalledReady: boolean;
+      readonly sigtermSent: boolean;
+      readonly exitCode?: number;
     }
   | { readonly kind: "overflowed"; readonly argv: readonly string[]; readonly stream: Stream };
 
 export type Exited = Extract<Call, { kind: "exited" }>;
+export type Killed = Extract<Call, { kind: "killed" }>;
 
 export interface Spawner {
   readonly command: readonly string[];
@@ -156,6 +159,16 @@ export async function call(
     throw cannotRun(error);
   }
   const pipes = pipesOf(child, file);
+  let outputsOpen = 2;
+  const dropReadyOnceDone = () => {
+    if (exit !== undefined && outputsOpen === 0) pipes.ready.destroy();
+  };
+  for (const output of [pipes.stdout, pipes.stderr]) {
+    output.once("close", () => {
+      outputsOpen -= 1;
+      dropReadyOnceDone();
+    });
+  }
   if (condition === "stdout-closed") pipes.stdout.destroy();
   if (condition === "stderr-closed") pipes.stderr.destroy();
   if (closes) pipes.stdin?.destroy();
@@ -166,8 +179,7 @@ export async function call(
   let exit: Exit | undefined;
   child.on("exit", (code, signal) => {
     exit = { code, signal, at: performance.now() };
-    // Node reads a readiness byte written before the exit in the poll phase that reports the exit, so fd 3 is dropped once that phase ends: a grandchild may hold it open for good.
-    setImmediate(() => ready.destroy());
+    dropReadyOnceDone();
   });
   let closed = false;
   const closing = new Promise<Ending>((resolve) => {
@@ -225,10 +237,10 @@ export async function call(
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-        return { kind: "killed", argv, signalledReady: readyAt !== undefined };
+        return killed(argv, readyAt, sigterm.sentAt(), exit);
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
-        return { kind: "killed", argv, signalledReady: readyAt !== undefined };
+        return killed(argv, readyAt, sigterm.sentAt(), exit);
       case "overflowed":
         await stopGroup(group, gone);
         return { kind: "overflowed", argv, stream: ending.stream };
@@ -256,6 +268,24 @@ function pipesOf(child: ChildProcess, file: string): Pipes {
   return { stdin, stdout, stderr, ready };
 }
 
+function killed(
+  argv: readonly string[],
+  readyAt: number | undefined,
+  sigtermAt: number | undefined,
+  exit: Exit | undefined,
+): Killed {
+  return {
+    kind: "killed",
+    argv,
+    signalledReady: readyAt !== undefined,
+    sigtermSent: sigtermAt !== undefined,
+    ...(exit === undefined ? {} : { exitCode: exitCodeOf(exit) }),
+  };
+}
+
+const exitCodeOf = ({ code, signal }: Exit): number =>
+  code ?? SIGNAL_EXIT_BASE + signalNumber(signal);
+
 function exited(
   argv: readonly string[],
   { code, signal, at }: Exit,
@@ -267,7 +297,7 @@ function exited(
   return {
     kind: "exited",
     argv,
-    exitCode: code ?? SIGNAL_EXIT_BASE + signalNumber(signal),
+    exitCode: exitCodeOf({ code, signal, at }),
     stdout,
     stderr,
     ...(signal === null ? {} : { signal }),

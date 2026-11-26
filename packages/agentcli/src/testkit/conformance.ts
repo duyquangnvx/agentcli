@@ -8,6 +8,7 @@ import {
   CALL_DEADLINE_MS,
   call,
   type Exited,
+  type Killed,
   OUTPUT_LIMIT_BYTES,
   resolveExecutable,
   type Spawner,
@@ -29,6 +30,7 @@ import {
 import {
   afterSigterm,
   KILL_AFTER_SIGTERM_MS,
+  killedWithoutSigterm,
   neverReadyWithin,
   outlivesSigterm,
   SIGTERM_AFTER_MS,
@@ -199,22 +201,22 @@ async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
   });
   switch (c.kind) {
     case "exited":
-      return c.readyMs !== undefined && c.afterSigtermMs === undefined
+      return c.afterSigtermMs === undefined
         ? { ran: [], failures: [] }
         : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
     case "killed":
       return {
         ran: ["sigterm-grace"],
-        failures: [
-          {
-            ...(c.signalledReady ? stillRunning() : neverReadyWithin(CALL_DEADLINE_MS)),
-            argv: c.argv,
-          },
-        ],
+        failures: [{ ...killedFinding(c), argv: c.argv }],
       };
     case "overflowed":
       return judgeLimits(c);
   }
+}
+
+function killedFinding(c: Killed): Omit<Failure, "argv"> {
+  if (!c.signalledReady) return neverReadyWithin(CALL_DEADLINE_MS);
+  return c.sigtermSent ? stillRunning() : killedWithoutSigterm(CALL_DEADLINE_MS, c.exitCode);
 }
 
 function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {

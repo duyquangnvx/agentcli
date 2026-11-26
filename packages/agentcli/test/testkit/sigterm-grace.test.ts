@@ -277,9 +277,9 @@ test(
 );
 
 test(
-  "a signalled call that exits without signalling ready fails sigterm-grace",
+  "a signalled call that exits by itself without signalling ready gives no verdict",
   async ({ at }) => {
-    const { failures } = await check(
+    const { ran, failures } = await check(
       at,
       `const ENDED = LOG + ".ended";
 if (!existsSync(ENDED)) ready();
@@ -289,14 +289,8 @@ setTimeout(() => {
 }, 3500);`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
-    expect(failures).toEqual([
-      {
-        check: "sigterm-grace",
-        argv: SHOW,
-        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
-        actual: "never signalled ready; exit code 0",
-      },
-    ]);
+    expect(failures).toEqual([]);
+    expect(ran).not.toContain("sigterm-grace");
   },
   SPAWN_TEST_MS,
 );
@@ -317,9 +311,9 @@ setTimeout(() => out("{}"), 3500);`,
 );
 
 test(
-  "a signalled call that never signals ready fails as never ready, though its own call exited 143 with no signal",
+  "a signalled call that exits by itself without signalling ready gives no verdict, though its own call exited 143 with no signal",
   async ({ at }) => {
-    const { failures } = await check(
+    const { ran, failures } = await check(
       at,
       `const ENDED = LOG + ".ended";
 if (!existsSync(ENDED)) ready();
@@ -331,15 +325,8 @@ setTimeout(() => {
 }, 3200);`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
-    const sigtermGrace = failures.filter((f) => f.check === "sigterm-grace");
-    expect(sigtermGrace).toEqual([
-      {
-        check: "sigterm-grace",
-        argv: SHOW,
-        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
-        actual: "never signalled ready; exit code 143",
-      },
-    ]);
+    expect(failures.filter((f) => f.check === "sigterm-grace")).toEqual([]);
+    expect(ran).not.toContain("sigterm-grace");
   },
   SPAWN_TEST_MS,
 );
@@ -399,6 +386,38 @@ else run();`,
         argv: ["make", "--dry-run"],
         expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
         actual: "never signalled ready within 10000 ms; killed",
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "a signalled call that signals ready, then exits 0 while a grandchild holds its stdout, is reported as such, not as past a SIGTERM never sent",
+  async ({ at }) => {
+    const { failures } = await check(
+      at,
+      `const ENDED = LOG + ".ended";
+ready();
+if (existsSync(ENDED)) {
+  const { spawn } = await import("node:child_process");
+  spawn("sleep", ["60"], { stdio: ["ignore", "inherit", "ignore"] }).unref();
+  process.exit(0);
+} else {
+  setTimeout(() => {
+    out("{}");
+    appendFileSync(ENDED, "");
+  }, 3500);
+}`,
+      { schema: MAKE_ONLY, signalsReady: false },
+    );
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: ["make", "--dry-run"],
+        expected: "exits within 10000 ms",
+        actual:
+          "exit code 0, but its stdout or stderr stayed open until the 10000 ms deadline; killed",
       },
     ]);
   },

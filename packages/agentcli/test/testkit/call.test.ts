@@ -57,6 +57,19 @@ process.exit(0);`,
 });
 
 testWithTestkit(
+  "a readiness byte a grandchild holding stdout and fd 3 writes after the CLI exited still counts as ready",
+  async () => {
+    const c = await withScript(
+      `( sleep 0.3; printf '\\n' >&3; sleep 0.3 ) </dev/null 2>/dev/null &
+exit 0
+`,
+      (spawner) => call({ ...spawner, command: [SHELL, ...spawner.command.slice(1)] }, ["show"]),
+    );
+    expect(c).toMatchObject({ kind: "exited", exitCode: 0, readyMs: expect.any(Number) });
+  },
+);
+
+testWithTestkit(
   "a readiness byte that arrives after the deadline arms no timer once the call returns",
   async () => {
     const c = await withScript(
