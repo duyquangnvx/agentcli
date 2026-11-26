@@ -18,6 +18,7 @@ import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
+  isInstall,
   type Machine,
   machine,
   OLD,
@@ -341,4 +342,23 @@ test("setup --dry-run after a stop with the new copy placed but not recorded pla
   expect(r.error).toBeUndefined();
   expect(planned.data).toMatchObject({ skills: { overwritten: [] } });
   expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+});
+
+test("setup --dry-run and setup refuse to resume an adoption whose copy a second stopped run left moved aside and someone changed, before putting it back or installing", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await stopAt(m, (_, to) => isMoveToBackup(to, m));
+  const aside = join(m.home, ".agents/skills/.tool-old-0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f");
+  await rename(m.copyOf("tool"), aside);
+  await writeFile(join(aside, "notes.md"), "my own notes");
+  const installsBefore = m.calls.filter(isInstall).length;
+
+  for (const args of [["setup", "--dry-run"], ["setup"]]) {
+    const r = await runOn(m, args);
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  }
+  expect(m.calls.filter(isInstall).length).toBe(installsBefore);
+  expect(await skillText(aside)).toBe(OLD);
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual([basename(aside)]);
 });
