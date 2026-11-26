@@ -22,6 +22,7 @@ import {
   cliOf,
   isGone,
   isInstall,
+  type Machine,
   machine,
   npmFailure,
   readJson,
@@ -284,6 +285,81 @@ testWithPhysicalSymlinks(
     expect((await readdir(links)).toSorted()).toEqual(["alias", "tool"]);
   },
 );
+
+testWithPhysicalSymlinks(
+  "update --dry-run and update refuse a link through a symlink inside the copy that leads elsewhere, both left moved aside, before putting either back or installing",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const links = join(m.home, ".claude/skills");
+    const elsewhere = join(m.home, "elsewhere/deep");
+    await mkdir(elsewhere, { recursive: true });
+    await symlink(elsewhere, join(m.copyOf("tool"), "alias"), "dir");
+    await rm(m.linkOf("tool"));
+    await symlink("../../.agents/skills/tool/alias/..", m.linkOf("tool"), "dir");
+    const copyAside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+    const linkAside = join(links, `.tool-old-${LEFT}`);
+    await rename(m.copyOf("tool"), copyAside);
+    await rename(m.linkOf("tool"), linkAside);
+    m.release("1.1.0", [SKILL]);
+    const installsBefore = m.calls.filter(isInstall).length;
+
+    for (const args of [["update", "--dry-run"], ["update"]]) {
+      const r = await runOn(m, args);
+      expect(r.error?.code).toBe("SKILL_CONFLICT");
+      expect(r.error?.details).toEqual({ path: m.linkOf("tool") });
+    }
+    expect(m.calls.filter(isInstall).length).toBe(installsBefore);
+    expect(await isGone(m.copyOf("tool"))).toBe(true);
+    expect(await isGone(m.linkOf("tool"))).toBe(true);
+    expect(await skillText(copyAside)).toBe("skill of 1.0.0");
+  },
+);
+
+const chainThroughAlias = async (m: Machine, name: string): Promise<void> => {
+  const links = join(m.home, ".claude/skills");
+  await symlink(`../../.agents/skills/${name}`, join(links, "alias"), "dir");
+  await rm(m.linkOf(name));
+  await symlink("alias", m.linkOf(name), "dir");
+  await rename(m.copyOf(name), join(m.home, `.agents/skills/.${name}-old-${LEFT}`));
+  await rename(m.linkOf(name), join(links, `.${name}-old-${LEFT}`));
+};
+
+test("update puts back a declared Skill's copy and its link through another link to it, both left moved aside, as --dry-run says", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await chainThroughAlias(m, "tool");
+  m.release("1.1.0", [SKILL]);
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({ skills: { overwritten: [] } });
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("update removes a dropped Skill's link through another link to its copy, both left moved aside, as --dry-run says", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  await chainThroughAlias(m, "tracker-old");
+  m.release("2.0.0", V2);
+  const expected = {
+    skills: {
+      remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
+      kept: [],
+    },
+  };
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject(expected);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject(expected);
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
+});
 
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
