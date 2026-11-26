@@ -1,4 +1,5 @@
 import { CliError } from "../index.ts";
+import { frameworkError } from "../internal/errors.ts";
 
 export const SETUP_ERRORS = {
   NPM_FAILED: {
@@ -122,3 +123,13 @@ export const recordInvalid = (path: string, cliName: string, reason: string): Cl
     hint: `inspect \`${path}\` and the paths it names: once none of them is in use, move the file aside and re-run \`${cliName} setup\``,
     details: { path },
   });
+
+export const claudeConfigInCopies = (): CliError =>
+  frameworkError(
+    "ENV_INVALID",
+    "Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder is ~/.agents/skills, where the Skills are copied, or lies inside it.",
+    {
+      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder lies outside ~/.agents/skills, and re-run.",
+      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
+    },
+  );
