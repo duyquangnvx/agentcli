@@ -1,89 +1,112 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { closeSync, openSync } from "node:fs";
-import { Readable } from "node:stream";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
-import { testWithDevNull, testWithSignals } from "./platform.ts";
+import { testWithSignals } from "./platform.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));
-const READY_FD = 3;
-const UNOPENED_FD = "1000";
 
-function run(argv: readonly string[], readyFd: string) {
+function run(argv: readonly string[], readySocket: string) {
   const child = spawn(process.execPath, [fixture, ...argv], {
-    stdio: ["ignore", "pipe", "pipe", "pipe"],
-    env: { ...process.env, AGENTCLI_READY_FD: readyFd },
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, AGENTCLI_READY_SOCKET: readySocket },
   });
-  const [, stdout, stderr, ready] = child.stdio;
-  if (!(stdout instanceof Readable && stderr instanceof Readable && ready instanceof Readable)) {
-    throw new Error("Expected readable pipes at fds 1, 2 and 3.");
-  }
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
     (resolve, reject) => {
       child.on("error", reject);
       child.on("exit", (code, signal) => resolve({ code, signal }));
     },
   );
-  return { child, ready: text(ready), stdout: text(stdout), stderr: text(stderr), exited };
+  let logged = "";
+  const waiting: { line: string; resolve: () => void }[] = [];
+  child.stderr.on("data", (chunk: Buffer) => {
+    logged += chunk.toString("utf8");
+    for (const each of waiting) if (logged.includes(each.line)) each.resolve();
+  });
+  const logs = (line: string) =>
+    new Promise<void>((resolve) => {
+      if (logged.includes(line)) resolve();
+      else waiting.push({ line, resolve });
+    });
+  return { child, stdout: text(child.stdout), stderr: text(child.stderr), exited, logs };
+}
+
+async function listening() {
+  const dir = await mkdtemp(join(tmpdir(), "ready-"));
+  const path = join(dir, "s");
+  const received: string[] = [];
+  let connected: (payload: string) => void = () => undefined;
+  const first = new Promise<string>((resolve) => {
+    connected = resolve;
+  });
+  const server = createServer((socket: Socket) => {
+    const index = received.push("") - 1;
+    socket.on("data", (chunk: Buffer) => {
+      received[index] += chunk.toString("utf8");
+    });
+    socket.on("end", () => connected(received[index] ?? ""));
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return {
+    path,
+    received,
+    first,
+    close: async () => {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 testWithSignals(
-  "main writes one newline to AGENTCLI_READY_FD once its SIGTERM handler is installed, then closes it and unsets the variable",
+  "main sends one newline to AGENTCLI_READY_SOCKET once its SIGTERM handler is installed, and unsets the variable",
   async () => {
-    const call = run(["ready-env"], String(READY_FD));
-    expect(await call.ready).toBe("\n");
-    call.child.kill("SIGTERM");
-    expect(await call.exited).toEqual({ code: 143, signal: null });
-    expect(await call.stderr).toMatch(/^AGENTCLI_READY_FD is unset\n/);
+    const ready = await listening();
+    try {
+      const call = run(["ready-env"], ready.path);
+      expect(await ready.first).toBe("\n");
+      await call.logs("AGENTCLI_READY_SOCKET is unset\n");
+      call.child.kill("SIGTERM");
+      expect(await call.exited).toEqual({ code: 143, signal: null });
+      expect(await call.stderr).toMatch(/^AGENTCLI_READY_SOCKET is unset\n/);
+      expect(ready.received).toEqual(["\n"]);
+    } finally {
+      await ready.close();
+    }
   },
 );
 
-test.each(["x", "-1", "3.5", "", " 3", "0", "1", "2", "2147483648"])(
-  "AGENTCLI_READY_FD=%j fails ENV_INVALID",
+test.each(["", "ready.sock", "./ready.sock"])(
+  "AGENTCLI_READY_SOCKET=%j, not an absolute path, fails ENV_INVALID with stdout and stderr intact",
   async (value) => {
     const call = run(["echo", "--text", "hi"], value);
     expect(await call.exited).toEqual({ code: 2, signal: null });
     expect(await call.stdout).toBe("");
     expect(await call.stderr).toMatch(
-      /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD is .*, not a file descriptor from 3 to 2147483647/,
+      /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_SOCKET is .*, not an absolute path to a socket\."/,
     );
   },
 );
 
-test("an AGENTCLI_READY_FD that can be neither written nor closed fails ENV_INVALID, naming both failures", async () => {
-  const call = run(["echo", "--text", "hi"], UNOPENED_FD);
-  expect(await call.exited).toEqual({ code: 2, signal: null });
-  expect(await call.stdout).toBe("");
-  expect(await call.stderr).toMatch(
-    /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_FD names file descriptor 1000, which could not be written: [^"]*write; then [^"]*close"/,
-  );
-});
-
-const hookFixture = fileURLToPath(new URL("./fixtures/ready-hook-cli.ts", import.meta.url));
-
-testWithDevNull(
-  "an AGENTCLI_READY_FD that cannot be written is closed before onRunEnd runs",
+testWithSignals(
+  "an AGENTCLI_READY_SOCKET nothing listens on fails ENV_INVALID with stdout and stderr intact",
   async () => {
-    const devNull = openSync("/dev/null", "r");
+    const dir = await mkdtemp(join(tmpdir(), "ready-"));
     try {
-      const child = spawn(process.execPath, [hookFixture, "echo", "--text", "hi"], {
-        stdio: ["ignore", "pipe", "pipe", devNull],
-        env: { ...process.env, AGENTCLI_READY_FD: String(READY_FD) },
-      });
-      const [, , pipe] = child.stdio;
-      if (!(pipe instanceof Readable)) throw new Error("Expected a readable pipe at fd 2.");
-      const stderr = text(pipe);
-      const [code]: readonly unknown[] = await once(child, "exit");
-      expect(code).toBe(2);
-      const lines = (await stderr).trimEnd().split("\n");
-      expect(lines[0]).toBe(`fd ${READY_FD} is closed`);
-      expect(lines.at(-1)).toMatch(/^\{"error":\{"code":"ENV_INVALID"/);
+      const call = run(["echo", "--text", "hi"], join(dir, "gone"));
+      expect(await call.exited).toEqual({ code: 2, signal: null });
+      expect(await call.stdout).toBe("");
+      expect(await call.stderr).toMatch(
+        /^\{"error":\{"code":"ENV_INVALID","message":"AGENTCLI_READY_SOCKET names [^"]*gone, which could not be reached: /,
+      );
     } finally {
-      closeSync(devNull);
+      await rm(dir, { recursive: true, force: true });
     }
   },
 );

@@ -74,6 +74,26 @@ test(
   SPAWN_TEST_MS,
 );
 
+const tsx = fileURLToPath(new URL("../../../../node_modules/.bin/tsx", import.meta.url));
+
+test(
+  "a CLI on the kernel run through the tsx launcher signals ready through it and passes sigterm-grace",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "testkit-tsx-"));
+    try {
+      const { ran, failures } = await checkConformance({
+        command: [tsx, slowCli],
+        env: { SLOW_CLI_TRACE: join(dir, "trace.ndjson") },
+      });
+      expect(failures).toEqual([]);
+      expect(ran).toContain("sigterm-grace");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
 const hookCli = fileURLToPath(new URL("./fixtures/hook-cli.ts", import.meta.url));
 
 test(
@@ -303,11 +323,11 @@ setTimeout(() => {
 );
 
 test(
-  "a call that writes something other than a newline on AGENTCLI_READY_FD is not ready, so not picked for sigterm-grace",
+  "a call that sends something other than a newline to AGENTCLI_READY_SOCKET is not ready, so not picked for sigterm-grace",
   async ({ at }) => {
     const { ran, failures } = await check(
       at,
-      `writeSync(Number(process.env.AGENTCLI_READY_FD), "not a newline");
+      `send("not a newline");
 setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
@@ -391,7 +411,8 @@ else run();`,
       {
         check: "sigterm-grace",
         argv: ["make", "--dry-run"],
-        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
+        expected:
+          "a readiness signal on AGENTCLI_READY_SOCKET, then an exit of its own after SIGTERM",
         actual: "never signalled ready within 10000 ms; killed",
       },
     ]);
@@ -405,12 +426,12 @@ test(
     const { failures } = await check(
       at,
       `const ENDED = LOG + ".ended";
-ready();
 if (existsSync(ENDED)) {
   const { spawn } = await import("node:child_process");
   spawn("sleep", ["60"], { stdio: ["ignore", "inherit", "ignore"] }).unref();
-  process.exit(0);
+  send("\\n", () => process.exit(0));
 } else {
+  ready();
   setTimeout(() => {
     out("{}");
     appendFileSync(ENDED, "");

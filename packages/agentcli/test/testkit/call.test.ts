@@ -10,7 +10,6 @@ import { expect } from "vitest";
 import { call, type Spawner } from "../../src/testkit/call.ts";
 import { testWithTestkit } from "../platform.ts";
 
-const QUICK_MS = 5_000;
 const SHELL = "/bin/sh";
 
 const withScript = async <T>(source: string, use: (spawner: Spawner) => Promise<T>) => {
@@ -29,40 +28,31 @@ const withScript = async <T>(source: string, use: (spawner: Spawner) => Promise<
   }
 };
 
-testWithTestkit(
-  "a call that exits 0 while a grandchild still holds fd 3 is reported as exited",
-  async () => {
-    const started = performance.now();
-    const c = await withScript(
-      `sleep 60 </dev/null >/dev/null 2>&1 &
-echo '{}'
-`,
-      (spawner) => call({ ...spawner, command: [SHELL, ...spawner.command.slice(1)] }, ["show"]),
-    );
-    expect(c).toMatchObject({ kind: "exited", exitCode: 0 });
-    expect(performance.now() - started).toBeLessThan(QUICK_MS);
-  },
-  QUICK_MS * 2,
-);
-
-testWithTestkit("a readiness byte written just before exit still counts as ready", async () => {
+testWithTestkit("a readiness byte sent just before exit still counts as ready", async () => {
   const c = await withScript(
-    `import { writeSync } from "node:fs";
-writeSync(3, "\\n");
-process.exit(0);`,
+    `import { createConnection } from "node:net";
+createConnection(process.env.AGENTCLI_READY_SOCKET).end("\\n", () => process.exit(0));`,
     (spawner) => call(spawner, ["show"]),
   );
   expect(c).toMatchObject({ kind: "exited", readyMs: expect.any(Number) });
 });
 
 testWithTestkit(
-  "a readiness byte a grandchild holding stdout and fd 3 writes after the CLI exited still counts as ready",
+  "a readiness byte a grandchild holding stdout sends after the CLI exited still counts as ready",
   async () => {
     const c = await withScript(
-      `( sleep 0.3; printf '\\n' >&3; sleep 0.3 ) </dev/null 2>/dev/null &
+      `( sleep 0.3; "$NODE" -e 'require("node:net").createConnection(process.env.AGENTCLI_READY_SOCKET).end("\\n")'; sleep 0.3 ) </dev/null 2>/dev/null &
 exit 0
 `,
-      (spawner) => call({ ...spawner, command: [SHELL, ...spawner.command.slice(1)] }, ["show"]),
+      (spawner) =>
+        call(
+          {
+            ...spawner,
+            command: [SHELL, ...spawner.command.slice(1)],
+            env: { ...spawner.env, NODE: process.execPath },
+          },
+          ["show"],
+        ),
     );
     expect(c).toMatchObject({ kind: "exited", exitCode: 0, readyMs: expect.any(Number) });
   },

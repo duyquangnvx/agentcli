@@ -13,9 +13,9 @@ if (dir === undefined) throw new Error("Expected a scratch folder as the first a
 const script = join(dir, "cli.mjs");
 writeFileSync(
   script,
-  `import { writeSync } from "node:fs";
+  `import { createConnection } from "node:net";
 process.on("SIGTERM", () => {
-  writeSync(3, "\\n");
+  createConnection(process.env.AGENTCLI_READY_SOCKET).end("\\n");
   setTimeout(() => process.exit(143), ${EXIT_AFTER_SIGTERM_MS});
 });
 setInterval(() => {}, ${KEEP_ALIVE_MS});`,

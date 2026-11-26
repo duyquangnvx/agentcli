@@ -27,7 +27,7 @@ export const outlivesSigterm = (c: Call): c is Exited =>
   c.kind === "exited" && c.readyMs !== undefined && c.readyMs >= CANDIDATE_MS;
 
 const NEVER_READY =
-  "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM";
+  "a readiness signal on AGENTCLI_READY_SOCKET, then an exit of its own after SIGTERM";
 
 export const neverReadyWithin = (deadlineMs: number): SigtermFinding => ({
   check: "sigterm-grace",
