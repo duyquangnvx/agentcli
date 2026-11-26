@@ -18,14 +18,16 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
+  claudeConfigNotFolder,
   claudeConfigUnresolvable,
   deniedAsWriteDenied,
   errnoOf,
+  folderInTheWay,
   isNothingThere,
   skillConflict,
   skillMissing,
 } from "./errors.ts";
-import { isWithin, realpathLoose } from "./paths.ts";
+import { inTheWayOf, isWithin, realpathLoose } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
 
 export interface SkillPlace {
@@ -106,15 +108,31 @@ const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<st
   throw new Error(`The Skill links folder ${folder} ${resolved.reason}.`);
 };
 
+const assertNothingInTheWay = async (
+  folder: string,
+  from: LinkFoldersFrom | "copies",
+  cliName: string,
+): Promise<void> => {
+  const shown = from === "CLAUDE_CONFIG_DIR" ? CLAUDE_SKILLS : folder;
+  const absolute = resolve(folder);
+  const inTheWay = await deniedAsWriteDenied(shown, () => inTheWayOf(absolute));
+  if (inTheWay === null) return;
+  if (from === "CLAUDE_CONFIG_DIR" && inTheWay.path !== absolute) throw claudeConfigNotFolder();
+  throw folderInTheWay(inTheWay, cliName);
+};
+
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
   from: LinkFoldersFrom,
+  cliName: string,
 ): Promise<void> {
+  await assertNothingInTheWay(copyRoot, "copies", cliName);
   const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
   const seen = new Map<string, string>();
   for (const folder of folders) {
     const real = await realLinkFolder(folder, from);
+    await assertNothingInTheWay(folder, from, cliName);
     if (isWithin(real, realRoot)) {
       if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigInCopies();
       throw new Error(

@@ -1,5 +1,6 @@
 import { CliError } from "../index.ts";
 import { frameworkError } from "../internal/errors.ts";
+import type { InTheWay } from "./paths.ts";
 
 export const SETUP_ERRORS = {
   NPM_FAILED: {
@@ -19,7 +20,7 @@ export const SETUP_ERRORS = {
   SKILL_CONFLICT: {
     exit: "failure",
     description:
-      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, or the backup of a Skill to adopt would go through something other than a real folder or over something already there; details.path names it.",
+      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, the backup of a Skill to adopt would go through something other than a real folder or over something already there, or the folder the Skills are copied or linked into, or a folder above it, is a file, a dangling symlink or a symlink loop; details.path names it.",
   },
   SKILL_MISSING: {
     exit: "failure",
@@ -118,6 +119,21 @@ export const skillConflict = (path: string, cliName: string): CliError =>
     },
   );
 
+export const folderInTheWay = ({ path, kind }: InTheWay, cliName: string): CliError =>
+  new CliError(
+    "SKILL_CONFLICT",
+    kind === "dangling link"
+      ? `${path} is a symlink to a folder that does not exist, so the Skills folder cannot be made through it.`
+      : `${path} is not a folder, so the Skills folder cannot be made through it.`,
+    {
+      hint:
+        kind === "dangling link"
+          ? `create the folder \`${path}\` points to, or remove the link, then re-run \`${cliName} setup\``
+          : `\`${path}\` is in the way: move it aside, then re-run \`${cliName} setup\``,
+      details: { path },
+    },
+  );
+
 export const recordInvalid = (path: string, cliName: string, reason: string): CliError =>
   new CliError("RECORD_INVALID", `${path} is not a Skills record: ${reason}`, {
     hint: `inspect \`${path}\` and the paths it names: once none of them is in use, move the file aside and re-run \`${cliName} setup\``,
@@ -140,6 +156,16 @@ export const claudeConfigUnresolvable = (reason: string): CliError =>
     `Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder ${reason}.`,
     {
       hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder resolves, and re-run.",
+      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
+    },
+  );
+
+export const claudeConfigNotFolder = (): CliError =>
+  frameworkError(
+    "ENV_INVALID",
+    "Invalid environment variable: CLAUDE_CONFIG_DIR, which is not a folder or lies under something that is not a folder.",
+    {
+      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so it names a folder or a path that does not exist yet, and re-run.",
       details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
     },
   );

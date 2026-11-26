@@ -133,7 +133,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     recorded: SkillsRecord | null,
     resume: Resume = { kind: "check", installedFrom: installedFromIn(packageDir) },
   ): Promise<SkillChanges> => {
-    await assertLinkFolders(folders, copyRoot, linkFoldersFrom(links));
+    await assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
     return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
