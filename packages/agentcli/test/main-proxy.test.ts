@@ -1,13 +1,34 @@
 import http from "node:http";
 
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../src/index.ts";
-
 const LATE_FETCH_MS = 10;
+const WARNING = /HTTPS_PROXY is set but ignored/;
 
 const original = Object.getOwnPropertyDescriptor(http, "setGlobalProxyFromEnv");
+
+class Exited extends Error {}
+
+const stderr: string[] = [];
+
+beforeEach(() => {
+  vi.resetModules();
+  stderr.length = 0;
+  Reflect.deleteProperty(http, "setGlobalProxyFromEnv");
+  vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+  vi.stubEnv("NODE_USE_ENV_PROXY", "");
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+    if (String(chunk)) stderr.push(String(chunk));
+    const callback = rest.find((arg) => typeof arg === "function");
+    if (callback) queueMicrotask(() => callback());
+    return true;
+  });
+  vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  vi.spyOn(process, "exit").mockImplementation(() => {
+    throw new Exited();
+  });
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,9 +38,7 @@ afterEach(() => {
 });
 
 test("the older-Node proxy warning of a request sent after the call ended never follows the Error Line", async () => {
-  Reflect.deleteProperty(http, "setGlobalProxyFromEnv");
-  vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
-  vi.stubEnv("NODE_USE_ENV_PROXY", "");
+  const { createCli, defineCommand } = await import("../src/index.ts");
   let late: Promise<unknown> = Promise.resolve();
   const cli = createCli({
     name: "x",
@@ -42,17 +61,28 @@ test("the older-Node proxy warning of a request sent after the call ended never 
       }),
     },
   });
-  const stderr: string[] = [];
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown, ...rest: unknown[]) => {
-    if (String(chunk)) stderr.push(String(chunk));
-    const callback = rest.find((arg) => typeof arg === "function");
-    if (callback) queueMicrotask(() => callback());
-    return true;
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-  vi.spyOn(process, "exit").mockImplementation((() => undefined) as typeof process.exit);
-  await cli.main(["race"]);
-  await new Promise((resolve) => setTimeout(resolve, LATE_FETCH_MS * 3));
+  await expect(cli.main(["race"])).rejects.toBeInstanceOf(Exited);
   await late;
   expect(stderr.at(-1)).toMatch(/^\{"error":\{"code":"FAILED"/);
+});
+
+test("the older-Node proxy warning of onRunEnd's first request goes to stderr through onRunEnd's log", async () => {
+  const { createCli, defineCommand } = await import("../src/index.ts");
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      get: defineCommand({
+        description: "Get one without a request.",
+        input: z.object({}),
+        examples: [{ input: {} }],
+        run: () => ({ id: 1 }),
+      }),
+    },
+    onRunEnd: async (_run, ctx) => {
+      await ctx.fetch("http://127.0.0.1:9/").catch(() => null);
+    },
+  });
+  await expect(cli.main(["get"])).rejects.toBeInstanceOf(Exited);
+  expect(stderr.filter((line) => WARNING.test(line))).toHaveLength(1);
 });

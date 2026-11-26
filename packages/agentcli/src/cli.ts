@@ -363,7 +363,7 @@ export function createCli(config: CliConfig): Cli {
           clock: host.clock,
           configDir: async () => configDir(cli, await envSource(host.env, host.envFile)),
           log: io.err,
-          fetchUnder: (signal) => createFetch(send, signal, cli),
+          fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
           measure: host.waitClock,
           budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, graceLeftMs())),
         },

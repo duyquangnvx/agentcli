@@ -83,14 +83,27 @@ function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): S
 
 // undici rejects a network failure as a TypeError whose cause holds the socket error.
 const isNetworkError = (error: unknown): error is TypeError =>
-  error instanceof TypeError && error.cause !== undefined;
+  error instanceof TypeError && causeOf(error) !== undefined;
 
 const MAX_CAUSE_DEPTH = 8;
 
-const codeOf = (layer: object): string | undefined =>
-  "code" in layer && typeof layer.code === "string" ? layer.code : undefined;
+function codeOf(layer: object): string | undefined {
+  try {
+    return "code" in layer && typeof layer.code === "string" ? layer.code : undefined;
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a code getter threw, and its error may quote the URL, so it is dropped and the walk ends
+  } catch {
+    return undefined;
+  }
+}
 
-const causeOf = (layer: object): unknown => ("cause" in layer ? layer.cause : undefined);
+function causeOf(layer: object): unknown {
+  try {
+    return "cause" in layer ? layer.cause : undefined;
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a cause getter threw, and its error may quote the URL, so it is dropped and the walk ends
+  } catch {
+    return undefined;
+  }
+}
 
 function codesAlongCauseChain(error: unknown): readonly string[] {
   const codes: string[] = [];

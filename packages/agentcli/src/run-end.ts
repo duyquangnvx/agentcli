@@ -39,7 +39,7 @@ export interface RunEndHost {
   readonly clock: Clock;
   readonly configDir: () => Promise<string>;
   readonly log: (message: string) => void;
-  readonly fetchUnder: (signal: AbortSignal) => CtxFetch;
+  readonly fetchUnder: (signal: AbortSignal, log: (message: string) => void) => CtxFetch;
   readonly measure: Clock;
   readonly budgetMs: number;
 }
@@ -89,7 +89,7 @@ export async function reportRunEnd(
   const overran = () => log(`onRunEnd did not end within ${budgetMs} ms; moving on.`);
   const deadline = new AbortController();
   const { signal } = deadline;
-  const send = host.fetchUnder(signal);
+  const send = host.fetchUnder(signal, log);
   let running = 0;
   const fetch: CtxFetch = (input, init) => {
     running += 1;
