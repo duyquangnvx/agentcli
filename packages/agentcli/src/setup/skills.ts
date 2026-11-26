@@ -13,7 +13,7 @@ import {
   symlink,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
 import {
@@ -25,7 +25,7 @@ import {
   skillConflict,
   skillMissing,
 } from "./errors.ts";
-import { isWithin, realpathLoose, TooManySymlinksError } from "./paths.ts";
+import { isWithin, realpathLoose } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
 
 export interface SkillPlace {
@@ -45,7 +45,7 @@ export interface SkillEnv {
   readonly CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
-export const homeOf = (env: SkillEnv): string => env.HOME || homedir();
+export const homeOf = (env: SkillEnv): string => resolve(env.HOME || homedir());
 
 export const copyRootOf = (home: string): string => join(home, ".agents", "skills");
 
@@ -77,14 +77,29 @@ export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFolde
 
 const CLAUDE_SKILLS = "$CLAUDE_CONFIG_DIR/skills";
 
-const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<string> => {
-  if (from === "links") return deniedAsWriteDenied(folder, () => realpathLoose(folder));
+type ResolvedFolder =
+  | { readonly kind: "path"; readonly path: string }
+  | { readonly kind: "too many symlinks" };
+
+const resolvedFolder = async (folder: string): Promise<ResolvedFolder> => {
   try {
-    return await deniedAsWriteDenied(CLAUDE_SKILLS, () => realpathLoose(folder));
+    return { kind: "path", path: await realpath(folder) };
   } catch (error) {
-    if (error instanceof TooManySymlinksError) throw claudeConfigTooManySymlinks();
-    throw error;
+    if (errnoOf(error) === "ELOOP") return { kind: "too many symlinks" };
+    if (!isNothingThere(error)) throw error;
   }
+  return { kind: "path", path: await realpathLoose(folder) };
+};
+
+const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<string> => {
+  const resolved = await deniedAsWriteDenied(from === "links" ? folder : CLAUDE_SKILLS, () =>
+    resolvedFolder(folder),
+  );
+  if (resolved.kind === "path") return resolved.path;
+  if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigTooManySymlinks();
+  throw new Error(
+    `The Skill links folder ${folder} is reached through too many symlinks or a symlink loop.`,
+  );
 };
 
 export async function assertLinkFolders(

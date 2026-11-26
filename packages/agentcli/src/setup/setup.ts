@@ -123,7 +123,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   const home = homeOf(env);
   const copyRoot = copyRootOf(home);
   const folders = linkFoldersOf(links, env, home);
-  const config = configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
+  const config = configDir(cli, { HOME: home, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
   const recordPath = recordPathIn(config);
   const backupRoot = backupRootIn(config);
   const record = () => readRecord(recordPath, cli.name, copyRoot);

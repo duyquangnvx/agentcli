@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, realpath, symlink } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -22,34 +22,36 @@ test.each([
 
 const symlinkedIntoCopy = async (subfolder: "exists" | "first setup") => {
   const m = subfolder === "exists" ? await setUpAt("1.0.0", [SKILL]) : await machine();
-  const target = join(m.copyOf("tool"), "sub");
-  if (subfolder === "exists") await mkdir(target);
+  const target = subfolder === "exists" ? join(m.copyOf("tool"), "sub") : m.copyOf("other");
+  await mkdir(subfolder === "exists" ? join(target, "skills") : target, { recursive: true });
   const elsewhere = join(m.root, "elsewhere");
   await mkdir(elsewhere);
-  await symlink(target, join(elsewhere, "skills"), "dir");
+  await symlink(target, join(elsewhere, "into"), "dir");
+  const config = subfolder === "exists" ? join(elsewhere, "into") : join(elsewhere, "into", "sub");
   const installs = m.calls.filter(isInstall).length;
   const before = subfolder === "exists" ? await readFile(m.recordPath, "utf8") : null;
   const unchanged = async () => {
     expect(m.calls.filter(isInstall)).toHaveLength(installs);
     if (before === null) {
-      expect(await isGone(join(m.home, ".agents"))).toBe(true);
+      expect(await readdir(join(m.home, ".agents", "skills"))).toEqual(["other"]);
+      expect(await readdir(m.copyOf("other"))).toEqual([]);
       expect(await isGone(m.recordPath)).toBe(true);
     } else {
       expect(await readFile(m.recordPath, "utf8")).toBe(before);
-      expect(await readdir(m.copyOf("tool"))).toEqual(["SKILL.md", "sub"]);
+      expect(await readdir(join(m.copyOf("tool"), "sub", "skills"))).toEqual([]);
     }
   };
-  return { m, elsewhere, unchanged };
+  return { m, elsewhere, config, unchanged };
 };
 
 test.each(["exists", "first setup"] as const)(
-  "setup refuses a CLAUDE_CONFIG_DIR whose skills folder is a symlink into a Skill copy (subfolder %s) as ENV_INVALID, and changes nothing",
+  "setup refuses a CLAUDE_CONFIG_DIR whose skills folder is reached through a symlink into a Skill copy (%s) as ENV_INVALID, and changes nothing",
   async (subfolder) => {
-    const { m, elsewhere, unchanged } = await symlinkedIntoCopy(subfolder);
+    const { m, elsewhere, config, unchanged } = await symlinkedIntoCopy(subfolder);
     m.release("1.1.0", [SKILL]);
     const r = await runOn(m, ["setup"], {}, await m.npxCache(), {
       ...m.env,
-      CLAUDE_CONFIG_DIR: elsewhere,
+      CLAUDE_CONFIG_DIR: config,
     });
     expect(r.exitCode).toBe(2);
     expect(r.error?.code).toBe("ENV_INVALID");
@@ -61,11 +63,11 @@ test.each(["exists", "first setup"] as const)(
 );
 
 test.each(["exists", "first setup"] as const)(
-  "setup refuses a links folder that is a symlink into a Skill copy (subfolder %s) as INTERNAL, and changes nothing",
+  "setup refuses a links folder reached through a symlink into a Skill copy (%s) as INTERNAL, and changes nothing",
   async (subfolder) => {
-    const { m, elsewhere, unchanged } = await symlinkedIntoCopy(subfolder);
+    const { m, config, unchanged } = await symlinkedIntoCopy(subfolder);
     m.release("1.1.0", [SKILL]);
-    const folder = join(elsewhere, "skills");
+    const folder = join(config, "skills");
     const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache());
     expect(r.exitCode).toBe(1);
     expect(r.error?.code).toBe("INTERNAL");
@@ -90,27 +92,6 @@ test("setup links relatively from where the links folder really is, when it is r
 // oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it.
 const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
 
-testWithPhysicalSymlinks(
-  "setup and its dry run refuse a CLAUDE_CONFIG_DIR whose skills folder reaches a Skill copy through a symlink before a .., never printing its value",
-  async () => {
-    const m = await machine();
-    const elsewhere = join(m.root, "elsewhere");
-    await mkdir(elsewhere);
-    await symlink(join(m.copyOf("other"), "extra"), join(elsewhere, "redirect"), "dir");
-    await symlink("redirect/../missing", join(elsewhere, "skills"), "dir");
-    const running = await m.npxCache();
-    for (const argv of [["setup", "--dry-run"], ["setup"]]) {
-      const r = await runOn(m, argv, {}, running, { ...m.env, CLAUDE_CONFIG_DIR: elsewhere });
-      expect(r.exitCode).toBe(2);
-      expect(r.error?.code).toBe("ENV_INVALID");
-      expect(r.stdout + r.stderr).not.toContain(elsewhere);
-    }
-    expect(m.calls.filter(isInstall)).toHaveLength(0);
-    expect(await isGone(join(m.home, ".agents"))).toBe(true);
-    expect(await isGone(m.recordPath)).toBe(true);
-  },
-);
-
 const refusedQuietly = async (
   prepare: (elsewhere: string) => Promise<void>,
   undo: (elsewhere: string) => Promise<void> = async () => {},
@@ -132,11 +113,49 @@ const refusedQuietly = async (
   }
 };
 
-test("setup refuses a CLAUDE_CONFIG_DIR whose skills folder is a symlink loop as ENV_INVALID, never printing its value", async () => {
-  const r = await refusedQuietly((elsewhere) => symlink("skills", join(elsewhere, "skills")));
-  expect(r.error?.code).toBe("ENV_INVALID");
-  expect(r.error?.message).toContain("CLAUDE_CONFIG_DIR");
-  expect(r.error?.message).toContain("too many symlinks");
+const CHAIN_LENGTH = 50;
+
+const chainIn = async (folder: string, end: string): Promise<string> => {
+  for (let i = 1; i <= CHAIN_LENGTH; i += 1) {
+    await symlink(i === CHAIN_LENGTH ? end : `chain-${i + 1}`, join(folder, `chain-${i}`), "dir");
+  }
+  return join(folder, "chain-1");
+};
+
+test.each([
+  ["a symlink loop", (elsewhere: string) => symlink("skills", join(elsewhere, "skills"), "dir")],
+  [
+    `a chain of ${CHAIN_LENGTH} symlinks`,
+    async (elsewhere: string) => {
+      const end = join(elsewhere, "end");
+      await mkdir(end);
+      await symlink(await chainIn(elsewhere, end), join(elsewhere, "skills"), "dir");
+    },
+  ],
+])(
+  "setup refuses a CLAUDE_CONFIG_DIR whose skills folder is reached through %s as ENV_INVALID before npm install, never printing its value",
+  async (_, prepare) => {
+    const r = await refusedQuietly(prepare);
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("ENV_INVALID");
+    expect(r.error?.message).toContain("CLAUDE_CONFIG_DIR");
+    expect(r.error?.message).toContain("too many symlinks or a symlink loop");
+  },
+);
+
+test("setup refuses a links folder reached through a symlink loop as INTERNAL before npm install", async () => {
+  const m = await machine();
+  const elsewhere = join(m.root, "elsewhere");
+  await mkdir(elsewhere);
+  await symlink("skills", join(elsewhere, "skills"), "dir");
+  const folder = join(elsewhere, "skills");
+  const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache());
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toBe(
+    `The Skill links folder ${folder} is reached through too many symlinks or a symlink loop.`,
+  );
+  expect(m.calls.filter(isInstall)).toHaveLength(0);
 });
 
 testDenyingByMode(
@@ -179,3 +198,41 @@ testWithPhysicalSymlinks.each([
     expect(await isGone(m.recordPath)).toBe(true);
   },
 );
+
+testWithPhysicalSymlinks(
+  "update keeps a dropped Skill's link that the Operator pointed at an absolute path through a missing folder",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const jump = join(m.root, "jump");
+    await symlink(m.copyOf("tool"), jump, "dir");
+    await rm(m.linkOf("tool"));
+    await symlink(`${m.root}/missing/../jump`, m.linkOf("tool"), "dir");
+    m.release("2.0.0", []);
+    const r = await runOn(m, ["update"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { kept: [m.linkOf("tool")] } });
+    expect(await readlink(m.linkOf("tool"))).toBe(`${m.root}/missing/../jump`);
+  },
+);
+
+test("setup with a relative HOME judges the links folder from where HOME really is", async () => {
+  const m = await machine();
+  const demo = join(m.root, "demo");
+  const cwd = join(demo, "cwd");
+  await mkdir(cwd, { recursive: true });
+  const before = process.cwd();
+  process.chdir(cwd);
+  try {
+    const folder = join(demo, ".agents", "skills", "nested");
+    const r = await runOn(m, ["setup"], { links: [folder] }, await m.npxCache(), {
+      ...m.env,
+      HOME: "..",
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.error?.code).toBe("INTERNAL");
+    expect(m.calls.filter(isInstall)).toHaveLength(0);
+    expect(await isGone(join(demo, ".agents"))).toBe(true);
+  } finally {
+    process.chdir(before);
+  }
+});

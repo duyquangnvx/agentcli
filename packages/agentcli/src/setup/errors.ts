@@ -137,9 +137,9 @@ export const claudeConfigInCopies = (): CliError =>
 export const claudeConfigTooManySymlinks = (): CliError =>
   frameworkError(
     "ENV_INVALID",
-    "Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder is reached through too many symlinks, more than 40.",
+    "Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder is reached through too many symlinks or a symlink loop.",
     {
-      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder is reached through at most 40 symlinks and none of them loops, and re-run.",
+      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder is reached through fewer symlinks, none of them in a loop, and re-run.",
       details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
     },
   );
