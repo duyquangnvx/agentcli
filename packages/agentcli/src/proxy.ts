@@ -1,6 +1,6 @@
 import http from "node:http";
 
-import { type CliError, errnoOf, frameworkError } from "./errors.ts";
+import { type CliError, frameworkError } from "./errors.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -18,6 +18,36 @@ const PROXY_VARIABLES_BY_SCHEME = [
   ["http_proxy", "HTTP_PROXY"],
 ] as const;
 
+const PROXY_VARIABLES = PROXY_VARIABLES_BY_SCHEME.flat();
+
+const PROXY_SCHEMES = new Set(["http:", "https:"]);
+const FIRST_PRINTABLE = 0x20;
+const DELETE = 0x7f;
+
+const hasControlCharacter = (value: string): boolean =>
+  Array.from(value, (character) => character.charCodeAt(0)).some(
+    (code) => code < FIRST_PRINTABLE || code === DELETE,
+  );
+
+function decodes(component: string): boolean {
+  try {
+    decodeURIComponent(component);
+    return true;
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a URIError only says the component does not decode, and it quotes nothing we report
+  } catch {
+    return false;
+  }
+}
+
+function isProxyUrl(value: string): boolean {
+  if (hasControlCharacter(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return PROXY_SCHEMES.has(url.protocol) && decodes(url.username) && decodes(url.password);
+}
+
+const setProxyVariables = (env: Env): readonly string[] =>
+  PROXY_VARIABLES.filter((name) => env[name]);
+
 const effectiveVariable = (env: Env, names: readonly string[]): string | undefined =>
   names.find((name) => env[name]);
 
@@ -31,28 +61,17 @@ export const isProxyConfigError = (error: unknown): error is CliError =>
 
 const NODE_PROXY_ON = "1";
 
-const isInvalidAlone = (node: ProxyFromEnv, name: string, value: string): boolean => {
-  try {
-    node.setGlobalProxyFromEnv({ [name]: value })();
-    return false;
-  } catch (error) {
-    if (errnoOf(error) !== "ERR_PROXY_INVALID_CONFIG") throw error;
-    return true;
-  }
-};
-
-function invalidProxy(node: ProxyFromEnv, env: Env): CliError {
-  const invalid = proxyVariables(env).filter((name) => isInvalidAlone(node, name, env[name] ?? ""));
-  const named = invalid.join(" and ");
+function invalidProxy(named: readonly string[]): ProxySetup {
+  const names = named.join(" and ");
   const message =
-    invalid.length === 1
-      ? `${named} is not a valid proxy URL.`
-      : `${named} are not valid proxy URLs.`;
+    named.length === 1
+      ? `${names} is not a valid proxy URL.`
+      : `${names} are not valid proxy URLs.`;
   const error = frameworkError("ENV_INVALID", message, {
-    hint: `Set ${named} to a proxy URL such as http://proxy.example.com:8080, or unset it.`,
+    hint: `Set ${names} to a proxy URL such as http://proxy.example.com:8080, or unset it.`,
   });
   proxyConfigErrors.add(error);
-  return error;
+  return { kind: "invalid", error };
 }
 
 type ProxySetup =
@@ -71,12 +90,15 @@ function applyProxy(env: Env, warn: (message: string) => void): ProxySetup {
     );
     return { kind: "ready" };
   }
+  const set = setProxyVariables(env);
+  const invalid = set.filter((name) => !isProxyUrl(env[name] ?? ""));
+  if (invalid.length) return invalidProxy(invalid);
   try {
     http.setGlobalProxyFromEnv(env);
     return { kind: "ready" };
-  } catch (error) {
-    if (errnoOf(error) !== "ERR_PROXY_INVALID_CONFIG") throw error;
-    return { kind: "invalid", error: invalidProxy(http, env) };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- Node's error quotes the proxy URL, which may hold a password, so only the variables are named
+  } catch {
+    return invalidProxy(set);
   }
 }
 

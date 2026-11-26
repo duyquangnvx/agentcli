@@ -53,6 +53,7 @@
           "testWithTestkit",
           "testWithPhysicalSymlinks",
           "testWithProxyFromEnv",
+          "testWithProxyFromEnv.each",
           "testWhereEvalRuns"
         ]
       }

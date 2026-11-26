@@ -13,6 +13,9 @@ import { testWithProxyFromEnv } from "./platform.ts";
 const fixtures = new URL("./fixtures/", import.meta.url);
 const fetchCli = fileURLToPath(new URL("./fixtures/fetch-cli.ts", import.meta.url));
 const certificate = fileURLToPath(new URL("self-signed.crt", fixtures));
+const refusingProxyFromEnv = fileURLToPath(
+  new URL("./fixtures/refusing-proxy-from-env.ts", import.meta.url),
+);
 const withoutProxySupport = fileURLToPath(
   new URL("./fixtures/without-proxy-from-env.ts", import.meta.url),
 );
@@ -118,17 +121,66 @@ testWithProxyFromEnv(
   },
 );
 
+const VALID_PROXY = "http://127.0.0.1:9";
+
+const errorLineOf = (r: Ended) => JSON.parse(r.stderr.trim().split("\n").at(-1) ?? "").error;
+
+testWithProxyFromEnv.each([
+  [
+    "a malformed HTTPS_PROXY beside a valid HTTP_PROXY",
+    { HTTPS_PROXY: `http://${SECRET}@[bad`, HTTP_PROXY: VALID_PROXY },
+    "HTTPS_PROXY is not a valid proxy URL.",
+  ],
+  [
+    "a malformed HTTP_PROXY beside a valid HTTPS_PROXY",
+    { HTTP_PROXY: `http://${SECRET}@[bad`, HTTPS_PROXY: VALID_PROXY },
+    "HTTP_PROXY is not a valid proxy URL.",
+  ],
+  [
+    "HTTP_PROXY=invalid beside a valid HTTPS_PROXY",
+    { HTTP_PROXY: "invalid", HTTPS_PROXY: VALID_PROXY },
+    "HTTP_PROXY is not a valid proxy URL.",
+  ],
+  [
+    "an HTTP_PROXY holding a newline beside a valid HTTPS_PROXY",
+    { HTTP_PROXY: `http://me:${SECRET}@proxy\nexample:8080`, HTTPS_PROXY: VALID_PROXY },
+    "HTTP_PROXY is not a valid proxy URL.",
+  ],
+  [
+    "an HTTP_PROXY holding a newline beside an HTTPS_PROXY whose user name does not decode",
+    {
+      HTTP_PROXY: `http://${SECRET}@proxy\nexample:8080`,
+      HTTPS_PROXY: `http://%ZZ${SECRET}@127.0.0.1:9`,
+    },
+    "HTTPS_PROXY and HTTP_PROXY are not valid proxy URLs.",
+  ],
+  [
+    "HTTP_PROXY=invalid beside an ftp: HTTPS_PROXY",
+    { HTTP_PROXY: "invalid", HTTPS_PROXY: `ftp://${SECRET}@localhost:9` },
+    "HTTPS_PROXY and HTTP_PROXY are not valid proxy URLs.",
+  ],
+])(
+  "%s fails the first request ENV_INVALID naming only the invalid ones, never a value",
+  async (_label, env, message) => {
+    const r = await runCli(["get", "https://localhost:9/"], env);
+    expect(r.exitCode).toBe(2);
+    expect(errorLineOf(r)).toMatchObject({ code: "ENV_INVALID", message });
+    expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
+  },
+);
+
 testWithProxyFromEnv(
-  "an invalid HTTP_PROXY beside a valid HTTPS_PROXY is the only variable the error names",
+  "proxy variables that pass the checks but that Node still refuses fail ENV_INVALID naming every one set",
   async () => {
-    const r = await runCli(["get", "https://localhost:9/"], {
-      HTTP_PROXY: `http://me:${SECRET}@proxy\nexample:8080`,
-      HTTPS_PROXY: "http://127.0.0.1:9",
-    });
-    const error = JSON.parse(r.stderr.trim().split("\n").at(-1) ?? "").error;
-    expect(error).toMatchObject({
+    const r = await runCli(
+      ["get", "https://localhost:9/"],
+      { HTTPS_PROXY: `http://${SECRET}@127.0.0.1:9`, http_proxy: VALID_PROXY },
+      ["--import", refusingProxyFromEnv],
+    );
+    expect(r.exitCode).toBe(2);
+    expect(errorLineOf(r)).toMatchObject({
       code: "ENV_INVALID",
-      message: "HTTP_PROXY is not a valid proxy URL.",
+      message: "HTTPS_PROXY and http_proxy are not valid proxy URLs.",
     });
     expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
   },

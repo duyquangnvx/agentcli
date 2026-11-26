@@ -106,3 +106,32 @@ test("a cause chain that passes through a plain object still reaches the certifi
   });
   expect(r.error?.code).toBe("CONNECTION_NOT_SECURE");
 });
+
+const throwingCause = <T extends object>(layer: T): T =>
+  Object.defineProperty(layer, "cause", {
+    get: () => {
+      throw new Error(`https://api.example.com/me?token=${SECRET}`);
+    },
+  });
+
+test.each([
+  ["the thrown error", () => throwingCause(new TypeError("fetch failed"))],
+  [
+    "a layer under it",
+    () =>
+      new TypeError("fetch failed", {
+        cause: throwingCause(Object.assign(new Error("proxy failed"), { code: "UND_ERR_PRX_TLS" })),
+      }),
+  ],
+])(
+  "a cause getter on %s that throws ends the walk, and what it throws reaches no message",
+  async (_where, thrown) => {
+    const r = await cli.run(["send", "POST"], {
+      fetch: async () => {
+        throw thrown();
+      },
+    });
+    expect(r.exitCode).not.toBe(0);
+    expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET);
+  },
+);
