@@ -405,6 +405,28 @@ test("after a signal, the hook starts only once a Resource created past the grac
   expect([r.exitCode, seen, durationMs]).toEqual([143, true, SLOW_CREATE_MS]);
 });
 
+test("after a signal, a create still running of a resource with no dispose does not delay the hook or the exit", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
+  let calledAfterMs: number | undefined;
+  const hanging = defineResource({ create: () => new Promise<string>(() => undefined) });
+  const cancel = new AbortController();
+  let ended = false;
+  const call = stuckCli(hanging, () => {
+    calledAfterMs = Date.now() - signalledAt;
+  })
+    .run(["wait"], { signal: cancel.signal })
+    .finally(() => {
+      ended = true;
+    });
+  await vi.advanceTimersByTimeAsync(0);
+  const signalledAt = Date.now();
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS);
+  expect(ended).toBe(true);
+  const r = await call;
+  expect([r.exitCode, r.stderr, calledAfterMs]).toEqual([143, "", CANCEL_GRACE_MS]);
+});
+
 const disposingIn = (ms: number) =>
   defineResource({
     create: () => "db",

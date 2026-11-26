@@ -225,8 +225,8 @@ export const siblingOf = (path: string, role: "new" | "old"): string =>
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const stagedPattern = (path: string): RegExp =>
-  new RegExp(`^${escapeRegExp(siblingName(path, "new", ""))}${UUID}$`);
+const siblingPattern = (path: string, role: "new" | "old"): RegExp =>
+  new RegExp(`^${escapeRegExp(siblingName(path, role, ""))}${UUID}$`);
 
 const entriesOf = async (folder: string): Promise<readonly string[]> => {
   try {
@@ -237,15 +237,66 @@ const entriesOf = async (folder: string): Promise<readonly string[]> => {
   }
 };
 
+const siblingsOf = async (target: string, role: "new" | "old"): Promise<readonly string[]> => {
+  const pattern = siblingPattern(target, role);
+  return (await entriesOf(dirname(target)))
+    .filter((entry) => pattern.test(entry))
+    .map((entry) => join(dirname(target), entry));
+};
+
+const removeAll = async (paths: readonly string[]): Promise<void> => {
+  for (const path of paths) await rm(path, { recursive: true, force: true });
+};
+
 export const clearStaged = (target: string): Promise<void> =>
-  deniedAsWriteDenied(dirname(target), async () => {
-    const staged = stagedPattern(target);
-    for (const entry of await entriesOf(dirname(target))) {
-      if (staged.test(entry)) {
-        await rm(join(dirname(target), entry), { recursive: true, force: true });
-      }
-    }
-  });
+  deniedAsWriteDenied(dirname(target), async () => removeAll(await siblingsOf(target, "new")));
+
+const lastModifiedOf = async (paths: readonly string[]): Promise<string | undefined> => {
+  const dated = await Promise.all(
+    paths.map(async (path) => ({ path, mtime: (await lstat(path)).mtimeMs })),
+  );
+  return dated.toSorted((a, b) => b.mtime - a.mtime || (a.path < b.path ? 1 : -1))[0]?.path;
+};
+
+interface Restore {
+  readonly aside: string;
+  readonly path: string;
+}
+
+export interface Leftovers {
+  readonly restore: readonly Restore[];
+  readonly delete: readonly string[];
+}
+
+export const NO_LEFTOVERS: Leftovers = { restore: [], delete: [] };
+
+const leftoversAt = async (target: string): Promise<Leftovers> => {
+  const asides = await siblingsOf(target, "old");
+  const aside = (await exists(target)) ? undefined : await lastModifiedOf(asides);
+  return {
+    restore: aside === undefined ? [] : [{ aside, path: target }],
+    delete: asides.filter((path) => path !== aside),
+  };
+};
+
+export const leftoversOf = async (targets: readonly string[]): Promise<Leftovers> => {
+  const found = await Promise.all(
+    targets.map((target) => deniedAsWriteDenied(dirname(target), () => leftoversAt(target))),
+  );
+  return {
+    restore: found.flatMap(({ restore }) => restore),
+    delete: found.flatMap((leftovers) => leftovers.delete),
+  };
+};
+
+export async function clearLeftovers(leftovers: Leftovers): Promise<void> {
+  for (const { aside, path } of leftovers.restore) {
+    await deniedAsWriteDenied(path, () => rename(aside, path));
+  }
+  for (const path of leftovers.delete) {
+    await deniedAsWriteDenied(path, () => rm(path, { recursive: true, force: true }));
+  }
+}
 
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
   try {

@@ -46,7 +46,7 @@ On a terminal, without `--json`, the same outcomes print as text for a person. T
 
 ## Cancelling a call
 
-SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, each `dispose` given its own 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once.
+SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, their disposes sharing one 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once.
 
 This section holds on POSIX only. On Windows, `child.kill()` ends the process at once (TerminateProcess), with no grace and none of these exit codes.
 
@@ -67,7 +67,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 
 ## Environment
 
-A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file).
+A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file). The framework itself reads `HOME`, `XDG_CONFIG_HOME`, and, under `main()`, the proxy variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, from the process environment only; see [cli.main](create-cli.md#climain).
 
 ## Error Codes
 
@@ -102,9 +102,10 @@ These are the codes the framework raises for every command, and the codes the su
 | `AUTH_REQUIRED` | 5 | `auth` | No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in. |
 | `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
 | `TOKEN_STORE_UNREADABLE` | 1 | `auth`, `login`, `logout`, `status` | A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it. |
-| `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout` | Another call held the token store's lock past the wait, or the wait was cancelled; re-running the same call is safe. |
+| `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout`, `status` | Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe. |
 | `AUTH_PROVIDER_INVALID` | 1 | `auth`, `login` | The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one. |
 | `LOGIN_DENIED` | 1 | `login` | The Operator denied the sign-in at the provider; tell them, and run login again only if they ask. |
+| `LOGIN_CANCELLED` | 1 | `login` | The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in. |
 | `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |
 | `PACKAGE_NOT_FOUND` | 1 | `setup`, `update` | The registry has no such package; details name the package and the registry. |
 | `WRITE_DENIED` | 5 | `setup`, `update` | The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json. |

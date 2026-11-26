@@ -10,6 +10,7 @@ const SPAWNED_SUITES = [
   "packages/agentcli/test/setup/real-npm.test.ts",
   "packages/agentcli/test/setup/cancel.test.ts",
   "packages/agentcli/test/process.test.ts",
+  "packages/agentcli/test/proxy.test.ts",
   "scripts/require-posix-sh.test.ts",
 ];
 // The eval's runs each start the example CLI from source, so they run after the spawned suites rather than beside them.
@@ -17,6 +18,8 @@ const EVAL_RUNS = [
   "packages/eval/test/runs.test.ts",
   "packages/eval/test/probe.test.ts",
   "packages/eval/test/refs.test.ts",
+  "packages/eval/test/ref-cleanup.test.ts",
+  "packages/eval/test/kill.test.ts",
   "packages/eval/test/worktrees.test.ts",
   "packages/eval/test/suite.test.ts",
 ];

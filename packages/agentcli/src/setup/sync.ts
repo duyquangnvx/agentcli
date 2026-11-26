@@ -23,6 +23,9 @@ import {
   type Claim,
   hashOf,
   clearStaged,
+  type Leftovers,
+  leftoversOf,
+  NO_LEFTOVERS,
   discardAside,
   linksTo,
   placeCopy,
@@ -66,6 +69,7 @@ export interface SkillChanges {
   readonly remove: readonly SkillRemoval[];
   readonly kept: readonly string[];
   readonly overwritten: readonly string[];
+  readonly leftovers: Leftovers;
 }
 
 export const SkillChanges: z.ZodType<SkillChanges> = z.object({
@@ -87,6 +91,18 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
   overwritten: z
     .array(z.string())
     .describe("Recorded copies of declared Skills changed since they were written, replaced"),
+  leftovers: z
+    .object({
+      restore: z
+        .array(z.object({ aside: z.string(), path: z.string() }))
+        .describe(
+          "Folders an earlier run moved aside from a recorded path that is now empty, the last modified of each path's, renamed back to it and then treated as the recorded copy",
+        ),
+      delete: z
+        .array(z.string())
+        .describe("The other folders an earlier run moved aside beside recorded paths, deleted"),
+    })
+    .describe("What earlier runs that stopped partway left beside the recorded Skills"),
 });
 
 export const NO_SKILL_CHANGES: SkillChanges = {
@@ -96,6 +112,7 @@ export const NO_SKILL_CHANGES: SkillChanges = {
   remove: [],
   kept: [],
   overwritten: [],
+  leftovers: NO_LEFTOVERS,
 };
 
 const claimOfLink = (copy: string, { hash }: RecordedLink): Claim =>
@@ -117,11 +134,12 @@ const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
 const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
+  readAt: ReadonlyMap<string, string>,
   cliName: string,
 ): Promise<string[]> => {
   const overwritten: string[] = [];
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
-    const standing = await standingAt(path, claims.get(path));
+    const standing = await standingAt(readAt.get(path) ?? path, claims.get(path));
     if (standing === "theirs") throw skillConflict(path, cliName);
     if (standing === "changed") overwritten.push(path);
   }
@@ -236,11 +254,16 @@ const withAdopting = async (
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
+  {
+    cliName,
+    backupRoot,
+    leftovers,
+  }: { readonly cliName: string; readonly backupRoot: string; readonly leftovers: Leftovers },
 ): Promise<SkillChanges> {
   const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
   const claims = new Map([...claimsOf(record), ...adoptions.claims]);
-  const overwritten = await overwrittenOf(declared, claims, cliName);
+  const readAt = new Map(leftovers.restore.map(({ aside, path }) => [path, aside]));
+  const overwritten = await overwrittenOf(declared, claims, readAt, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
@@ -250,7 +273,8 @@ export async function planSync(
     const disposals: (readonly [string, Disposal])[] = [];
     for (const path of unused) {
       const claim = claims.get(path);
-      if (claim !== undefined) disposals.push([path, await disposalOf(path, claim)]);
+      if (claim === undefined) continue;
+      disposals.push([path, await disposalOf(readAt.get(path) ?? path, claim)]);
     }
     const paths = disposals.filter(([, kind]) => kind === "remove").map(([path]) => path);
     if (paths.length > 0) remove.push({ name, paths });
@@ -265,6 +289,7 @@ export async function planSync(
     remove,
     kept,
     overwritten,
+    leftovers,
   };
 }
 
@@ -336,6 +361,9 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
     }),
   ),
 });
+
+export const leftoversIn = (record: SkillsRecord | null): Promise<Leftovers> =>
+  leftoversOf(Object.values(record?.skills ?? {}).flatMap(pathsOf));
 
 export async function applySync(
   changes: SkillChanges,

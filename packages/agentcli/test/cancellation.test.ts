@@ -1,9 +1,16 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand, defineResource } from "../src/index.ts";
+import {
+  type Clock,
+  createCli,
+  defineCommand,
+  defineResource,
+  type Resource,
+} from "../src/index.ts";
 
 const ABORT_GRACE_MS = 2000;
+const DISPOSE_GRACE_MS = 2000;
 const API = "https://api.example.com";
 
 afterEach(() => {
@@ -201,7 +208,7 @@ test("a command that ends on its own within the grace keeps its outcome", async 
   });
 });
 
-test("a create that settles after the grace is disposed, and its logs never follow the call's end", async () => {
+test("a create that settles after the dispose grace is disposed all the same, and its logs never follow the call's end", async () => {
   vi.useFakeTimers();
   const events: string[] = [];
   let finish: (value: string) => void = () => undefined;
@@ -238,9 +245,12 @@ test("a create that settles after the grace is disposed, and its logs never foll
   const call = cli.run(["go"], { signal: cancel.signal });
   await started;
   cancel.abort("SIGTERM");
-  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS);
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS + DISPOSE_GRACE_MS);
   const r = await call;
-  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect([r.exitCode, r.stderr]).toEqual([
+    143,
+    'Resource "slow" was not disposed within 2000 ms; moving on.',
+  ]);
   finish("conn");
   await vi.runAllTimersAsync();
   expect(events).toEqual(["dispose conn"]);
@@ -380,4 +390,236 @@ test("a signal while a dry run's Command Line is checked creates no resource and
   const r = await cli.run(["save", "--name", "a", "--dry-run"], { signal: cancel.signal });
   expect([r.exitCode, r.stderr]).toEqual([143, ""]);
   expect(events).toEqual([]);
+});
+
+function slowToDispose(
+  name: string,
+  ms: number,
+  events: string[],
+  uses: Record<string, Resource> = {},
+): Resource {
+  return defineResource({
+    uses,
+    create: () => name,
+    dispose: async () => {
+      events.push(`start ${name} at ${Date.now()}`);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      events.push(`end ${name} at ${Date.now()}`);
+    },
+  });
+}
+
+function stuckUsing(uses: Record<string, Resource>) {
+  let started: () => void = () => undefined;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      wait: defineCommand({
+        description: "Wait forever.",
+        input: z.object({}),
+        uses,
+        examples: [{ input: {} }],
+        run: () => {
+          started();
+          return new Promise<never>(() => undefined);
+        },
+      }),
+    },
+  });
+  return { cli, running };
+}
+
+async function cancelledAt(uses: Record<string, Resource>, events: string[]) {
+  vi.useFakeTimers({ now: 0 });
+  const { cli, running } = stuckUsing(uses);
+  const cancel = new AbortController();
+  const call = cli.run(["wait"], { signal: cancel.signal });
+  await running;
+  cancel.abort("SIGTERM");
+  events.push(`signal at ${Date.now()}`);
+  return { call };
+}
+
+test("independent disposes of 1.5 s each run together, so the call exits 143 within one dispose grace", async () => {
+  const events: string[] = [];
+  const uses = {
+    a: slowToDispose("a", 1500, events),
+    b: slowToDispose("b", 1500, events),
+    c: slowToDispose("c", 1500, events),
+  };
+  const { call } = await cancelledAt(uses, events);
+  let ended = false;
+  void call.then(() => {
+    ended = true;
+  });
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS + 1500);
+  expect(ended).toBe(true);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect(events.filter((e) => e.startsWith("end")).toSorted()).toEqual([
+    "end a at 3500",
+    "end b at 3500",
+    "end c at 3500",
+  ]);
+});
+
+test("a resource another uses is disposed once its user's dispose ends, within the same grace", async () => {
+  const events: string[] = [];
+  const db = slowToDispose("db", 500, events);
+  const repo = slowToDispose("repo", 1000, events, { db });
+  const cache = slowToDispose("cache", 1600, events);
+  const { call } = await cancelledAt({ repo, cache }, events);
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS + DISPOSE_GRACE_MS);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect(events.filter((e) => /(repo|db) /.test(e))).toEqual([
+    "start repo at 2000",
+    "end repo at 3000",
+    "start db at 3000",
+    "end db at 3500",
+  ]);
+  expect(events).toContain("end cache at 3600");
+});
+
+test("a resource whose create ends within the dispose grace is disposed in it, before the resource it uses", async () => {
+  vi.useFakeTimers({ now: 0 });
+  const events: string[] = [];
+  const db = slowToDispose("db", 100, events);
+  let creating: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    creating = resolve;
+  });
+  const repo = defineResource({
+    uses: { db },
+    create: async () => {
+      creating();
+      await new Promise((resolve) => setTimeout(resolve, ABORT_GRACE_MS + 500));
+      return "repo";
+    },
+    dispose: async () => {
+      events.push(`start repo at ${Date.now()}`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      events.push(`end repo at ${Date.now()}`);
+    },
+  });
+  const { cli } = stuckUsing({ repo });
+  const cancel = new AbortController();
+  const call = cli.run(["wait"], { signal: cancel.signal });
+  await started;
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS + DISPOSE_GRACE_MS);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
+  expect(events).toEqual([
+    "start repo at 2500",
+    "end repo at 3000",
+    "start db at 3000",
+    "end db at 3100",
+  ]);
+});
+
+function findWith(repo: Resource) {
+  return createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      find: defineCommand({
+        description: "Find.",
+        input: z.object({}),
+        uses: { repo },
+        examples: [{ input: {} }],
+        run: () => "found",
+      }),
+    },
+  });
+}
+
+test("once the shared dispose grace runs out, the call moves on, naming each resource not disposed", async () => {
+  vi.useFakeTimers({ now: 0 });
+  const events: string[] = [];
+  const db = slowToDispose("db", 100, events);
+  const repo = defineResource({
+    uses: { db },
+    create: () => "repo",
+    dispose: () => new Promise<void>(() => undefined),
+  });
+  const call = findWith(repo).run(["find"]);
+  await vi.advanceTimersByTimeAsync(DISPOSE_GRACE_MS);
+  const r = await call;
+  expect([r.exitCode, r.data]).toEqual([0, "found"]);
+  expect(r.stderr.split("\n")).toEqual([
+    'Resource "repo" was not disposed within 2000 ms; moving on.',
+    'Resource "repo.db" was not disposed within 2000 ms; moving on.',
+  ]);
+  await vi.runAllTimersAsync();
+  expect(events).toEqual([]);
+});
+
+test("a dispose that blocks the event loop past the grace starts no dispose after it", async () => {
+  let now = 0;
+  const clock: Clock = {
+    now: () => now,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+  const events: string[] = [];
+  const db = defineResource({
+    create: () => "db",
+    dispose: () => {
+      events.push("dispose db");
+    },
+  });
+  const repo = defineResource({
+    uses: { db },
+    create: () => "repo",
+    dispose: () => {
+      now += DISPOSE_GRACE_MS + 200;
+      events.push("dispose repo");
+    },
+  });
+  const r = await findWith(repo).run(["find"], { clock });
+  expect([r.exitCode, r.data]).toEqual([0, "found"]);
+  expect(events).toEqual(["dispose repo"]);
+  expect(r.stderr).toBe('Resource "repo.db" was not disposed within 2000 ms; moving on.');
+});
+
+test("a create still running at the grace, of a resource with no dispose, is not waited for", async () => {
+  vi.useFakeTimers();
+  let creating: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    creating = resolve;
+  });
+  const conn = defineResource({
+    create: () => {
+      creating();
+      return new Promise<never>(() => undefined);
+    },
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      go: defineCommand({
+        description: "Go.",
+        input: z.object({}),
+        uses: { conn },
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  const cancel = new AbortController();
+  let ended = false;
+  const call = cli.run(["go"], { signal: cancel.signal }).finally(() => {
+    ended = true;
+  });
+  await started;
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(ABORT_GRACE_MS);
+  expect(ended).toBe(true);
+  const r = await call;
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
 });

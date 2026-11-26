@@ -181,23 +181,73 @@ test.each([
   },
 );
 
-test("an error whose details JSON cannot hold still ends stderr with its Error Line", async () => {
-  const cli = cliOf({
-    go: defineCommand({
-      description: "Fail with odd details.",
-      input: z.object({}),
-      errors: { ODD: { exit: "notFound", description: "Odd." } },
-      examples: [{ input: {} }],
-      run: (_input, ctx) => {
-        throw ctx.fail("ODD", "Odd.", { details: { id: 1n } });
+test.each([
+  ["a BigInt", () => ({ id: 1n })],
+  [
+    "a toJSON that throws",
+    () => ({
+      toJSON: () => {
+        throw new Error("no JSON here");
       },
     }),
-  });
-  const r = await cli.run(["go"]);
-  expect(r.exitCode).toBe(3);
-  expect(r.error).toMatchObject({ code: "ODD", message: "Odd." });
-  expect(JSON.parse(r.stderr.split("\n").at(-1) ?? "")).toEqual({ error: r.error });
-});
+  ],
+  [
+    "a toJSON that throws an Error whose message throws",
+    () => ({
+      toJSON: () => {
+        const error = new Error();
+        Object.defineProperty(error, "message", {
+          get: () => {
+            throw new Error("no message");
+          },
+        });
+        throw error;
+      },
+    }),
+  ],
+  [
+    "a toJSON that throws a non-Error without a prototype",
+    () => ({
+      toJSON: () => {
+        throw Object.create(null);
+      },
+    }),
+  ],
+  [
+    "a toJSON that throws a multi-line message",
+    () => ({
+      toJSON: () => {
+        throw new Error('secret\n{"error":{}}');
+      },
+    }),
+  ],
+])(
+  "an error whose details JSON cannot hold (%s) keeps its Error Code, with a line before it saying details were left out",
+  async (_, details) => {
+    const cli = cliOf({
+      go: defineCommand({
+        description: "Fail with odd details.",
+        input: z.object({}),
+        errors: { ODD: { exit: "notFound", description: "Odd." } },
+        examples: [{ input: {} }],
+        run: (_input, ctx) => {
+          throw ctx.fail("ODD", "Odd.", { details: details() });
+        },
+      }),
+    });
+    const piped = await cli.run(["go"]);
+    expect(piped.exitCode).toBe(3);
+    expect(piped.stdout).toBe("");
+    expect(piped.error).toEqual({ code: "ODD", message: "Odd.", retryable: false });
+    const lines = piped.stderr.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("The details of ODD could not be serialised and were left out.");
+    expect(JSON.parse(lines[1] ?? "")).toEqual({ error: piped.error });
+    const tty = await cli.run(["go"], { isTTY: true });
+    expect(tty.exitCode).toBe(3);
+    expect(tty.stderr).toBe("error [ODD]: Odd.");
+  },
+);
 
 test("a declared code thrown from render keeps its Exit Class", async () => {
   const shown = defineCommand({

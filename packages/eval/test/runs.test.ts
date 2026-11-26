@@ -368,6 +368,66 @@ test(
   TEST_TIMEOUT_MS,
 );
 
+const CANCEL_ANSWER_MS = 1_500;
+
+test(
+  "a cancelled batch fails BATCH_CANCELLED within 1.5 s of the signal, killing a claude that ignores SIGTERM and its detached group",
+  async () => {
+    const abort = new AbortController();
+    let abortedAt = Number.POSITIVE_INFINITY;
+    let watched: Promise<void> = Promise.resolve();
+    const { fake, result } = await batch(
+      ["hangDeaf"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+      {
+        signal: (fake) => {
+          watched = whenHanging(fake, 1).then(() => {
+            abortedAt = performance.now();
+            abort.abort("SIGINT");
+          });
+          return abort.signal;
+        },
+      },
+    );
+    const answeredMs = performance.now() - abortedAt;
+    await watched;
+    expect(result.error?.code).toBe("BATCH_CANCELLED");
+    expect(answeredMs).toBeLessThanOrEqual(CANCEL_ANSWER_MS);
+    const [run] = await fake.hanging();
+    expect(run && [isRunning(run.child), isRunning(run.grandchild)]).toEqual([false, false]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a cancelled batch fails BATCH_CANCELLED within 1.5 s even when a process no kill reaches holds claude's output open",
+  async () => {
+    const abort = new AbortController();
+    let abortedAt = Number.POSITIVE_INFINITY;
+    let watched: Promise<void> = Promise.resolve();
+    const { fake, result } = await batch(
+      ["hangOrphan"],
+      ["--task", "2", "--mode", "without-skill", "--repeats", "1", "--runs", "1"],
+      {
+        signal: (fake) => {
+          watched = whenHanging(fake, 1).then(() => {
+            abortedAt = performance.now();
+            abort.abort("SIGINT");
+          });
+          return abort.signal;
+        },
+      },
+    );
+    const answeredMs = performance.now() - abortedAt;
+    await watched;
+    const [run] = await fake.hanging();
+    if (run !== undefined && isRunning(run.child)) process.kill(run.child, "SIGKILL");
+    expect(result.error?.code).toBe("BATCH_CANCELLED");
+    expect(answeredMs).toBeLessThanOrEqual(CANCEL_ANSWER_MS);
+  },
+  TEST_TIMEOUT_MS,
+);
+
 test(
   "a run whose store the task cannot read is an error, score-threw, and the batch goes on to write its report",
   async () => {

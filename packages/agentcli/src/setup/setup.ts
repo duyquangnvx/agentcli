@@ -20,13 +20,23 @@ import { readRecord, recordPathIn, type SkillsRecord } from "./record.ts";
 import { installedSkills, skillIssues } from "./skill-issues.ts";
 import {
   assertLinkFolders,
+  clearLeftovers,
   copyRootOf,
   homeOf,
+  type Leftovers,
   linkFoldersOf,
+  NO_LEFTOVERS,
   placesOf,
   type SkillEnv,
 } from "./skills.ts";
-import { anyAdoptable, applySync, NO_SKILL_CHANGES, planSync, SkillChanges } from "./sync.ts";
+import {
+  anyAdoptable,
+  applySync,
+  leftoversIn,
+  NO_SKILL_CHANGES,
+  planSync,
+  SkillChanges,
+} from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
@@ -80,6 +90,8 @@ interface SyncEnv extends SkillEnv {
 
 interface Sync {
   readonly record: () => Promise<SkillsRecord | null>;
+  readonly leftovers: (record: SkillsRecord | null) => Promise<Leftovers>;
+  readonly clear: () => Promise<Leftovers>;
   readonly plan: (
     packageDir: string,
     skills: readonly string[],
@@ -88,7 +100,7 @@ interface Sync {
   readonly adopts: (packageDir: string, skills: readonly string[]) => Promise<boolean>;
   readonly installed: (
     installedDir: string,
-    record: SkillsRecord | null,
+    cleared: Leftovers,
     log: (message: string) => void,
   ) => Promise<SkillChanges>;
 }
@@ -100,22 +112,41 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   const config = configDir(cli, { HOME: env.HOME, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
   const recordPath = recordPathIn(config);
   const backupRoot = backupRootIn(config);
-  const plan: Sync["plan"] = async (packageDir, skills, record) => {
+  const record = () => readRecord(recordPath, cli.name, copyRoot);
+  const planned = async (
+    packageDir: string,
+    skills: readonly string[],
+    recorded: SkillsRecord | null,
+    leftovers: Leftovers,
+  ): Promise<SkillChanges> => {
     await assertLinkFolders(folders, copyRoot);
-    return planSync(placesOf(skills, packageDir, copyRoot, folders), record, {
+    return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
+      leftovers,
     });
   };
   return {
-    record: () => readRecord(recordPath, cli.name, copyRoot),
-    plan,
+    record,
+    leftovers: leftoversIn,
+    clear: async () => {
+      const leftovers = await leftoversIn(await record());
+      await clearLeftovers(leftovers);
+      return leftovers;
+    },
+    plan: async (packageDir, skills, recorded) =>
+      planned(packageDir, skills, recorded, await leftoversIn(recorded)),
     adopts: (packageDir, skills) => anyAdoptable(placesOf(skills, packageDir, copyRoot, folders)),
-    installed: async (installedDir, record, log) => {
+    installed: async (installedDir, cleared, log) => {
+      const recorded = await record();
       const skills = installedSkills(installedDir);
-      const changes = await plan(installedDir, skills, record);
+      const changes = await planned(installedDir, skills, recorded, NO_LEFTOVERS);
       const { version } = readPackage(installedDir);
-      return applySync(changes, record, recordPath, version, { cliName: cli.name, log });
+      const synced = await applySync(changes, recorded, recordPath, version, {
+        cliName: cli.name,
+        log,
+      });
+      return { ...synced, leftovers: cleared };
     },
   };
 };
@@ -172,10 +203,11 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
       };
     },
     apply: async (plan, ctx) => {
-      await installPlanned(plan, ctx);
       const sync = syncFor(ctx.cli, ctx.env, links);
+      const cleared = await sync.clear();
+      await installPlanned(plan, ctx);
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      return { ...plan, skills: await sync.installed(installedDir, await sync.record(), ctx.log) };
+      return { ...plan, skills: await sync.installed(installedDir, cleared, ctx.log) };
     },
   });
 }
@@ -241,7 +273,8 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const plan = { package: pkg.name, from: pkg.version, latest, prefix, registry: pkg.registry };
       const sync = syncFor(ctx.cli, ctx.env, links);
       const record = await sync.record();
-      const unchanged = { ...plan, upToDate, skills: NO_SKILL_CHANGES, changelog: null };
+      const skillsLeft = { ...NO_SKILL_CHANGES, leftovers: await sync.leftovers(record) };
+      const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
       if (record !== null && upToDate && record.version === pkg.version) return unchanged;
       const declared = upToDate
         ? installedSkills(packageDir)
@@ -252,8 +285,9 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       return { ...plan, upToDate, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
-      if (!plan.upToDate) await installPlanned(plan, ctx);
       const sync = syncFor(ctx.cli, ctx.env, links);
+      const cleared = await sync.clear();
+      if (!plan.upToDate) await installPlanned(plan, ctx);
       const record = await sync.record();
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const { version, changelog } = readPackage(installedDir);
@@ -261,8 +295,9 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
         record === null
           ? await sync.adopts(installedDir, installedSkills(installedDir))
           : record.version !== version;
-      if (!synced) return { ...plan, skills: NO_SKILL_CHANGES, changelog };
-      return { ...plan, skills: await sync.installed(installedDir, record, ctx.log), changelog };
+      if (!synced)
+        return { ...plan, skills: { ...NO_SKILL_CHANGES, leftovers: cleared }, changelog };
+      return { ...plan, skills: await sync.installed(installedDir, cleared, ctx.log), changelog };
     },
   });
 }

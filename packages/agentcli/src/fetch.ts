@@ -1,6 +1,7 @@
 import agentcli from "../package.json" with { type: "json" };
-import { BUG_HINT, type CliError, errnoOf, frameworkError } from "./errors.ts";
+import { BUG_HINT, type CliError, frameworkError } from "./errors.ts";
 import type { CliInfo } from "./package.ts";
+import { isProxyConfigError } from "./proxy.ts";
 
 export type FetchInit = Omit<RequestInit, "signal"> & {
   /** The deadline for the whole exchange, body read included; a request body adds time to send it. */
@@ -82,7 +83,46 @@ function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): S
 
 // undici rejects a network failure as a TypeError whose cause holds the socket error.
 const isNetworkError = (error: unknown): error is TypeError =>
-  error instanceof TypeError && error.cause !== undefined;
+  error instanceof TypeError && causeOf(error) !== undefined;
+
+const MAX_CAUSE_DEPTH = 8;
+
+type Read = { readonly kind: "value"; readonly value: unknown } | { readonly kind: "threw" };
+
+function read(layer: object, key: "code" | "cause"): Read {
+  try {
+    return { kind: "value", value: key in layer ? Reflect.get(layer, key) : undefined };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- a getter threw, and its error may quote the URL, so it is dropped and the walk ends
+  } catch {
+    return { kind: "threw" };
+  }
+}
+
+function causeOf(layer: object): unknown {
+  const cause = read(layer, "cause");
+  return cause.kind === "value" ? cause.value : undefined;
+}
+
+function codesAlongCauseChain(error: unknown): readonly string[] {
+  const codes: string[] = [];
+  const seen = new Set<object>();
+  let current = error;
+  while (
+    typeof current === "object" &&
+    current !== null &&
+    !seen.has(current) &&
+    seen.size < MAX_CAUSE_DEPTH
+  ) {
+    seen.add(current);
+    const code = read(current, "code");
+    if (code.kind === "threw") break;
+    if (typeof code.value === "string") codes.push(code.value);
+    const cause = read(current, "cause");
+    if (cause.kind === "threw") break;
+    current = cause.value;
+  }
+  return codes;
+}
 
 interface Failure {
   readonly cause?: unknown;
@@ -174,6 +214,13 @@ function sizeOf(body: RequestInit["body"] | File): number {
   return 0;
 }
 
+const isStream = (body: RequestInit["body"]): boolean =>
+  body instanceof ReadableStream ||
+  ((typeof body === "object" || typeof body === "function") &&
+    body !== null &&
+    Symbol.asyncIterator in body &&
+    typeof body[Symbol.asyncIterator] === "function");
+
 const uploadMs = (body: RequestInit["body"]): number =>
   Math.ceil((sizeOf(body) / MIN_UPLOAD_BYTES_PER_SECOND) * MS_PER_SECOND);
 
@@ -186,15 +233,16 @@ function failureOf(request: Sent, error: unknown, deadline: Deadline): Error {
       : `did not answer within ${deadline.timeoutMs} ms`;
     return unanswered(request, why, { cause: error });
   }
+  if (isProxyConfigError(error)) return error;
+  const codes = codesAlongCauseChain(error);
+  if (codes.some((code) => UNTRUSTED.has(code))) return notSecure(request.target, error);
   // undici's own message can quote the whole URL, credentials and query included.
   if (!isNetworkError(error)) {
     return new Error(`${request.target} could not be sent.`, { cause: error });
   }
-  const code = errnoOf(error.cause);
-  if (code !== undefined && NOT_CONNECTED.has(code)) {
+  if (codes.some((code) => NOT_CONNECTED.has(code))) {
     return unavailable(request.target, "could not connect", { cause: error });
   }
-  if (code !== undefined && UNTRUSTED.has(code)) return notSecure(request.target, error);
   return unanswered(request, "lost its connection", { cause: error });
 }
 
@@ -242,8 +290,8 @@ export function createFetch(
     const request = sentOf(input, rest, idempotent);
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), cancelled]);
     const deadline: Deadline = { signal, cancelled, timeoutMs };
-    // Following a redirect resends or replaces a write that may already be applied, so the command decides.
-    const redirect = request.idempotent ? rest.redirect : "manual";
+    // Following a redirect resends or replaces a write that may already be applied, and a stream body cannot be resent (Fetch standard, HTTP-redirect fetch), so the command decides.
+    const redirect = request.idempotent && !isStream(rest.body) ? rest.redirect : "manual";
     let response: Response;
     try {
       const headers = withUserAgent(rest.headers, userAgent);

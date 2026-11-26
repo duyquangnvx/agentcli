@@ -118,14 +118,20 @@ function bodyOf(failure: Failure): ErrorBody {
   };
 }
 
-/** The Error Line, without `details` when JSON cannot hold them, so a failure always ends with one. */
-function errorLine(body: ErrorBody): { line: string; body: ErrorBody } {
+/** The Error Line, without `details` when they cannot be serialised, so a failure always ends with one. */
+function errorLine(body: ErrorBody): { lines: readonly string[]; body: ErrorBody } {
   try {
-    return { line: JSON.stringify({ error: body }, describeBlob), body };
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+    return { lines: [JSON.stringify({ error: body }, describeBlob)], body };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the details threw may quote their data or throw again, so it is dropped
+  } catch {
     const { details: _, ...kept } = body;
-    return { line: JSON.stringify({ error: kept }), body: kept };
+    return {
+      lines: [
+        `The details of ${body.code} could not be serialised and were left out.`,
+        JSON.stringify({ error: kept }),
+      ],
+      body: kept,
+    };
   }
 }
 
@@ -139,18 +145,18 @@ function hinted(failure: Failure, mode: Mode): Failure {
 function printFailure(failure: Failure, json: boolean): Printed {
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
-  const { line, body } = errorLine(bodyOf(failure));
   const failed = { code: failure.code, message: failure.message };
   if (!json) {
-    const hint = body.hint ? `\n  hint: ${body.hint}` : "";
+    const hint = failure.hint ? `\n  hint: ${failure.hint}` : "";
     return {
       stdout: [],
-      stderr: [`error [${body.code}]: ${body.message}${hint}`, ...stack],
+      stderr: [`error [${failure.code}]: ${failure.message}${hint}`, ...stack],
       exitCode,
       failed,
     };
   }
-  return { stdout: [], stderr: [...stack, line], exitCode, error: body, failed };
+  const { lines, body } = errorLine(bodyOf(failure));
+  return { stdout: [], stderr: [...stack, ...lines], exitCode, error: body, failed };
 }
 
 /** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */

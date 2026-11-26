@@ -105,7 +105,7 @@ Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leav
 2. The agent shows the Operator the code and the URL.
 3. The agent runs the `next` call. It waits up to 600 s for the approval, polling at the interval the provider asks for, and then prints `{"state":"signed-in"}`. If the wait ends first, it prints `pending` again with the same `next`.
 
-A `login` while already signed in prints `{"state":"signed-in"}` and changes nothing. If the Operator denies the request, the call fails as `LOGIN_DENIED`, and the agent should not retry unless asked. Concurrent calls share one pending flow under a lock.
+A `login` while already signed in prints `{"state":"signed-in"}` and changes nothing. If the Operator denies the request, the call fails as `LOGIN_DENIED`, and the agent should not retry unless asked. Concurrent calls share one pending flow under a lock. A `logout` cancels a pending flow: a `login` still polling it, in this process or another, changes the store only while it still holds that flow, so it stores nothing, even if the Operator approves, and starts no new flow. At its next answer it fails as `LOGIN_CANCELLED`, except that `access_denied` still fails as `LOGIN_DENIED`. Once its flow has expired, a `login` that finds another login's unexpired flow in the store returns `pending` for that flow without writing.
 
 ## Sending the token: the `auth` Resource
 

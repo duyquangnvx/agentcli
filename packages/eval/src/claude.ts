@@ -13,9 +13,9 @@ const RUN_TIMEOUT_MS = 600_000;
 export const DEFAULT_MODEL = "claude-opus-5-5";
 // Skill descriptions reach the model only through the Skill tool, so both modes get it and differ only in the Skill installed.
 const AGENT_TOOLS = "Bash,Read,Skill";
-const KILL_GRACE_MS = 1_000;
+const KILL_GRACE_MS = 500;
+const TREE_READ_MS = 250;
 const VERSION_TIMEOUT_MS = 10_000;
-const PS_TIMEOUT_MS = 10_000;
 // By absolute path, so a run's PATH or the caller's cannot swap it.
 const PS = "/bin/ps";
 const FIRST_USER_PID = 2;
@@ -62,10 +62,19 @@ interface ProcessRow {
   readonly pgid: number;
 }
 
-async function processTable(): Promise<ProcessRow[]> {
-  const { stdout } = await execFileAsync(PS, ["-A", "-o", "pid=,ppid=,pgid="], {
-    timeout: PS_TIMEOUT_MS,
-  });
+const timedOut = (error: unknown): boolean =>
+  error instanceof Error && "killed" in error && error.killed === true;
+
+async function processTable(): Promise<ProcessRow[] | null> {
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(PS, ["-A", "-o", "pid=,ppid=,pgid="], {
+      timeout: TREE_READ_MS,
+    }));
+  } catch (error) {
+    if (timedOut(error)) return null;
+    throw error;
+  }
   return stdout
     .split("\n")
     .map((line) => line.trim().split(/\s+/).map(Number))
@@ -96,10 +105,12 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * Claude Code's Bash tool starts each command detached, in a group of its own, so killing claude's group misses
- * them: every group in claude's process tree is signalled, read before anything is killed.
+ * them: every group in claude's process tree is signalled, read before anything is killed. SIGKILL follows SIGTERM
+ * KILL_GRACE_MS after the call starts; when `ps` is slower than TREE_READ_MS only `root`'s own group is signalled.
  */
 export async function killTree(root: number): Promise<void> {
-  const rows = await processTable();
+  const startedAt = performance.now();
+  const rows = (await processTable()) ?? [];
   const own = rows.find((row) => row.pid === process.pid)?.pgid;
   const tree = descendants(root, rows);
   const groups = [...new Set([root, ...tree.map((row) => row.pgid)])].filter(
@@ -111,7 +122,7 @@ export async function killTree(root: number): Promise<void> {
     for (const pid of pids) signal(pid, name);
   };
   send("SIGTERM");
-  await sleep(KILL_GRACE_MS);
+  await sleep(Math.max(0, KILL_GRACE_MS - (performance.now() - startedAt)));
   send("SIGKILL");
 }
 
@@ -137,6 +148,10 @@ export interface SpawnOptions {
   readonly watch: (line: string) => InitProblem | null;
 }
 
+/**
+ * Spawns claude and resolves once it ended. A stopped run resolves as soon as its kill is done and claude exited,
+ * its output pipes destroyed, so a process the kill could not reach that holds them open cannot hold the run.
+ */
 export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
   const child = spawn(options.claude, options.args, {
     cwd: options.cwd,
@@ -144,29 +159,15 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  const lines: string[] = [];
-  let stopped: StopReason | null = null;
-  let killing: Promise<void> | null = null;
-  const timer = new AbortController();
-  const stop = (reason: StopReason) => {
-    if (stopped !== null || child.pid === undefined) return;
-    stopped = reason;
-    killing = killTree(child.pid);
-  };
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    lines.push(line);
-    const reason = options.watch(line);
-    if (reason !== null) stop(reason);
-  });
-  child.stderr.resume();
-  const cancel = () => stop("cancelled");
-  options.signal.addEventListener("abort", cancel, { once: true });
-  if (options.signal.aborted) cancel();
-  void options.clock.sleep(RUN_TIMEOUT_MS, timer.signal).then(() => {
-    if (!timer.signal.aborted) stop("timeout");
-  });
-  return new Promise((resolvePromise, reject) => {
+  return new Promise((resolve, reject) => {
+    const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolveExit) =>
+      child.once("exit", (code, endedBy) => resolveExit([code, endedBy])),
+    );
+    const lines: string[] = [];
+    let stopped: StopReason | null = null;
+    let killing: Promise<void> | null = null;
     let settled = false;
+    const timer = new AbortController();
     const settle = (exitCode: number | null, endedBy: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
@@ -175,10 +176,35 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
       const pid = child.pid;
       if (killing === null && pid !== undefined) signal(-pid, "SIGKILL");
       (killing ?? Promise.resolve()).then(
-        () => resolvePromise({ lines, exitCode, signal: endedBy, stopped }),
+        () => resolve({ lines, exitCode, signal: endedBy, stopped }),
         reject,
       );
     };
+    const stop = (reason: StopReason) => {
+      if (stopped !== null || child.pid === undefined) return;
+      stopped = reason;
+      const kill = killTree(child.pid);
+      killing = kill;
+      kill
+        .then(() => exited)
+        .then(([exitCode, endedBy]) => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          settle(exitCode, endedBy);
+        }, reject);
+    };
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      lines.push(line);
+      const reason = options.watch(line);
+      if (reason !== null) stop(reason);
+    });
+    child.stderr.resume();
+    const cancel = () => stop("cancelled");
+    options.signal.addEventListener("abort", cancel, { once: true });
+    if (options.signal.aborted) cancel();
+    void options.clock.sleep(RUN_TIMEOUT_MS, timer.signal).then(() => {
+      if (!timer.signal.aborted) stop("timeout");
+    });
     child.on("error", () => settle(null, null));
     child.on("close", settle);
   });

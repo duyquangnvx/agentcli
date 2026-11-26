@@ -61,7 +61,7 @@ export interface ResourceContext<R extends ErrorCodes = NoErrors, V = EnvOf<NoEn
 
 export interface DisposeContext {
   log(message: string): void;
-  /** Aborted when `dispose`'s grace runs out. */
+  /** Aborted when the call's dispose grace runs out. */
   readonly signal: AbortSignal;
 }
 

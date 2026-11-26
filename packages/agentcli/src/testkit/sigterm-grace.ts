@@ -13,7 +13,7 @@ const CANDIDATE_MS = 3_000;
 const GRACE_SLACK_MS = 500;
 const EXIT_SLACK_MS = 1_000;
 
-/** How long the call may run after SIGTERM: the kernel's grace, then one `dispose`'s grace, then slack. */
+/** How long the call may run after SIGTERM: the kernel's grace, then the disposes' shared grace, then slack. */
 export const KILL_AFTER_SIGTERM_MS: number = CANCEL_GRACE_MS + DISPOSE_GRACE_MS + EXIT_SLACK_MS;
 
 interface SigtermFinding {

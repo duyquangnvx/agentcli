@@ -30,6 +30,7 @@ import {
   type SignalName,
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
+import { fetchThroughEnvProxy } from "./proxy.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
@@ -106,9 +107,10 @@ interface Io {
 /** What surrounds a call: the process under `main`, the options under `run`. */
 interface Host extends Pick<
   Runtime,
-  "readStdin" | "env" | "envFile" | "fetch" | "signal" | "replaced" | "clock" | "waitClock"
+  "readStdin" | "env" | "envFile" | "signal" | "replaced" | "clock" | "waitClock"
 > {
   readonly isTTY: boolean;
+  readonly sendWith: (log: (message: string) => void) => typeof fetch;
 }
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
@@ -286,6 +288,7 @@ export function createCli(config: CliConfig): Cli {
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
+    const send = host.sendWith(log);
     const cancellation = watchCancellation(host.signal, onRunEnd && host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
@@ -310,7 +313,7 @@ export function createCli(config: CliConfig): Cli {
           readStdin: host.readStdin,
           env: host.env,
           envFile: host.envFile,
-          fetch: host.fetch,
+          fetch: send,
           signal: host.signal,
           replaced: host.replaced,
           cancellation,
@@ -360,7 +363,7 @@ export function createCli(config: CliConfig): Cli {
           clock: host.clock,
           configDir: async () => configDir(cli, await envSource(host.env, host.envFile)),
           log: io.err,
-          fetchUnder: (signal) => createFetch(host.fetch, signal, cli),
+          fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
           measure: host.waitClock,
           budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, graceLeftMs())),
         },
@@ -390,7 +393,7 @@ export function createCli(config: CliConfig): Cli {
           readStdin: stdinOf(options.stdin),
           env: options.env ?? {},
           envFile: options.envFile,
-          fetch: options.fetch ?? fetch,
+          sendWith: () => options.fetch ?? fetch,
           signal: options.signal ?? new AbortController().signal,
           replaced: new Map(
             (options.resources ?? []).map(({ resource, value }) => [resource, value]),
@@ -434,7 +437,7 @@ export function createCli(config: CliConfig): Cli {
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),
-            fetch,
+            sendWith: (log) => fetchThroughEnvProxy(process.env, log),
             signal: cancel.signal,
             replaced: new Map(),
             clock: systemClock,

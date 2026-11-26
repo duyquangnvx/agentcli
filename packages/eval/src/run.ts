@@ -36,6 +36,7 @@ import {
   type RefsResolved,
   removeWorktrees,
   resolveRefs,
+  sweepWorktrees,
   type Worktree,
 } from "./refs.ts";
 import { batchStem, latestTokens, type RefMeta, renderReport, writeReport } from "./report.ts";
@@ -49,6 +50,7 @@ const DEFAULT_REPEATS = 5;
 const CHECKOUT = fileURLToPath(new URL("../../..", import.meta.url));
 const DEFAULT_SUITE = fileURLToPath(new URL("./todo-suite.ts", import.meta.url));
 const ESTIMATE_GUESS = "guess";
+const CANCEL_ANSWER_MS = 1_500;
 
 const env = z.object({
   ...runEnv,
@@ -282,6 +284,33 @@ async function checkedSkills(
   return { kind: "ok", sources };
 }
 
+type Cleanup =
+  | { readonly kind: "done"; readonly left: readonly string[] }
+  | { readonly kind: "failed"; readonly error: unknown }
+  | { readonly kind: "late" };
+
+function lateAfterAbort(
+  signal: AbortSignal,
+  ms: number,
+): { readonly late: Promise<Cleanup>; readonly stop: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  let onAbort = () => {};
+  const late = new Promise<Cleanup>((resolveLate) => {
+    onAbort = () => {
+      timer = setTimeout(() => resolveLate({ kind: "late" }), ms);
+    };
+  });
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    late,
+    stop: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 export const run = defineCommand({
   description: "Run Claude Code headless on the eval tasks and write a report.",
   input: z.object({
@@ -483,10 +512,34 @@ export const run = defineCommand({
     const log = (message: string) => ctx.log(redact(message, token));
     const cancelled = () =>
       ctx.fail("BATCH_CANCELLED", "The batch was cancelled before every run ended.", {
-        hint: `Its runs were stopped, its worktrees removed and no report was written; start it again with ${plan.command}.`,
+        hint: `Its runs were stopped and no report was written; start it again with ${plan.command}.`,
       });
     const worktrees: Worktree[] = [];
+    const deadline = lateAfterAbort(ctx.signal, CANCEL_ANSWER_MS);
+    const cleanUp = async () => {
+      const cleanup = await Promise.race<Cleanup>([
+        removeWorktrees(builder, worktrees).then(
+          (left) => ({ kind: "done", left }),
+          (error: unknown) => ({ kind: "failed", error }),
+        ),
+        deadline.late,
+      ]);
+      deadline.stop();
+      if (cleanup.kind === "failed" && !ctx.signal.aborted) throw cleanup.error;
+      if (cleanup.kind === "failed") {
+        log(
+          `could not remove the worktrees: ${String(cleanup.error)}; the next --ref run removes those left in ${tempBase}`,
+        );
+      } else if (cleanup.kind === "late") {
+        log(`the worktrees left in ${tempBase} are removed by the next --ref run`);
+      } else {
+        for (const left of cleanup.left) {
+          log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
+        }
+      }
+    };
     try {
+      await sweepWorktrees(builder, tempBase, log, ctx.signal);
       const keep = (worktree: Worktree) => worktrees.push(worktree);
       const rel = inRepo(suite) ?? "";
       const built = await buildRefs(builder, variants, tempBase, ctx.signal, keep, log, rel);
@@ -521,9 +574,7 @@ export const run = defineCommand({
         validVersion(await versionOf(claude, { PATH: SYSTEM_PATH }));
       return await report(records, version, startedAt);
     } finally {
-      for (const left of await removeWorktrees(builder, worktrees)) {
-        log(`could not remove the worktree ${left}; remove it with git worktree remove --force`);
-      }
+      await cleanUp();
     }
   },
 });

@@ -1,15 +1,24 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 
 import { skillFileProblem } from "@duyquangnvx/agentcli/setup";
+import { z } from "zod";
 
 import { findOnPath, killTree } from "./claude.ts";
 import { type CliManifest, manifestOf } from "./suite.ts";
 
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
+const OWNER_FILE = "owner";
+const MAX_PID = 2 ** 31 - 1;
+const OwnerPid = z
+  .string()
+  .trim()
+  .regex(/^[1-9][0-9]*$/)
+  .transform(Number)
+  .refine((pid) => pid <= MAX_PID);
 const GIT_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 600_000;
 const OUTPUT_TAIL_LINES = 20;
@@ -249,6 +258,7 @@ type Step = Readonly<{ ok: true }> | Readonly<{ ok: false; step: string; output:
 
 async function newWorktree(tempBase: string): Promise<Worktree> {
   const folder = await realpath(await mkdtemp(join(tempBase, WORKTREE_PREFIX)));
+  await writeFile(join(folder, OWNER_FILE), `${process.pid}\n`);
   return { folder, tree: join(folder, "tree") };
 }
 
@@ -351,6 +361,62 @@ export async function buildRefs(
     trees.set(ref.name, worktree.tree);
   }
   return { kind: "built", trees };
+}
+
+const UNREADABLE = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"]);
+
+async function ownerOf(folder: string): Promise<number | null> {
+  let text: string;
+  try {
+    text = await readFile(join(folder, OWNER_FILE), "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && UNREADABLE.has(String(error.code)))
+      return null;
+    throw error;
+  }
+  const parsed = OwnerPid.safeParse(text);
+  return parsed.success ? parsed.data : null;
+}
+
+function mayBeAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
+async function leftByDeadBatch(folder: string): Promise<boolean> {
+  const owner = await ownerOf(folder);
+  return owner !== null && !mayBeAlive(owner);
+}
+
+/**
+ * Removes the worktree folders in `tempBase` whose owning process has died, then prunes git's entries whose folder
+ * is gone. A folder with no readable owner, or one whose owner cannot be checked, is kept, since its batch may still
+ * be running; once `signal` aborts the prune is skipped or stopped, left to the next run.
+ */
+export async function sweepWorktrees(
+  builder: Builder,
+  tempBase: string,
+  log: (message: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  if (builder.kind === "none") return;
+  const folders = (await readdir(tempBase))
+    .filter((name) => name.startsWith(WORKTREE_PREFIX))
+    .map((name) => join(tempBase, name));
+  await Promise.all(
+    folders.map(async (folder) => {
+      if (await leftByDeadBatch(folder)) await rm(folder, { recursive: true, force: true });
+    }),
+  );
+  if (signal.aborted) return;
+  const pruned = await git(builder.tools, ["worktree", "prune"], signal);
+  if (!signal.aborted && pruned.code !== 0) {
+    log(`git worktree prune exited ${pruned.code ?? "by a signal"}: ${tail(pruned)}`);
+  }
 }
 
 async function adminDirsOf(tools: Tools, tree: string): Promise<string[]> {

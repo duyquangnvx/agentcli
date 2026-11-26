@@ -169,15 +169,19 @@ export function oauth<E extends z.ZodObject>({
     output: Status,
     env: Env,
     uses: { server },
-    errors: { TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE },
+    errors: {
+      TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+      TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+    },
     run: async (_input, ctx): Promise<z.input<typeof Status>> => {
       const { origin } = ctx.server;
       if (variableIn(ctx.env, tokenEnv) !== undefined) {
         return { signedIn: true, server: origin, source: "env" };
       }
-      const store = readStore(ctx.server.store, () =>
-        ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
-      );
+      const store = readStore(ctx.server.store, {
+        unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
+        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+      });
       const stored = await store.tokens();
       if (stored === null) return { signedIn: false, server: origin };
       return {

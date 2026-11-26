@@ -11,6 +11,7 @@ import {
   cli,
   EPOCH_MS,
   fakeClock,
+  lockWaitClock,
   noServer,
   PROD,
   PROD_ENDPOINTS,
@@ -275,7 +276,18 @@ test("polls are 5 s apart without interval, and 5 s further apart after each slo
 });
 
 test("two concurrent first logins request one device code and return the same codes", async () => {
-  const { provider, run } = await setUp();
+  const { home, time, provider } = await setUp();
+  const otherWaitsOnLock = gate();
+  const answeredOnceOtherWaits: typeof globalThis.fetch = async (input, init) => {
+    await otherWaitsOnLock.opened;
+    return provider.fetch(input, init);
+  };
+  const run = () =>
+    cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: answeredOnceOtherWaits,
+      clock: lockWaitClock(authDir(home), time.clock.now(), otherWaitsOnLock.open),
+    });
   const [a, b] = await Promise.all([run(), run()]);
   expect(provider.deviceRequests()).toHaveLength(1);
   expect(a.data).toEqual(b.data);
@@ -563,13 +575,12 @@ test("two pollers that both get slow_down store both increases", async () => {
     }
     return response;
   };
-  // Each call has a clock of its own, so one call's instant polling cannot run out the other's lock wait.
   const both = await Promise.all(
     [0, 1].map(() =>
       cli.run(LOGIN, {
         env: { XDG_CONFIG_HOME: home },
         fetch,
-        clock: fakeClock(time.clock.now()).clock,
+        clock: lockWaitClock(authDir(home), time.clock.now()),
       }),
     ),
   );
@@ -748,5 +759,41 @@ test.each([
     const r = await run();
     expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
     expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
+  },
+);
+
+test.each(["authorization_pending", "slow_down", "expired_token"] as const)(
+  "a poll that gets %s and finds a set stored returns signed-in and leaves another login's flow in device.json",
+  async (answer) => {
+    const { home, time, provider } = await setUp();
+    await cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: provider.fetch,
+      clock: time.clock,
+    });
+    provider.answerPolls(answer);
+    const other = {
+      deviceCode: "secret-other-device-code",
+      userCode: "OTHER-1",
+      verificationUri: VERIFICATION_URI,
+      expiresAt: time.clock.now() + 900_000,
+      interval: 5,
+      endpoints: PROD_ENDPOINTS,
+    };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      if (urlOf(input) === TOKEN_ENDPOINT) {
+        await storeTokens(home, {
+          accessToken: "secret-access-other",
+          id: "other-set",
+          afterRejection: false,
+        });
+        await writeFile(join(authDir(home), "device.json"), JSON.stringify(other));
+      }
+      return response;
+    };
+    const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
+    expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+    expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toEqual(other);
   },
 );
