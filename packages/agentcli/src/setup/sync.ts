@@ -215,12 +215,19 @@ export type ProvenCopies = ReadonlyMap<string, string | null>;
 export async function provenCopiesOf(
   record: SkillsRecord | null,
   linkFolders: readonly string[],
-  options: { readonly cliName: string; readonly installedFrom: InstalledFrom },
+  {
+    declared,
+    ...options
+  }: {
+    readonly cliName: string;
+    readonly installedFrom: InstalledFrom;
+    readonly declared: () => Promise<ReadonlySet<string>>;
+  },
 ): Promise<ProvenCopies> {
   const proven = new Map<string, string | null>();
   for (const [name, entry] of Object.entries(record?.skills ?? {})) {
     const { backup } = entry;
-    if (backup === undefined) continue;
+    if (backup === undefined || !(await declared()).has(name)) continue;
     const links = linkFolders.map((folder) => join(folder, name));
     const place = { name, copy: entry.copy, links };
     proven.set(name, await provenCopyOf(place, { ...entry, backup }, options));

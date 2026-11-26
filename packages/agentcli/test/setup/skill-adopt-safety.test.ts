@@ -463,3 +463,35 @@ test.each(RUNS)(
     expect(m.calls.filter(isInstall).length).toBe(installs);
   },
 );
+
+interface SkillChangesOut {
+  readonly kept: readonly string[];
+  readonly remove: readonly unknown[];
+}
+
+test.each(RUNS)(
+  "%s keeps an adoption's copy, left %s and changed since, when the new version drops the Skill, as --dry-run says",
+  async (command, state, leave) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await earlierInstall(m);
+    await stopAt(m, (_, to) => isMoveToBackup(to, m));
+    await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+    await leave(m);
+    m.release("1.2.0", []);
+
+    const planned = await runOn(m, [command, "--dry-run"]);
+    expect(planned.error).toBeUndefined();
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    const { kept, remove } = (r.data as { skills: SkillChangesOut }).skills;
+    expect(kept).toEqual([m.copyOf("tool")]);
+    expect((planned.data as { skills: SkillChangesOut }).skills).toMatchObject(
+      state === "at its path"
+        ? { kept, remove }
+        : { deferred: true, leftovers: { restore: [{ path: m.copyOf("tool") }] } },
+    );
+    expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+    expect(await readJson(m.recordPath)).toEqual(expect.objectContaining({ skills: {} }));
+  },
+);
