@@ -412,6 +412,27 @@ test("update --dry-run at the installed version with a moved-aside copy to put b
   });
 });
 
+test("update at the installed and recorded version puts back a changed copy left moved aside, keeps it as it is, and installs nothing, after --dry-run defers the plan", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+  const leftovers = { restore: [{ aside, path: m.copyOf("tool") }], delete: [] };
+  const installs = m.calls.filter(isInstall).length;
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({ upToDate: true, skills: { ...DEFERRED, leftovers } });
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: true, skills: { overwritten: [], leftovers } });
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+  expect(m.calls.filter(isInstall).length).toBe(installs);
+});
+
 test("update deletes a moved-aside folder a link goes through, then refuses the link, which now dangles, before installing", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   const beside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
