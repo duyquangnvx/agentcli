@@ -270,6 +270,44 @@ test.each(["setup", "update"])(
   },
 );
 
+const RUNNING_TARGETS = [
+  ["setup", "through the Setup Line", (m: Machine) => m.npxCache()],
+  [
+    "update",
+    "from the global install",
+    async (m: Machine) => {
+      await m.installTo(m.packageDir, { version: "1.1.0", skills: ["../tool"] });
+      return m.packageDir;
+    },
+  ],
+] as const;
+
+test.each(RUNNING_TARGETS)(
+  "%s %s, its running version the release declaring an invalid Skill, with a copy left moved aside, puts the copy back, then fails as SKILL_INVALID, and --dry-run defers",
+  async (command, _, running) => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+    const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+    await rename(m.copyOf("tool"), aside);
+    m.release("1.1.0", ["../tool"]);
+    const packageDir = await running(m);
+    const leftovers = { restore: [{ aside, path: m.copyOf("tool") }], delete: [] };
+
+    const planned = await runOn(m, [command, "--dry-run"], {}, packageDir);
+    expect(planned.exitCode).toBe(0);
+    expect(planned.data).toMatchObject({ skills: { ...DEFERRED, leftovers } });
+    expect(await readFile(join(aside, "notes.md"), "utf8")).toBe("my own notes");
+
+    const installs = m.calls.filter(isInstall).length;
+    const r = await runOn(m, [command], {}, packageDir);
+    expect(r.error?.code).toBe("SKILL_INVALID");
+    expect(r.error?.details).toEqual({ issues: [expect.stringContaining('"../tool"')] });
+    expect(m.calls.filter(isInstall).length).toBe(installs);
+    expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+  },
+);
+
 test("update puts back a declared Skill's changed copy an earlier run left moved aside, replaces it and lists it as overwritten, and --dry-run lists the restore and defers the plan", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
