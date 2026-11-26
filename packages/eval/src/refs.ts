@@ -12,12 +12,13 @@ import { type CliManifest, manifestOf } from "./suite.ts";
 const KERNEL_PACKAGE = "node_modules/@duyquangnvx/agentcli";
 const WORKTREE_PREFIX = "agentcli-eval-ref-";
 const OWNER_FILE = "owner";
+const MAX_PID = 2 ** 31 - 1;
 const OwnerPid = z
   .string()
   .trim()
   .regex(/^[1-9][0-9]*$/)
   .transform(Number)
-  .refine(Number.isSafeInteger);
+  .refine((pid) => pid <= MAX_PID);
 const GIT_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 600_000;
 const OUTPUT_TAIL_LINES = 20;
@@ -377,32 +378,30 @@ async function ownerOf(folder: string): Promise<number | null> {
   return parsed.success ? parsed.data : null;
 }
 
-function isAlive(pid: number): boolean {
+function mayBeAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    if (error instanceof Error && "code" in error) {
-      if (error.code === "EPERM") return true;
-      if (error.code === "ESRCH") return false;
-    }
-    throw error;
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
   }
 }
 
 async function leftByDeadBatch(folder: string): Promise<boolean> {
   const owner = await ownerOf(folder);
-  return owner !== null && !isAlive(owner);
+  return owner !== null && !mayBeAlive(owner);
 }
 
 /**
  * Removes the worktree folders in `tempBase` whose owning process has died, then prunes git's entries whose folder
- * is gone. A folder with no readable owner is kept, since its batch may still be running.
+ * is gone. A folder with no readable owner, or one whose owner cannot be checked, is kept, since its batch may still
+ * be running; once `signal` aborts the prune is skipped or stopped, left to the next run.
  */
 export async function sweepWorktrees(
   builder: Builder,
   tempBase: string,
   log: (message: string) => void,
+  signal: AbortSignal,
 ): Promise<void> {
   if (builder.kind === "none") return;
   const folders = (await readdir(tempBase))
@@ -413,8 +412,9 @@ export async function sweepWorktrees(
       if (await leftByDeadBatch(folder)) await rm(folder, { recursive: true, force: true });
     }),
   );
-  const pruned = await git(builder.tools, ["worktree", "prune"]);
-  if (pruned.code !== 0) {
+  if (signal.aborted) return;
+  const pruned = await git(builder.tools, ["worktree", "prune"], signal);
+  if (!signal.aborted && pruned.code !== 0) {
     log(`git worktree prune exited ${pruned.code ?? "by a signal"}: ${tail(pruned)}`);
   }
 }

@@ -148,6 +148,10 @@ export interface SpawnOptions {
   readonly watch: (line: string) => InitProblem | null;
 }
 
+/**
+ * Spawns claude and resolves once it ended. A stopped run resolves as soon as its kill is done and claude exited,
+ * its output pipes destroyed, so a process the kill could not reach that holds them open cannot hold the run.
+ */
 export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
   const child = spawn(options.claude, options.args, {
     cwd: options.cwd,
@@ -155,29 +159,15 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  const lines: string[] = [];
-  let stopped: StopReason | null = null;
-  let killing: Promise<void> | null = null;
-  const timer = new AbortController();
-  const stop = (reason: StopReason) => {
-    if (stopped !== null || child.pid === undefined) return;
-    stopped = reason;
-    killing = killTree(child.pid);
-  };
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    lines.push(line);
-    const reason = options.watch(line);
-    if (reason !== null) stop(reason);
-  });
-  child.stderr.resume();
-  const cancel = () => stop("cancelled");
-  options.signal.addEventListener("abort", cancel, { once: true });
-  if (options.signal.aborted) cancel();
-  void options.clock.sleep(RUN_TIMEOUT_MS, timer.signal).then(() => {
-    if (!timer.signal.aborted) stop("timeout");
-  });
-  return new Promise((resolvePromise, reject) => {
+  return new Promise((resolve, reject) => {
+    const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolveExit) =>
+      child.once("exit", (code, endedBy) => resolveExit([code, endedBy])),
+    );
+    const lines: string[] = [];
+    let stopped: StopReason | null = null;
+    let killing: Promise<void> | null = null;
     let settled = false;
+    const timer = new AbortController();
     const settle = (exitCode: number | null, endedBy: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
@@ -186,10 +176,35 @@ export function spawnClaude(options: SpawnOptions): Promise<Spawned> {
       const pid = child.pid;
       if (killing === null && pid !== undefined) signal(-pid, "SIGKILL");
       (killing ?? Promise.resolve()).then(
-        () => resolvePromise({ lines, exitCode, signal: endedBy, stopped }),
+        () => resolve({ lines, exitCode, signal: endedBy, stopped }),
         reject,
       );
     };
+    const stop = (reason: StopReason) => {
+      if (stopped !== null || child.pid === undefined) return;
+      stopped = reason;
+      const kill = killTree(child.pid);
+      killing = kill;
+      kill
+        .then(() => exited)
+        .then(([exitCode, endedBy]) => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          settle(exitCode, endedBy);
+        }, reject);
+    };
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      lines.push(line);
+      const reason = options.watch(line);
+      if (reason !== null) stop(reason);
+    });
+    child.stderr.resume();
+    const cancel = () => stop("cancelled");
+    options.signal.addEventListener("abort", cancel, { once: true });
+    if (options.signal.aborted) cancel();
+    void options.clock.sleep(RUN_TIMEOUT_MS, timer.signal).then(() => {
+      if (!timer.signal.aborted) stop("timeout");
+    });
     child.on("error", () => settle(null, null));
     child.on("close", settle);
   });
