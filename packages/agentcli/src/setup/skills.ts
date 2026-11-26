@@ -13,7 +13,7 @@ import {
   symlink,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
 import {
@@ -177,21 +177,38 @@ const realpathOrNull = async (path: string): Promise<string | null> => {
 const linkTargetOf = async (link: string, copy: string): Promise<string> =>
   relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
 
-export async function linksTo(at: string, copy: string): Promise<boolean> {
+export type Restoring = ReadonlyMap<string, string>;
+
+const NOTHING_RESTORED: Restoring = new Map();
+
+const unresolvedTargetOf = (link: string, text: string): string => `${dirname(link)}${sep}${text}`;
+
+export async function linksTo(
+  at: string,
+  copy: string,
+  restoring: Restoring = NOTHING_RESTORED,
+): Promise<boolean> {
   const target = await realpathOrNull(at);
   if (target !== null) return target === (await realpathOrNull(copy));
   const text = await readlink(at);
   if (isAbsolute(text)) return (await realpathLoose(text)) === (await realpathLoose(copy));
+  if (restoring.has(copy)) {
+    return (await realpathLoose(unresolvedTargetOf(at, text))) === (await realpathLoose(copy));
+  }
   return text === (await linkTargetOf(at, copy));
 }
 
 export type Standing = "ours" | "changed" | "theirs";
 
-async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
+async function standingOf(
+  at: string,
+  claim: Claim | undefined,
+  restoring: Restoring = NOTHING_RESTORED,
+): Promise<Standing> {
   if (claim === undefined) return "theirs";
   const stats = await lstat(at);
   if (claim.kind !== "copy" && stats.isSymbolicLink()) {
-    return (await linksTo(at, claim.copy)) ? "ours" : "theirs";
+    return (await linksTo(at, claim.copy, restoring)) ? "ours" : "theirs";
   }
   if (claim.kind === "link" || !stats.isDirectory()) return "theirs";
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
@@ -210,10 +227,16 @@ const standingAside = async (
   }
 };
 
-export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
-  deniedAsWriteDenied(path, async () =>
-    (await exists(path)) ? await standingOf(path, claim) : null,
+export const standingAt = (
+  path: string,
+  claim: Claim | undefined,
+  restoring: Restoring = NOTHING_RESTORED,
+): Promise<Standing | null> => {
+  const at = restoring.get(path) ?? path;
+  return deniedAsWriteDenied(at, async () =>
+    (await exists(at)) ? await standingOf(at, claim, restoring) : null,
   );
+};
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 

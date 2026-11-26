@@ -32,6 +32,7 @@ import {
   placedHashOf,
   placeLink,
   removeOwned,
+  type Restoring,
   type SkillPlace,
   type Swap,
   standingAt,
@@ -134,12 +135,12 @@ const pathsOf = ({ copy, links }: RecordedSkill): string[] => [
 const overwrittenOf = async (
   declared: readonly SkillPlace[],
   claims: ReadonlyMap<string, Claim>,
-  readAt: ReadonlyMap<string, string>,
+  restoring: Restoring,
   cliName: string,
 ): Promise<string[]> => {
   const overwritten: string[] = [];
   for (const path of declared.flatMap(({ copy, links }) => [copy, ...links])) {
-    const standing = await standingAt(readAt.get(path) ?? path, claims.get(path));
+    const standing = await standingAt(path, claims.get(path), restoring);
     if (standing === "theirs") throw skillConflict(path, cliName);
     if (standing === "changed") overwritten.push(path);
   }
@@ -148,8 +149,8 @@ const overwrittenOf = async (
 
 type Disposal = "remove" | "keep" | "gone";
 
-const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
-  const standing = await standingAt(path, claim);
+const disposalOf = async (path: string, claim: Claim, restoring: Restoring): Promise<Disposal> => {
+  const standing = await standingAt(path, claim, restoring);
   if (standing === null) return "gone";
   return standing === "ours" ? "remove" : "keep";
 };
@@ -262,8 +263,8 @@ export async function planSync(
 ): Promise<SkillChanges> {
   const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
   const claims = new Map([...claimsOf(record), ...adoptions.claims]);
-  const readAt = new Map(leftovers.restore.map(({ aside, path }) => [path, aside]));
-  const overwritten = await overwrittenOf(declared, claims, readAt, cliName);
+  const restoring = new Map(leftovers.restore.map(({ aside, path }) => [path, aside]));
+  const overwritten = await overwrittenOf(declared, claims, restoring, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
   const remove: SkillRemoval[] = [];
@@ -274,7 +275,7 @@ export async function planSync(
     for (const path of unused) {
       const claim = claims.get(path);
       if (claim === undefined) continue;
-      disposals.push([path, await disposalOf(readAt.get(path) ?? path, claim)]);
+      disposals.push([path, await disposalOf(path, claim, restoring)]);
     }
     const paths = disposals.filter(([, kind]) => kind === "remove").map(([path]) => path);
     if (paths.length > 0) remove.push({ name, paths });

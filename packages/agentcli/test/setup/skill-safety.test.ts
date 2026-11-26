@@ -240,6 +240,51 @@ test("update puts back a declared Skill's changed copy an earlier run left moved
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
 });
 
+testWithPhysicalSymlinks(
+  "update puts back a declared Skill's changed copy and its link through a symlinked folder, both left moved aside, then replaces the copy and lists it as overwritten, as --dry-run says",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const links = join(m.home, ".claude/skills");
+    const deep = join(m.home, "elsewhere/deep");
+    await mkdir(deep, { recursive: true });
+    await symlink(deep, join(links, "alias"), "dir");
+    await rm(m.linkOf("tool"));
+    await symlink("alias/../../.agents/skills/tool", m.linkOf("tool"), "dir");
+    await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+    const copyAside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+    const linkAside = join(links, `.tool-old-${LEFT}`);
+    await rename(m.copyOf("tool"), copyAside);
+    await rename(m.linkOf("tool"), linkAside);
+    m.release("1.1.0", [SKILL]);
+    const expected = {
+      skills: {
+        overwritten: [m.copyOf("tool")],
+        leftovers: {
+          restore: expect.arrayContaining([
+            { aside: copyAside, path: m.copyOf("tool") },
+            { aside: linkAside, path: m.linkOf("tool") },
+          ]),
+          delete: [],
+        },
+      },
+    };
+
+    const planned = await runOn(m, ["update", "--dry-run"]);
+    expect(planned.error).toBeUndefined();
+    expect(planned.data).toMatchObject(expected);
+    expect(await isGone(m.copyOf("tool"))).toBe(true);
+    expect(await isGone(m.linkOf("tool"))).toBe(true);
+
+    const r = await runOn(m, ["update"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject(expected);
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+    expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+    expect((await readdir(links)).toSorted()).toEqual(["alias", "tool"]);
+  },
+);
+
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
