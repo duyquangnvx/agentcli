@@ -177,6 +177,20 @@ test("update at the installed version still deletes a moved-aside copy beside a 
   expect((await readdir(skills)).toSorted()).toEqual([`.tool-new-${LEFT}`, "tool"]);
 });
 
+test("update at the installed version deletes a moved-aside copy and does not read the declared Skills, which it does not sync", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const skills = join(m.home, ".agents/skills");
+  await theirFolder(join(skills, `.tool-old-${LEFT}`), "moved aside earlier");
+  const outside = join(m.root, "outside-tool");
+  await rename(join(m.packageDir, SKILL), outside);
+  await symlink(outside, join(m.packageDir, SKILL), "dir");
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: true, skills: { overwritten: [] } });
+  expect(await readdir(skills)).toEqual(["tool"]);
+});
+
 test("setup clears what an earlier run left beside a recorded Skill although npm install fails", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   await rename(m.copyOf("tool"), join(m.home, `.agents/skills/.tool-old-${LEFT}`));
