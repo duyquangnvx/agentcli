@@ -374,6 +374,37 @@ else run();`,
   SPAWN_TEST_MS,
 );
 
+const NEVER_READY_MS = 11_000;
+
+test(
+  "a signalled call killed by the deadline before it signals ready fails as never ready, not as past the grace",
+  async ({ at }) => {
+    const { failures } = await check(
+      at,
+      `const ENDED = LOG + ".ended";
+const run = () => {
+  ready();
+  setTimeout(() => {
+    out("{}");
+    appendFileSync(ENDED, "");
+  }, 3500);
+};
+if (existsSync(ENDED)) setTimeout(run, ${NEVER_READY_MS});
+else run();`,
+      { schema: MAKE_ONLY, signalsReady: false },
+    );
+    expect(failures).toEqual([
+      {
+        check: "sigterm-grace",
+        argv: ["make", "--dry-run"],
+        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
+        actual: "never signalled ready within 10000 ms; killed",
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);
+
 const BLOCKED_MS = 3_500;
 const POLL_MS = 10;
 

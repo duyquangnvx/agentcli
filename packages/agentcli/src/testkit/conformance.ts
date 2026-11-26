@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type Call,
+  CALL_DEADLINE_MS,
   call,
   type Exited,
   OUTPUT_LIMIT_BYTES,
@@ -28,6 +29,7 @@ import {
 import {
   afterSigterm,
   KILL_AFTER_SIGTERM_MS,
+  neverReadyWithin,
   outlivesSigterm,
   SIGTERM_AFTER_MS,
   stillRunning,
@@ -201,7 +203,15 @@ async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
         ? { ran: [], failures: [] }
         : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
     case "killed":
-      return { ran: ["sigterm-grace"], failures: [{ ...stillRunning(), argv: c.argv }] };
+      return {
+        ran: ["sigterm-grace"],
+        failures: [
+          {
+            ...(c.signalledReady ? stillRunning() : neverReadyWithin(CALL_DEADLINE_MS)),
+            argv: c.argv,
+          },
+        ],
+      };
     case "overflowed":
       return judgeLimits(c);
   }

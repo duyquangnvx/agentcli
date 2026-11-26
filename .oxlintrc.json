@@ -48,6 +48,7 @@
           "test.each",
           "testWithFileModes",
           "testDenyingByMode",
+          "testWithDevNull",
           "testWithSignals",
           "testWithSignalsAndPgrep.each",
           "testWithTestkit",

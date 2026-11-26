@@ -26,6 +26,15 @@ interface SigtermFinding {
 export const outlivesSigterm = (c: Call): c is Exited =>
   c.kind === "exited" && c.readyMs !== undefined && c.readyMs >= CANDIDATE_MS;
 
+const NEVER_READY =
+  "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM";
+
+export const neverReadyWithin = (deadlineMs: number): SigtermFinding => ({
+  check: "sigterm-grace",
+  expected: NEVER_READY,
+  actual: `never signalled ready within ${deadlineMs} ms; killed`,
+});
+
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",
   expected: `exits within ${KILL_AFTER_SIGTERM_MS} ms after SIGTERM`,
@@ -44,10 +53,7 @@ export function afterSigterm(own: Exited, signalled: Exited): SigtermFinding[] {
     { check: "sigterm-grace", expected, actual },
   ];
   if (signalled.readyMs === undefined) {
-    return fail(
-      "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
-      `never signalled ready; exit code ${signalled.exitCode}`,
-    );
+    return fail(NEVER_READY, `never signalled ready; exit code ${signalled.exitCode}`);
   }
   if (own.signal === undefined && own.exitCode === SIGTERM_EXIT_CODE) {
     return fail(
