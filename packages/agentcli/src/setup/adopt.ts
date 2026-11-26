@@ -1,10 +1,10 @@
-import { cp, mkdir, readFile, rename, rm } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { cp, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { type Document, isMap, isScalar, parseDocument, type Scalar, YAMLError } from "yaml";
 
-import { deniedAsWriteDenied, errnoOf, skillConflict } from "./errors.ts";
-import { lstatOrNull } from "./restoring.ts";
+import { deniedAsWriteDenied, errnoOf, isNothingThere, skillConflict } from "./errors.ts";
 import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
 
 const SKILL_FILE = "SKILL.md";
@@ -54,6 +54,15 @@ const frontmatterNameOf = (bytes: Buffer): string | null => {
   if (lines[0]?.trimEnd() !== FENCE) return null;
   const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === FENCE);
   return end === -1 ? null : nameInYaml(lines.slice(1, end).join("\n"));
+};
+
+export const lstatOrNull = async (path: string): Promise<Stats | null> => {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (isNothingThere(error)) return null;
+    throw error;
+  }
 };
 
 const bytesOrNull = async (path: string): Promise<Buffer | null> => {

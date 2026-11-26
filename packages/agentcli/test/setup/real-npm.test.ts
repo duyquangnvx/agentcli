@@ -86,6 +86,7 @@ test(
         kept: [],
         overwritten: [],
         leftovers: { restore: [], delete: [] },
+        deferred: false,
       },
     });
   },

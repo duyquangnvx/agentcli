@@ -25,13 +25,6 @@ import {
 } from "./errors.ts";
 import { isWithin, realpathLoose } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
-import {
-  locationOf,
-  NOTHING_RESTORED,
-  realpathAsRestored,
-  type Restore,
-  type Restoring,
-} from "./restoring.ts";
 
 export interface SkillPlace {
   readonly name: string;
@@ -172,33 +165,33 @@ export async function hashOf(dir: string): Promise<string> {
   return hash.digest("hex");
 }
 
+const realpathOrNull = async (path: string): Promise<string | null> => {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (isNothingThere(error)) return null;
+    throw error;
+  }
+};
+
 const linkTargetOf = async (link: string, copy: string): Promise<string> =>
   relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
 
-export async function linksTo(
-  link: string,
-  copy: string,
-  restoring: Restoring = NOTHING_RESTORED,
-): Promise<boolean> {
-  const target = await realpathAsRestored(link, restoring);
-  if (target !== null) return target === (await realpathAsRestored(copy, restoring));
-  const text = await readlink(locationOf(link, restoring));
+export async function linksTo(at: string, copy: string): Promise<boolean> {
+  const target = await realpathOrNull(at);
+  if (target !== null) return target === (await realpathOrNull(copy));
+  const text = await readlink(at);
   if (isAbsolute(text)) return (await realpathLoose(text)) === (await realpathLoose(copy));
-  return text === (await linkTargetOf(link, copy));
+  return text === (await linkTargetOf(at, copy));
 }
 
 export type Standing = "ours" | "changed" | "theirs";
 
-async function standingOf(
-  path: string,
-  claim: Claim | undefined,
-  restoring: Restoring = NOTHING_RESTORED,
-): Promise<Standing> {
+async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
   if (claim === undefined) return "theirs";
-  const at = locationOf(path, restoring);
   const stats = await lstat(at);
   if (claim.kind !== "copy" && stats.isSymbolicLink()) {
-    return (await linksTo(path, claim.copy, restoring)) ? "ours" : "theirs";
+    return (await linksTo(at, claim.copy)) ? "ours" : "theirs";
   }
   if (claim.kind === "link" || !stats.isDirectory()) return "theirs";
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
@@ -217,16 +210,10 @@ const standingAside = async (
   }
 };
 
-export const standingAt = (
-  path: string,
-  claim: Claim | undefined,
-  restoring: Restoring = NOTHING_RESTORED,
-): Promise<Standing | null> => {
-  const at = locationOf(path, restoring);
-  return deniedAsWriteDenied(at, async () =>
-    (await exists(at)) ? await standingOf(path, claim, restoring) : null,
+export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
+  deniedAsWriteDenied(path, async () =>
+    (await exists(path)) ? await standingOf(path, claim) : null,
   );
-};
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -270,6 +257,11 @@ const lastModifiedOf = async (paths: readonly string[]): Promise<string | undefi
   );
   return dated.toSorted((a, b) => b.mtime - a.mtime || (a.path < b.path ? 1 : -1))[0]?.path;
 };
+
+interface Restore {
+  readonly aside: string;
+  readonly path: string;
+}
 
 export interface Leftovers {
   readonly restore: readonly Restore[];
