@@ -81,7 +81,7 @@ interface Cancelled {
   readonly kind: "cancelled";
 }
 type FlowStanding =
-  | { readonly kind: "signed-in"; readonly holdsFlow: boolean }
+  | { readonly kind: "signed-in"; readonly deviceHoldsFlow: boolean }
   | { readonly kind: "own"; readonly stored: DeviceFlow }
   | Cancelled;
 
@@ -166,18 +166,21 @@ export function loginCommand({
   };
 
   /**
-   * Under the lock: signed in when another call stored a set meanwhile, and whether device.json still holds `flow`.
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
   const flowStanding = async (s: Store, flow: DeviceFlow): Promise<FlowStanding> => {
     const stored = await s.device();
     const current = stored !== null && stored.deviceCode === flow.deviceCode ? stored : null;
-    if ((await s.tokens()) !== null) return { kind: "signed-in", holdsFlow: current !== null };
+    if ((await s.tokens()) !== null)
+      return { kind: "signed-in", deviceHoldsFlow: current !== null };
     return current === null ? CANCELLED : { kind: "own", stored: current };
   };
 
-  const clearFlowAndSignIn = async (writer: StoreWriter, holdsFlow: boolean): Promise<Settled> => {
-    if (holdsFlow) await writer.clearDevice();
+  const finishAlreadySignedIn = async (
+    writer: StoreWriter,
+    deviceHoldsFlow: boolean,
+  ): Promise<Settled> => {
+    if (deviceHoldsFlow) await writer.clearDevice();
     return signedIn;
   };
 
@@ -202,7 +205,8 @@ export function loginCommand({
       await s.locked(
         async (writer) => {
           const standing = await flowStanding(s, flow);
-          if (standing.kind === "signed-in") return clearFlowAndSignIn(writer, standing.holdsFlow);
+          if (standing.kind === "signed-in")
+            return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
           if (standing.kind === "cancelled") return standing;
           await writer.writeTokens(set);
           await writer.clearDevice();
@@ -222,7 +226,8 @@ export function loginCommand({
       ctx,
       await s.locked(async (writer): Promise<Step | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in") return clearFlowAndSignIn(writer, standing.holdsFlow);
+        if (standing.kind === "signed-in")
+          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
         return standing.kind === "own" ? polling : standing;
       }),
     );
@@ -234,7 +239,8 @@ export function loginCommand({
       ctx,
       await s.locked(async (writer): Promise<Step | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in") return clearFlowAndSignIn(writer, standing.holdsFlow);
+        if (standing.kind === "signed-in")
+          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
         if (standing.kind === "cancelled") return standing;
         const slower = { ...standing.stored, interval: standing.stored.interval + SLOW_DOWN_S };
         await writer.writeDevice(slower);
@@ -247,7 +253,8 @@ export function loginCommand({
       ctx,
       await s.locked(async (writer): Promise<Settled | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in") return clearFlowAndSignIn(writer, standing.holdsFlow);
+        if (standing.kind === "signed-in")
+          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
         if (standing.kind === "own") return started(s, writer);
         const current = await s.device();
         return current !== null && !s.expired(current)
