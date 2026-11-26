@@ -196,10 +196,18 @@ const assertResumable = async (
 const claimOfFound = async (path: string): Promise<Claim | undefined> =>
   (await lstatOrNull(path)) === null ? undefined : { kind: "copy", hash: await hashOf(path) };
 
+export type Resume = "check" | "checked";
+
+interface PlanOptions {
+  readonly cliName: string;
+  readonly backupRoot: string;
+  readonly resume: Resume;
+}
+
 const adoptionsOf = async (
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
+  { cliName, backupRoot, resume }: PlanOptions,
 ): Promise<{ readonly adopt: AdoptedPlace[]; readonly claims: ReadonlyMap<string, Claim> }> => {
   const adopt: AdoptedPlace[] = [];
   const claims = new Map<string, Claim>();
@@ -208,9 +216,11 @@ const adoptionsOf = async (
     if (entry !== undefined) {
       const { backup } = entry;
       if (backup === undefined) continue;
-      await deniedAsWriteDenied(place.copy, () =>
-        assertResumable(place, { ...entry, backup }, cliName),
-      );
+      if (resume === "check") {
+        await deniedAsWriteDenied(place.copy, () =>
+          assertResumable(place, { ...entry, backup }, cliName),
+        );
+      }
       adopt.push({ ...place, backup });
       const found = await claimOfFound(place.copy);
       if (found !== undefined) claims.set(place.copy, found);
@@ -260,9 +270,10 @@ const withAdopting = async (
 export async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
-  { cliName, backupRoot }: { readonly cliName: string; readonly backupRoot: string },
+  options: PlanOptions,
 ): Promise<SkillChanges> {
-  const adoptions = await adoptionsOf(declared, record, { cliName, backupRoot });
+  const { cliName } = options;
+  const adoptions = await adoptionsOf(declared, record, options);
   const claims = new Map([...claimsOf(record), ...adoptions.claims]);
   const overwritten = await overwrittenOf(declared, claims, cliName);
   const recorded = record?.skills ?? {};

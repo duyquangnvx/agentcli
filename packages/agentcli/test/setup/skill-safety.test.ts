@@ -169,7 +169,10 @@ test("update at the installed version still deletes a moved-aside copy beside a 
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({
     upToDate: true,
-    skills: { leftovers: { restore: [], delete: [join(skills, `.tool-old-${LEFT}`)] } },
+    skills: {
+      deferred: false,
+      leftovers: { restore: [], delete: [join(skills, `.tool-old-${LEFT}`)] },
+    },
   });
   expect((await readdir(skills)).toSorted()).toEqual([`.tool-new-${LEFT}`, "tool"]);
 });
@@ -365,7 +368,7 @@ test("update puts back a dropped Skill's copy and its link through another link 
   expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
 });
 
-test("update --dry-run with only moved-aside folders to delete plans the Skills as usual", async () => {
+test("update --dry-run with only moved-aside folders to delete lists them and defers the plan", async () => {
   const m = await setUpAt("1.0.0", V1);
   const beside = join(m.home, `.agents/skills/.tracker-old-${LEFT}`);
   await theirFolder(beside, "moved aside earlier");
@@ -374,13 +377,43 @@ test("update --dry-run with only moved-aside folders to delete plans the Skills 
   const r = await runOn(m, ["update", "--dry-run"]);
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({
+    skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
+  });
+  expect(await skillText(beside)).toBe("moved aside earlier");
+});
+
+test("update --dry-run at the installed version with a moved-aside copy to put back defers the plan", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    upToDate: true,
     skills: {
-      deferred: false,
-      add: [{ name: "tracker-admin" }],
-      remove: [{ name: "tracker-old" }],
-      leftovers: { restore: [], delete: [beside] },
+      ...DEFERRED,
+      leftovers: { restore: [{ aside, path: m.copyOf("tool") }], delete: [] },
     },
   });
+});
+
+test("update deletes a moved-aside folder a link goes through, then refuses the link, which now dangles, before installing", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const beside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await theirFolder(beside, "moved aside earlier");
+  await relink(m, "tool", `../../.agents/skills/.tool-old-${LEFT}/../tool`);
+  m.release("1.1.0", [SKILL]);
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({
+    skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
+  });
+
+  await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
+  expect(await isGone(beside)).toBe(true);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
 });
 
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
