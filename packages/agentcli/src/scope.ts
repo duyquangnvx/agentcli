@@ -296,7 +296,7 @@ export async function inScope(
           env: (resource.env && options.env.get(resource.env)) ?? {},
         }),
       );
-      options.cancellation.track(creating);
+      if (resource.dispose) options.cancellation.track(creating);
       created = [...created, { resource, value: creating }];
       const value = await creating;
       const closed = closingNow();
