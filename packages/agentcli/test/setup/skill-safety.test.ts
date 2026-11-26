@@ -5,6 +5,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  readlink,
   rename,
   rm,
   symlink,
@@ -22,6 +23,7 @@ import {
   cliOf,
   isGone,
   isInstall,
+  type Machine,
   machine,
   npmFailure,
   readJson,
@@ -167,9 +169,26 @@ test("update at the installed version still deletes a moved-aside copy beside a 
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({
     upToDate: true,
-    skills: { leftovers: { restore: [], delete: [join(skills, `.tool-old-${LEFT}`)] } },
+    skills: {
+      deferred: false,
+      leftovers: { restore: [], delete: [join(skills, `.tool-old-${LEFT}`)] },
+    },
   });
   expect((await readdir(skills)).toSorted()).toEqual([`.tool-new-${LEFT}`, "tool"]);
+});
+
+test("update at the installed version deletes a moved-aside copy and does not read the declared Skills, which it does not sync", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const skills = join(m.home, ".agents/skills");
+  await theirFolder(join(skills, `.tool-old-${LEFT}`), "moved aside earlier");
+  const outside = join(m.root, "outside-tool");
+  await rename(join(m.packageDir, SKILL), outside);
+  await symlink(outside, join(m.packageDir, SKILL), "dir");
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: true, skills: { overwritten: [] } });
+  expect(await readdir(skills)).toEqual(["tool"]);
 });
 
 test("setup clears what an earlier run left beside a recorded Skill although npm install fails", async () => {
@@ -215,29 +234,221 @@ test("update puts back a dropped Skill's changed copy an earlier run left moved 
   expect(await isGone(aside)).toBe(true);
 });
 
-test("update puts back a declared Skill's changed copy an earlier run left moved aside, replaces it and lists it as overwritten, as --dry-run says", async () => {
+const DEFERRED = {
+  deferred: true,
+  add: [],
+  adopt: [],
+  replace: [],
+  remove: [],
+  kept: [],
+  overwritten: [],
+} as const;
+
+test("update puts back a declared Skill's changed copy an earlier run left moved aside, replaces it and lists it as overwritten, and --dry-run lists the restore and defers the plan", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);
   await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
   const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
   await rename(m.copyOf("tool"), aside);
   m.release("1.1.0", [SKILL]);
-  const expected = {
-    skills: {
-      overwritten: [m.copyOf("tool")],
-      leftovers: { restore: [{ aside, path: m.copyOf("tool") }], delete: [] },
-    },
-  };
+  const leftovers = { restore: [{ aside, path: m.copyOf("tool") }], delete: [] };
 
   const planned = await runOn(m, ["update", "--dry-run"]);
   expect(planned.error).toBeUndefined();
-  expect(planned.data).toMatchObject(expected);
+  expect(planned.data).toMatchObject({ skills: { ...DEFERRED, leftovers } });
   expect(await isGone(m.copyOf("tool"))).toBe(true);
 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
-  expect(r.data).toMatchObject(expected);
+  expect(r.data).toMatchObject({
+    skills: { deferred: false, overwritten: [m.copyOf("tool")], leftovers },
+  });
   expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+});
+
+const moveAsideBoth = async (m: Machine, name: string): Promise<void> => {
+  await rename(m.copyOf(name), join(m.home, `.agents/skills/.${name}-old-${LEFT}`));
+  await rename(m.linkOf(name), join(m.home, `.claude/skills/.${name}-old-${LEFT}`));
+};
+
+const relink = async (m: Machine, name: string, target: string): Promise<void> => {
+  await rm(m.linkOf(name));
+  await symlink(target, m.linkOf(name), "dir");
+};
+
+testWithPhysicalSymlinks(
+  "update puts back a declared Skill's changed copy and its link through a symlinked folder, both left moved aside, then replaces the copy and lists it as overwritten, and --dry-run defers the plan",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const links = join(m.home, ".claude/skills");
+    const deep = join(m.home, "elsewhere/deep");
+    await mkdir(deep, { recursive: true });
+    await symlink(deep, join(links, "alias"), "dir");
+    await relink(m, "tool", "alias/../../.agents/skills/tool");
+    await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+    await moveAsideBoth(m, "tool");
+    m.release("1.1.0", [SKILL]);
+    const leftovers = {
+      restore: expect.arrayContaining([
+        { aside: join(m.home, `.agents/skills/.tool-old-${LEFT}`), path: m.copyOf("tool") },
+        { aside: join(links, `.tool-old-${LEFT}`), path: m.linkOf("tool") },
+      ]),
+      delete: [],
+    };
+
+    const planned = await runOn(m, ["update", "--dry-run"]);
+    expect(planned.error).toBeUndefined();
+    expect(planned.data).toMatchObject({ skills: { ...DEFERRED, leftovers } });
+    expect(await isGone(m.copyOf("tool"))).toBe(true);
+    expect(await isGone(m.linkOf("tool"))).toBe(true);
+
+    const r = await runOn(m, ["update"]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")], leftovers } });
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.1.0");
+    expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+    expect((await readdir(links)).toSorted()).toEqual(["alias", "tool"]);
+  },
+);
+
+const refusesBeforeInstalling = async (m: Machine, args: string[], path: string) => {
+  const installs = m.calls.filter(isInstall).length;
+  const r = await runOn(m, args);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path });
+  expect(m.calls.filter(isInstall).length).toBe(installs);
+};
+
+testWithPhysicalSymlinks(
+  "update puts back a copy and its link through a symlink inside the copy that leads elsewhere, then refuses the link before installing",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const elsewhere = join(m.home, "elsewhere/deep");
+    await mkdir(elsewhere, { recursive: true });
+    await symlink(elsewhere, join(m.copyOf("tool"), "alias"), "dir");
+    await relink(m, "tool", "../../.agents/skills/tool/alias/..");
+    await moveAsideBoth(m, "tool");
+    m.release("1.1.0", [SKILL]);
+
+    expect((await runOn(m, ["update", "--dry-run"])).data).toMatchObject({ skills: DEFERRED });
+    await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+    expect(await readlink(m.linkOf("tool"))).toBe("../../.agents/skills/tool/alias/..");
+  },
+);
+
+test("update puts back a copy and a link pointing at its moved-aside name, then refuses the link, which now dangles, before installing", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await rename(m.copyOf("tool"), join(m.home, `.agents/skills/.tool-old-${LEFT}`));
+  await relink(m, "tool", `../../.agents/skills/.tool-old-${LEFT}`);
+  m.release("1.1.0", [SKILL]);
+
+  await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+});
+
+const chainThroughAlias = async (m: Machine, name: string): Promise<void> => {
+  await symlink(`../../.agents/skills/${name}`, join(m.home, ".claude/skills/alias"), "dir");
+  await relink(m, name, "alias");
+  await moveAsideBoth(m, name);
+};
+
+test("update puts back a declared Skill's copy and its link through another link to it, both left moved aside, and replaces them", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await chainThroughAlias(m, "tool");
+  m.release("1.1.0", [SKILL]);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+});
+
+test("update puts back a dropped Skill's copy and its link through another link to it, both left moved aside, and removes them", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  await chainThroughAlias(m, "tracker-old");
+  m.release("2.0.0", V2);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    skills: {
+      remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old"), m.copyOf("tracker-old")] }],
+      kept: [],
+    },
+  });
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
+  expect(await isGone(m.copyOf("tracker-old"))).toBe(true);
+});
+
+test("update --dry-run with only moved-aside folders to delete lists them and defers the plan", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  const beside = join(m.home, `.agents/skills/.tracker-old-${LEFT}`);
+  await theirFolder(beside, "moved aside earlier");
+  m.release("2.0.0", V2);
+
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
+  });
+  expect(await skillText(beside)).toBe("moved aside earlier");
+});
+
+test("update --dry-run at the installed version with a moved-aside copy to put back defers the plan", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+
+  const r = await runOn(m, ["update", "--dry-run"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    upToDate: true,
+    skills: {
+      ...DEFERRED,
+      leftovers: { restore: [{ aside, path: m.copyOf("tool") }], delete: [] },
+    },
+  });
+});
+
+test("update at the installed and recorded version puts back a changed copy left moved aside, keeps it as it is, and installs nothing, after --dry-run defers the plan", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.copyOf("tool"), "notes.md"), "my own notes");
+  const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await rename(m.copyOf("tool"), aside);
+  const leftovers = { restore: [{ aside, path: m.copyOf("tool") }], delete: [] };
+  const installs = m.calls.filter(isInstall).length;
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({ upToDate: true, skills: { ...DEFERRED, leftovers } });
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: true, skills: { overwritten: [], leftovers } });
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+  expect(m.calls.filter(isInstall).length).toBe(installs);
+});
+
+test("update deletes a moved-aside folder a link goes through, then refuses the link, which now dangles, before installing", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  const beside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+  await theirFolder(beside, "moved aside earlier");
+  await relink(m, "tool", `../../.agents/skills/.tool-old-${LEFT}/../tool`);
+  m.release("1.1.0", [SKILL]);
+
+  const planned = await runOn(m, ["update", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({
+    skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
+  });
+
+  await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
+  expect(await isGone(beside)).toBe(true);
+  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
 });
 
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
@@ -253,7 +464,7 @@ test("update puts back a declared Skill's unchanged copy an earlier run left mov
   expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
 });
 
-test("update --dry-run lists what it would put back and delete beside recorded Skills, and changes nothing", async () => {
+test("update --dry-run lists what it would put back and delete beside recorded Skills, defers the plan, and changes nothing", async () => {
   const m = await setUpAt("1.0.0", V1);
   const skills = join(m.home, ".agents/skills");
   const aside = join(skills, `.tracker-old-old-${LEFT}`);
@@ -268,6 +479,7 @@ test("update --dry-run lists what it would put back and delete beside recorded S
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({
     skills: {
+      ...DEFERRED,
       leftovers: {
         restore: [{ aside, path: m.copyOf("tracker-old") }],
         delete: [beside],

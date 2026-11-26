@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type Call,
+  CALL_DEADLINE_MS,
   call,
   type Exited,
+  type Killed,
   OUTPUT_LIMIT_BYTES,
   resolveExecutable,
   type Spawner,
@@ -28,6 +30,8 @@ import {
 import {
   afterSigterm,
   KILL_AFTER_SIGTERM_MS,
+  killedWithoutSigterm,
+  neverReadyWithin,
   outlivesSigterm,
   SIGTERM_AFTER_MS,
   stillRunning,
@@ -201,10 +205,18 @@ async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
         ? { ran: [], failures: [] }
         : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
     case "killed":
-      return { ran: ["sigterm-grace"], failures: [{ ...stillRunning(), argv: c.argv }] };
+      return {
+        ran: ["sigterm-grace"],
+        failures: [{ ...killedFinding(c), argv: c.argv }],
+      };
     case "overflowed":
       return judgeLimits(c);
   }
+}
+
+function killedFinding(c: Killed): Omit<Failure, "argv"> {
+  if (!c.signalledReady) return neverReadyWithin(CALL_DEADLINE_MS);
+  return c.sigtermSent ? stillRunning() : killedWithoutSigterm(CALL_DEADLINE_MS, c.exitCode);
 }
 
 function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {

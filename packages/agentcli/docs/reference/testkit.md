@@ -45,9 +45,15 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 ## Options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
-- **`env`**: added to each call's minimal environment, which holds only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`. Give it what your examples need, such as a scratch store.
+- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
 - **`cwd`**: where calls run. The default is the temporary folder.
 - **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
+
+## Readiness
+
+For each call the testkit listens on a Unix domain socket at a short temporary path and sets `AGENTCLI_READY_SOCKET` to that path. A call signals ready by connecting and sending a newline; only a first byte `\n` on a connection counts. The variable survives launchers such as `npx tsx`, as systemd's `NOTIFY_SOCKET` does.
+
+`main` does this right after installing its SIGINT and SIGTERM handlers: it removes `AGENTCLI_READY_SOCKET` from `process.env`, so child processes do not inherit it, checks that the value is an absolute path, connects, sends `\n`, and closes its side once the byte is written, without waiting for the listener, all before reading the env file; a SIGINT or SIGTERM meanwhile cancels the call as usual. A value that is not an absolute path, or a socket it cannot reach, fails the call `ENV_INVALID` (exit 2) with its Error Line on stderr and nothing on stdout. A CLI not built on `main` must do the same once its SIGTERM handler is installed to be checked by `sigterm-grace`.
 
 ## What it calls
 
@@ -76,4 +82,4 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 | `destructive-guard` | A dry run lacks its `dryRun` line, or a destructive call without `--confirm` is not refused with `CONFIRMATION_REQUIRED`. |
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
-| `sigterm-grace` | A call that runs for 3 s or more is sent SIGTERM after 2 s. It fails when it is killed by the signal instead of exiting on its own, or when it is still running 5 s later. |
+| `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when its 10 s deadline, which restarts when it signals ready, passes first, as never ready if it had not signalled ready by then. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |

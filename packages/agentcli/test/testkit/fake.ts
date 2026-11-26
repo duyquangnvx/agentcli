@@ -69,6 +69,7 @@ export interface FakeOptions {
   readonly usage?: string;
   /** Whether `--schema` never ends instead of printing the schema. */
   readonly hangOnSchema?: boolean;
+  readonly signalsReady?: boolean;
 }
 
 const Logged = z.object({
@@ -96,7 +97,10 @@ async function scratch(): Promise<Scratch> {
   const log = join(dir, "calls.ndjson");
   return {
     dir,
-    async fake(body, { schema = SCHEMA, usage = CONFORMING_USAGE, hangOnSchema = false } = {}) {
+    async fake(
+      body,
+      { schema = SCHEMA, usage = CONFORMING_USAGE, hangOnSchema = false, signalsReady = true } = {},
+    ) {
       const file = join(dir, "fake.mjs");
       const schemaText = typeof schema === "string" ? schema : JSON.stringify(schema);
       const onSchema = hangOnSchema
@@ -105,6 +109,7 @@ async function scratch(): Promise<Scratch> {
       await writeFile(
         file,
         `import { appendFileSync, existsSync, fstatSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
 const argv = process.argv.slice(2);
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
@@ -131,7 +136,14 @@ const fail = (code, exitCode) => {
   err(JSON.stringify({ error: { code, message: "Failed.", retryable: false } }));
   process.exitCode = exitCode;
 };
+const send = (payload, then = () => {}) => {
+  const path = process.env.AGENTCLI_READY_SOCKET;
+  if (path === undefined) then();
+  else createConnection(path).end(payload, then);
+};
+const ready = () => send("\\n");
 ${usage}
+${signalsReady ? "ready();" : ""}
 ${body}
 }
 `,

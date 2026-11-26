@@ -8,7 +8,7 @@ import { createCli, defineCommand, defineResource } from "../../../src/index.ts"
 const SLOW_MS = 6_000;
 const traceFile = process.env.SLOW_CLI_TRACE;
 const disposeMs = Number(process.env.SLOW_CLI_DISPOSE_MS ?? "0");
-const trace: { readyAt?: number; sigtermAt?: number } = {};
+const trace: { mainAt?: number; readyAt?: number; sigtermAt?: number } = {};
 const now = () => performance.timeOrigin + performance.now();
 
 if (traceFile !== undefined) {
@@ -43,4 +43,5 @@ const cli = createCli({
   },
 });
 
+trace.mainAt = now();
 await cli.main();

@@ -67,6 +67,7 @@ const NO_SKILL_CHANGES = {
   kept: [],
   overwritten: [],
   leftovers: { restore: [], delete: [] },
+  deferred: false,
 };
 
 test("setup copies every declared Skill to ~/.agents/skills and links each in ~/.claude/skills", async () => {

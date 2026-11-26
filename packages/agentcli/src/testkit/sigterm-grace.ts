@@ -22,9 +22,30 @@ interface SigtermFinding {
   readonly actual: string;
 }
 
-/** An own call this long is probed; one that then ends before `SIGTERM_AFTER_MS` gets no verdict. */
+/** An own call this long after its readiness signal is probed; one that then ends before `SIGTERM_AFTER_MS` gets no verdict. */
 export const outlivesSigterm = (c: Call): c is Exited =>
-  c.kind === "exited" && c.ms >= CANDIDATE_MS;
+  c.kind === "exited" && c.readyMs !== undefined && c.readyMs >= CANDIDATE_MS;
+
+const NEVER_READY =
+  "a readiness signal on AGENTCLI_READY_SOCKET, then an exit of its own after SIGTERM";
+
+export const neverReadyWithin = (deadlineMs: number): SigtermFinding => ({
+  check: "sigterm-grace",
+  expected: NEVER_READY,
+  actual: `never signalled ready within ${deadlineMs} ms; killed`,
+});
+
+export const killedWithoutSigterm = (
+  deadlineMs: number,
+  exitCode: number | undefined,
+): SigtermFinding => ({
+  check: "sigterm-grace",
+  expected: `exits within ${deadlineMs} ms`,
+  actual:
+    exitCode === undefined
+      ? `still running at the ${deadlineMs} ms deadline, before SIGTERM was sent; killed`
+      : `exit code ${exitCode}, but its stdout or stderr stayed open until the ${deadlineMs} ms deadline; killed`,
+});
 
 export const stillRunning = (): SigtermFinding => ({
   check: "sigterm-grace",

@@ -6,7 +6,7 @@ import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { envFilePath, envSource } from "./env.ts";
-import { classify, type WayBack } from "./errors.ts";
+import { type CliError, classify, type WayBack } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import {
   type CliDescription,
@@ -31,6 +31,7 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
+import { READY_SOCKET_VARIABLE, signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
@@ -111,6 +112,7 @@ interface Host extends Pick<
 > {
   readonly isTTY: boolean;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
+  readonly failedBeforeCall?: CliError;
 }
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
@@ -279,6 +281,12 @@ export function createCli(config: CliConfig): Cli {
     }
   }
 
+  const endedBeforeCall = (error: CliError): Called => ({
+    outcome: { kind: "failed", failure: classify(error, {}, config.name) },
+    path: [],
+    command: undefined,
+  });
+
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
     const { onRunEnd } = config;
     const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
@@ -305,29 +313,31 @@ export function createCli(config: CliConfig): Cli {
         started = { command, way };
       },
     };
-    const called = await Promise.race([
-      call(
-        argv,
-        {
-          log,
-          readStdin: host.readStdin,
-          env: host.env,
-          envFile: host.envFile,
-          fetch: send,
-          signal: host.signal,
-          replaced: host.replaced,
-          cancellation,
-          clock: host.clock,
-          waitClock: host.waitClock,
-        },
-        watch,
-      ),
-      cancellation.expired.then((cancelled): Called =>
-        started
-          ? { outcome: cancelled, path: started.command.path, command: started.command }
-          : { outcome: cancelled, path: [], command: undefined },
-      ),
-    ]);
+    const called = host.failedBeforeCall
+      ? endedBeforeCall(host.failedBeforeCall)
+      : await Promise.race([
+          call(
+            argv,
+            {
+              log,
+              readStdin: host.readStdin,
+              env: host.env,
+              envFile: host.envFile,
+              fetch: send,
+              signal: host.signal,
+              replaced: host.replaced,
+              cancellation,
+              clock: host.clock,
+              waitClock: host.waitClock,
+            },
+            watch,
+          ),
+          cancellation.expired.then((cancelled): Called =>
+            started
+              ? { outcome: cancelled, path: started.command.path, command: started.command }
+              : { outcome: cancelled, path: [], command: undefined },
+          ),
+        ]);
     cancellation.stop();
     ended = true;
     const { outcome, path, command, render } = called;
@@ -418,6 +428,10 @@ export function createCli(config: CliConfig): Cli {
       const onSigterm = () => onSignal("SIGTERM");
       process.on("SIGINT", onSigint);
       process.on("SIGTERM", onSigterm);
+      const readySocket = process.env[READY_SOCKET_VARIABLE];
+      Reflect.deleteProperty(process.env, READY_SOCKET_VARIABLE);
+      const notReady =
+        readySocket === undefined ? undefined : await signalReady(readySocket, cancel.signal);
       // A signal while output waits on a reader ends the call, as a cancelled one ends.
       const settled = async (stream: NodeJS.WriteStream): Promise<void> => {
         if ((await flushedWithin(stream, cancel.signal)) === "signal") {
@@ -442,6 +456,7 @@ export function createCli(config: CliConfig): Cli {
             replaced: new Map(),
             clock: systemClock,
             waitClock: monotonicClock,
+            ...(notReady && { failedBeforeCall: notReady }),
           },
         );
         process.exitCode = exitCode;

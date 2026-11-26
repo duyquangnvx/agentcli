@@ -51,6 +51,7 @@ test("setup --dry-run lists the install, the copy and every link, and touches no
       kept: [],
       overwritten: [],
       leftovers: { restore: [], delete: [] },
+      deferred: false,
     },
   });
   expect(r.dryRun).toEqual({ command: "tool setup" });

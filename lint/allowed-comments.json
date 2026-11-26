@@ -23,5 +23,10 @@
     "file": "packages/agentcli/src/proxy.ts",
     "comment": "Node reads the lowercase name first, as curl does (https://nodejs.org/api/http.html#httpsetglobalproxyfromenvproxyenv).",
     "reason": "Platform: Node's precedence between proxy variable spellings decides which variable an invalid-proxy error names."
+  },
+  {
+    "file": "packages/agentcli/src/testkit/call.ts",
+    "comment": "Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.",
+    "reason": "Dependency: Node reports a child's exit and the data on the readiness socket as separate events in no fixed order."
   }
 ]

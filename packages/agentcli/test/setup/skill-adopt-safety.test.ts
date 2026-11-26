@@ -18,6 +18,7 @@ import { testWithFileModes } from "../platform.ts";
 import {
   backupRootOf,
   earlierInstall,
+  isInstall,
   type Machine,
   machine,
   OLD,
@@ -342,3 +343,123 @@ test("setup --dry-run after a stop with the new copy placed but not recorded pla
   expect(planned.data).toMatchObject({ skills: { overwritten: [] } });
   expect(r.data).toMatchObject({ skills: { overwritten: [] } });
 });
+
+test("setup puts back an adoption's copy that a second stopped run left moved aside and someone changed, then refuses to resume before installing", async () => {
+  const m = await machine();
+  await earlierInstall(m);
+  await stopAt(m, (_, to) => isMoveToBackup(to, m));
+  const aside = join(m.home, ".agents/skills/.tool-old-0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f");
+  await rename(m.copyOf("tool"), aside);
+  await writeFile(join(aside, "notes.md"), "my own notes");
+  const installs = m.calls.filter(isInstall).length;
+
+  const planned = await runOn(m, ["setup", "--dry-run"]);
+  expect(planned.error).toBeUndefined();
+  expect(planned.data).toMatchObject({
+    skills: {
+      deferred: true,
+      adopt: [],
+      leftovers: { restore: [{ aside, path: m.copyOf("tool") }] },
+    },
+  });
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+  expect(m.calls.filter(isInstall).length).toBe(installs);
+  expect(await skillText(m.copyOf("tool"))).toBe(OLD);
+  expect(await readFile(join(m.copyOf("tool"), "notes.md"), "utf8")).toBe("my own notes");
+});
+
+const ASIDE = ".tool-old-0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f";
+
+const placedNotRecorded = async (m: Machine): Promise<void> => {
+  await earlierInstall(m);
+  await stopAt(m, (source, to) => isPlacing(source, to, m.copyOf("tool")));
+  await cp(join(m.packageDir, "skills/tool"), m.copyOf("tool"), { recursive: true });
+};
+
+const leaveAside = (m: Machine): Promise<void> =>
+  rename(m.copyOf("tool"), join(m.home, ".agents/skills", ASIDE));
+
+const STATES = [
+  ["at its path", async () => {}],
+  ["moved aside", leaveAside],
+] as const;
+
+const RUNS = STATES.flatMap(([state, leave]) =>
+  (["setup", "update"] as const).map((command) => [command, state, leave] as const),
+);
+
+test.each(RUNS)(
+  "%s resumes an adoption whose placed copy's hash was not recorded, left %s, judges it against the version that placed it, then replaces it with the new version",
+  async (command, _, leave) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await placedNotRecorded(m);
+    await leave(m);
+    m.release("1.2.0", ["skills/tool"]);
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { overwritten: [] } });
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.2.0");
+    expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.2.0");
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tool"]);
+    expect(await readJson(m.recordPath)).not.toHaveProperty(["skills", "tool", "backup"]);
+  },
+);
+
+test.each(RUNS)(
+  "%s resuming an adoption, its placed copy left %s, lists the copy as overwritten when someone changes it while npm installs",
+  async (command, _, leave) => {
+    const m = await machine({
+      installed: "1.1.0",
+      latest: "1.1.0",
+      afterInstall: async (_dir, version) => {
+        if (version !== "1.2.0") return;
+        await writeFile(join(m.copyOf("tool"), "SKILL.md"), "changed while installing");
+      },
+    });
+    await placedNotRecorded(m);
+    await leave(m);
+    m.release("1.2.0", ["skills/tool"]);
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    expect(r.data).toMatchObject({ skills: { overwritten: [m.copyOf("tool")] } });
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.2.0");
+  },
+);
+
+test.each(RUNS)(
+  "%s resuming an adoption, its placed copy left %s, judges it by the Skill's name as the installed version declares it when the new version moves the folder",
+  async (command, _, leave) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await placedNotRecorded(m);
+    await leave(m);
+    m.release("1.2.0", ["renamed/tool"]);
+
+    const r = await runOn(m, [command]);
+    expect(r.error).toBeUndefined();
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.2.0");
+  },
+);
+
+test.each(RUNS)(
+  "%s refuses to resume an adoption, its copy left %s, that matches only a folder the installed version does not declare, before installing",
+  async (command, _, leave) => {
+    const m = await machine({ installed: "1.1.0", latest: "1.1.0" });
+    await earlierInstall(m);
+    await stopAt(m, (source, to) => isPlacing(source, to, m.copyOf("tool")));
+    await theirFolder(join(m.packageDir, "renamed/tool"), "not declared by 1.1.0");
+    await cp(join(m.packageDir, "renamed/tool"), m.copyOf("tool"), { recursive: true });
+    await leave(m);
+    m.release("1.2.0", ["renamed/tool"]);
+    const installs = m.calls.filter(isInstall).length;
+
+    const r = await runOn(m, [command]);
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: m.copyOf("tool") });
+    expect(m.calls.filter(isInstall).length).toBe(installs);
+  },
+);
