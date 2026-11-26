@@ -51,7 +51,11 @@ export type Call =
       /** From SIGTERM until the process exited; absent when no SIGTERM was sent. */
       readonly afterSigtermMs?: number;
     }
-  | { readonly kind: "killed"; readonly argv: readonly string[] }
+  | {
+      readonly kind: "killed";
+      readonly argv: readonly string[];
+      readonly signalledReady: boolean;
+    }
   | { readonly kind: "overflowed"; readonly argv: readonly string[]; readonly stream: Stream };
 
 export type Exited = Extract<Call, { kind: "exited" }>;
@@ -162,6 +166,8 @@ export async function call(
   let exit: Exit | undefined;
   child.on("exit", (code, signal) => {
     exit = { code, signal, at: performance.now() };
+    // Node reads a readiness byte written before the exit in the poll phase that reports the exit, so fd 3 is dropped once that phase ends: a grandchild may hold it open for good.
+    setImmediate(() => ready.destroy());
   });
   let closed = false;
   const closing = new Promise<Ending>((resolve) => {
@@ -184,8 +190,9 @@ export async function call(
       timer = setTimeout(() => timedOut({ kind: "deadline-after-sigterm" }), killAfterSigtermMs);
     },
   );
+  let settling = false;
   ready.once("data", (chunk: Buffer) => {
-    if (chunk[0] !== READY_BYTE) return;
+    if (settling || chunk[0] !== READY_BYTE) return;
     readyAt = performance.now();
     if (sigtermAfterMs !== undefined) {
       clearTimeout(timer);
@@ -202,6 +209,7 @@ export async function call(
       stream,
     })),
   ]).finally(() => {
+    settling = true;
     clearTimeout(timer);
     sigterm.cancel();
   });
@@ -217,10 +225,10 @@ export async function call(
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-        return { kind: "killed", argv };
+        return { kind: "killed", argv, signalledReady: readyAt !== undefined };
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
-        return { kind: "killed", argv };
+        return { kind: "killed", argv, signalledReady: readyAt !== undefined };
       case "overflowed":
         await stopGroup(group, gone);
         return { kind: "overflowed", argv, stream: ending.stream };

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
-import { testWithSignals } from "./platform.ts";
+import { testWithDevNull, testWithSignals } from "./platform.ts";
 
 const fixture = fileURLToPath(new URL("./fixtures/process-cli.ts", import.meta.url));
 const READY_FD = 3;
@@ -61,22 +61,25 @@ test("an AGENTCLI_READY_FD that cannot be written fails ENV_INVALID", async () =
 
 const hookFixture = fileURLToPath(new URL("./fixtures/ready-hook-cli.ts", import.meta.url));
 
-test("an AGENTCLI_READY_FD that cannot be written is closed before onRunEnd runs", async () => {
-  const devNull = openSync("/dev/null", "r");
-  try {
-    const child = spawn(process.execPath, [hookFixture, "echo", "--text", "hi"], {
-      stdio: ["ignore", "pipe", "pipe", devNull],
-      env: { ...process.env, AGENTCLI_READY_FD: String(READY_FD) },
-    });
-    const [, , pipe] = child.stdio;
-    if (!(pipe instanceof Readable)) throw new Error("Expected a readable pipe at fd 2.");
-    const stderr = text(pipe);
-    const [code]: readonly unknown[] = await once(child, "exit");
-    expect(code).toBe(2);
-    const lines = (await stderr).trimEnd().split("\n");
-    expect(lines[0]).toBe(`fd ${READY_FD} is closed`);
-    expect(lines.at(-1)).toMatch(/^\{"error":\{"code":"ENV_INVALID"/);
-  } finally {
-    closeSync(devNull);
-  }
-});
+testWithDevNull(
+  "an AGENTCLI_READY_FD that cannot be written is closed before onRunEnd runs",
+  async () => {
+    const devNull = openSync("/dev/null", "r");
+    try {
+      const child = spawn(process.execPath, [hookFixture, "echo", "--text", "hi"], {
+        stdio: ["ignore", "pipe", "pipe", devNull],
+        env: { ...process.env, AGENTCLI_READY_FD: String(READY_FD) },
+      });
+      const [, , pipe] = child.stdio;
+      if (!(pipe instanceof Readable)) throw new Error("Expected a readable pipe at fd 2.");
+      const stderr = text(pipe);
+      const [code]: readonly unknown[] = await once(child, "exit");
+      expect(code).toBe(2);
+      const lines = (await stderr).trimEnd().split("\n");
+      expect(lines[0]).toBe(`fd ${READY_FD} is closed`);
+      expect(lines.at(-1)).toMatch(/^\{"error":\{"code":"ENV_INVALID"/);
+    } finally {
+      closeSync(devNull);
+    }
+  },
+);

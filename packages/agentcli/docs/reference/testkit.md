@@ -45,7 +45,7 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 ## Options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
-- **`env`**: added to each call's minimal environment, which holds only `PATH` and a temporary `HOME` and `XDG_CONFIG_HOME`. Give it what your examples need, such as a scratch store.
+- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, and `AGENTCLI_READY_FD` (see `sigterm-grace` below). Give it what your examples need, such as a scratch store.
 - **`cwd`**: where calls run. The default is the temporary folder.
 - **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
 
@@ -76,4 +76,4 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 | `destructive-guard` | A dry run lacks its `dryRun` line, or a destructive call without `--confirm` is not refused with `CONFIRMATION_REQUIRED`. |
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
-| `sigterm-grace` | A call that runs for 3 s or more after it signals ready is sent SIGTERM 2 s after it signals ready. It fails when it never signals ready, when it is killed by the signal instead of exiting on its own, or when it is still running 5 s later. Each call gets a pipe at fd 3 and `AGENTCLI_READY_FD=3`; `main` writes a newline to it once its signal handlers are installed, then closes it and unsets the variable; only a first byte `\n` counts as ready. |
+| `sigterm-grace` | A call that runs for 3 s or more after it signals ready is run again and sent SIGTERM 2 s after the rerun signals ready. The rerun fails when it never signals ready, when it is killed by the signal instead of exiting on its own, or when it is still running 5 s after SIGTERM; its 10 s deadline restarts when it signals ready. Each call gets a pipe at fd 3 and `AGENTCLI_READY_FD=3`; `main` writes a newline to it once its signal handlers are installed, then closes it and unsets the variable; only a first byte `\n` counts as ready. |
