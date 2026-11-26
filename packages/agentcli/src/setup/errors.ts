@@ -133,3 +133,13 @@ export const claudeConfigInCopies = (): CliError =>
       details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
     },
   );
+
+export const claudeConfigLoop = (): CliError =>
+  frameworkError(
+    "ENV_INVALID",
+    "Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder goes through a symlink loop.",
+    {
+      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so the symlinks on the way to its skills folder end in a folder, and re-run.",
+      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
+    },
+  );
