@@ -27,6 +27,7 @@ const NO_SKILL_CHANGES = {
   kept: [],
   overwritten: [],
   leftovers: { restore: [], delete: [] },
+  deferred: false,
 };
 
 const CHANGELOG = "CHANGELOG.md";
