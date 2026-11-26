@@ -18,13 +18,14 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
+  claudeConfigLoop,
   deniedAsWriteDenied,
   errnoOf,
   isNothingThere,
   skillConflict,
   skillMissing,
 } from "./errors.ts";
-import { isWithin, realpathLoose } from "./paths.ts";
+import { isWithin, realpathLoose, SymlinkLoopError } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
 
 export interface SkillPlace {
@@ -74,6 +75,18 @@ export type LinkFoldersFrom = "links" | "CLAUDE_CONFIG_DIR";
 export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFoldersFrom =>
   links === undefined ? "CLAUDE_CONFIG_DIR" : "links";
 
+const CLAUDE_SKILLS = "$CLAUDE_CONFIG_DIR/skills";
+
+const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<string> => {
+  if (from === "links") return deniedAsWriteDenied(folder, () => realpathLoose(folder));
+  try {
+    return await deniedAsWriteDenied(CLAUDE_SKILLS, () => realpathLoose(folder));
+  } catch (error) {
+    if (error instanceof SymlinkLoopError) throw claudeConfigLoop();
+    throw error;
+  }
+};
+
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
@@ -82,7 +95,7 @@ export async function assertLinkFolders(
   const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
   const seen = new Map<string, string>();
   for (const folder of folders) {
-    const real = await deniedAsWriteDenied(folder, () => realpathLoose(folder));
+    const real = await realLinkFolder(folder, from);
     if (isWithin(real, realRoot)) {
       if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigInCopies();
       throw new Error(
