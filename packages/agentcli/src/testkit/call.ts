@@ -243,15 +243,15 @@ async function callListening(
         await stopGroup(group, gone);
         // A ChildProcess emits `exit` before `close`.
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
-        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentAt());
+        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentToChildAt());
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentAt(), exit);
+        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentAt(), exit);
+        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
       case "overflowed":
         await stopGroup(group, gone);
         return { kind: "overflowed", argv, stream: ending.stream };
@@ -320,8 +320,7 @@ function exited(
 interface SigtermTimer {
   readonly start: () => void;
   readonly cancel: () => void;
-  /** When SIGTERM reached the spawned process; undefined while none did. */
-  readonly sentAt: () => number | undefined;
+  readonly sentToChildAt: () => number | undefined;
 }
 
 function sigtermLater(
@@ -330,7 +329,7 @@ function sigtermLater(
   hasExited: () => boolean,
   onSent: () => void,
 ): SigtermTimer {
-  let sentAt: number | undefined;
+  let sentToChildAt: number | undefined;
   let timer: NodeJS.Timeout | undefined;
   let cancelled = false;
   const start = () => {
@@ -339,7 +338,7 @@ function sigtermLater(
       if (hasExited()) return;
       const at = performance.now();
       if (!signalProcess(pid, "SIGTERM")) return;
-      sentAt = at;
+      sentToChildAt = at;
       onSent();
     }, afterMs);
   };
@@ -347,7 +346,7 @@ function sigtermLater(
     cancelled = true;
     clearTimeout(timer);
   };
-  return { start, cancel, sentAt: () => sentAt };
+  return { start, cancel, sentToChildAt: () => sentToChildAt };
 }
 
 const PATH_SEPARATOR = ":";
@@ -406,7 +405,6 @@ const codeOf = (error: unknown): unknown =>
 const signalGroup = (group: number, signal: NodeJS.Signals): boolean =>
   signalProcess(-group, signal);
 
-/** Whether the process, or the group for a negative pid, still existed to take the signal. */
 function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(pid, signal);
