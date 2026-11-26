@@ -108,7 +108,8 @@ async function scratch(): Promise<Scratch> {
         : `process.stdout.write(${JSON.stringify(schemaText)}); process.exit(0);`;
       await writeFile(
         file,
-        `import { appendFileSync, closeSync, existsSync, fstatSync, readFileSync, writeSync } from "node:fs";
+        `import { appendFileSync, existsSync, fstatSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
 const argv = process.argv.slice(2);
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error.code !== "EPIPE") throw error; });
@@ -135,12 +136,12 @@ const fail = (code, exitCode) => {
   err(JSON.stringify({ error: { code, message: "Failed.", retryable: false } }));
   process.exitCode = exitCode;
 };
-const ready = () => {
-  const fd = process.env.AGENTCLI_READY_FD;
-  if (fd === undefined) return;
-  writeSync(Number(fd), "\\n");
-  closeSync(Number(fd));
+const send = (payload, then = () => {}) => {
+  const path = process.env.AGENTCLI_READY_SOCKET;
+  if (path === undefined) then();
+  else createConnection(path).end(payload, then);
 };
+const ready = () => send("\\n");
 ${usage}
 ${signalsReady ? "ready();" : ""}
 ${body}

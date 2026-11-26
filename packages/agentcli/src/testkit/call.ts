@@ -8,6 +8,8 @@ import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { listenForReady, READY_SOCKET_VARIABLE, type ReadySocket } from "./ready-socket.ts";
+
 export const CALL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
 export const OUTPUT_LIMIT_BYTES: number = 4 * 1024 * 1024;
@@ -21,8 +23,6 @@ const ENV = "/usr/bin/env";
 const GATED_EXEC = 'read gate; exec "$@" </dev/null';
 const MERGED_EXEC = 'exec "$@" 2>&1';
 const SHELL_EXPORTS = ["PWD", "OLDPWD", "SHLVL"];
-const READY_FD = 3;
-const READY_BYTE = 0x0a;
 
 export type Stream = "stdout" | "stderr";
 
@@ -31,7 +31,7 @@ type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
-  /** Sends SIGTERM to the call's process group this long after its readiness signal, a first byte `\n` on fd 3, unless its process has exited or the group is gone; never when it does not signal ready. With it, `deadlineMs` counts from the readiness signal once it arrives. */
+  /** Sends SIGTERM to the call's process group this long after its readiness signal, a first byte `\n` on a connection to the socket `AGENTCLI_READY_SOCKET` names, unless its process has exited or the group is gone; never when it does not signal ready. With it, `deadlineMs` counts from the readiness signal once it arrives. */
   readonly sigtermAfterMs?: number;
   /** Once SIGTERM is sent, replaces `deadlineMs`: the group gets SIGKILL this long after the signal. */
   readonly killAfterSigtermMs?: number;
@@ -46,7 +46,7 @@ export type Call =
       readonly stderr: string;
       /** The signal that ended the process, whose `exitCode` is then 128 plus its number; absent when it exited on its own. */
       readonly signal?: NodeJS.Signals;
-      /** From the readiness signal on `AGENTCLI_READY_FD` until the process exited, on a monotonic clock; absent when it never signalled ready. */
+      /** From the readiness signal on `AGENTCLI_READY_SOCKET` until the process exited, on a monotonic clock; absent when it never signalled ready. */
       readonly readyMs?: number;
       /** From SIGTERM until the process exited; absent when no SIGTERM was sent. */
       readonly afterSigtermMs?: number;
@@ -109,6 +109,30 @@ export async function call(
     killAfterSigtermMs = KILL_GRACE_MS,
   }: CallOptions = {},
 ): Promise<Call> {
+  const readySocket = await listenForReady();
+  try {
+    return await callListening(spawner, argv, readySocket, {
+      condition,
+      deadlineMs,
+      sigtermAfterMs,
+      killAfterSigtermMs,
+    });
+  } finally {
+    await readySocket.close();
+  }
+}
+
+async function callListening(
+  spawner: Spawner,
+  argv: readonly string[],
+  readySocket: ReadySocket,
+  {
+    condition,
+    deadlineMs,
+    sigtermAfterMs,
+    killAfterSigtermMs,
+  }: Required<Pick<CallOptions, "deadlineMs" | "killAfterSigtermMs">> & CallOptions,
+): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
     new Error(`Cannot run ${[...spawner.command, ...argv].join(" ")}: ${String(error)}`, {
@@ -118,7 +142,7 @@ export async function call(
   const start = () => {
     const options = {
       cwd: spawner.cwd,
-      env: { ...spawner.env, AGENTCLI_READY_FD: String(READY_FD) },
+      env: { ...spawner.env, [READY_SOCKET_VARIABLE]: readySocket.path },
       detached: true,
     };
     const throughShell = (script: string) => {
@@ -133,18 +157,18 @@ export async function call(
     if (closes) {
       return spawn(SHELL, throughShell(GATED_EXEC), {
         ...options,
-        stdio: ["pipe", "pipe", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
     }
     if (condition === "merged") {
       return spawn(SHELL, throughShell(MERGED_EXEC), {
         ...options,
-        stdio: ["ignore", "pipe", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
       });
     }
     return condition === "stdin-open"
-      ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe", "pipe"] })
-      : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+      ? spawn(file, [...args, ...argv], { ...options, stdio: ["pipe", "pipe", "pipe"] })
+      : spawn(file, [...args, ...argv], { ...options, stdio: ["ignore", "pipe", "pipe"] });
   };
   let child: ReturnType<typeof start>;
   try {
@@ -159,27 +183,15 @@ export async function call(
     throw cannotRun(error);
   }
   const pipes = pipesOf(child, file);
-  let outputsOpen = 2;
-  const dropReadyOnceDone = () => {
-    if (exit !== undefined && outputsOpen === 0) pipes.ready.destroy();
-  };
-  for (const output of [pipes.stdout, pipes.stderr]) {
-    output.once("close", () => {
-      outputsOpen -= 1;
-      dropReadyOnceDone();
-    });
-  }
   if (condition === "stdout-closed") pipes.stdout.destroy();
   if (condition === "stderr-closed") pipes.stderr.destroy();
   if (closes) pipes.stdin?.destroy();
   const stdout = capture(pipes.stdout, "stdout");
   const stderr = capture(pipes.stderr, "stderr");
-  const { ready } = pipes;
   let readyAt: number | undefined;
   let exit: Exit | undefined;
   child.on("exit", (code, signal) => {
     exit = { code, signal, at: performance.now() };
-    dropReadyOnceDone();
   });
   let closed = false;
   const closing = new Promise<Ending>((resolve) => {
@@ -203,8 +215,8 @@ export async function call(
     },
   );
   let settling = false;
-  ready.once("data", (chunk: Buffer) => {
-    if (settling || chunk[0] !== READY_BYTE) return;
+  readySocket.onReady(() => {
+    if (settling) return;
     readyAt = performance.now();
     if (sigtermAfterMs !== undefined) {
       clearTimeout(timer);
@@ -212,7 +224,6 @@ export async function call(
     }
     sigterm.start();
   });
-  ready.resume();
   const ending = await Promise.race([
     closing,
     timeout,
@@ -249,7 +260,7 @@ export async function call(
     signalGroup(group, "SIGKILL");
     throw error;
   } finally {
-    release(pipes.stdin, pipes.stdout, pipes.stderr, ready);
+    release(pipes.stdin, pipes.stdout, pipes.stderr);
   }
 }
 
@@ -257,15 +268,14 @@ interface Pipes {
   readonly stdin: Writable | null;
   readonly stdout: Readable;
   readonly stderr: Readable;
-  readonly ready: Readable;
 }
 
 function pipesOf(child: ChildProcess, file: string): Pipes {
-  const [stdin, stdout, stderr, ready] = child.stdio;
-  if (!(stdout instanceof Readable && stderr instanceof Readable && ready instanceof Readable)) {
-    throw new Error(`${file} was spawned without pipes at fds 1, 2 and ${READY_FD}.`);
+  const [stdin, stdout, stderr] = child.stdio;
+  if (!(stdout instanceof Readable && stderr instanceof Readable)) {
+    throw new Error(`${file} was spawned without pipes at fds 1 and 2.`);
   }
-  return { stdin, stdout, stderr, ready };
+  return { stdin, stdout, stderr };
 }
 
 function killed(

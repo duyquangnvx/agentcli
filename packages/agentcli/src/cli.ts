@@ -31,7 +31,7 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
-import { signalReady } from "./ready.ts";
+import { READY_SOCKET_VARIABLE, signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
@@ -428,7 +428,9 @@ export function createCli(config: CliConfig): Cli {
       const onSigterm = () => onSignal("SIGTERM");
       process.on("SIGINT", onSigint);
       process.on("SIGTERM", onSigterm);
-      const notReady = signalReady(process.env);
+      const readySocket = process.env[READY_SOCKET_VARIABLE];
+      Reflect.deleteProperty(process.env, READY_SOCKET_VARIABLE);
+      const notReady = readySocket === undefined ? undefined : await signalReady(readySocket);
       // A signal while output waits on a reader ends the call, as a cancelled one ends.
       const settled = async (stream: NodeJS.WriteStream): Promise<void> => {
         if ((await flushedWithin(stream, cancel.signal)) === "signal") {

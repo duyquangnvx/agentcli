@@ -10,6 +10,9 @@ import { z } from "zod";
 import { checkConformance } from "../../src/testkit/index.ts";
 import { check, SCHEMA, SPAWN_TEST_MS, test } from "./fake.ts";
 
+const OUTLASTS_CANDIDATE_MS = 3_500;
+const KEEP_ALIVE_MS = 1_000;
+
 const slowCli = fileURLToPath(new URL("./fixtures/slow-cli.ts", import.meta.url));
 const CANCEL_GRACE_MS = 2_000;
 const SIGTERM_AFTER_READY_MS = 2_000;
@@ -71,6 +74,26 @@ test(
   SPAWN_TEST_MS,
 );
 
+const tsx = fileURLToPath(new URL("../../../../node_modules/.bin/tsx", import.meta.url));
+
+test(
+  "a CLI on the kernel run through the tsx launcher signals ready through it and passes sigterm-grace",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "testkit-tsx-"));
+    try {
+      const { ran, failures } = await checkConformance({
+        command: [tsx, slowCli],
+        env: { SLOW_CLI_TRACE: join(dir, "trace.ndjson") },
+      });
+      expect(failures).toEqual([]);
+      expect(ran).toContain("sigterm-grace");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  SPAWN_TEST_MS,
+);
+
 const hookCli = fileURLToPath(new URL("./fixtures/hook-cli.ts", import.meta.url));
 
 test(
@@ -96,7 +119,7 @@ test(
   async ({ at }) => {
     const { failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   setTimeout(() => fail("NOT_FOUND", 3), 2700);
@@ -118,7 +141,7 @@ process.on("SIGTERM", () => {
 test(
   "a call killed by SIGTERM's default action fails sigterm-grace",
   async ({ at }) => {
-    const { failures } = await check(at, `setTimeout(() => out("{}"), 3500);`, {
+    const { failures } = await check(at, `setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});`, {
       schema: SHOW_ONLY,
     });
     expect(failures).toEqual([
@@ -157,7 +180,7 @@ test(
   async ({ at }) => {
     const { failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   err(${JSON.stringify(ERROR_LINE)});
@@ -183,7 +206,7 @@ test(
   async ({ at }) => {
     const { failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   setTimeout(() => process.exit(143), 6500);
@@ -207,7 +230,7 @@ test(
   async ({ at }) => {
     const { ran, failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 setTimeout(() => {
   process.on("SIGTERM", () => {
     clearTimeout(done);
@@ -242,7 +265,7 @@ test(
   async ({ at }) => {
     const { failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   process.stderr.write(${JSON.stringify(`${ERROR_LINE}\r\n`)});
@@ -266,10 +289,14 @@ process.on("SIGTERM", () => {
 test(
   "a call that runs 3 s without signalling ready is not picked for sigterm-grace",
   async ({ at }) => {
-    const { ran, failures } = await check(at, `setTimeout(() => out("{}"), 3500);`, {
-      schema: SHOW_ONLY,
-      signalsReady: false,
-    });
+    const { ran, failures } = await check(
+      at,
+      `setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});`,
+      {
+        schema: SHOW_ONLY,
+        signalsReady: false,
+      },
+    );
     expect(failures).toEqual([]);
     expect(ran).not.toContain("sigterm-grace");
   },
@@ -286,7 +313,7 @@ if (!existsSync(ENDED)) ready();
 setTimeout(() => {
   out("{}");
   appendFileSync(ENDED, "");
-}, 3500);`,
+}, ${OUTLASTS_CANDIDATE_MS});`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
     expect(failures).toEqual([]);
@@ -296,12 +323,12 @@ setTimeout(() => {
 );
 
 test(
-  "a call that writes something other than a newline on AGENTCLI_READY_FD is not ready, so not picked for sigterm-grace",
+  "a call that sends something other than a newline to AGENTCLI_READY_SOCKET is not ready, so not picked for sigterm-grace",
   async ({ at }) => {
     const { ran, failures } = await check(
       at,
-      `writeSync(Number(process.env.AGENTCLI_READY_FD), "not a newline");
-setTimeout(() => out("{}"), 3500);`,
+      `send("not a newline");
+setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});`,
       { schema: SHOW_ONLY, signalsReady: false },
     );
     expect(failures).toEqual([]);
@@ -345,7 +372,7 @@ const run = () => {
   const done = setTimeout(() => {
     out("{}");
     appendFileSync(ENDED, "");
-  }, 3500);
+  }, ${OUTLASTS_CANDIDATE_MS});
   process.on("SIGTERM", () => {
     clearTimeout(done);
     process.exit(143);
@@ -374,7 +401,7 @@ const run = () => {
   setTimeout(() => {
     out("{}");
     appendFileSync(ENDED, "");
-  }, 3500);
+  }, ${OUTLASTS_CANDIDATE_MS});
 };
 if (existsSync(ENDED)) setTimeout(run, ${NEVER_READY_MS});
 else run();`,
@@ -384,7 +411,8 @@ else run();`,
       {
         check: "sigterm-grace",
         argv: ["make", "--dry-run"],
-        expected: "a readiness signal on AGENTCLI_READY_FD, then an exit of its own after SIGTERM",
+        expected:
+          "a readiness signal on AGENTCLI_READY_SOCKET, then an exit of its own after SIGTERM",
         actual: "never signalled ready within 10000 ms; killed",
       },
     ]);
@@ -398,16 +426,16 @@ test(
     const { failures } = await check(
       at,
       `const ENDED = LOG + ".ended";
-ready();
 if (existsSync(ENDED)) {
   const { spawn } = await import("node:child_process");
   spawn("sleep", ["60"], { stdio: ["ignore", "inherit", "ignore"] }).unref();
-  process.exit(0);
+  send("\\n", () => process.exit(0));
 } else {
+  ready();
   setTimeout(() => {
     out("{}");
     appendFileSync(ENDED, "");
-  }, 3500);
+  }, ${OUTLASTS_CANDIDATE_MS});
 }`,
       { schema: MAKE_ONLY, signalsReady: false },
     );
@@ -442,7 +470,7 @@ test(
     try {
       const { ran, failures } = await check(
         at,
-        `const done = setTimeout(() => out("{}"), 3500);
+        `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   appendFileSync(${JSON.stringify(marker)}, "");
@@ -468,11 +496,11 @@ test(
     const marker = join(at.dir, "sigterm");
     const { failures } = await check(
       at,
-      `const done = setTimeout(() => out("{}"), 3500);
+      `const done = setTimeout(() => out("{}"), ${OUTLASTS_CANDIDATE_MS});
 process.on("SIGTERM", () => {
   clearTimeout(done);
   appendFileSync(${JSON.stringify(marker)}, "x");
-  setInterval(() => {}, 1000);
+  setInterval(() => {}, ${KEEP_ALIVE_MS});
 });`,
       { schema: SHOW_ONLY },
     );

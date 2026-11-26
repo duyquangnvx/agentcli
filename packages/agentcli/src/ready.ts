@@ -1,41 +1,57 @@
-import { closeSync, writeSync } from "node:fs";
+import { createConnection } from "node:net";
+import { isAbsolute } from "node:path";
+
+import { z } from "zod";
 
 import { type CliError, frameworkError } from "./errors.ts";
 
-const READY_FD = "AGENTCLI_READY_FD";
-const FILE_DESCRIPTOR = /^\d+$/;
-const HINT = `Set ${READY_FD} to the number of a file descriptor open for writing, or unset it.`;
+export const READY_SOCKET_VARIABLE = "AGENTCLI_READY_SOCKET";
+const READY_BYTE = "\n";
+const HINT = `Set ${READY_SOCKET_VARIABLE} to the absolute path of a Unix socket that is listening, or unset it.`;
 
-/** Writes one newline to the file descriptor `AGENTCLI_READY_FD` names, closes it and unsets the variable, so the process that spawned this one knows its signal handlers are installed. */
-export function signalReady(env: NodeJS.ProcessEnv): CliError | undefined {
-  const value = env[READY_FD];
-  if (value === undefined) return undefined;
-  Reflect.deleteProperty(env, READY_FD);
-  if (!FILE_DESCRIPTOR.test(value)) {
+const ReadySocket = z.string().refine(isAbsolute);
+
+/** The socket path a value of `AGENTCLI_READY_SOCKET` names, or undefined when it is not an absolute path. */
+export const readySocketOf = (value: string): string | undefined => {
+  const parsed = ReadySocket.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
+
+/** Sends one newline to the socket a value of `AGENTCLI_READY_SOCKET` names and closes the connection, so the process that spawned this one knows its signal handlers are installed. */
+export async function signalReady(value: string): Promise<CliError | undefined> {
+  const path = readySocketOf(value);
+  if (path === undefined) {
     return frameworkError(
       "ENV_INVALID",
-      `${READY_FD} is ${JSON.stringify(value)}, not a non-negative integer file descriptor.`,
+      `${READY_SOCKET_VARIABLE} is ${JSON.stringify(value)}, not an absolute path to a socket.`,
       { hint: HINT },
     );
   }
-  const fd = Number(value);
-  const unwritten = failureOf(() => writeSync(fd, "\n"));
-  const unclosed = failureOf(() => closeSync(fd));
-  const error = unwritten ?? unclosed;
-  if (error === undefined) return undefined;
-  return frameworkError(
-    "ENV_INVALID",
-    `${READY_FD} names file descriptor ${value}, which could not be written and closed: ${error.message}`,
-    { hint: HINT, cause: error },
+  const failure = await sent(path);
+  return (
+    failure &&
+    frameworkError(
+      "ENV_INVALID",
+      `${READY_SOCKET_VARIABLE} names ${path}, which could not be reached: ${failure.message}`,
+      { hint: HINT, cause: failure },
+    )
   );
 }
 
-function failureOf(effect: () => void): Error | undefined {
-  try {
-    effect();
-    return undefined;
-  } catch (error) {
-    if (error instanceof Error) return error;
-    throw error;
-  }
+function sent(path: string): Promise<Error | undefined> {
+  return new Promise((resolve, reject) => {
+    try {
+      const socket = createConnection({ path }, () => socket.end(READY_BYTE));
+      socket.once("error", (error) => {
+        socket.destroy();
+        resolve(error);
+      });
+      socket.once("close", (hadError) => {
+        if (!hadError) resolve(undefined);
+      });
+    } catch (error) {
+      if (error instanceof Error) resolve(error);
+      else reject(error);
+    }
+  });
 }
