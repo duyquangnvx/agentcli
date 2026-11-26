@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
 import { skillNameOf } from "./declared.ts";
 import {
+  claudeConfigInCopies,
   deniedAsWriteDenied,
   errnoOf,
   isNothingThere,
@@ -68,15 +69,22 @@ export const linkFoldersOf = (
   return [CLAUDE_CONFIG_DIR ? join(CLAUDE_CONFIG_DIR, "skills") : join(home, ".claude", "skills")];
 };
 
+export type LinkFoldersFrom = "links" | "CLAUDE_CONFIG_DIR";
+
+export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFoldersFrom =>
+  links === undefined ? "CLAUDE_CONFIG_DIR" : "links";
+
 export async function assertLinkFolders(
   folders: readonly string[],
   copyRoot: string,
+  from: LinkFoldersFrom,
 ): Promise<void> {
   const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
   const seen = new Map<string, string>();
   for (const folder of folders) {
     const real = await deniedAsWriteDenied(folder, () => realpathLoose(folder));
     if (isWithin(real, realRoot)) {
+      if (from === "CLAUDE_CONFIG_DIR") throw claudeConfigInCopies();
       throw new Error(
         `The Skill links folder ${folder} is ${realRoot} or lies inside it, where the Skills are copied.`,
       );

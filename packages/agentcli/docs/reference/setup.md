@@ -55,6 +55,8 @@ export const cli = createCli({
 
 1. It asks the registry for the latest version and installs it globally, using the npm that sits beside the running Node, so the CLI lands on the same `PATH` as that Node.
 2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`.
+
+   A links folder must lie outside `~/.agents/skills`, judged where it really is: its nearest existing folder resolved through every symlink, with the rest of its path appended, so a symlink into a Skill's copy counts even before the folder inside it exists. Before npm installs anything, a default links folder there fails as `ENV_INVALID` (exit 2) naming `CLAUDE_CONFIG_DIR`, never its value, and a folder from `links` there, or the same folder as another, fails as `INTERNAL`.
 3. It records what it placed in `<config folder>/skills.json`. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone, unless it is the same Skill, which it adopts.
 
 ### Adopting a Skill installed earlier

@@ -24,6 +24,7 @@ import {
   copyRootOf,
   homeOf,
   type Leftovers,
+  linkFoldersFrom,
   linkFoldersOf,
   placesOf,
   type SkillEnv,
@@ -132,7 +133,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     recorded: SkillsRecord | null,
     resume: Resume = { kind: "check", installedFrom: installedFromIn(packageDir) },
   ): Promise<SkillChanges> => {
-    await assertLinkFolders(folders, copyRoot);
+    await assertLinkFolders(folders, copyRoot, linkFoldersFrom(links));
     return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
