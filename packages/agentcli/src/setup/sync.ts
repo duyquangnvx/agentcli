@@ -11,7 +11,6 @@ import {
   backupPathOf,
   copyBackupIn,
   linkBackupIn,
-  lstatOrNull,
   moveIntoBackup,
 } from "./adopt.ts";
 import { skillNameOf } from "./declared.ts";
@@ -55,6 +54,7 @@ import {
   standingAt,
   undoSwap,
 } from "./skills.ts";
+import { presentAt } from "./what-is-at.ts";
 
 const SkillPlaceSchema = z.object({
   name: z.string().describe("The Skill's name, its folder's base name"),
@@ -192,9 +192,9 @@ const isCopyToResume = async (
   moved: boolean,
   installedFrom: InstalledFrom,
 ): Promise<CopyResume> => {
-  const stats = await lstatOrNull(copy);
-  if (stats === null) return { resumable: true, hash: null };
-  if (!stats.isDirectory()) return { resumable: false };
+  const present = presentAt(copy);
+  if (present === null) return { resumable: true, hash: null };
+  if (present.kind !== "folder") return { resumable: false };
   const found = await hashOf(copy);
   if (found === hash) return { resumable: true, hash: found };
   const from = moved ? installedFrom(name) : null;
@@ -203,11 +203,11 @@ const isCopyToResume = async (
 };
 
 const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Promise<boolean> => {
-  const stats = await lstatOrNull(link);
-  if (stats === null) return true;
-  if (stats.isSymbolicLink()) return linksTo(link, copy);
+  const present = presentAt(link);
+  if (present === null) return true;
+  if (present.kind === "link") return linksTo(link, copy);
   const recorded = links.find(({ path }) => path === link)?.hash ?? null;
-  return stats.isDirectory() && recorded === (await hashOf(link));
+  return present.kind === "folder" && recorded === (await hashOf(link));
 };
 
 const provenCopyOf = async (
@@ -218,7 +218,7 @@ const provenCopyOf = async (
 ): Promise<string | null> =>
   deniedAsWriteDenied(place.copy, async () => {
     await assertBackupFolders(entry.backup, cliName);
-    const moved = (await lstatOrNull(copyBackupIn(entry.backup))) !== null;
+    const moved = presentAt(copyBackupIn(entry.backup)) !== null;
     const copy = await isCopyToResume(place, entry, moved, installedFrom);
     if (!copy.resumable) throw skillConflict(place.copy, cliName);
     for (const link of place.links) {
@@ -388,15 +388,14 @@ const moveAside = (
 ): Promise<void> =>
   deniedAsWriteDenied(copy, async () => {
     const copyBackup = copyBackupIn(backup);
-    const stats = await lstatOrNull(copy);
-    const isOld = stats?.isDirectory() === true && (await hashOf(copy)) === hash;
-    if (isOld && (await lstatOrNull(copyBackup)) === null) {
+    const isOld = presentAt(copy)?.kind === "folder" && (await hashOf(copy)) === hash;
+    if (isOld && presentAt(copyBackup) === null) {
       await moveIntoBackup(copy, copyBackup, backup, cliName);
     }
     for (const [i, link] of links.entries()) {
       const linkBackup = linkBackupIn(backup, i);
-      const isFolder = (await lstatOrNull(link))?.isDirectory() === true;
-      if (isFolder && (await lstatOrNull(linkBackup)) === null) {
+      const isFolder = presentAt(link)?.kind === "folder";
+      if (isFolder && presentAt(linkBackup) === null) {
         await moveIntoBackup(link, linkBackup, backup, cliName);
       }
     }

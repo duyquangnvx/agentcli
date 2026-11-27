@@ -1,4 +1,4 @@
-import { lstat, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 import { z } from "zod";
@@ -6,12 +6,11 @@ import { z } from "zod";
 import { type CliInfo, type Command, ConfigDirEnv, defineCommand } from "../index.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
-  isDenied,
+  deniedSync,
   notGlobalInstall,
   SETUP_ERRORS,
   skillInvalid,
   UPDATE_ONLY_ERRORS,
-  writeDenied,
 } from "./errors.ts";
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { once } from "./once.ts";
@@ -19,6 +18,7 @@ import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts
 import { installedSkills, skillIssues } from "./skill-issues.ts";
 import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
+import { presentAt } from "./what-is-at.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
   CLAUDE_CONFIG_DIR: z
@@ -170,23 +170,8 @@ const Updated = Installed.extend({
     ),
 });
 
-const NO_DIRECTORY_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
-
-const isNoDirectoryThere = (error: unknown): boolean =>
-  error instanceof Error &&
-  "code" in error &&
-  typeof error.code === "string" &&
-  NO_DIRECTORY_THERE.has(error.code);
-
-const isRealDirectory = async (path: string): Promise<boolean> => {
-  try {
-    return (await lstat(path)).isDirectory();
-  } catch (error) {
-    if (isNoDirectoryThere(error)) return false;
-    if (isDenied(error)) throw writeDenied(path);
-    throw error;
-  }
-};
+const isRealDirectory = (path: string): boolean =>
+  deniedSync(path, () => presentAt(path)?.kind === "folder");
 
 const isSameDirectory = async (a: string, b: string): Promise<boolean> => {
   const [left, right] = await Promise.all([stat(a, { bigint: true }), stat(b, { bigint: true })]);
@@ -194,7 +179,7 @@ const isSameDirectory = async (a: string, b: string): Promise<boolean> => {
 };
 
 const isGlobalInstall = async (packageDir: string, globalDir: string): Promise<boolean> =>
-  (await isRealDirectory(globalDir)) && (await isSameDirectory(globalDir, packageDir));
+  isRealDirectory(globalDir) && (await isSameDirectory(globalDir, packageDir));
 
 type UpdateTarget = Pick<
   z.infer<typeof Updated>,

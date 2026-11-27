@@ -6,8 +6,9 @@ import { z } from "zod";
 
 import { jsonOrUndefined } from "../internal/json.ts";
 import { isSkillName } from "./declared.ts";
-import { deniedAsWriteDenied, isNothingThere, recordInvalid } from "./errors.ts";
+import { deniedAsWriteDenied, recordInvalid } from "./errors.ts";
 import { isWithin } from "./paths.ts";
+import { followedAt } from "./what-is-at.ts";
 
 export interface RecordedLink {
   readonly path: string;
@@ -84,14 +85,8 @@ const RECORD_FILE = "skills.json";
 
 export const recordPathIn = (configDir: string): string => join(configDir, RECORD_FILE);
 
-const textOf = async (path: string): Promise<string | null> => {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if (isNothingThere(error)) return null;
-    throw error;
-  }
-};
+const textOf = async (path: string): Promise<string | null> =>
+  followedAt(path) === null ? null : readFile(path, "utf8");
 
 export async function readRecord(
   path: string,

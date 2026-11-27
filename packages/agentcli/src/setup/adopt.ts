@@ -1,11 +1,11 @@
-import type { Stats } from "node:fs";
-import { cp, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { type Document, isMap, isScalar, parseDocument, type Scalar, YAMLError } from "yaml";
 
-import { deniedAsWriteDenied, errnoOf, isNothingThere, skillConflict } from "./errors.ts";
+import { deniedAsWriteDenied, errnoOf, skillConflict } from "./errors.ts";
 import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
+import { isRegularFile, presentAt } from "./what-is-at.ts";
 
 const SKILL_FILE = "SKILL.md";
 const FENCE = "---";
@@ -56,29 +56,18 @@ const frontmatterNameOf = (bytes: Buffer): string | null => {
   return end === -1 ? null : nameInYaml(lines.slice(1, end).join("\n"));
 };
 
-export const lstatOrNull = async (path: string): Promise<Stats | null> => {
-  try {
-    return await lstat(path);
-  } catch (error) {
-    if (isNothingThere(error)) return null;
-    throw error;
-  }
-};
-
-const bytesOrNull = async (path: string): Promise<Buffer | null> => {
-  if (!((await lstatOrNull(path))?.isFile() ?? false)) return null;
-  return readFile(path);
-};
+const bytesOrNull = async (path: string): Promise<Buffer | null> =>
+  isRegularFile(presentAt(path)) ? readFile(path) : null;
 
 const linkClaim = async (
   link: string,
   copy: string,
   skillBytes: Buffer,
 ): Promise<Claim | "none" | null> => {
-  const stats = await lstatOrNull(link);
-  if (stats === null) return "none";
-  if (stats.isSymbolicLink()) return (await linksTo(link, copy)) ? { kind: "link", copy } : null;
-  if (!stats.isDirectory()) return null;
+  const present = presentAt(link);
+  if (present === null) return "none";
+  if (present.kind === "link") return (await linksTo(link, copy)) ? { kind: "link", copy } : null;
+  if (present.kind !== "folder") return null;
   const theirs = await bytesOrNull(join(link, SKILL_FILE));
   return theirs?.equals(skillBytes) ? { kind: "linkCopy", hash: await hashOf(link), copy } : null;
 };
@@ -93,10 +82,10 @@ export type Adoption =
   | { readonly kind: "nothing" };
 
 const adoptionAt = async ({ name, copy, links }: SkillPlace): Promise<Adoption> => {
-  const stats = await lstatOrNull(copy);
-  if (stats === null) return { kind: "nothing" };
+  const present = presentAt(copy);
+  if (present === null) return { kind: "nothing" };
   const other = { kind: "other", path: copy } as const;
-  if (!stats.isDirectory()) return other;
+  if (present.kind !== "folder") return other;
   const skillBytes = await bytesOrNull(join(copy, SKILL_FILE));
   if (skillBytes === null || frontmatterNameOf(skillBytes) !== name) return other;
   const claims = new Map<string, Claim>();
@@ -128,13 +117,13 @@ export const linkBackupIn = (backup: string, index: number): string =>
 export const assertBackupFolders = (backup: string, cliName: string): Promise<void> =>
   deniedAsWriteDenied(backup, async () => {
     const root = dirname(backup);
-    const stats = await lstatOrNull(root);
-    if (stats !== null && !stats.isDirectory()) throw skillConflict(root, cliName);
+    const present = presentAt(root);
+    if (present !== null && present.kind !== "folder") throw skillConflict(root, cliName);
   });
 
 export const assertBackupFree = async (backup: string, cliName: string): Promise<void> => {
   await assertBackupFolders(backup, cliName);
-  if ((await lstatOrNull(backup)) !== null) throw skillConflict(backup, cliName);
+  if (presentAt(backup) !== null) throw skillConflict(backup, cliName);
 };
 
 const PRESERVING = {
@@ -167,7 +156,7 @@ export const moveIntoBackup = (
 ): Promise<void> =>
   deniedAsWriteDenied(to, async () => {
     await assertBackupFolders(backup, cliName);
-    if ((await lstatOrNull(to)) !== null) throw skillConflict(to, cliName);
+    if (presentAt(to) !== null) throw skillConflict(to, cliName);
     await mkdir(dirname(to), { recursive: true });
     try {
       await rename(from, to);

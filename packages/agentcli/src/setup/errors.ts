@@ -71,10 +71,6 @@ export const errnoOf = (error: unknown): string | undefined =>
 export const isDenied = (error: unknown): boolean =>
   errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";
 
-const NOTHING_THERE = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
-
-export const isNothingThere = (error: unknown): boolean => NOTHING_THERE.has(errnoOf(error) ?? "");
-
 export const writeDenied = (path: string): CliError =>
   new CliError("WRITE_DENIED", `Access to ${path} was denied.`, {
     hint: `Run it where it may read and write ${path}.`,

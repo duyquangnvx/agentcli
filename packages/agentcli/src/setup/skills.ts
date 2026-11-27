@@ -21,14 +21,24 @@ import {
   claudeConfigNotFolder,
   claudeConfigUnresolvable,
   deniedAsWriteDenied,
+  deniedSync,
   errnoOf,
   folderInTheWay,
-  isNothingThere,
   skillConflict,
   skillMissing,
 } from "./errors.ts";
 import { inTheWayOf, isWithin, realpathLoose } from "./paths.ts";
 import type { RecordedLink } from "./record.ts";
+import {
+  type BlockedWhy,
+  followedAt,
+  isRegularFile,
+  type Present,
+  presentAt,
+  realpathOf,
+  type WhatIsAt,
+  whatIsAt,
+} from "./what-is-at.ts";
 
 export interface SkillPlace {
   readonly name: string;
@@ -79,28 +89,28 @@ export const linkFoldersFrom = (links: readonly string[] | undefined): LinkFolde
 
 const CLAUDE_SKILLS = "$CLAUDE_CONFIG_DIR/skills";
 
-const UNRESOLVABLE = new Map([
-  ["ELOOP", "is reached through too many symlinks or a symlink loop"],
-  ["ENAMETOOLONG", "has a path component longer than the file system allows"],
+const UNRESOLVABLE: ReadonlyMap<BlockedWhy, string> = new Map([
+  ["loop", "is reached through too many symlinks or a symlink loop"],
+  ["name too long", "has a path component longer than the file system allows"],
 ]);
 
 type ResolvedFolder =
   | { readonly kind: "path"; readonly path: string }
   | { readonly kind: "unresolvable"; readonly reason: string };
 
-const resolvedFolder = async (folder: string): Promise<ResolvedFolder> => {
-  try {
-    return { kind: "path", path: await realpath(folder) };
-  } catch (error) {
-    const reason = UNRESOLVABLE.get(errnoOf(error) ?? "");
-    if (reason !== undefined) return { kind: "unresolvable", reason };
-    if (!isNothingThere(error)) throw error;
-  }
-  return { kind: "path", path: await realpathLoose(folder) };
+const unresolvableReason = (answer: WhatIsAt): string | undefined => {
+  const followed = answer.kind === "link" ? answer.target() : answer;
+  return followed.kind === "blocked" ? UNRESOLVABLE.get(followed.why) : undefined;
+};
+
+const resolvedFolder = (folder: string): ResolvedFolder => {
+  const reason = unresolvableReason(whatIsAt(folder));
+  if (reason !== undefined) return { kind: "unresolvable", reason };
+  return { kind: "path", path: realpathLoose(folder) };
 };
 
 const realLinkFolder = async (folder: string, from: LinkFoldersFrom): Promise<string> => {
-  const resolved = await deniedAsWriteDenied(from === "links" ? folder : CLAUDE_SKILLS, () =>
+  const resolved = deniedSync(from === "links" ? folder : CLAUDE_SKILLS, () =>
     resolvedFolder(folder),
   );
   if (resolved.kind === "path") return resolved.path;
@@ -115,7 +125,7 @@ const assertNothingInTheWay = async (
 ): Promise<void> => {
   const shown = from === "CLAUDE_CONFIG_DIR" ? CLAUDE_SKILLS : folder;
   const absolute = resolve(folder);
-  const inTheWay = await deniedAsWriteDenied(shown, () => inTheWayOf(absolute));
+  const inTheWay = deniedSync(shown, () => inTheWayOf(absolute));
   if (inTheWay === null) return;
   if (from === "CLAUDE_CONFIG_DIR" && inTheWay.path !== absolute) throw claudeConfigNotFolder();
   throw folderInTheWay(inTheWay, cliName);
@@ -128,7 +138,7 @@ export async function assertLinkFolders(
   cliName: string,
 ): Promise<void> {
   await assertNothingInTheWay(copyRoot, "copies", cliName);
-  const realRoot = await deniedAsWriteDenied(copyRoot, () => realpathLoose(copyRoot));
+  const realRoot = deniedSync(copyRoot, () => realpathLoose(copyRoot));
   const seen = new Map<string, string>();
   for (const folder of folders) {
     const real = await realLinkFolder(folder, from);
@@ -164,31 +174,14 @@ export const placesOf = (
     };
   });
 
-const exists = async (path: string): Promise<boolean> => {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if (isNothingThere(error)) return false;
-    throw error;
-  }
-};
-
-const isFile = async (path: string): Promise<boolean> => {
-  try {
-    return (await lstat(path)).isFile();
-  } catch (error) {
-    if (isNothingThere(error)) return false;
-    throw error;
-  }
-};
+const exists = (path: string): boolean => presentAt(path) !== null;
 
 const SKILL_FILE = "SKILL.md";
 
 export async function assertShipped(skills: readonly SkillPlace[]): Promise<void> {
   for (const { from } of skills) {
     const skillFile = join(from, SKILL_FILE);
-    if (!(await deniedAsWriteDenied(skillFile, () => isFile(skillFile)))) {
+    if (!deniedSync(skillFile, () => isRegularFile(presentAt(skillFile)))) {
       throw skillMissing(skillFile);
     }
   }
@@ -223,37 +216,39 @@ export async function hashOf(dir: string): Promise<string> {
   return hash.digest("hex");
 }
 
-const realpathOrNull = async (path: string): Promise<string | null> => {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if (isNothingThere(error)) return null;
-    throw error;
-  }
-};
-
-const linkTargetOf = async (link: string, copy: string): Promise<string> =>
-  relative(await realpathLoose(dirname(link)), await realpathLoose(copy));
+const linkTargetOf = (link: string, copy: string): string =>
+  relative(realpathLoose(dirname(link)), realpathLoose(copy));
 
 export async function linksTo(at: string, copy: string): Promise<boolean> {
-  const target = await realpathOrNull(at);
-  if (target !== null) return target === (await realpathOrNull(copy));
+  const target = realpathOf(at);
+  if (target !== null) return target === realpathOf(copy);
   const text = await readlink(at);
-  if (isAbsolute(text)) return (await realpathLoose(text)) === (await realpathLoose(copy));
-  return text === (await linkTargetOf(at, copy));
+  if (isAbsolute(text)) return realpathLoose(text) === realpathLoose(copy);
+  return text === linkTargetOf(at, copy);
 }
 
 export type Standing = "ours" | "changed" | "theirs";
 
-async function standingOf(at: string, claim: Claim | undefined): Promise<Standing> {
+async function standingOf(
+  at: string,
+  present: Present,
+  claim: Claim | undefined,
+): Promise<Standing> {
   if (claim === undefined) return "theirs";
-  const stats = await lstat(at);
-  if (claim.kind !== "copy" && stats.isSymbolicLink()) {
+  if (claim.kind !== "copy" && present.kind === "link") {
     return (await linksTo(at, claim.copy)) ? "ours" : "theirs";
   }
-  if (claim.kind === "link" || !stats.isDirectory()) return "theirs";
+  if (claim.kind === "link" || present.kind !== "folder") return "theirs";
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
 }
+
+const standingIfThere = async (
+  path: string,
+  claim: Claim | undefined,
+): Promise<Standing | null> => {
+  const present = presentAt(path);
+  return present === null ? null : standingOf(path, present, claim);
+};
 
 const standingAside = async (
   backup: string,
@@ -261,7 +256,9 @@ const standingAside = async (
   claim: Claim | undefined,
 ): Promise<Standing> => {
   try {
-    return await standingOf(backup, claim);
+    const standing = await standingIfThere(backup, claim);
+    if (standing === null) throw new Error(`${backup} was gone right after it was moved aside.`);
+    return standing;
   } catch (error) {
     await rename(backup, path);
     throw error;
@@ -269,9 +266,7 @@ const standingAside = async (
 };
 
 export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
-  deniedAsWriteDenied(path, async () =>
-    (await exists(path)) ? await standingOf(path, claim) : null,
-  );
+  deniedAsWriteDenied(path, () => standingIfThere(path, claim));
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -286,14 +281,8 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
 const siblingPattern = (path: string, role: "new" | "old"): RegExp =>
   new RegExp(`^${escapeRegExp(siblingName(path, role, ""))}${UUID}$`);
 
-const entriesOf = async (folder: string): Promise<readonly string[]> => {
-  try {
-    return await readdir(folder);
-  } catch (error) {
-    if (isNothingThere(error)) return [];
-    throw error;
-  }
-};
+const entriesOf = async (folder: string): Promise<readonly string[]> =>
+  followedAt(folder)?.kind === "folder" ? readdir(folder) : [];
 
 const siblingsOf = async (target: string, role: "new" | "old"): Promise<readonly string[]> => {
   const pattern = siblingPattern(target, role);
@@ -330,7 +319,7 @@ export const NO_LEFTOVERS: Leftovers = { restore: [], delete: [] };
 
 const leftoversAt = async (target: string): Promise<Leftovers> => {
   const asides = await siblingsOf(target, "old");
-  const aside = (await exists(target)) ? undefined : await lastModifiedOf(asides);
+  const aside = exists(target) ? undefined : await lastModifiedOf(asides);
   return {
     restore: aside === undefined ? [] : [{ aside, path: target }],
     delete: asides.filter((path) => path !== aside),
@@ -357,13 +346,9 @@ export async function clearLeftovers(leftovers: Leftovers): Promise<void> {
 }
 
 const moveAside = async (path: string, backup: string): Promise<boolean> => {
-  try {
-    await rename(path, backup);
-    return true;
-  } catch (error) {
-    if (isNothingThere(error)) return false;
-    throw error;
-  }
+  if (!exists(path)) return false;
+  await rename(path, backup);
+  return true;
 };
 
 export interface Swap {
