@@ -1,11 +1,20 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
 import type { RunResult } from "../../src/index.ts";
 import type { GlobalSetupOptions } from "../../src/setup/index.ts";
-import { isGone, isInstall, type Machine, machine, runOn } from "./machine.ts";
+import {
+  isGone,
+  isInstall,
+  type Machine,
+  machine,
+  runOn,
+  SKILL,
+  setUpAt,
+  skillText,
+} from "./machine.ts";
 
 const refusedBeforeInstall = async (
   m: Machine,
@@ -90,5 +99,85 @@ test.each([
     expect(r.error?.details).toEqual({ missing: [], invalid: ["CLAUDE_CONFIG_DIR"] });
     expect(r.stdout + r.stderr).not.toContain("claude-config-file");
     expect(await isGone(join(m.home, ".agents"))).toBe(true);
+  },
+);
+
+test("setup refuses a $CLAUDE_CONFIG_DIR/skills symlink whose target lies under a file like a dangling one", async () => {
+  const m = await machine();
+  const skills = join(m.home, ".claude", "skills");
+  const file = join(m.root, "x");
+  await writeFile(file, "not a folder");
+  await mkdir(join(m.home, ".claude"));
+  await symlink(join(file, "missing"), skills, "dir");
+  const r = await refusedBeforeInstall(m);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: skills });
+  expect(r.error?.hint).toContain("point the link at a folder");
+  expect(r.error?.hint).toContain("remove the link");
+});
+
+test("setup refuses a ~/.claude that is a regular file, with CLAUDE_CONFIG_DIR unset, as ENV_INVALID, never printing its path", async () => {
+  const m = await machine();
+  const config = join(m.home, ".claude");
+  await writeFile(config, "not a folder");
+  const r = await refusedBeforeInstall(m);
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.code).toBe("ENV_INVALID");
+  expect(r.error?.details).toEqual({ missing: [], invalid: ["CLAUDE_CONFIG_DIR"] });
+  expect(r.stdout + r.stderr).not.toContain(config);
+});
+
+test.each([
+  [
+    "~/.claude/skills is a regular file",
+    ".claude/skills",
+    (path: string) => writeFile(path, "not a folder"),
+  ],
+  [
+    "~/.agents/skills is a symlink to itself",
+    ".agents/skills",
+    (path: string) => symlink("skills", path, "dir"),
+  ],
+])(
+  "update with no skills.json and nothing to adopt refuses, with and without --dry-run, before npm install, when %s",
+  async (_, below, prepare) => {
+    const m = await machine();
+    const path = join(m.home, below);
+    await mkdir(join(path, ".."), { recursive: true });
+    await prepare(path);
+    for (const argv of [["update", "--dry-run"], ["update"]]) {
+      const r = await runOn(m, argv);
+      expect(r.exitCode).toBe(1);
+      expect(r.error?.code).toBe("SKILL_CONFLICT");
+      expect(r.error?.details).toEqual({ path });
+    }
+    expect(m.calls.filter(isInstall)).toHaveLength(0);
+    expect(await isGone(m.recordPath)).toBe(true);
+  },
+);
+
+const LEFT = "0b9f3c2e-1d4a-4c8e-9f7a-2b6d8e1c5a3f";
+
+test.each(["setup", "update"])(
+  "%s with a moved-aside copy left over refuses a links folder that is a file before restoring the copy, with and without --dry-run",
+  async (command) => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    m.release("1.1.0", [SKILL]);
+    const aside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+    await rename(m.copyOf("tool"), aside);
+    const skills = join(m.home, ".claude", "skills");
+    await rm(skills, { recursive: true });
+    await writeFile(skills, "not a folder");
+    const installs = m.calls.filter(isInstall).length;
+    const packageDir = command === "setup" ? await m.npxCache() : m.packageDir;
+    for (const argv of [[command, "--dry-run"], [command]]) {
+      const r = await runOn(m, argv, {}, packageDir);
+      expect(r.exitCode).toBe(1);
+      expect(r.error?.code).toBe("SKILL_CONFLICT");
+      expect(r.error?.details).toEqual({ path: skills });
+    }
+    expect(m.calls.filter(isInstall)).toHaveLength(installs);
+    expect(await readdir(join(m.home, ".agents/skills"))).toEqual([`.tool-old-${LEFT}`]);
+    expect(await skillText(aside)).toBe("skill of 1.0.0");
   },
 );

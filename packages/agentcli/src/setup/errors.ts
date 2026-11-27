@@ -20,7 +20,7 @@ export const SETUP_ERRORS = {
   SKILL_CONFLICT: {
     exit: "failure",
     description:
-      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, the backup of a Skill to adopt would go through something other than a real folder or over something already there, or the folder the Skills are copied or linked into, or a folder above it, is a file, a dangling symlink or a symlink loop; details.path names it.",
+      "A Skill's copy or link path is in the way: skills.json does not record it and it is not the same Skill to adopt, a recorded link points elsewhere, or the backup of a Skill to adopt would go through something other than a real folder or over something already there. Or, before npm install, a file, a dangling symlink or a symlink loop is at or above ~/.agents/skills, or a file or a dangling symlink is at or above a links folder (below CLAUDE_CONFIG_DIR for the default one). details.path names it.",
   },
   SKILL_MISSING: {
     exit: "failure",
@@ -128,7 +128,7 @@ export const folderInTheWay = ({ path, kind }: InTheWay, cliName: string): CliEr
     {
       hint:
         kind === "dangling link"
-          ? `create the folder \`${path}\` points to, or remove the link, then re-run \`${cliName} setup\``
+          ? `create the folder \`${path}\` points to or point the link at a folder, or remove the link, then re-run \`${cliName} setup\``
           : `\`${path}\` is in the way: move it aside, then re-run \`${cliName} setup\``,
       details: { path },
     },
@@ -140,32 +140,23 @@ export const recordInvalid = (path: string, cliName: string, reason: string): Cl
     details: { path },
   });
 
+const claudeConfigInvalid = (message: string, hint: string): CliError =>
+  frameworkError("ENV_INVALID", `Invalid environment variable: CLAUDE_CONFIG_DIR, ${message}.`, {
+    hint: `Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so ${hint}, and re-run.`,
+    details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
+  });
+
 export const claudeConfigInCopies = (): CliError =>
-  frameworkError(
-    "ENV_INVALID",
-    "Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder is ~/.agents/skills, where the Skills are copied, or lies inside it.",
-    {
-      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder lies outside ~/.agents/skills, and re-run.",
-      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
-    },
+  claudeConfigInvalid(
+    "whose skills folder is ~/.agents/skills, where the Skills are copied, or lies inside it",
+    "its skills folder lies outside ~/.agents/skills",
   );
 
 export const claudeConfigUnresolvable = (reason: string): CliError =>
-  frameworkError(
-    "ENV_INVALID",
-    `Invalid environment variable: CLAUDE_CONFIG_DIR, whose skills folder ${reason}.`,
-    {
-      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so its skills folder resolves, and re-run.",
-      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
-    },
-  );
+  claudeConfigInvalid(`whose skills folder ${reason}`, "its skills folder resolves");
 
 export const claudeConfigNotFolder = (): CliError =>
-  frameworkError(
-    "ENV_INVALID",
-    "Invalid environment variable: CLAUDE_CONFIG_DIR, which is not a folder or lies under something that is not a folder.",
-    {
-      hint: "Fix CLAUDE_CONFIG_DIR (Claude Code's config folder) so it names a folder or a path that does not exist yet, and re-run.",
-      details: { missing: [], invalid: ["CLAUDE_CONFIG_DIR"] },
-    },
+  claudeConfigInvalid(
+    "which is not a folder or lies under something that is not a folder",
+    "it names a folder or a path that does not exist yet",
   );

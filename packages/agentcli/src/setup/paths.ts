@@ -30,8 +30,8 @@ const symlinkTarget = async (path: string): Promise<Component> => {
   try {
     return (await stat(path)).isDirectory() ? "folder" : "not a folder";
   } catch (error) {
-    if (errnoOf(error) === "ENOENT") return "dangling link";
-    if (errnoOf(error) === "ELOOP" || errnoOf(error) === "ENOTDIR") return "not a folder";
+    if (errnoOf(error) === "ENOENT" || errnoOf(error) === "ENOTDIR") return "dangling link";
+    if (errnoOf(error) === "ELOOP") return "not a folder";
     throw error;
   }
 };

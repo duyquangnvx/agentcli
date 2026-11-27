@@ -101,6 +101,7 @@ const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
 
 interface Sync {
   readonly record: () => Promise<SkillsRecord | null>;
+  readonly assertFolders: () => Promise<void>;
   readonly leftovers: (record: SkillsRecord | null) => Promise<Leftovers>;
   readonly clear: () => Promise<Leftovers>;
   readonly plan: (
@@ -127,13 +128,15 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   const recordPath = recordPathIn(config);
   const backupRoot = backupRootIn(config);
   const record = () => readRecord(recordPath, cli.name, copyRoot);
+  const assertFolders = () =>
+    assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
   const planned = async (
     packageDir: string,
     skills: readonly string[],
     recorded: SkillsRecord | null,
     resume: Resume = { kind: "check", installedFrom: installedFromIn(packageDir) },
   ): Promise<SkillChanges> => {
-    await assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
+    await assertFolders();
     return planSync(placesOf(skills, packageDir, copyRoot, folders), recorded, {
       cliName: cli.name,
       backupRoot,
@@ -142,6 +145,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
   };
   return {
     record,
+    assertFolders,
     leftovers: leftoversIn,
     clear: async () => {
       const leftovers = await leftoversIn(await record());
@@ -150,6 +154,7 @@ const syncFor = (cli: CliInfo, env: SyncEnv, links: SetupOptions["links"]): Sync
     },
     plan: async (packageDir, declared, recorded) => {
       const leftovers = await leftoversIn(recorded);
+      await assertFolders();
       if (anyLeftovers(leftovers)) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
       return { ...(await planned(packageDir, await declared(), recorded)), leftovers };
     },
@@ -338,11 +343,13 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       const leftovers = await sync.leftovers(record);
       const skillsLeft = { ...NO_SKILL_CHANGES, leftovers, deferred: anyLeftovers(leftovers) };
       const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
+      if (anyLeftovers(leftovers)) await sync.assertFolders();
       if (record !== null && upToDate && record.version === pkg.version) return unchanged;
       if (anyLeftovers(leftovers)) return unchanged;
       const declared = upToDate
         ? installedSkills(packageDir)
         : await registrySkills(calls, pkg.name, latest);
+      if (declared.length > 0) await sync.assertFolders();
       const globalDir = globalDirOf(prefix, pkg.name);
       if (record === null && !(await sync.adopts(globalDir, declared))) return unchanged;
       const skills = await sync.plan(globalDir, async () => declared, record);
