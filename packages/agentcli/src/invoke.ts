@@ -2,13 +2,37 @@ import { inspect } from "node:util";
 
 import type { z } from "zod";
 
-import { type Carried, type HandedBack, handBack, type Parsed } from "./command-line.ts";
-import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
-import { type Compiled, type EnvValues, type Shape, WAIT } from "./compile.ts";
+import {
+  type Carried,
+  GROUP_GRAMMAR,
+  type HandedBack,
+  handBack,
+  type Parsed,
+  read,
+  resolve,
+} from "./command-line.ts";
+import {
+  Again,
+  type Command,
+  type CommandTree,
+  type Context,
+  isCommand,
+  type ListInput,
+  Page,
+  Resume,
+} from "./command.ts";
+import { type Compiled, type EnvValues, type Shape, type SwitchName, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import type { CallDeadline } from "./deadline.ts";
 import { readEnv } from "./env.ts";
-import { BUG_HINT, CliError, type ErrorCodes, frameworkError, type WayBack } from "./errors.ts";
+import {
+  BUG_HINT,
+  CliError,
+  classify,
+  type ErrorCodes,
+  frameworkError,
+  type WayBack,
+} from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
@@ -16,14 +40,18 @@ import { type Clock, poll } from "./job.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
-import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
+import {
+  activeEnv,
+  activeResources,
+  beforeSignal,
+  Cancelled,
+  inScope,
+  type Scope,
+} from "./scope.ts";
 
-export interface Runtime {
-  /** What `ctx.cli` holds; its name starts every rendered Command Line. */
-  readonly cli: CliInfo;
+/** What surrounds one call: the process under `main`, the options under `cli.run`. */
+export interface CallHost {
   readonly log: (message: string) => void;
-  /** The Compiled command of a definition in this CLI, as `ctx.fail({ run })` names it. */
-  readonly compiledOf: (definition: Command) => Compiled | undefined;
   readonly readStdin: ReadStdin;
   readonly env: EnvSource;
   /** The env file a command that declares `env` also reads, under the environment. */
@@ -33,13 +61,58 @@ export interface Runtime {
   readonly signal: AbortSignal;
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
-  readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
+  readonly deadline: CallDeadline;
   /** What `ctx.clock` holds. */
   readonly clock: Clock;
   /** What a Job Command's wait is measured and slept with: the clock `cli.run` was given, else a monotonic one. */
   readonly waitClock: Clock;
-  /** Told once a write job's `apply` started a job, so every way the call ends points back at it. */
-  readonly onStarted: (way: WayBack) => void;
+  readonly failedBeforeCall?: CliError | undefined;
+}
+
+/** An answer to the words, with the text a person sees on a TTY in place of the JSON. */
+export interface Reply {
+  readonly outcome: Outcome;
+  readonly render?: ((data: unknown) => string) | undefined;
+}
+
+/** The CLI a call runs in, and its answers given without running a command: help, `--schema`, `--version`; `commandReply` gives none when the command is to run. */
+export interface Catalog {
+  readonly cli: CliInfo;
+  readonly commands: CommandTree;
+  readonly compiledAt: (path: readonly string[]) => Compiled | undefined;
+  /** The Compiled command of a definition in this CLI, as `ctx.fail({ run })` names it. */
+  readonly compiledOf: (definition: Command) => Compiled | undefined;
+  readonly groupReply: (
+    path: readonly string[],
+    switches: ReadonlySet<SwitchName>,
+    envFile: string | undefined,
+  ) => Reply;
+  readonly commandReply: (
+    command: Compiled,
+    switches: ReadonlySet<SwitchName>,
+    envFile: string | undefined,
+  ) => Reply | undefined;
+}
+
+/**
+ * Everything a call learnt, however it ended; the Cancel Grace running out loses none of it.
+ * `path` holds the words that named a command or group as far as they resolved, `command` the command they named,
+ * `wayBack` the way back to a job a write job's `apply` started, and `dryRun` whether `--dry-run` was read.
+ */
+export interface CallRecord extends Reply {
+  readonly path: readonly string[];
+  readonly command: Compiled | undefined;
+  readonly wayBack: WayBack | undefined;
+  readonly dryRun: boolean;
+}
+
+type Learnt = Omit<CallRecord, keyof Reply>;
+
+interface Runtime extends Omit<CallHost, "deadline" | "failedBeforeCall"> {
+  readonly cli: CliInfo;
+  readonly compiledOf: Catalog["compiledOf"];
+  readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
+  readonly started: (way: WayBack) => void;
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -233,14 +306,14 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
   const status = shape.resume;
   const cliName = call.runtime.cli.name;
   // The job exists from here, so the way back is recorded before anything that can throw.
-  call.runtime.onStarted({
+  call.runtime.started({
     kind: "raw",
     command: [cliName, ...status.path].join(" "),
     input: resumed.input,
   });
   const given = without(resumed.input, WAIT);
   const line = lineOf(handBack(status, given, { kind: "resume", by: label }, call.carried));
-  call.runtime.onStarted({ kind: "line", line });
+  call.runtime.started({ kind: "line", line });
   return follow(call, {
     status,
     input: splitWait(status.input.parse(given)).rest,
@@ -306,7 +379,7 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
 }
 
 /** One call of a resolved command, from its parsed values to how it ended. Throws what it cannot finish. */
-export async function invoke(
+async function invoke(
   command: Compiled,
   parsed: Parsed,
   label: string,
@@ -401,4 +474,80 @@ export async function invoke(
       }
     },
   );
+}
+
+const labelOf = (cli: CliInfo, path: readonly string[]): string => [cli.name, ...path].join(" ");
+
+async function answer(
+  argv: readonly string[],
+  catalog: Catalog,
+  host: CallHost,
+  learn: (facts: Partial<Learnt>) => void,
+): Promise<Reply> {
+  const { cli } = catalog;
+  let command: Compiled | undefined;
+  let path: readonly string[] = [];
+  try {
+    const resolved = resolve(catalog.commands, argv, cli.name);
+    const { node, rest } = resolved;
+    path = resolved.path;
+    const label = labelOf(cli, path);
+    command = isCommand(node) ? catalog.compiledAt(path) : undefined;
+    learn({ path, command });
+    const words = read(command ?? GROUP_GRAMMAR, rest, label);
+    learn({ dryRun: (words.ok ? words.parsed.switches : words.switches).has("dryRun") });
+    if (!words.ok) throw words.failure;
+    const { parsed } = words;
+    if (!command) return catalog.groupReply(path, parsed.switches, host.envFile);
+    const reply = catalog.commandReply(command, parsed.switches, host.envFile);
+    if (reply) return reply;
+    const outcome = await invoke(command, parsed, label, {
+      log: host.log,
+      readStdin: host.readStdin,
+      env: host.env,
+      envFile: host.envFile,
+      fetch: host.fetch,
+      signal: host.signal,
+      replaced: host.replaced,
+      deadline: host.deadline,
+      clock: host.clock,
+      waitClock: host.waitClock,
+      cli,
+      compiledOf: catalog.compiledOf,
+      started: (wayBack) => learn({ wayBack }),
+    });
+    return { outcome, render: parsed.options.fields === undefined ? command.render : undefined };
+  } catch (error) {
+    if (error instanceof Cancelled) return { outcome: { kind: "cancelled", signal: error.signal } };
+    const failure = classify(error, command?.errors ?? {}, labelOf(cli, path));
+    return { outcome: { kind: "failed", failure } };
+  }
+}
+
+/**
+ * Runs one call to its end and returns its record: the command's outcome, or `CANCELLED` once the deadline's
+ * Cancel Grace runs out first, with all the call learnt until then. Never throws, and stops the Cancel Grace before it returns.
+ */
+export async function call(
+  argv: readonly string[],
+  catalog: Catalog,
+  host: CallHost,
+): Promise<CallRecord> {
+  let learnt: Learnt = { path: [], command: undefined, wayBack: undefined, dryRun: false };
+  const learn = (facts: Partial<Learnt>): void => {
+    learnt = { ...learnt, ...facts };
+  };
+  const recordOf = (reply: Reply): CallRecord => ({ ...learnt, ...reply });
+  try {
+    if (host.failedBeforeCall) {
+      const failure = classify(host.failedBeforeCall, {}, catalog.cli.name);
+      return recordOf({ outcome: { kind: "failed", failure } });
+    }
+    return await Promise.race([
+      answer(argv, catalog, host, learn).then(recordOf),
+      host.deadline.expired.then((outcome) => recordOf({ outcome })),
+    ]);
+  } finally {
+    host.deadline.stop();
+  }
 }

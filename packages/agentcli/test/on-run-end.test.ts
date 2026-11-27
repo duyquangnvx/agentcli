@@ -427,6 +427,29 @@ test("after a signal, a create still running of a resource with no dispose does 
   expect([r.exitCode, r.stderr, calledAfterMs]).toEqual([143, "", CANCEL_GRACE_MS]);
 });
 
+test("a run the Cancel Grace ends before it started a job reports CANCELLED naming its command", async () => {
+  vi.useFakeTimers({ toFake: [...FAKE_TIME] });
+  let end: RunEnd | undefined;
+  const cancel = new AbortController();
+  const call = stuckCli(defineResource({ create: () => "db" }), (run) => {
+    end = run;
+  }).run(["wait"], { signal: cancel.signal });
+  await vi.advanceTimersByTimeAsync(0);
+  cancel.abort("SIGTERM");
+  await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS);
+  const r = await call;
+  expect(r.exitCode).toBe(143);
+  expect(end).toMatchObject({
+    command: ["wait"],
+    outcome: {
+      kind: "error",
+      code: "CANCELLED",
+      exitCode: 143,
+      message: '"x wait" was cancelled by SIGTERM.',
+    },
+  });
+});
+
 const disposingIn = (ms: number) =>
   defineResource({
     create: () => "db",

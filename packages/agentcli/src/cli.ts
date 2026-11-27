@@ -1,13 +1,13 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
-import { GROUP_GRAMMAR, hasHelpAlias, read, resolve, switchedOn } from "./command-line.ts";
-import { type CommandTree, isCommand } from "./command.ts";
+import { hasHelpAlias, switchedOn } from "./command-line.ts";
+import type { CommandTree } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { signalOf, watchDeadline } from "./deadline.ts";
 import { envFilePath, envSource } from "./env.ts";
-import { type CliError, classify, type WayBack } from "./errors.ts";
+import type { CliError } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import {
   type CliDescription,
@@ -19,13 +19,12 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
-import { invoke, type Runtime } from "./invoke.ts";
+import { type CallHost, call, type Catalog, type Reply } from "./invoke.ts";
 import { type Clock, monotonicClock, systemClock } from "./job.ts";
 import {
   type DryRun,
   type ErrorBody,
   type Next,
-  type Outcome,
   print,
   SIGNAL_EXIT,
   type SignalName,
@@ -35,7 +34,6 @@ import { fetchThroughEnvProxy } from "./proxy.ts";
 import { READY_SOCKET_VARIABLE, signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
-import { Cancelled } from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
@@ -102,7 +100,7 @@ interface Io {
 
 /** What surrounds a call: the process under `main`, the options under `run`. */
 interface Host extends Pick<
-  Runtime,
+  CallHost,
   "readStdin" | "env" | "envFile" | "signal" | "replaced" | "clock" | "waitClock"
 > {
   readonly isTTY: boolean;
@@ -111,31 +109,6 @@ interface Host extends Pick<
 }
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
-
-interface Reply {
-  readonly outcome: Outcome;
-  /** The text a person sees on a TTY in place of the JSON. */
-  readonly render?: ((data: unknown) => string) | undefined;
-}
-
-interface Called extends Reply {
-  /** The words that named a command or group, as far as they resolved. */
-  readonly path: readonly string[];
-  /** The command the words named, when they named one. */
-  readonly command: Compiled | undefined;
-}
-
-/** A job a write job's `apply` started, and the command that started it. */
-interface Started {
-  readonly command: Compiled;
-  readonly way: WayBack;
-}
-
-interface CallWatch {
-  resolved(command: Compiled): void;
-  read(switches: ReadonlySet<SwitchName>): void;
-  start(command: Compiled, way: WayBack): void;
-}
 
 /** A CLI given a `version` has no package to read. */
 function knownPackage(config: CliConfig): CliPackage {
@@ -234,53 +207,14 @@ export function createCli(config: CliConfig): Cli {
     return undefined;
   }
 
-  async function call(
-    argv: readonly string[],
-    context: Omit<Runtime, "compiledOf" | "cli" | "onStarted">,
-    watch: CallWatch,
-  ): Promise<Called> {
-    let command: Compiled | undefined;
-    let path: readonly string[] = [];
-    try {
-      const resolved = resolve(config.commands, argv, config.name);
-      const { node, rest } = resolved;
-      path = resolved.path;
-      const label = labelOf(path);
-      command = isCommand(node) ? compiledAt(path) : undefined;
-      if (command) watch.resolved(command);
-      const words = read(command ?? GROUP_GRAMMAR, rest, label);
-      watch.read(words.ok ? words.parsed.switches : words.switches);
-      if (!words.ok) throw words.failure;
-      const { parsed } = words;
-      if (!command) return { ...groupReply(path, parsed.switches, context.envFile), path, command };
-      const called = command;
-      const reply = commandReply(command, parsed.switches, context.envFile);
-      if (reply) return { ...reply, path, command };
-      return {
-        outcome: await invoke(command, parsed, label, {
-          ...context,
-          cli,
-          compiledOf: (definition) => tree.of(definition),
-          onStarted: (way) => watch.start(called, way),
-        }),
-        path,
-        command,
-        render: parsed.options.fields === undefined ? command.render : undefined,
-      };
-    } catch (error) {
-      if (error instanceof Cancelled) {
-        return { outcome: { kind: "cancelled", signal: error.signal }, path, command };
-      }
-      const failure = classify(error, command?.errors ?? {}, labelOf(path));
-      return { outcome: { kind: "failed", failure }, path, command };
-    }
-  }
-
-  const endedBeforeCall = (error: CliError): Called => ({
-    outcome: { kind: "failed", failure: classify(error, {}, config.name) },
-    path: [],
-    command: undefined,
-  });
+  const catalog: Catalog = {
+    cli,
+    commands: config.commands,
+    compiledAt,
+    compiledOf: (definition) => tree.of(definition),
+    groupReply,
+    commandReply,
+  };
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
     const { onRunEnd } = config;
@@ -291,58 +225,28 @@ export function createCli(config: CliConfig): Cli {
     const log = (message: string) => {
       if (!ended) io.err(message);
     };
-    const send = host.sendWith(log);
     const deadline = watchDeadline(host.signal, host.waitClock);
-    // Once a write job's apply started a job, every way the call ends points back at it.
-    let started: Started | undefined;
-    let resolved: Compiled | undefined;
-    let dryRun = false;
-    const watch: CallWatch = {
-      resolved: (command) => {
-        resolved = command;
-      },
-      read: (switches) => {
-        dryRun = switches.has("dryRun");
-      },
-      start: (command, way) => {
-        started = { command, way };
-      },
-    };
-    const called = host.failedBeforeCall
-      ? endedBeforeCall(host.failedBeforeCall)
-      : await Promise.race([
-          call(
-            argv,
-            {
-              log,
-              readStdin: host.readStdin,
-              env: host.env,
-              envFile: host.envFile,
-              fetch: send,
-              signal: host.signal,
-              replaced: host.replaced,
-              deadline,
-              clock: host.clock,
-              waitClock: host.waitClock,
-            },
-            watch,
-          ),
-          deadline.expired.then((cancelled): Called =>
-            started
-              ? { outcome: cancelled, path: started.command.path, command: started.command }
-              : { outcome: cancelled, path: [], command: undefined },
-          ),
-        ]);
-    deadline.stop();
+    const { outcome, path, command, render, wayBack, dryRun } = await call(argv, catalog, {
+      log,
+      readStdin: host.readStdin,
+      env: host.env,
+      envFile: host.envFile,
+      fetch: host.sendWith(log),
+      signal: host.signal,
+      replaced: host.replaced,
+      deadline,
+      clock: host.clock,
+      waitClock: host.waitClock,
+      failedBeforeCall: host.failedBeforeCall,
+    });
     ended = true;
-    const { outcome, path, command, render } = called;
     const { stdout, stderr, failed, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
       label: command ? labelOf(command.path) : config.name,
       usage: usageHint(cli, path, command),
-      started: started?.way,
+      started: wayBack,
     });
     if (onRunEnd && timed) {
       const runOutcome: RunEndOutcome = failed
@@ -350,12 +254,12 @@ export function createCli(config: CliConfig): Cli {
         : { kind: "ok" };
       const grace = await deadline.runEnd({
         cancelled: outcome.kind === "cancelled",
-        jobStarted: started !== undefined,
+        jobStarted: wayBack !== undefined,
       });
       await reportRunEnd(
         onRunEnd,
         {
-          command: (command ?? resolved)?.path ?? null,
+          command: command?.path ?? null,
           outcome: runOutcome,
           cliVersion: cli.version,
           startedAt: timed.startedAt,
