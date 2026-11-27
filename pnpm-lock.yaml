@@ -167,8 +167,8 @@ importers:
   .:
     devDependencies:
       '@duyquangnvx/release':
-        specifier: ^0.11.3
-        version: 0.11.3
+        specifier: ^0.12.1
+        version: 0.12.1
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.5
@@ -247,8 +247,8 @@ importers:
 
 packages:
 
-  '@duyquangnvx/release@0.11.3':
-    resolution: {integrity: sha512-V8DoPIx1n+spjNHo9hbQGcIb1QO8qMJd7ejimnZqj+DC/pWxcXwyYZncsPMfQnfv7WwrPiICz5S4ANdB0iq2+Q==}
+  '@duyquangnvx/release@0.12.1':
+    resolution: {integrity: sha512-d5Umm/FDeHSyjgBm7gxaGN4TARioyxd26qFOwVxJOEXZmdHe7VoHIU5PURM2F62rf2z4Hs3LbYJFwElMoAcN4w==}
     engines: {node: '>=22.18.0'}
 
   '@emnapi/core@1.11.2':
@@ -1774,7 +1774,7 @@ packages:
 
 snapshots:
 
-  '@duyquangnvx/release@0.11.3':
+  '@duyquangnvx/release@0.12.1':
     dependencies:
       yaml: 2.9.1
 
