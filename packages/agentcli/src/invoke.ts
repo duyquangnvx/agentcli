@@ -6,6 +6,7 @@ import { type Carried, type HandedBack, handBack, type Parsed } from "./command-
 import { Again, type Command, type Context, type ListInput, Page, Resume } from "./command.ts";
 import { type Compiled, type EnvValues, type Shape, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
+import type { CallDeadline } from "./deadline.ts";
 import { readEnv } from "./env.ts";
 import { BUG_HINT, CliError, type ErrorCodes, frameworkError, type WayBack } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
@@ -15,14 +16,7 @@ import { type Clock, poll } from "./job.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
-import {
-  activeEnv,
-  activeResources,
-  beforeSignal,
-  type Cancellation,
-  inScope,
-  type Scope,
-} from "./scope.ts";
+import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
 
 export interface Runtime {
   /** What `ctx.cli` holds; its name starts every rendered Command Line. */
@@ -39,7 +33,7 @@ export interface Runtime {
   readonly signal: AbortSignal;
   /** Resources a test replaced, with their fakes. */
   readonly replaced: ReadonlyMap<Resource, unknown>;
-  readonly cancellation: Pick<Cancellation, "adopt" | "track">;
+  readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
   /** What `ctx.clock` holds. */
   readonly clock: Clock;
   /** What a Job Command's wait is measured and slept with: the clock `cli.run` was given, else a monotonic one. */
@@ -376,8 +370,7 @@ export async function invoke(
         cli: runtime.cli,
         fail,
       },
-      cancellation: runtime.cancellation,
-      waitClock: runtime.waitClock,
+      deadline: runtime.deadline,
     },
     (scope) => {
       const call: Call = {

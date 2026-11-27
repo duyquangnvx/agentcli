@@ -5,6 +5,7 @@ import { GROUP_GRAMMAR, hasHelpAlias, read, resolve, switchedOn } from "./comman
 import { type CommandTree, isCommand } from "./command.ts";
 import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
+import { signalOf, watchDeadline } from "./deadline.ts";
 import { envFilePath, envSource } from "./env.ts";
 import { type CliError, classify, type WayBack } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
@@ -33,14 +34,8 @@ import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
 import { READY_SOCKET_VARIABLE, signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
-import { type OnRunEnd, RUN_END_GRACE_MS, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
-import {
-  ABORT_GRACE_MS,
-  Cancelled,
-  SHUTDOWN_GRACE_MS,
-  signalOf,
-  watchCancellation,
-} from "./scope.ts";
+import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
+import { Cancelled } from "./scope.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
@@ -297,7 +292,7 @@ export function createCli(config: CliConfig): Cli {
       if (!ended) io.err(message);
     };
     const send = host.sendWith(log);
-    const cancellation = watchCancellation(host.signal, onRunEnd && host.waitClock);
+    const deadline = watchDeadline(host.signal, host.waitClock);
     // Once a write job's apply started a job, every way the call ends points back at it.
     let started: Started | undefined;
     let resolved: Compiled | undefined;
@@ -326,19 +321,19 @@ export function createCli(config: CliConfig): Cli {
               fetch: send,
               signal: host.signal,
               replaced: host.replaced,
-              cancellation,
+              deadline,
               clock: host.clock,
               waitClock: host.waitClock,
             },
             watch,
           ),
-          cancellation.expired.then((cancelled): Called =>
+          deadline.expired.then((cancelled): Called =>
             started
               ? { outcome: cancelled, path: started.command.path, command: started.command }
               : { outcome: cancelled, path: [], command: undefined },
           ),
         ]);
-    cancellation.stop();
+    deadline.stop();
     ended = true;
     const { outcome, path, command, render } = called;
     const { stdout, stderr, failed, ...rest } = print(outcome, {
@@ -353,12 +348,10 @@ export function createCli(config: CliConfig): Cli {
       const runOutcome: RunEndOutcome = failed
         ? { kind: "error", ...failed, exitCode: rest.exitCode }
         : { kind: "ok" };
-      const graceMs = outcome.kind === "cancelled" && !started ? SHUTDOWN_GRACE_MS : ABORT_GRACE_MS;
-      const graceLeftMs = () => {
-        const at = cancellation.signalledAt();
-        return at === undefined ? Infinity : graceMs - (host.waitClock.now() - at);
-      };
-      await settledWithin(cancellation.drained(), graceLeftMs());
+      const grace = await deadline.runEnd({
+        cancelled: outcome.kind === "cancelled",
+        jobStarted: started !== undefined,
+      });
       await reportRunEnd(
         onRunEnd,
         {
@@ -375,7 +368,7 @@ export function createCli(config: CliConfig): Cli {
           log: io.err,
           fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
           measure: host.waitClock,
-          budgetMs: Math.max(0, Math.min(RUN_END_GRACE_MS, graceLeftMs())),
+          grace,
         },
       );
     }
@@ -490,17 +483,4 @@ function flushedWithin(
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
   });
-}
-
-async function settledWithin(work: Promise<void>, ms: number): Promise<void> {
-  if (ms === Infinity) return work;
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, ms));
-  });
-  try {
-    await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

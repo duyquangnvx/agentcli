@@ -1,7 +1,6 @@
+import { type Grace, LATE } from "./deadline.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
-
-export const RUN_END_GRACE_MS = 2000;
 
 /** How a run ended, as its exit code and Error Line tell it. */
 export type RunEndOutcome =
@@ -33,7 +32,7 @@ export interface RunEndContext {
 
 export type OnRunEnd = (run: RunEnd, ctx: RunEndContext) => void | Promise<void>;
 
-/** What the run hands `reportRunEnd`: the hook's clock, folder and log, a fetch bound to a signal, what times the hook, and how long it may take. */
+/** What the run hands `reportRunEnd`: the hook's clock, folder and log, a fetch bound to a signal, what measures its duration, and its grace. */
 export interface RunEndHost {
   readonly startedWait: number;
   readonly clock: Clock;
@@ -41,7 +40,7 @@ export interface RunEndHost {
   readonly log: (message: string) => void;
   readonly fetchUnder: (signal: AbortSignal, log: (message: string) => void) => CtxFetch;
   readonly measure: Clock;
-  readonly budgetMs: number;
+  readonly grace: Grace;
 }
 
 const UNDESCRIBED = "a value that cannot be described";
@@ -76,8 +75,8 @@ export async function reportRunEnd(
   run: Omit<RunEnd, "durationMs">,
   host: RunEndHost,
 ): Promise<void> {
-  const { budgetMs } = host;
-  if (budgetMs <= 0) {
+  const { grace } = host;
+  if (grace.ms <= 0) {
     host.log("onRunEnd was not called: the shutdown grace had run out.");
     return;
   }
@@ -86,7 +85,7 @@ export async function reportRunEnd(
     if (open) host.log(message);
   };
   const failed = (error: unknown) => log(`onRunEnd failed: ${describeThrown(error)}`);
-  const overran = () => log(`onRunEnd did not end within ${budgetMs} ms; moving on.`);
+  const overran = () => log(`onRunEnd did not end within ${grace.ms} ms; moving on.`);
   const deadline = new AbortController();
   const { signal } = deadline;
   const send = host.fetchUnder(signal, log);
@@ -99,14 +98,7 @@ export async function reportRunEnd(
     settledQuietly(request);
     return request;
   };
-  let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<"expired">((resolve) => {
-    timer = setTimeout(() => {
-      deadline.abort();
-      resolve("expired");
-    }, budgetMs);
-  });
-  let ended: "done" | "expired" | "failed" = "failed";
+  let ended: "done" | typeof LATE | "failed" = "failed";
   let start: number | undefined;
   try {
     const ctx: RunEndContext = {
@@ -118,14 +110,14 @@ export async function reportRunEnd(
     };
     start = host.measure.now();
     const result = hook(frozenRun({ ...run, durationMs: start - host.startedWait }), ctx);
-    ended = await Promise.race([Promise.resolve(result).then(() => "done" as const), expired]);
+    ended = await grace.within(Promise.resolve(result).then(() => "done" as const));
   } catch (error) {
     failed(error);
   }
-  if (start !== undefined && (ended === "expired" || host.measure.now() - start > budgetMs)) {
+  if (ended === LATE) deadline.abort();
+  if (start !== undefined && (ended === LATE || host.measure.now() - start > grace.ms)) {
     overran();
   }
-  clearTimeout(timer);
   const left = running > 0;
   deadline.abort();
   if (ended === "done" && left) {
