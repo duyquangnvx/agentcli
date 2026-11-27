@@ -83,6 +83,9 @@ export type Logged = z.infer<typeof Logged>;
 
 export const SPAWN_TEST_MS = 60_000;
 
+export const KILLED_BY_SIGTERM =
+  /^killed by SIGTERM after \d+ ms: the command's own process died from the signal; a wrapper in `command` must exec the CLI or forward signals to it$/;
+
 export interface Scratch {
   readonly dir: string;
   /** A binary that answers `--schema`, logs every other call, then runs `body`. */

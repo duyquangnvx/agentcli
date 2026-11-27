@@ -72,7 +72,6 @@
   "packages/agentcli/test/setup/skill-docs.test.ts local(no-comments)": 1,
   "packages/agentcli/test/testkit/conformance.test.ts local(no-comments)": 2,
   "packages/agentcli/test/testkit/fake.ts local(no-comments)": 6,
-  "packages/agentcli/test/testkit/sigterm-grace.test.ts local(no-comments)": 1,
   "packages/agentcli/test/validate.test.ts local(no-comments)": 1,
   "packages/agentcli/test/write-command.test.ts local(no-comments)": 3,
   "packages/eval/src/batch.ts local(no-comments)": 8,
