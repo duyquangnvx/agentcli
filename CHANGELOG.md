@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.5.0 (2026-11-27)
+
 ### Added
 
 - Under `main()`, `ctx.fetch` and `onRunEnd`'s `fetch` go through the proxy `HTTPS_PROXY` or `HTTP_PROXY` names, except for the hosts in `NO_PROXY`, read from the process environment and never declared per command. It uses Node's `http.setGlobalProxyFromEnv` (Node 24.14 or later), applied at the first request, so `--help` and calls that send nothing never read them. Each proxy variable that is set, in either case, must be an `http:` or `https:` URL without control characters whose user name and password decode; any that is not fails the request `ENV_INVALID` (exit 2), naming only the invalid ones, without their values, before the proxy is applied, and one Node still refuses fails it naming every proxy variable set. On an older Node a proxy variable is ignored with one warning, logged through the log of the run or of `onRunEnd`, whichever sends the first request, to set `NODE_USE_ENV_PROXY=1` or upgrade; a caller who sets `NODE_USE_ENV_PROXY=1` keeps Node's own handling, and any other value of it leaves the proxy to `main`. Only this proxy error passes through `ctx.fetch` as it is; any other error a `send` throws is classified as before. `cli.run` is unaffected.
