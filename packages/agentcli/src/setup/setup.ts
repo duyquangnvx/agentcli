@@ -14,18 +14,10 @@ import {
   writeDenied,
 } from "./errors.ts";
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
+import { once } from "./once.ts";
 import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
-import { type SkillsRecord } from "./record.ts";
 import { installedSkills, skillIssues } from "./skill-issues.ts";
-import {
-  anyLeftovers,
-  type DeclaredSource,
-  NO_SKILL_CHANGES,
-  type ProvenCopies,
-  SkillChanges,
-  skillSync,
-  syncFor,
-} from "./sync.ts";
+import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
@@ -73,13 +65,6 @@ interface InstallContext {
   readonly log: (message: string) => void;
 }
 
-const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
-  let made: Promise<T> | undefined;
-  return () => (made ??= make());
-};
-
-const NOTHING_PROVEN: ProvenCopies = new Map();
-
 const registrySkills = async (calls: PackageNpm, name: string, version: string) => {
   const skills = await calls.skillsOf(version);
   const issues = declaredSkillIssues(skills);
@@ -122,6 +107,8 @@ const runningThenRegistrySkills =
     };
   };
 
+const ALWAYS: SyncWhen = { kind: "always" };
+
 const SetUp = Installed.extend({
   skills: SkillChanges.describe("The Skills setup adds, adopts, replaces, removes and keeps"),
 });
@@ -144,7 +131,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
         prefix: await calls.globalPrefix(),
       }));
       const declared = runningThenRegistrySkills(ctx.cli, calls, pkg.name, target);
-      const { skills } = await skillSync(ctx.cli, ctx.env, links).preview(declared);
+      const { skills } = await skillSync(ctx.cli, ctx.env, links, ALWAYS).preview(declared);
       const { latest, prefix } = await target();
       return {
         package: pkg.name,
@@ -158,7 +145,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
     apply: async (plan, ctx) => {
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const calls = plannedNpm(plan, ctx);
-      const skills = await skillSync(ctx.cli, ctx.env, links).run({
+      const skills = await skillSync(ctx.cli, ctx.env, links, ALWAYS).run({
         declared: runningThenRegistrySkills(ctx.cli, calls, plan.package, async () => plan),
         install: async () => {
           await installPlanned(plan, ctx);
@@ -209,6 +196,25 @@ const isSameDirectory = async (a: string, b: string): Promise<boolean> => {
 const isGlobalInstall = async (packageDir: string, globalDir: string): Promise<boolean> =>
   (await isRealDirectory(globalDir)) && (await isSameDirectory(globalDir, packageDir));
 
+type UpdateTarget = Pick<
+  z.infer<typeof Updated>,
+  "package" | "from" | "latest" | "prefix" | "upToDate"
+>;
+
+const versionChanged = ({ upToDate, from, latest }: UpdateTarget): SyncWhen => ({
+  kind: "versionChanged",
+  version: upToDate ? from : latest,
+});
+
+const runningOrRegistrySkills =
+  (target: UpdateTarget, running: string, calls: PackageNpm): DeclaredSource =>
+  async () => ({
+    packageDir: globalDirOf(target.prefix, target.package),
+    skills: target.upToDate
+      ? installedSkills(running)
+      : await registrySkills(calls, target.package, target.latest),
+  });
+
 export function updateCommand({ registry, links }: SetupOptions): Command {
   return defineCommand({
     description: "Upgrade this global install to its latest version.",
@@ -229,58 +235,30 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
       }
       const latest = await calls.latestVersion();
       const upToDate = compareVersions(running, parseVersion(latest)) >= 0;
-      const plan = { package: pkg.name, from: pkg.version, latest, prefix, registry: pkg.registry };
-      const sync = syncFor(ctx.cli, ctx.env, links);
-      const record = await sync.record();
-      const leftovers = await sync.leftovers(record);
-      const skillsLeft = { ...NO_SKILL_CHANGES, leftovers, deferred: anyLeftovers(leftovers) };
-      const unchanged = { ...plan, upToDate, skills: skillsLeft, changelog: null };
-      if (anyLeftovers(leftovers)) await sync.assertFolders();
-      if (record !== null && upToDate && record.version === pkg.version) return unchanged;
-      if (anyLeftovers(leftovers)) return unchanged;
-      const declared = upToDate
-        ? installedSkills(packageDir)
-        : await registrySkills(calls, pkg.name, latest);
-      if (declared.length > 0) await sync.assertFolders();
-      const globalDir = globalDirOf(prefix, pkg.name);
-      if (record === null && !(await sync.adopts(globalDir, declared))) return unchanged;
-      const skills = await sync.plan(globalDir, async () => declared, record);
-      return { ...plan, upToDate, skills, changelog: null };
+      const target = {
+        package: pkg.name,
+        from: pkg.version,
+        latest,
+        prefix,
+        registry: pkg.registry,
+        upToDate,
+      };
+      const { skills } = await skillSync(ctx.cli, ctx.env, links, versionChanged(target)).preview(
+        runningOrRegistrySkills(target, packageDir, calls),
+      );
+      return { ...target, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
-      const sync = syncFor(ctx.cli, ctx.env, links);
-      const cleared = await sync.clear();
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      const declared = once(async () =>
-        plan.upToDate
-          ? installedSkills(runningDir(ctx.cli))
-          : registrySkills(plannedNpm(plan, ctx), plan.package, plan.latest),
-      );
-      const judged = async (record: SkillsRecord | null): Promise<ProvenCopies> => {
-        if (anyLeftovers(cleared)) {
-          if (record !== null || (await sync.adopts(installedDir, await declared()))) {
-            await sync.judge(installedDir, await declared());
-          }
-        }
-        return sync.provenCopies(async () => ({
-          packageDir: installedDir,
-          skills: await declared(),
-        }));
-      };
-      const before = await sync.record();
-      const willSync = before === null || !plan.upToDate || before.version !== plan.from;
-      const proven = willSync ? await judged(before) : NOTHING_PROVEN;
-      if (!plan.upToDate) await installPlanned(plan, ctx);
-      const record = await sync.record();
-      const { version, changelog } = readPackage(installedDir);
-      const synced =
-        record === null
-          ? await sync.adopts(installedDir, installedSkills(installedDir))
-          : record.version !== version;
-      if (!synced)
-        return { ...plan, skills: { ...NO_SKILL_CHANGES, leftovers: cleared }, changelog };
-      const skills = await sync.installed(installedDir, cleared, proven, ctx.log);
-      return { ...plan, skills, changelog };
+      const skills = await skillSync(ctx.cli, ctx.env, links, versionChanged(plan)).run({
+        declared: runningOrRegistrySkills(plan, runningDir(ctx.cli), plannedNpm(plan, ctx)),
+        install: async () => {
+          if (!plan.upToDate) await installPlanned(plan, ctx);
+          return installedDir;
+        },
+        log: ctx.log,
+      });
+      return { ...plan, skills, changelog: readPackage(installedDir).changelog };
     },
   });
 }

@@ -578,6 +578,23 @@ test("update syncs Skills and rewrites the record when npm i -g already installe
   expect(again.data).toMatchObject({ upToDate: true, skills: NO_SKILL_CHANGES });
 });
 
+test("update after npm i -g downgraded it leaves the latest's Skills, as its --dry-run says", async () => {
+  const m = await setUpAt("2.0.0", V2);
+  await m.installTo(m.packageDir, { version: "1.0.0", skills: V1 });
+
+  const dry = await runOn(m, ["update", "--dry-run"]);
+  expect(dry.error).toBeUndefined();
+  expect(dry.data).toMatchObject({ upToDate: false, skills: NO_SKILL_CHANGES });
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ upToDate: false, skills: NO_SKILL_CHANGES });
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@2.0.0", REGISTRY_FLAG]);
+  expect(await readJson(m.recordPath)).toMatchObject({ version: "2.0.0" });
+  expect(await readdir(join(m.home, ".agents/skills"))).toEqual(["tracker", "tracker-admin"]);
+  expect(await skillText(m.copyOf("tracker"))).toBe("skill of 2.0.0");
+});
+
 test("update fails as SKILL_CONFLICT over a recorded link repointed away from its copy, and leaves it", async () => {
   const m = await setUpAt("1.0.0", V1);
   const mine = await scratch();

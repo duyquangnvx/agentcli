@@ -16,6 +16,7 @@ import {
 } from "./adopt.ts";
 import { skillNameOf } from "./declared.ts";
 import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
+import { once } from "./once.ts";
 import { readPackage } from "./package.ts";
 import {
   EMPTY_RECORD,
@@ -128,7 +129,7 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
     ),
 });
 
-export const NO_SKILL_CHANGES: SkillChanges = {
+const NO_SKILL_CHANGES: SkillChanges = {
   add: [],
   adopt: [],
   replace: [],
@@ -226,7 +227,7 @@ const provenCopyOf = async (
     return copy.hash;
   });
 
-export type ProvenCopies = ReadonlyMap<string, string | null>;
+type ProvenCopies = ReadonlyMap<string, string | null>;
 
 interface DeclaredNames {
   readonly names: ReadonlySet<string>;
@@ -528,7 +529,7 @@ interface SyncEnv extends SkillEnv {
   readonly XDG_CONFIG_HOME?: string | undefined;
 }
 
-export const anyLeftovers = ({ restore, delete: deleted }: Leftovers): boolean =>
+const anyLeftovers = ({ restore, delete: deleted }: Leftovers): boolean =>
   restore.length > 0 || deleted.length > 0;
 
 const installedFromIn =
@@ -545,102 +546,9 @@ interface DeclaredSkills {
 
 export type DeclaredSource = () => Promise<DeclaredSkills>;
 
-interface Sync {
-  readonly record: () => Promise<SkillsRecord | null>;
-  readonly assertFolders: () => Promise<void>;
-  readonly leftovers: (record: SkillsRecord | null) => Promise<Leftovers>;
-  readonly clear: () => Promise<Leftovers>;
-  readonly plan: (
-    packageDir: string,
-    declared: () => Promise<readonly string[]>,
-    record: SkillsRecord | null,
-  ) => Promise<SkillChanges>;
-  readonly planned: (
-    packageDir: string,
-    skills: readonly string[],
-    record: SkillsRecord | null,
-  ) => Promise<SkillChanges>;
-  readonly judge: (packageDir: string, skills: readonly string[]) => Promise<void>;
-  readonly adopts: (packageDir: string, skills: readonly string[]) => Promise<boolean>;
-  readonly provenCopies: (declared: DeclaredSource) => Promise<ProvenCopies>;
-  readonly installed: (
-    installedDir: string,
-    cleared: Leftovers,
-    proven: ProvenCopies,
-    log: (message: string) => void,
-  ) => Promise<SkillChanges>;
-}
-
-export const syncFor = (cli: CliInfo, env: SyncEnv, links: readonly string[] | undefined): Sync => {
-  const home = homeOf(env);
-  const copyRoot = copyRootOf(home);
-  const folders = linkFoldersOf(links, env, home);
-  const config = configDir(cli, { HOME: home, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
-  const recordPath = recordPathIn(config);
-  const backupRoot = backupRootIn(config);
-  const record = () => readRecord(recordPath, cli.name, copyRoot);
-  const assertFolders = () =>
-    assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
-  const placesIn = (packageDir: string, skills: readonly string[]) =>
-    placesOf(skills, packageDir, copyRoot, folders);
-  const planned = async (
-    packageDir: string,
-    skills: readonly string[],
-    recorded: SkillsRecord | null,
-    resume: Resume = { kind: "check", installedFrom: installedFromIn(packageDir) },
-  ): Promise<SkillChanges> => {
-    await assertFolders();
-    return planSync(placesIn(packageDir, skills), recorded, {
-      cliName: cli.name,
-      backupRoot,
-      resume,
-    });
-  };
-  return {
-    record,
-    assertFolders,
-    leftovers: leftoversIn,
-    clear: async () => {
-      const leftovers = await leftoversIn(await record());
-      await clearLeftovers(leftovers);
-      return leftovers;
-    },
-    plan: async (packageDir, declared, recorded) => {
-      const leftovers = await leftoversIn(recorded);
-      await assertFolders();
-      if (anyLeftovers(leftovers)) return { ...NO_SKILL_CHANGES, leftovers, deferred: true };
-      return { ...(await planned(packageDir, await declared(), recorded)), leftovers };
-    },
-    planned: (packageDir, skills, recorded) => planned(packageDir, skills, recorded),
-    judge: async (packageDir, skills) => {
-      await planned(packageDir, skills, await record());
-    },
-    adopts: (packageDir, skills) => anyAdoptable(placesIn(packageDir, skills)),
-    provenCopies: async (declared) =>
-      provenCopiesOf(await record(), folders, cli.name, async () => {
-        const { packageDir, skills } = await declared();
-        return {
-          names: new Set(placesIn(packageDir, skills).map(({ name }) => name)),
-          installedFrom: installedFromIn(packageDir),
-        };
-      }),
-    installed: async (installedDir, cleared, proven, log) => {
-      const recorded = await record();
-      const skills = installedSkills(installedDir);
-      const changes = await planned(installedDir, skills, recorded, {
-        kind: "proven",
-        copies: proven,
-      });
-      const { version } = readPackage(installedDir);
-      const synced = await applySync(changes, recorded, recordPath, version, {
-        cliName: cli.name,
-        log,
-        proven,
-      });
-      return { ...synced, leftovers: cleared };
-    },
-  };
-};
+export type SyncWhen =
+  | { readonly kind: "always" }
+  | { readonly kind: "versionChanged"; readonly version: string };
 
 type SkillPreview =
   | { readonly kind: "plan"; readonly skills: SkillChanges }
@@ -657,51 +565,109 @@ interface SkillSyncRun {
 }
 
 /**
- * Reads the self-validating `declared` at most once, only after what a stopped run left is recovered (or, in `preview`, found) and the link folders are checked.
- * `install` returns the installed package's folder; the sync never runs npm itself.
+ * Syncs `always`, or on `versionChanged` only as [ADR 0024](../../../../docs/adr/0024-setup-adopts-the-same-skill-installed-earlier.md) decides for `update`, judged by the preview on `declared` and by the run again on the installed package.
+ * Reads the self-validating `declared` at most once, after recovering what a stopped run left; `install` returns the installed package's folder, and the sync never runs npm itself.
  */
 export interface SkillSync {
   readonly preview: (declared: DeclaredSource) => Promise<SkillPreview>;
   readonly run: (steps: SkillSyncRun) => Promise<SkillChanges>;
 }
 
-const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
-  let made: Promise<T> | undefined;
-  return () => (made ??= make());
-};
+const NOTHING_PROVEN: ProvenCopies = new Map();
 
 export function skillSync(
   cli: CliInfo,
   env: SyncEnv,
   links: readonly string[] | undefined,
+  when: SyncWhen,
 ): SkillSync {
-  const sync = syncFor(cli, env, links);
+  const home = homeOf(env);
+  const copyRoot = copyRootOf(home);
+  const folders = linkFoldersOf(links, env, home);
+  const config = configDir(cli, { HOME: home, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
+  const recordPath = recordPathIn(config);
+  const backupRoot = backupRootIn(config);
+  const recorded = () => readRecord(recordPath, cli.name, copyRoot);
+  const assertFolders = () =>
+    assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
+  const placesIn = ({ packageDir, skills }: DeclaredSkills) =>
+    placesOf(skills, packageDir, copyRoot, folders);
+  const planned = (
+    declared: DeclaredSkills,
+    record: SkillsRecord | null,
+    resume: Resume = { kind: "check", installedFrom: installedFromIn(declared.packageDir) },
+  ): Promise<SkillChanges> =>
+    planSync(placesIn(declared), record, { cliName: cli.name, backupRoot, resume });
+  const judge = async (declared: DeclaredSkills, record: SkillsRecord | null): Promise<void> => {
+    await planned(declared, record);
+  };
+  const syncs = async (
+    rule: SyncWhen,
+    record: SkillsRecord | null,
+    declared: DeclaredSource,
+  ): Promise<boolean> => {
+    if (rule.kind === "always") return true;
+    if (record === null) return anyAdoptable(placesIn(await declared()));
+    return record.version !== rule.version;
+  };
+  const provenCopies = (
+    record: SkillsRecord | null,
+    declared: DeclaredSource,
+  ): Promise<ProvenCopies> =>
+    provenCopiesOf(record, folders, cli.name, async () => {
+      const skills = await declared();
+      return {
+        names: new Set(placesIn(skills).map(({ name }) => name)),
+        installedFrom: installedFromIn(skills.packageDir),
+      };
+    });
   return {
     preview: async (declared) => {
-      const record = await sync.record();
-      const leftovers = await sync.leftovers(record);
-      await sync.assertFolders();
+      const read = once(declared);
+      const record = await recorded();
+      const leftovers = await leftoversIn(record);
       if (anyLeftovers(leftovers)) {
+        await assertFolders();
         const skills = { ...NO_SKILL_CHANGES, leftovers, deferred: true };
         return { kind: "recoveryPending", leftovers, skills };
       }
-      const { packageDir, skills } = await declared();
-      return {
-        kind: "plan",
-        skills: { ...(await sync.planned(packageDir, skills, record)), leftovers },
-      };
+      if (when.kind === "versionChanged" && record === null && (await read()).skills.length > 0) {
+        await assertFolders();
+      }
+      if (!(await syncs(when, record, read))) return { kind: "plan", skills: NO_SKILL_CHANGES };
+      await assertFolders();
+      return { kind: "plan", skills: await planned(await read(), record) };
     },
     run: async ({ declared, install, log }) => {
       const read = once(declared);
-      const cleared = await sync.clear();
-      await sync.assertFolders();
-      if (anyLeftovers(cleared)) {
-        const { packageDir, skills } = await read();
-        await sync.judge(packageDir, skills);
-      }
-      const proven = await sync.provenCopies(read);
+      const cleared = await leftoversIn(await recorded());
+      await clearLeftovers(cleared);
+      const before = await recorded();
+      const proving = before !== null && (await syncs(when, before, read));
+      if (when.kind === "always" || proving || anyLeftovers(cleared)) await assertFolders();
+      if (proving && anyLeftovers(cleared)) await judge(await read(), before);
+      const proven = proving ? await provenCopies(before, read) : NOTHING_PROVEN;
       const installedDir = await install();
-      return sync.installed(installedDir, cleared, proven, log);
+      const record = await recorded();
+      const installedPackage = once(async () => ({
+        packageDir: installedDir,
+        skills: installedSkills(installedDir),
+      }));
+      const versionOf = () => readPackage(installedDir).version;
+      const after: SyncWhen =
+        when.kind === "always" ? when : { kind: "versionChanged", version: versionOf() };
+      if (!(await syncs(after, record, installedPackage))) {
+        return { ...NO_SKILL_CHANGES, leftovers: cleared };
+      }
+      const installed = await installedPackage();
+      await assertFolders();
+      const changes = await planned(installed, record, { kind: "proven", copies: proven });
+      const synced = await applySync(changes, record, recordPath, versionOf(), {
+        cliName: cli.name,
+        log,
+        proven,
+      });
+      return { ...synced, leftovers: cleared };
     },
   };
 }

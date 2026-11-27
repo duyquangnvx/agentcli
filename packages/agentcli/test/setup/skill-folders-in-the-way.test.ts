@@ -217,3 +217,26 @@ test("setup with a links folder in the way and invalid Skills of its own fails o
   }
   expect(m.calls).toEqual([]);
 });
+
+test("update with skills.json at the version it runs passes with a links folder in the way", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  await writeFile(join(m.home, "x"), "not a folder");
+  for (const argv of [["update", "--dry-run"], ["update"]]) {
+    const r = await runOn(m, argv, { links: ["~/x/skills"] });
+    expect(r.error).toBeUndefined();
+  }
+});
+
+test("update syncing a new version's Skills refuses a links folder in the way before reading them", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL, "skills/.."]);
+  await writeFile(join(m.home, "x"), "not a folder");
+  const earlier = m.calls.length;
+  for (const argv of [["update", "--dry-run"], ["update"]]) {
+    const r = await runOn(m, argv, { links: ["~/x/skills"] });
+    expect(r.error?.code).toBe("SKILL_CONFLICT");
+    expect(r.error?.details).toEqual({ path: join(m.home, "x") });
+  }
+  const calls = m.calls.slice(earlier);
+  expect(calls.filter((args) => args.includes("agentcli") || isInstall(args))).toEqual([]);
+});

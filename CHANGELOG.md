@@ -7,6 +7,11 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Changed
 
 - `setup` checks the agent's skill folders before it asks npm anything or checks its own Skills, in `--dry-run` too: a copy or links folder in the way now fails `SKILL_CONFLICT` without calling npm, and wins over `SKILL_INVALID` for invalid Skills in the running package or an npm failure.
+- `update` whose `skills.json` records another version than the one it syncs to checks the agent's skill folders before it reads that version's Skills, in `--dry-run` too: a copy or links folder in the way now wins over `SKILL_INVALID` for those Skills or an npm failure reading them.
+
+### Fixed
+
+- `update` after `npm i -g` put back an older version than the one `skills.json` records no longer lists the recorded version's Skills as replaced in `--dry-run`: it syncs none, as the real run always did.
 
 ## v0.5.0 (2026-11-27)
 
