@@ -438,7 +438,7 @@ test("a run the Cancel Grace ends before it started a job reports CANCELLED nami
   cancel.abort("SIGTERM");
   await vi.advanceTimersByTimeAsync(CANCEL_GRACE_MS);
   const r = await call;
-  expect(r.exitCode).toBe(143);
+  expect([r.exitCode, r.stderr]).toEqual([143, ""]);
   expect(end).toMatchObject({
     command: ["wait"],
     outcome: {

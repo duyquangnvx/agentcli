@@ -476,7 +476,8 @@ async function invoke(
   );
 }
 
-const labelOf = (cli: CliInfo, path: readonly string[]): string => [cli.name, ...path].join(" ");
+export const labelOf = (cli: CliInfo, path: readonly string[]): string =>
+  [cli.name, ...path].join(" ");
 
 async function answer(
   argv: readonly string[],
@@ -502,16 +503,7 @@ async function answer(
     const reply = catalog.commandReply(command, parsed.switches, host.envFile);
     if (reply) return reply;
     const outcome = await invoke(command, parsed, label, {
-      log: host.log,
-      readStdin: host.readStdin,
-      env: host.env,
-      envFile: host.envFile,
-      fetch: host.fetch,
-      signal: host.signal,
-      replaced: host.replaced,
-      deadline: host.deadline,
-      clock: host.clock,
-      waitClock: host.waitClock,
+      ...host,
       cli,
       compiledOf: catalog.compiledOf,
       started: (wayBack) => learn({ wayBack }),

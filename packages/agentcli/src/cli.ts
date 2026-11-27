@@ -7,7 +7,6 @@ import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { signalOf, watchDeadline } from "./deadline.ts";
 import { envFilePath, envSource } from "./env.ts";
-import type { CliError } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import {
   type CliDescription,
@@ -19,7 +18,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
-import { type CallHost, call, type Catalog, type Reply } from "./invoke.ts";
+import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
 import { type Clock, monotonicClock, systemClock } from "./job.ts";
 import {
   type DryRun,
@@ -98,14 +97,19 @@ interface Io {
   flushed(): Promise<void>;
 }
 
-/** What surrounds a call: the process under `main`, the options under `run`. */
 interface Host extends Pick<
   CallHost,
-  "readStdin" | "env" | "envFile" | "signal" | "replaced" | "clock" | "waitClock"
+  | "readStdin"
+  | "env"
+  | "envFile"
+  | "signal"
+  | "replaced"
+  | "clock"
+  | "waitClock"
+  | "failedBeforeCall"
 > {
   readonly isTTY: boolean;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
-  readonly failedBeforeCall?: CliError;
 }
 
 type Ended = Omit<RunResult, "stdout" | "stderr">;
@@ -168,7 +172,6 @@ export function createCli(config: CliConfig): Cli {
   const helpAlias = hasHelpAlias(config.commands);
   const under = (path: readonly string[]): Compiled[] =>
     commands.filter((command) => path.every((name, i) => command.path[i] === name));
-  const labelOf = (path: readonly string[]): string => [config.name, ...path].join(" ");
 
   /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
   function groupReply(
@@ -227,24 +230,17 @@ export function createCli(config: CliConfig): Cli {
     };
     const deadline = watchDeadline(host.signal, host.waitClock);
     const { outcome, path, command, render, wayBack, dryRun } = await call(argv, catalog, {
+      ...host,
       log,
-      readStdin: host.readStdin,
-      env: host.env,
-      envFile: host.envFile,
       fetch: host.sendWith(log),
-      signal: host.signal,
-      replaced: host.replaced,
       deadline,
-      clock: host.clock,
-      waitClock: host.waitClock,
-      failedBeforeCall: host.failedBeforeCall,
     });
     ended = true;
     const { stdout, stderr, failed, ...rest } = print(outcome, {
       json,
       render,
       errors: command?.errors ?? {},
-      label: command ? labelOf(command.path) : config.name,
+      label: labelOf(cli, command?.path ?? []),
       usage: usageHint(cli, path, command),
       started: wayBack,
     });

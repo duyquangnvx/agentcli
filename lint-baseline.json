@@ -11,7 +11,7 @@
   "packages/agentcli/src/auth/logout.ts local(no-comments)": 3,
   "packages/agentcli/src/auth/store.ts local(no-comments)": 10,
   "packages/agentcli/src/auth/token-endpoint.ts local(no-comments)": 7,
-  "packages/agentcli/src/cli.ts local(no-comments)": 28,
+  "packages/agentcli/src/cli.ts local(no-comments)": 27,
   "packages/agentcli/src/command-line.ts local(no-comments)": 31,
   "packages/agentcli/src/command.ts local(no-comments)": 43,
   "packages/agentcli/src/compile.ts local(no-comments)": 40,
