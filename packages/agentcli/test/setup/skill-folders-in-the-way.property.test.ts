@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import * as fc from "fast-check";
@@ -21,21 +21,25 @@ test("setup --dry-run names the first component from the root in a links folder'
   await fc.assert(
     fc.asyncProperty(obstacle, async ({ depth, at, kind }) => {
       const m = await machine();
-      const base = join(m.root, "links");
-      const parts = Array.from({ length: depth }, (_, i) => `level-${i}`);
-      const blocked = join(base, ...parts.slice(0, at + 1));
-      await mkdir(join(blocked, ".."), { recursive: true });
-      if (kind === "file") await writeFile(blocked, "not a folder");
-      if (kind === "dangling symlink") await symlink(join(m.root, "nowhere"), blocked, "dir");
-      const folder = join(base, ...parts);
-      const r = await runOn(m, ["setup", "--dry-run"], { links: [folder] }, await m.npxCache());
-      expect(m.calls.filter(isInstall)).toHaveLength(0);
-      if (kind === "missing folder") {
-        expect(r.error).toBeUndefined();
-        return;
+      try {
+        const base = join(m.root, "links");
+        const parts = Array.from({ length: depth }, (_, i) => `level-${i}`);
+        const blocked = join(base, ...parts.slice(0, at + 1));
+        await mkdir(join(blocked, ".."), { recursive: true });
+        if (kind === "file") await writeFile(blocked, "not a folder");
+        if (kind === "dangling symlink") await symlink(join(m.root, "nowhere"), blocked, "dir");
+        const folder = join(base, ...parts);
+        const r = await runOn(m, ["setup", "--dry-run"], { links: [folder] }, m.packageDir);
+        expect(m.calls.filter(isInstall)).toHaveLength(0);
+        if (kind === "missing folder") {
+          expect(r.error).toBeUndefined();
+          return;
+        }
+        expect(r.error?.code).toBe("SKILL_CONFLICT");
+        expect(r.error?.details).toEqual({ path: blocked });
+      } finally {
+        await rm(m.root, { recursive: true, force: true });
       }
-      expect(r.error?.code).toBe("SKILL_CONFLICT");
-      expect(r.error?.details).toEqual({ path: blocked });
     }),
     { numRuns: RUNS },
   );

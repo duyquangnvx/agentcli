@@ -181,3 +181,17 @@ test.each(["setup", "update"])(
     expect(await skillText(aside)).toBe("skill of 1.0.0");
   },
 );
+
+test("setup refuses a $CLAUDE_CONFIG_DIR/skills that is a symlink to a file as SKILL_CONFLICT naming the link", async () => {
+  const m = await machine();
+  const skills = join(m.home, ".claude", "skills");
+  const file = join(m.root, "a-file");
+  await writeFile(file, "not a folder");
+  await mkdir(join(m.home, ".claude"));
+  await symlink(file, skills, "file");
+  const r = await refusedBeforeInstall(m);
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("SKILL_CONFLICT");
+  expect(r.error?.details).toEqual({ path: skills });
+  expect(r.error?.hint).toContain("move it aside");
+});

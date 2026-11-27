@@ -70,8 +70,8 @@ A links folder is judged at the path the links are written to: the folder with i
 | Its path goes through too many symlinks or a symlink loop, or has a component longer than the file system allows, when resolved | `ENV_INVALID` | `INTERNAL` | |
 | It is `~/.agents/skills` or lies inside it | `ENV_INVALID` | `INTERNAL` | |
 | It is the same folder as another links folder | | `INTERNAL` | |
-| A file or a dangling symlink at or above the folder, below `CLAUDE_CONFIG_DIR` | `SKILL_CONFLICT` | `SKILL_CONFLICT` | `SKILL_CONFLICT`, a symlink loop too |
-| A file or a dangling symlink at `CLAUDE_CONFIG_DIR` or above it | `ENV_INVALID` | | |
+| A file, a symlink to a file, or a dangling symlink at or above the folder, below `CLAUDE_CONFIG_DIR` | `SKILL_CONFLICT` | `SKILL_CONFLICT` | `SKILL_CONFLICT`, a symlink loop too |
+| A file, a symlink to a file, or a dangling symlink at `CLAUDE_CONFIG_DIR` or above it | `ENV_INVALID` | | |
 | Its path may not be searched | `WRITE_DENIED` | `WRITE_DENIED` | `WRITE_DENIED` |
 
 `SKILL_CONFLICT` names in `details.path` the first component from the root that is in the way. Its hint says to move that component aside or, for a symlink whose target is missing or lies under a file, to create the folder it points to, point the link at a folder, or remove the link. A dangling symlink is never followed to create its target, as `mkdir -p` would refuse it. Only errors met while resolving or walking a folder's path are refused before the install: a folder that resolves but cannot be read or written fails later, when the Skills are synced.
