@@ -141,28 +141,84 @@ On Windows, the folder's `0700` and the files' `0600` modes have no effect. The 
 
 ## Writing a Device Grant
 
-A provider whose device flow is not RFC 8628 on the wire, such as Facebook Login for Devices, gets a Device Grant written in the CLI that needs it. `packages/agentcli/test/auth/facebook-grant.test.ts` in the agentcli repository holds a whole one.
+A provider whose device flow is not RFC 8628 on the wire, such as Facebook Login for Devices, gets a Device Grant written in the CLI that needs it. [`facebook-grant.test.ts`](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/test/auth/facebook-grant.test.ts) runs this one against a fake Graph API.
 
 ```ts
-import type { DeviceGrant } from "@duyquangnvx/agentcli/auth";
+import type { DeviceGrant, ProviderCall } from "@duyquangnvx/agentcli/auth";
 import { z } from "zod";
+
+const GRAPH = "https://graph.facebook.com";
+const PENDING = 1_349_174;
+const SLOW_DOWN = 1_349_172;
+const EXPIRED = 1_349_152;
 
 const FlowData = z.object({ code: z.string().min(1) });
 const TokenData = z.object({});
-
-const facebook = (appId: string, clientToken: string): DeviceGrant<z.infer<typeof FlowData>, z.infer<typeof TokenData>> => ({
-  server: "https://graph.facebook.com",
-  flowData: FlowData,
-  tokenData: TokenData,
-  start: async (call) => {
-    // POST /device/login, then answer { userCode, verificationUri, expiresIn, interval, data: { code } }.
-  },
-  poll: async (call, flow, timeoutMs) => {
-    // POST /device/login_status with flow.data.code, then answer { kind: "pending" }, { kind: "slow-down" },
-    // { kind: "expired" } or { kind: "approved", tokens: { accessToken, expiresIn, data: {} } }.
-  },
+const Started = z.object({
+  code: z.string(),
+  user_code: z.string(),
+  verification_uri: z.string(),
+  expires_in: z.number(),
+  interval: z.number(),
 });
+const Approved = z.object({ access_token: z.string(), expires_in: z.number() });
+const Failed = z.object({ error: z.object({ error_subcode: z.number() }) });
+
+export const facebook = (
+  appId: string,
+  clientToken: string,
+): DeviceGrant<z.infer<typeof FlowData>, z.infer<typeof TokenData>> => {
+  const send = async (
+    call: ProviderCall,
+    path: string,
+    fields: Record<string, string>,
+    timeoutMs?: number,
+  ): Promise<unknown> => {
+    const response = await call.fetch(`${GRAPH}/v2.6/device/${path}`, {
+      method: "POST",
+      body: new URLSearchParams({ access_token: `${appId}|${clientToken}`, ...fields }),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+    return response.json().catch(() => undefined);
+  };
+  return {
+    server: GRAPH,
+    flowData: FlowData,
+    tokenData: TokenData,
+    start: async (call) => {
+      const started = Started.safeParse(await send(call, "login", { scope: "public_profile" }));
+      if (!started.success) throw call.invalid();
+      return {
+        userCode: started.data.user_code,
+        verificationUri: started.data.verification_uri,
+        expiresIn: started.data.expires_in,
+        interval: started.data.interval,
+        data: { code: started.data.code },
+      };
+    },
+    poll: async (call, flow, timeoutMs) => {
+      const body = await send(call, "login_status", { code: flow.data.code }, timeoutMs);
+      const approved = Approved.safeParse(body);
+      if (approved.success) {
+        const { access_token, expires_in } = approved.data;
+        return { kind: "approved", tokens: { accessToken: access_token, expiresIn: expires_in, data: {} } };
+      }
+      switch (Failed.safeParse(body).data?.error.error_subcode) {
+        case PENDING:
+          return { kind: "pending" };
+        case SLOW_DOWN:
+          return { kind: "slow-down" };
+        case EXPIRED:
+          return { kind: "expired" };
+        default:
+          throw call.invalid();
+      }
+    },
+  };
+};
 ```
+
+`oauth({ env: z.object({}), grant: () => facebook(APP_ID, CLIENT_TOKEN), tokenEnv: "FB_TOKEN" })` then signs in with it.
 
 - **`server`**: an `https://` URL, or `http://` on a loopback host. Its origin names the store folder, is recorded in each store file, and is what `status` and a pending `login` print.
 - **`flowData`** and **`tokenData`**: Zod schemas for the Device Grant's own data in a pending flow and in a sign-in, such as a device code or the endpoints it started with. The store keeps that data as it is and reads it back through them, so a file they refuse is a damaged store.
