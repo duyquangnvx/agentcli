@@ -22,7 +22,7 @@ export const AUTH_ERRORS = {
   AUTH_PROVIDER_INVALID: {
     exit: "failure",
     description:
-      "The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one.",
+      "The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one, beside any of the provider's identifiers the Device Grant adds.",
   },
 } as const;
 
