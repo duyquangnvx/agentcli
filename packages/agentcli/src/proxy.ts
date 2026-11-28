@@ -18,8 +18,6 @@ const PROXY_VARIABLES_BY_SCHEME = [
   ["http_proxy", "HTTP_PROXY"],
 ] as const;
 
-const PROXY_VARIABLES = PROXY_VARIABLES_BY_SCHEME.flat();
-
 const PROXY_SCHEMES = new Set(["http:", "https:"]);
 const FIRST_PRINTABLE = 0x20;
 const DELETE = 0x7f;
@@ -45,14 +43,24 @@ function isProxyUrl(value: string): boolean {
   return PROXY_SCHEMES.has(url.protocol) && decodes(url.username) && decodes(url.password);
 }
 
-const setProxyVariables = (env: Env): readonly string[] =>
-  PROXY_VARIABLES.filter((name) => env[name]);
+// Windows' process.env finds a variable under any case, so a name it answers to is reported as the key it holds.
+function heldName(env: Env, keys: readonly string[], name: string): string | undefined {
+  if (!env[name]) return undefined;
+  if (keys.includes(name)) return name;
+  return keys.find((key) => key.toUpperCase() === name.toUpperCase());
+}
 
-const effectiveVariable = (env: Env, names: readonly string[]): string | undefined =>
-  names.find((name) => env[name]);
+const setVariablesByScheme = (env: Env): readonly (readonly string[])[] => {
+  const keys = Object.keys(env);
+  return PROXY_VARIABLES_BY_SCHEME.map((names) => [
+    ...new Set(names.flatMap((name) => heldName(env, keys, name) ?? [])),
+  ]);
+};
+
+const setProxyVariables = (env: Env): readonly string[] => setVariablesByScheme(env).flat();
 
 const proxyVariables = (env: Env): readonly string[] =>
-  PROXY_VARIABLES_BY_SCHEME.flatMap((names) => effectiveVariable(env, names) ?? []);
+  setVariablesByScheme(env).flatMap((names) => names.slice(0, 1));
 
 const proxyConfigErrors = new WeakSet<Error>();
 

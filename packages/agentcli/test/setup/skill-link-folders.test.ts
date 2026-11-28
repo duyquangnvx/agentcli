@@ -113,7 +113,7 @@ const refusedQuietly = async (
   }
 };
 
-const CHAIN_LENGTH = 50;
+const CHAIN_LENGTH = 64;
 
 const chainIn = async (folder: string, end: string): Promise<string> => {
   for (let i = 1; i <= CHAIN_LENGTH; i += 1) {
@@ -239,7 +239,10 @@ test("setup with a relative HOME judges the links folder from where HOME really 
 
 const TOO_LONG_COMPONENT = "x".repeat(256);
 
-test.each([
+// oxlint-disable-next-line vitest/no-disabled-tests -- Windows reports a component too long as ENOENT or EINVAL, never ENAMETOOLONG, so it is only met when the folder is made.
+const testWithNameTooLong = test.skipIf(process.platform === "win32");
+
+testWithNameTooLong.each([
   ["CLAUDE_CONFIG_DIR", "ENV_INVALID", 2],
   ["links", "INTERNAL", 1],
 ] as const)(
