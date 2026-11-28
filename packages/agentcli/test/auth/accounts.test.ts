@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -246,6 +247,43 @@ test("logout requires --account and signs out only that Account, revoking its to
   expect((await s.run(["read"])).data).toEqual({ token: accessTokenOf(2), account: BOB.key });
   const again = await s.run(["auth", "logout", "--account", ALICE.key]);
   expect(again.data).toEqual({ revoked: false, cleared: false });
+});
+
+test("logout --account takes an Account's label too, and a value no Account has is taken as a key", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  const plan = await s.run(["auth", "logout", "--account", ALICE.label, "--dry-run"]);
+  expect(plan.data).toMatchObject({ account: ALICE.key });
+  const out = await s.run(["auth", "logout", "--account", ALICE.label]);
+  expect(out.data).toEqual({ revoked: true, cleared: true });
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [BOB] });
+  const unknown = await s.run(["auth", "logout", "--account", ALICE.label]);
+  expect(unknown.data).toEqual({ revoked: false, cleared: false });
+});
+
+test("logout --account naming several Accounts fails ACCOUNT_AMBIGUOUS and signs out none", async () => {
+  const s = await setUpAccounts();
+  const twin = { key: "UCtwin", label: ALICE.label };
+  await s.signIn(ALICE);
+  await s.signIn(twin);
+  const r = await s.run(["auth", "logout", "--account", ALICE.label]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_AMBIGUOUS"]);
+  expect(r.error?.message).toContain(`${twin.key} (${twin.label})`);
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [ALICE, twin] });
+});
+
+test("with an Account's sign-in damaged, logout --account still clears an Account by its key, as the hint says", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  await writeFile(join(authDir(s.home), BOB_FOLDER, "tokens.json"), "{not json");
+  const read = await s.run(["read", "--account", ALICE.key]);
+  expect(read.error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect(read.error?.hint).toContain("logout --account");
+  const out = await s.run(["auth", "logout", "--account", BOB.key]);
+  expect(out.data).toMatchObject({ cleared: true });
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [ALICE] });
 });
 
 test("a refresh near expiry renews only the named Account's Token Set", async () => {
