@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { ServerUrl } from "../internal/server-url.ts";
 import { type Account, AccountSchema, accountFolder, mayBeAccountFolder } from "./account.ts";
 import {
   type CredentialItem,
@@ -28,7 +29,6 @@ import {
 } from "./files.ts";
 import { BEARER_TOKEN, type DeviceFlow, EpochMs, type TokenSet } from "./grant.ts";
 import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
-import { ServerUrl } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";

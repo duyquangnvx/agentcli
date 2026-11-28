@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import type { CliError } from "../index.ts";
+import { ServerUrl } from "../internal/server-url.ts";
 import type { DeviceGrant, ProviderCall } from "./grant.ts";
 import { form, post, read, registeredOnly, revocationAt, tokensOf } from "./oauth-wire.ts";
-import { assertServerUrl, ServerUrl } from "./server.ts";
+import { assertServerUrl } from "./server.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
 export interface OAuthMetadata {

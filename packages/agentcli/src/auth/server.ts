@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { z } from "zod";
-
 import type { Resource } from "../index.ts";
+import { isServerUrl } from "../internal/server-url.ts";
 import type { Account } from "./account.ts";
 import type { Grant, ProviderCall } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
@@ -12,21 +11,6 @@ export interface Server {
   readonly origin: string;
   readonly folder: string;
 }
-
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "localhost"]);
-
-const isServerUrl = (url: string): boolean => {
-  if (!URL.canParse(url)) return false;
-  const { protocol, hostname, username, password } = new URL(url);
-  if (username !== "" || password !== "") return false;
-  return protocol === "https:" || (protocol === "http:" && LOOPBACK_HOSTS.has(hostname));
-};
-
-/**
- * An absolute `https://` URL, or `http://` on a loopback host, with no user name or password: the only ones the device code, tokens and the Operator's sign-in page travel over.
- * The host is judged as the URL parser normalizes it, so `http://127.1` counts as `127.0.0.1` and `http://LOCALHOST` as `localhost`.
- */
-export const ServerUrl: z.ZodType<string> = z.string().refine(isServerUrl);
 
 const NOT_KEPT = /[^a-z0-9.-]/g;
 const HEX = 16;

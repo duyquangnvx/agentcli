@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { hostOf } from "../../src/auth/loopback-host.ts";
+import { hostOf } from "../../src/internal/loopback-host.ts";
 
 const entry = fileURLToPath(new URL("./report-call-bin.ts", import.meta.url));
 

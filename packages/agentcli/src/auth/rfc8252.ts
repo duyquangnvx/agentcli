@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import type { CliError } from "../index.ts";
+import { ServerUrl } from "../internal/server-url.ts";
 import type { LoopbackGrant, ProviderCall } from "./grant.ts";
 import { form, post, read, registeredOnly, revocationAt, tokensOf } from "./oauth-wire.ts";
-import { assertServerUrl, ServerUrl } from "./server.ts";
+import { assertServerUrl } from "./server.ts";
 
 /** The provider's endpoints for a browser sign-in, by their RFC 8414 metadata names in camelCase. */
 export interface Rfc8252Metadata {

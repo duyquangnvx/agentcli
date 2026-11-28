@@ -45,7 +45,7 @@
     "reason": "Vendor: GitHub documents these codes in place of the registered ones."
   },
   {
-    "file": "packages/agentcli/src/auth/loopback-host.ts",
+    "file": "packages/agentcli/src/internal/loopback-host.ts",
     "comment": "rundll32 takes the URL as one argument; `cmd /c start` would split it at each `&`.",
     "reason": "Platform: cmd parses `&` in an argument Node passes unquoted, and an authorization URL always holds several."
   },

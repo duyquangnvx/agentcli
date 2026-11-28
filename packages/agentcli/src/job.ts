@@ -1,3 +1,5 @@
+import { sleep } from "./internal/sleep.ts";
+
 /** The wait a Job Command takes when `--wait` is not given, in seconds. */
 export const DEFAULT_WAIT_S = 600;
 
@@ -19,23 +21,7 @@ export interface Clock {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
-export const systemClock: Clock = {
-  now: () => Date.now(),
-  sleep: (ms, signal) =>
-    new Promise<void>((resolve) => {
-      if (signal.aborted) {
-        resolve();
-        return;
-      }
-      const end = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", end);
-        resolve();
-      };
-      const timer = setTimeout(end, ms);
-      signal.addEventListener("abort", end, { once: true });
-    }),
-};
+export const systemClock: Clock = { now: () => Date.now(), sleep };
 
 /** The system clock with `now()` from a monotonic source, so a wall clock set back or forward cannot stretch or cut a wait. */
 export const monotonicClock: Clock = { now: () => performance.now(), sleep: systemClock.sleep };
