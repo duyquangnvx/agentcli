@@ -60,10 +60,21 @@ const write = defineCommand({
   apply: (planned) => planned,
 });
 
+const remove = defineCommand({
+  description: "Remove a video of an Account.",
+  input: z.object({ video: z.string().describe("The video to remove") }),
+  output: z.object({ account: z.string().optional(), removed: z.string() }),
+  effect: "destructive",
+  target: "video",
+  uses: { auth },
+  plan: ({ video }, ctx) => ({ account: ctx.auth.account?.key, removed: video }),
+  apply: (planned) => planned,
+});
+
 export const accountsCli: Cli = createCli({
   name: "acme",
   version: "1.0.0",
-  commands: { auth: { login, logout, status }, read, write },
+  commands: { auth: { login, logout, status }, read, write, remove },
 });
 
 export const ALICE: Account = { key: "UCalice", label: "Alice's Channel" };

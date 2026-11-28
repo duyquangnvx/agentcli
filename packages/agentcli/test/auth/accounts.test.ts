@@ -146,6 +146,16 @@ test("a write command requires --account even with one Account stored, since the
   expect(dryRun.stderr).toContain(`"command":"acme write --account ${ALICE.key}"`);
 });
 
+test("a destructive command requires --account even with one Account stored, while --confirm names its own Target", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const r = await s.run(["remove", "--video", "v1", "--confirm", "v1"]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
+  expect(r.error?.message).toContain(ALICE.key);
+  const done = await s.run(["remove", "--video", "v1", "--account", ALICE.key, "--confirm", "v1"]);
+  expect(done.data).toEqual({ account: ALICE.key, removed: "v1" });
+});
+
 test("--account naming an Account not signed in fails AUTH_REQUIRED naming those that are, with the hint to log in", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
