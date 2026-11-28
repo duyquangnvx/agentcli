@@ -5,29 +5,36 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
-import { accessTokenOf, fakeProvider, type RawAnswer, userCodeOf } from "./provider.ts";
+import {
+  accessTokenOf,
+  FEW_POLLS_INTERVAL_S,
+  fakeProvider,
+  type RawAnswer,
+  userCodeOf,
+} from "./provider.ts";
 import { expectSignedOut, setUp as setUpStored } from "./stored.ts";
 
 const LOGIN = ["auth", "login"];
+const SLOW_DOWN_S = 5;
 
 /** A scratch store, a fake clock and the fake provider in GitHub mode, which answers its OAuth errors with 200. */
-const setUp = async () => {
+const setUp = async (interval?: number) => {
   const home = await scratch();
   const time = fakeClock();
-  const provider = fakeProvider(time.clock, { github: true });
+  const provider = fakeProvider(time.clock, { github: true, interval });
   const run = (argv: readonly string[] = LOGIN) =>
     cli.run(argv, { env: { XDG_CONFIG_HOME: home }, fetch: provider.fetch, clock: time.clock });
   return { home, time, provider, run };
 };
 
 test("login against a provider that answers its errors with 200 waits through authorization_pending and slow_down, then signs in", async () => {
-  const { home, provider, run } = await setUp();
+  const { home, provider, run } = await setUp(FEW_POLLS_INTERVAL_S);
   await run();
   provider.answerPolls("authorization_pending", "slow_down");
   const pending = await run();
   expect([pending.exitCode, pending.data]).toMatchObject([0, { state: "pending" }]);
   expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toMatchObject({
-    interval: 10,
+    interval: FEW_POLLS_INTERVAL_S + SLOW_DOWN_S,
   });
   provider.approve();
   const r = await run();
