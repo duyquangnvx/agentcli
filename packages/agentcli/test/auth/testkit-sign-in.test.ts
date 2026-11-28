@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { type Cli, createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { type Account, oauth, rfc8252 } from "@duyquangnvx/agentcli/auth";
 import { signIn } from "@duyquangnvx/agentcli/testkit";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,7 +18,10 @@ import {
   fakeCodeProvider,
 } from "./code-provider.ts";
 import { authDir, fakeClock, scratch } from "./fixture.ts";
+import { loopbackCli } from "./loopback-fixture.ts";
 import { fakeProvider } from "./provider.ts";
+
+const LISTENER_VARIABLE = "AGENTCLI_LOOPBACK_FLOW";
 
 const ALICE: Account = { key: "UCalice", label: "Alice's Channel" };
 
@@ -28,19 +31,21 @@ afterEach(() => {
   identities.clear();
 });
 
+const grant = () =>
+  rfc8252({
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
+    scope: "openid youtube",
+    metadata: {
+      authorizationEndpoint: AUTHORIZATION_ENDPOINT,
+      tokenEndpoint: CODE_TOKEN_ENDPOINT,
+      revocationEndpoint: CODE_REVOCATION_ENDPOINT,
+    },
+  });
+
 const { login, logout, status, auth } = oauth({
   env: z.object({}),
-  grant: () =>
-    rfc8252({
-      clientId: CLIENT_ID,
-      clientSecret: CLIENT_SECRET,
-      scope: "openid youtube",
-      metadata: {
-        authorizationEndpoint: AUTHORIZATION_ENDPOINT,
-        tokenEndpoint: CODE_TOKEN_ENDPOINT,
-        revocationEndpoint: CODE_REVOCATION_ENDPOINT,
-      },
-    }),
+  grant,
   tokenEnv: "ACME_TOKEN",
   tokenStore: "file",
   identify: async (token, ctx) => {
@@ -63,6 +68,34 @@ const cli = createCli({
   version: "1.0.0",
   commands: { auth: { login, logout, status }, whoami },
 });
+
+const withoutRedirectUri = oauth({
+  env: z.object({}),
+  grant: () => {
+    const base = grant();
+    return {
+      ...base,
+      authorizationUrl: (request) => {
+        const url = new URL(base.authorizationUrl(request));
+        url.searchParams.delete("redirect_uri");
+        return url.href;
+      },
+    };
+  },
+  tokenEnv: "ACME_TOKEN",
+  tokenStore: "file",
+});
+
+const cliWithoutRedirectUri = createCli({
+  name: "acme",
+  version: "1.0.0",
+  commands: { auth: { login: withoutRedirectUri.login } },
+});
+
+const consented =
+  (provider: ReturnType<typeof fakeCodeProvider>) =>
+  (authorizationUrl: URL): URLSearchParams =>
+    new URL(provider.consent(authorizationUrl.href)).searchParams;
 
 const isClosed = async (url: string): Promise<boolean> =>
   fetch(url).then(
@@ -187,5 +220,66 @@ describe("signIn", () => {
         redirect: (authorizationUrl) => authorizationUrl.searchParams,
       }),
     ).rejects.toThrow(/did not start a Loopback Grant's listener/);
+  });
+
+  it("resolves to login's first result when it is already signed in, without calling redirect", async () => {
+    const { env, provider } = await setUp();
+    await signIn(loopbackCli, { env, fetch: provider.fetch, redirect: consented(provider) });
+    let redirected = false;
+
+    const again = await signIn(loopbackCli, {
+      env,
+      fetch: provider.fetch,
+      redirect: (authorizationUrl) => {
+        redirected = true;
+        return authorizationUrl.searchParams;
+      },
+    });
+
+    expect(again.data).toEqual({ state: "signed-in" });
+    expect(redirected).toBe(false);
+    expect(provider.exchanges()).toHaveLength(1);
+  });
+
+  it("rejects, naming redirect_uri, when the authorization URL has none, without calling redirect", async () => {
+    const { env, provider } = await setUp();
+    let redirected = false;
+
+    await expect(
+      signIn(cliWithoutRedirectUri, {
+        env,
+        fetch: provider.fetch,
+        redirect: (authorizationUrl) => {
+          redirected = true;
+          return authorizationUrl.searchParams;
+        },
+      }),
+    ).rejects.toThrow(/redirect_uri/);
+    expect(redirected).toBe(false);
+  });
+
+  it("rejects when the redirect reaches the listener with no query, as one that never reached the sign-in", async () => {
+    const { env, provider } = await setUp();
+
+    await expect(
+      signIn(cli, { env, fetch: provider.fetch, redirect: () => new URLSearchParams() }),
+    ).rejects.toThrow(/404/);
+  });
+
+  it("rejects with what a listener's cli.run rejected with, rather than dropping it", async () => {
+    identities.set(codeAccessOf(1), ALICE);
+    const { env, provider } = await setUp();
+    const failing: Cli = {
+      ...cli,
+      run: async (argv, options) => {
+        const result = await cli.run(argv, options);
+        if (options?.env?.[LISTENER_VARIABLE] !== undefined) throw new Error("listener blew up");
+        return result;
+      },
+    };
+
+    await expect(
+      signIn(failing, { env, fetch: provider.fetch, redirect: consented(provider) }),
+    ).rejects.toThrow(AggregateError);
   });
 });

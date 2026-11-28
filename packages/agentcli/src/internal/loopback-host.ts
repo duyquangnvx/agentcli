@@ -101,9 +101,25 @@ export const hostOf = (surroundings: CallSurroundings): LoopbackHost => ({
   openBrowser,
 });
 
-/** The host's Resource, which `auth/loopback-host.ts` types and a test replaces; `create` gives the processes of the machine the call runs on. */
-export const LOOPBACK_HOST = {
+interface HostContext {
+  readonly [SURROUNDINGS]: CallSurroundings;
+}
+
+/** The kernel's `Resource` shape for the host, as `src/internal` imports nothing of the kernel's (ADR 0018). */
+export interface LoopbackHostResource {
+  readonly kind: "resource";
+  create(ctx: HostContext): LoopbackHost;
+}
+
+export const LOOPBACK_HOST: LoopbackHostResource = {
   kind: "resource",
-  create: (ctx: { readonly [SURROUNDINGS]: CallSurroundings }): LoopbackHost =>
-    hostOf(ctx[SURROUNDINGS]),
-} as const;
+  create: (ctx) => hostOf(ctx[SURROUNDINGS]),
+};
+
+/** What `cli.run`'s `resources` takes to replace the host with `fake`. */
+export const replacingHost = (
+  fake: LoopbackHost,
+): { readonly resource: LoopbackHostResource; readonly value: LoopbackHost } => ({
+  resource: LOOPBACK_HOST,
+  value: fake,
+});

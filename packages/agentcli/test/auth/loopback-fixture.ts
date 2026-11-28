@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { type Account, oauth, rfc8252 } from "../../src/auth/index.ts";
-import { type LoopbackHost, loopbackHost } from "../../src/auth/loopback-host.ts";
-import { type Cli, type Clock, createCli, type RunResult, replace } from "../../src/index.ts";
-import { systemClock } from "../../src/job.ts";
+import { type Cli, createCli } from "../../src/index.ts";
+import { inProcessLoopback } from "../../src/testkit/in-process-loopback.ts";
 import {
   AUTHORIZATION_ENDPOINT,
   CLIENT_ID,
@@ -71,7 +70,7 @@ interface BrowserAnswer {
 }
 
 /**
- * A scratch store, a fake clock for the calls, a fake provider, and listeners run in-process in place of the spawned process, reading the calls' fake time but sleeping on the system clock.
+ * A scratch store, a fake clock for the calls, a fake provider, and the testkit's in-process listeners on that clock.
  * `launchDelayMs` holds back the listener's report from the call that launched it. `stop` cancels every listener still running; `listeners` holds their results.
  */
 export const setUpLoopback = async (
@@ -80,50 +79,26 @@ export const setUpLoopback = async (
 ) => {
   const home = await scratch();
   const time = fakeClock();
-  const listenerClock: Clock = { now: time.clock.now, sleep: systemClock.sleep };
   const provider = fakeCodeProvider();
   const env = { XDG_CONFIG_HOME: home };
-  const stoppers: AbortController[] = [];
-  const listeners: Promise<RunResult>[] = [];
   const opened: string[] = [];
-  const hostFor = (report: LoopbackHost["report"]): LoopbackHost => ({
-    report,
-    launch: (flowId) =>
-      new Promise((resolve, reject) => {
-        const stopping = new AbortController();
-        stoppers.push(stopping);
-        const run = cli.run(LOGIN, {
-          env: { ...env, AGENTCLI_LOOPBACK_FLOW: flowId },
-          fetch: provider.fetch,
-          clock: listenerClock,
-          signal: stopping.signal,
-          resources: [
-            replace(
-              loopbackHost,
-              hostFor((listening) => setTimeout(() => resolve(listening), launchDelayMs)),
-            ),
-          ],
-        });
-        listeners.push(run);
-        run.then(
-          (result) => reject(new Error(`The listener ended before it listened: ${result.stderr}`)),
-          reject,
-        );
-      }),
+  const loopback = inProcessLoopback(cli, {
+    login: LOGIN,
+    env,
+    fetch: provider.fetch,
+    clock: time.clock,
+    reportDelayMs: launchDelayMs,
     openBrowser: async (url) => {
       if (openFails) throw new Error("no browser here");
       opened.push(url);
     },
-  });
-  const callerHost = hostFor(() => {
-    throw new Error("Only a listener reports.");
   });
   const run = (argv: readonly string[] = LOGIN, extra: { isTTY?: boolean } = {}) =>
     cli.run(argv, {
       env,
       fetch: provider.fetch,
       clock: time.clock,
-      resources: [replace(loopbackHost, callerHost)],
+      resources: [loopback.caller],
       ...extra,
     });
   const browse = async (redirect: string): Promise<BrowserAnswer> => {
@@ -133,9 +108,16 @@ export const setUpLoopback = async (
   const storeDir = join(home, "acme", "auth", LOOPBACK_SERVER_FOLDER);
   const fileOf = async (path: string): Promise<unknown> =>
     JSON.parse(await readFile(join(storeDir, path), "utf8"));
-  const stop = async (): Promise<void> => {
-    for (const stopping of stoppers) stopping.abort("SIGTERM");
-    await Promise.allSettled(listeners);
+  return {
+    home,
+    time,
+    provider,
+    run,
+    browse,
+    listeners: loopback.listeners,
+    opened,
+    storeDir,
+    fileOf,
+    stop: loopback.stopListeners,
   };
-  return { home, time, provider, run, browse, listeners, opened, storeDir, fileOf, stop };
 };
