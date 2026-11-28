@@ -156,15 +156,23 @@ export interface Unavailable {
   readonly cause?: unknown;
 }
 
-/** The framework's `UNAVAILABLE`, naming `retryAt`, an ISO time, in its details and hint when known. */
+export function detailsOwning(
+  details: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+  value: string | undefined,
+): { details?: Record<string, unknown> } {
+  const all = Object.fromEntries(Object.entries(details ?? {}).filter(([name]) => name !== key));
+  if (value !== undefined) all[key] = value;
+  return Object.keys(all).length === 0 ? {} : { details: all };
+}
+
 export function unavailableError(
   message: string,
   { retryAt, details, cause }: Unavailable = {},
 ): CliError {
-  const all = { ...details, ...(retryAt ? { retryAt } : {}) };
   return frameworkError("UNAVAILABLE", message, {
     hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
-    ...(Object.keys(all).length === 0 ? {} : { details: all }),
+    ...detailsOwning(details, "retryAt", retryAt),
     cause,
   });
 }

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import type { CliError, CliErrorOptions, Clock, CtxFetch } from "../index.ts";
-import { unavailableError } from "../internal/errors.ts";
+import { detailsOwning, unavailableError } from "../internal/errors.ts";
 import { PROVIDER_INVALID, PROVIDER_UNAVAILABLE } from "./errors.ts";
 import { ServerUrl } from "./server.ts";
 
@@ -135,16 +135,16 @@ export const providerCall = (
   invalid: (message: string, options: CliErrorOptions) => CliError,
 ): ProviderCall => ({
   fetch,
-  invalid: ({ error, hint, details } = {}) => {
-    const all = { ...details, ...(error === undefined ? {} : { error }) };
-    return invalid(PROVIDER_INVALID, {
-      ...(Object.keys(all).length === 0 ? {} : { details: all }),
+  invalid: ({ error, hint, details } = {}) =>
+    invalid(PROVIDER_INVALID, {
+      ...detailsOwning(details, "error", error),
       ...(hint === undefined ? {} : { hint }),
-    });
-  },
+    }),
   unavailable: ({ retryAt, details } = {}) =>
     unavailableError(PROVIDER_UNAVAILABLE, {
-      ...(retryAt === undefined ? {} : { retryAt: retryAt.toISOString() }),
+      ...(retryAt === undefined || Number.isNaN(retryAt.getTime())
+        ? {}
+        : { retryAt: retryAt.toISOString() }),
       details,
     }),
 });

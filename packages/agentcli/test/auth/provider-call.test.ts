@@ -91,6 +91,19 @@ test("a poll the Device Grant fails as unavailable with a retryAt ends login UNA
   expect(r.error?.hint).toBe(`Re-run the same command after ${RETRY_AT}.`);
 });
 
+test.each([
+  ["an invalid retryAt is dropped", { retryAt: new Date("not a date") }, undefined],
+  ["details cannot set retryAt", { details: { retryAt: "soon", code: 4 } }, { code: 4 }],
+])("%s: the error names no retry time and says to re-run later", async (_, problem, details) => {
+  const { script, run } = await setUp();
+  await run(["auth", "login"]);
+  script.poll = (call) => call.unavailable(problem);
+  const r = await run(["auth", "login"]);
+  expect([r.exitCode, r.error?.code]).toEqual([4, "UNAVAILABLE"]);
+  expect(r.error?.details).toEqual(details);
+  expect(r.error?.hint).toBe("Re-run the same command later.");
+});
+
 test("invalid() puts its details beside error in the error's details", async () => {
   const { script, run } = await setUp();
   await run(["auth", "login"]);
