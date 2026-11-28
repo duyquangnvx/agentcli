@@ -75,7 +75,7 @@ testWithFileModes(
 );
 
 test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS, and the wait stops on cancel", async () => {
-  const { home, time, provider, run } = await setUp({}, lockDeadlineClock());
+  const { home, time, provider, run } = await setUp({ time: lockDeadlineClock() });
   await mkdir(authDir(home), { recursive: true });
   await writeFile(
     join(authDir(home), "lock.json"),

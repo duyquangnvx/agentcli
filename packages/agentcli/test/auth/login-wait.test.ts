@@ -10,6 +10,7 @@ import { LOGIN, setUp } from "./login-fixture.ts";
 import { TOKEN_ENDPOINT, userCodeOf, VERIFICATION_URI } from "./provider.ts";
 
 const POLLING_THROUGH_THE_WAIT_TEST_MS = 15_000;
+const SHORTER_THAN_FETCH_DEADLINE_TEST_MS = 5000;
 
 const deltas = (times: readonly number[], from: number): number[] =>
   times.map((at, i) => at - (i === 0 ? from : (times[i - 1] ?? from)));
@@ -31,29 +32,33 @@ test(
   POLLING_THROUGH_THE_WAIT_TEST_MS,
 );
 
-test("a poll the provider does not answer ends at the flow's expiresAt, not ctx.fetch's deadline, and starts a new flow", async () => {
-  const { home, time, provider, run } = await setUp({ expiresIn: 5.05 });
-  await run();
-  const neverAnsweringPolls: typeof globalThis.fetch = async (input, init) => {
-    if (provider.deviceRequests().length > 1 || urlOf(input) !== TOKEN_ENDPOINT) {
-      return provider.fetch(input, init);
-    }
-    const sent = Date.now();
-    return new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => {
-        time.pass(Date.now() - sent);
-        reject(init.signal?.reason);
+test(
+  "a poll the provider does not answer ends at the flow's expiresAt, not ctx.fetch's deadline, and starts a new flow",
+  async () => {
+    const { home, time, provider, run } = await setUp({ expiresIn: 5.05 });
+    await run();
+    const neverAnsweringPolls: typeof globalThis.fetch = async (input, init) => {
+      if (provider.deviceRequests().length > 1 || urlOf(input) !== TOKEN_ENDPOINT) {
+        return provider.fetch(input, init);
+      }
+      const sent = Date.now();
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          time.pass(Date.now() - sent);
+          reject(init.signal?.reason);
+        });
       });
+    };
+    const r = await cli.run(LOGIN, {
+      env: { XDG_CONFIG_HOME: home },
+      fetch: neverAnsweringPolls,
+      clock: time.clock,
     });
-  };
-  const r = await cli.run(LOGIN, {
-    env: { XDG_CONFIG_HOME: home },
-    fetch: neverAnsweringPolls,
-    clock: time.clock,
-  });
-  expect(r.exitCode).toBe(0);
-  expect(r.data).toMatchObject({ state: "pending", userCode: userCodeOf(2) });
-}, 5000);
+    expect(r.exitCode).toBe(0);
+    expect(r.data).toMatchObject({ state: "pending", userCode: userCodeOf(2) });
+  },
+  SHORTER_THAN_FETCH_DEADLINE_TEST_MS,
+);
 
 test("the wait ends at the flow's expiresAt when that comes first, starting a new flow", async () => {
   const { time, provider, run } = await setUp({ expiresIn: 30 });

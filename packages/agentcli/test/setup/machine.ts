@@ -37,6 +37,8 @@ export const writePackage = async (
   );
 };
 
+export const SETUP_FILE_WORK_TEST_MS = 20_000;
+
 export const SCOPED = { name: "@acme/tool", registry: "https://npm.acme.dev/" } as const;
 export const REGISTRY_FLAG = "--@acme:registry=https://npm.acme.dev/";
 export const SKILL = "skills/tool";
