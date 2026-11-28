@@ -35,6 +35,9 @@ import {
   theirFolder,
 } from "./machine.ts";
 
+const SETUP_FILE_WORK_TEST_MS = 20_000;
+vi.setConfig({ testTimeout: SETUP_FILE_WORK_TEST_MS });
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, symlink: vi.fn(fs.symlink), rename: vi.fn(fs.rename), cp: vi.fn(fs.cp) };

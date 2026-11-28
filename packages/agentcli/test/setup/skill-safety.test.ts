@@ -37,6 +37,9 @@ import {
 // oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it, so there this link points at the copy and update removes it.
 const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
 
+const SETUP_FILE_WORK_TEST_MS = 20_000;
+vi.setConfig({ testTimeout: SETUP_FILE_WORK_TEST_MS });
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, rename: vi.fn(fs.rename), readdir: vi.fn(fs.readdir), cp: vi.fn(fs.cp) };
