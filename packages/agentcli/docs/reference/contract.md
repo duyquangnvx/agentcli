@@ -103,7 +103,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
 | `TOKEN_STORE_UNREADABLE` | 1 | `auth`, `login`, `logout`, `status` | A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it. |
 | `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout`, `status` | Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe. |
-| `AUTH_PROVIDER_INVALID` | 1 | `auth`, `login` | The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one. |
+| `AUTH_PROVIDER_INVALID` | 1 | `auth`, `login` | The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one, beside any of the provider's identifiers the Device Grant adds. |
 | `LOGIN_DENIED` | 1 | `login` | The Operator denied the sign-in at the provider; tell them, and run login again only if they ask. |
 | `LOGIN_CANCELLED` | 1 | `login` | The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in. |
 | `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |

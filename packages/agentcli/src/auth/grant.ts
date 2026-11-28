@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import type { CliError, CliErrorOptions, Clock, CtxFetch } from "../index.ts";
-import { PROVIDER_INVALID } from "./errors.ts";
+import { detailsOwning, unavailableError } from "../internal/errors.ts";
+import { PROVIDER_INVALID, PROVIDER_UNAVAILABLE } from "./errors.ts";
 import { ServerUrl } from "./server.ts";
 
 const MS_PER_S = 1000;
@@ -11,16 +12,27 @@ const MAX_DATE_MS = 8_640_000_000_000_000;
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
 const SLOW_DOWN_S = 5;
 
-/** What a Device Grant's error may carry: `error` only when it holds no secret, such as a registered OAuth error code, and a fixed `hint` when one fits. */
+/** The provider's identifiers for a failure that hold no secret, such as its error code and trace id; the Device Grant decides what is safe. */
+export type ProviderDetails = Readonly<Record<string, string | number | boolean>>;
+
+/** What a Device Grant's `AUTH_PROVIDER_INVALID` may carry: `error` only when it holds no secret, such as a registered OAuth error code, a fixed `hint` when one fits, and `details`, which sit beside `error`. */
 export interface ProviderProblem {
   readonly error?: string | undefined;
   readonly hint?: string | undefined;
+  readonly details?: ProviderDetails | undefined;
 }
 
-/** What a Device Grant calls the provider with: `ctx.fetch`, and the `AUTH_PROVIDER_INVALID` error for an answer it cannot use. */
+/** What a Device Grant's `UNAVAILABLE` may carry: when to retry, if the provider said, and `details`, which sit beside `retryAt`. */
+export interface ProviderUnavailable {
+  readonly retryAt?: Date | undefined;
+  readonly details?: ProviderDetails | undefined;
+}
+
+/** What a Device Grant calls the provider with: `ctx.fetch`, the `AUTH_PROVIDER_INVALID` error for an answer it cannot use, and the `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as for a rate limit. */
 export interface ProviderCall {
   readonly fetch: CtxFetch;
   readonly invalid: (problem?: ProviderProblem) => CliError;
+  readonly unavailable: (problem?: ProviderUnavailable) => CliError;
 }
 
 /** A flow the provider started, with its lifetime in seconds from now, how many seconds apart to poll, and the Device Grant's own data, such as the device code. */
@@ -123,10 +135,17 @@ export const providerCall = (
   invalid: (message: string, options: CliErrorOptions) => CliError,
 ): ProviderCall => ({
   fetch,
-  invalid: ({ error, hint } = {}) =>
+  invalid: ({ error, hint, details } = {}) =>
     invalid(PROVIDER_INVALID, {
-      ...(error === undefined ? {} : { details: { error } }),
+      ...detailsOwning(details, "error", error),
       ...(hint === undefined ? {} : { hint }),
+    }),
+  unavailable: ({ retryAt, details } = {}) =>
+    unavailableError(PROVIDER_UNAVAILABLE, {
+      ...(retryAt === undefined || Number.isNaN(retryAt.getTime())
+        ? {}
+        : { retryAt: retryAt.toISOString() }),
+      details,
     }),
 });
 

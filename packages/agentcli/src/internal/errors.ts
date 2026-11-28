@@ -149,3 +149,30 @@ export function frameworkError(
   raisedByFramework.set(error, FRAMEWORK_ERRORS[code]);
   return error;
 }
+
+export interface Unavailable {
+  readonly retryAt?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+  readonly cause?: unknown;
+}
+
+export function detailsOwning(
+  details: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+  value: string | undefined,
+): { details?: Record<string, unknown> } {
+  const all = Object.fromEntries(Object.entries(details ?? {}).filter(([name]) => name !== key));
+  if (value !== undefined) all[key] = value;
+  return Object.keys(all).length === 0 ? {} : { details: all };
+}
+
+export function unavailableError(
+  message: string,
+  { retryAt, details, cause }: Unavailable = {},
+): CliError {
+  return frameworkError("UNAVAILABLE", message, {
+    hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
+    ...detailsOwning(details, "retryAt", retryAt),
+    cause,
+  });
+}

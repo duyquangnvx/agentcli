@@ -22,7 +22,7 @@ export const AUTH_ERRORS = {
   AUTH_PROVIDER_INVALID: {
     exit: "failure",
     description:
-      "The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one.",
+      "The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one, beside any of the provider's identifiers the Device Grant adds.",
   },
 } as const;
 
@@ -43,3 +43,5 @@ export const LOGIN_CANCELLED = {
 export const STORE_BUSY =
   "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
+export const PROVIDER_UNAVAILABLE =
+  "The sign-in provider turned the request away for now, such as for a rate limit.";

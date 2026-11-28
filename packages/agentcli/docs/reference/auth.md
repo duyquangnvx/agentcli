@@ -148,9 +148,15 @@ import type { DeviceGrant, ProviderCall } from "@duyquangnvx/agentcli/auth";
 import { z } from "zod";
 
 const GRAPH = "https://graph.facebook.com";
-const PENDING = 1_349_174;
-const SLOW_DOWN = 1_349_172;
-const EXPIRED = 1_349_152;
+
+interface GraphError {
+  readonly code: number;
+  readonly subcode: number;
+}
+const PENDING: GraphError = { code: 31, subcode: 1_349_174 };
+const SLOW_DOWN: GraphError = { code: 17, subcode: 1_349_172 };
+const EXPIRED: GraphError = { code: 463, subcode: 1_349_152 };
+const RATE_LIMITED = new Set([4, 17, 32, 613]);
 
 const FlowData = z.object({ code: z.string().min(1) });
 const TokenData = z.object({});
@@ -162,7 +168,13 @@ const Started = z.object({
   interval: z.number(),
 });
 const Approved = z.object({ access_token: z.string(), expires_in: z.number() });
-const Failed = z.object({ error: z.object({ error_subcode: z.number() }) });
+const Failed = z.object({
+  error: z.object({
+    code: z.number(),
+    error_subcode: z.number().optional(),
+    fbtrace_id: z.string().optional(),
+  }),
+});
 
 export const facebook = (
   appId: string,
@@ -203,16 +215,21 @@ export const facebook = (
         const { access_token, expires_in } = approved.data;
         return { kind: "approved", tokens: { accessToken: access_token, expiresIn: expires_in, data: {} } };
       }
-      switch (Failed.safeParse(body).data?.error.error_subcode) {
-        case PENDING:
-          return { kind: "pending" };
-        case SLOW_DOWN:
-          return { kind: "slow-down" };
-        case EXPIRED:
-          return { kind: "expired" };
-        default:
-          throw call.invalid();
-      }
+      const failed = Failed.safeParse(body);
+      if (!failed.success) throw call.invalid();
+      const { code, error_subcode, fbtrace_id } = failed.data.error;
+      const is = (known: GraphError): boolean =>
+        code === known.code && error_subcode === known.subcode;
+      if (is(PENDING)) return { kind: "pending" };
+      if (is(SLOW_DOWN)) return { kind: "slow-down" };
+      if (is(EXPIRED)) return { kind: "expired" };
+      const details = {
+        code,
+        ...(error_subcode === undefined ? {} : { error_subcode }),
+        ...(fbtrace_id === undefined ? {} : { fbtrace_id }),
+      };
+      if (RATE_LIMITED.has(code)) throw call.unavailable({ details });
+      throw call.invalid({ details });
     },
   };
 };
@@ -227,4 +244,11 @@ export const facebook = (
 - **`refresh(call, set)`**, optional, sends `set.refreshToken` and answers `refreshed` with new `tokens`, or `invalid-grant` for a refresh token the provider no longer takes. Without it, a sign-in is used until it expires, and then fails `AUTH_REQUIRED`.
 - **`revocation(set)`**, optional, answers a function that revokes `set`, or `undefined` when it cannot be revoked. `logout --dry-run` calls it to say whether it would revoke; a revocation that throws a `CliError` is logged, and the sign-in is cleared either way.
 
-`call` holds `fetch`, which is `ctx.fetch`, and `invalid({ error?, hint? })`, which makes the `AUTH_PROVIDER_INVALID` error for an answer the Device Grant cannot use. Put in `error` only a code that holds no secret, such as a registered OAuth error code. agentcli turns `expiresIn` into times with its clock, keeps the old refresh token when a refresh brings none, adds 5 s to the interval on `slow-down`, and fails `AUTH_PROVIDER_INVALID` when a `verificationUri` is not a server URL, an access token is not one an `Authorization: Bearer` header can carry, or a lifetime is not positive.
+`call` holds `fetch`, which is `ctx.fetch`, and two errors to throw:
+
+- **`invalid({ error?, hint?, details? })`** makes the `AUTH_PROVIDER_INVALID` error for an answer the Device Grant cannot use. Put in `error` only a code that holds no secret, such as a registered OAuth error code, and in `details` only the provider's identifiers that hold none, such as its error code and trace id; they reach the error's `details` beside `error`.
+- **`unavailable({ retryAt?, details? })`** makes the framework's `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as Graph's rate limits, which come as error codes on a 400 or 403 that `ctx.fetch` returns, not as a 429 or 503. As for a 429 or 503, `retryAt`, a `Date`, goes into the hint and into `details.retryAt` as an ISO time; an invalid `Date` is left out, and the hint says to re-run later. Put in `details` only the provider's identifiers that hold no secret, as for `invalid()`; the Device Grant decides what is safe. `login`, a refresh in `auth`, and `logout`'s revocation fail with it; `logout` logs it and clears the sign-in.
+
+The Facebook example matches each state on Graph's code and subcode together, since code 17 is a slow-down with subcode 1349172 and a rate limit with any other.
+
+agentcli turns `expiresIn` into times with its clock, keeps the old refresh token when a refresh brings none, adds 5 s to the interval on `slow-down`, and fails `AUTH_PROVIDER_INVALID` when a `verificationUri` is not a server URL, an access token is not one an `Authorization: Bearer` header can carry, or a lifetime is not positive.

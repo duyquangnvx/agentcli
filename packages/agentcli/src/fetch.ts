@@ -1,5 +1,6 @@
 import agentcli from "../package.json" with { type: "json" };
 import { BUG_HINT, type CliError, frameworkError } from "./errors.ts";
+import { type Unavailable, unavailableError } from "./internal/errors.ts";
 import type { CliInfo } from "./package.ts";
 import { isProxyConfigError } from "./proxy.ts";
 
@@ -124,11 +125,6 @@ function codesAlongCauseChain(error: unknown): readonly string[] {
   return codes;
 }
 
-interface Failure {
-  readonly cause?: unknown;
-  readonly retryAt?: string | undefined;
-}
-
 const MS_PER_SECOND = 1000;
 
 /** `Retry-After` as an ISO time; it holds either seconds from now or an HTTP date (RFC 9110 §10.2.3). */
@@ -141,12 +137,8 @@ function retryAtOf(response: Response): string | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
-function unavailable(target: string, why: string, { cause, retryAt }: Failure): CliError {
-  return frameworkError("UNAVAILABLE", `${target} ${why}.`, {
-    hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
-    ...(retryAt ? { details: { retryAt } } : {}),
-    cause,
-  });
+function unavailable(target: string, why: string, failure: Unavailable): CliError {
+  return unavailableError(`${target} ${why}.`, failure);
 }
 
 function notSecure(target: string, cause: unknown): CliError {
@@ -161,7 +153,7 @@ function notSecure(target: string, cause: unknown): CliError {
 }
 
 /** What the server may or may not have applied: a re-run is only safe for an idempotent request. See docs/adr/0004-the-rerun-is-the-retry.md. */
-function unanswered({ idempotent, target }: Sent, why: string, failure: Failure): CliError {
+function unanswered({ idempotent, target }: Sent, why: string, failure: Unavailable): CliError {
   if (idempotent) return unavailable(target, why, failure);
   return frameworkError("UNANSWERED", `${target} ${why}.`, {
     hint: "The request may have taken effect; check before re-running, or it may be applied twice.",
