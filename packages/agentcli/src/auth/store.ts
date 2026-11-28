@@ -126,8 +126,7 @@ export interface StoredSet<T> extends Omit<TokenSet<T>, "refreshToken"> {
   readonly refreshToken?: HeldRefreshToken | undefined;
 }
 
-/** A Token Set with its refresh token itself, as the provider issued it, with the Account it signs in as when it has one. */
-export interface IssuedSet<T> extends TokenSet<T> {
+interface IssuedSet<T> extends TokenSet<T> {
   readonly account?: Account | undefined;
 }
 
@@ -411,7 +410,7 @@ const storedOf = <T>({ refreshToken, ...rest }: IssuedSet<T>, kept: boolean): St
   };
 };
 
-export type ClearingWriter<F, T> = Omit<StoreWriter<F, T>, "writeTokens">;
+type ClearingWriter<F, T> = Omit<StoreWriter<F, T>, "writeTokens">;
 
 export interface ClearingStore<F, T> extends Omit<TokenStore<F, T>, "locked"> {
   locked<R>(work: (writer: ClearingWriter<F, T>) => Promise<R>, signal?: AbortSignal): Promise<R>;
