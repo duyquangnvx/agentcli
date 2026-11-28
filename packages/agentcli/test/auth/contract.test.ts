@@ -1,17 +1,20 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth } from "../../src/auth/index.ts";
+import { oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { codesOf, contractCodes } from "../contract-codes.ts";
 
 const { login, logout, status, auth } = oauth({
-  clientId: "acme-cli",
   env: z.object({}),
-  metadata: () => ({
-    tokenEndpoint: "https://id.example.com/token",
-    deviceAuthorizationEndpoint: "https://id.example.com/device",
-  }),
+  grant: () =>
+    rfc8628({
+      clientId: "acme-cli",
+      metadata: {
+        tokenEndpoint: "https://id.example.com/token",
+        deviceAuthorizationEndpoint: "https://id.example.com/device",
+      },
+    }),
   tokenEnv: "ACME_TOKEN",
 });
 const usesAuth = defineCommand({

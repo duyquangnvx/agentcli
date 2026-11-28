@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
 
-import { type Auth, oauth } from "../../src/auth/index.ts";
+import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
@@ -21,17 +21,32 @@ export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-a
 export const SERVER_ENV = "ACME_SERVER";
 export const PROD = "https://id.example.com";
 
-/** The endpoints a Token Set signed in at `PROD` records; `storeTokens` adds them to a set without any. */
+/** The endpoints a Token Set signed in at `PROD` records as its `data`; `storeTokens` adds them to a set without any. */
 export const PROD_ENDPOINTS = {
   tokenEndpoint: `${PROD}/token`,
   revocationEndpoint: `${PROD}/revoke`,
+};
+
+/** A pending flow's `device.json` at `PROD`, as a past login left it. */
+export const deviceFile = (flow: {
+  readonly id?: string;
+  readonly deviceCode: string;
+  readonly userCode: string;
+  readonly verificationUri: string;
+  readonly expiresAt: number;
+  readonly interval: number;
+  readonly verificationUriComplete?: string;
+  readonly data?: object;
+}) => {
+  const { deviceCode, id = deviceCode, data = PROD_ENDPOINTS, ...rest } = flow;
+  return { server: PROD, id, ...rest, data: { deviceCode, ...data } };
 };
 
 /** The scratch config home's store folder for the fixture CLI and one server, `PROD` by default. */
 export const authDir = (configHome: string, server = "https_id.example.com"): string =>
   join(configHome, CLI_NAME, "auth", server);
 
-/** Writes `contents` as the fixture CLI's `tokens.json` for `server`'s folder under `configHome`, as a past sign-in left it. */
+/** Writes `contents` as the fixture CLI's `tokens.json` for `server`'s folder under `configHome`, as a past sign-in left it, recorded for `PROD` with `PROD_ENDPOINTS` as its data unless it gives its own. */
 export const storeTokens = async (
   configHome: string,
   contents: unknown,
@@ -40,8 +55,8 @@ export const storeTokens = async (
   await mkdir(authDir(configHome, server), { recursive: true });
   const path = join(authDir(configHome, server), "tokens.json");
   const signedInAtProd =
-    typeof contents === "object" && contents !== null && !("endpoints" in contents)
-      ? { ...contents, endpoints: PROD_ENDPOINTS }
+    typeof contents === "object" && contents !== null
+      ? { server: PROD, data: PROD_ENDPOINTS, ...contents }
       : contents;
   await writeFile(
     path,
@@ -103,13 +118,22 @@ const endpointsAt = (origin: string) => ({
   revocationEndpoint: `${origin}/revoke`,
 });
 
+const prodGrant = rfc8628({ clientId: "acme-cli", metadata: endpointsAt(PROD) });
+
+/** Where the store in `dir` is for a server at `PROD` that signs in with `rfc8628`. */
+export const prodStoreAt = (dir: string) => ({
+  dir,
+  origin: PROD,
+  flowData: prodGrant.flowData,
+  tokenData: prodGrant.tokenData,
+});
+
 const { login, logout, status, auth } = oauth({
-  clientId: "acme-cli",
-  scope: "read write",
   env: z.object({
     [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
   }),
-  metadata: (env) => endpointsAt(env[SERVER_ENV]),
+  grant: (env) =>
+    rfc8628({ clientId: "acme-cli", scope: "read write", metadata: endpointsAt(env[SERVER_ENV]) }),
   tokenEnv: TOKEN_ENV,
 });
 

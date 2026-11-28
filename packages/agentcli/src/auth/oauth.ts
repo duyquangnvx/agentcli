@@ -9,24 +9,21 @@ import {
   type Resource,
 } from "../index.ts";
 import { type Auth, storedAuth } from "./auth.ts";
-import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
+import { AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
+import { type DeviceGrant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
-import { type OAuthMetadata, type PickedServer, serverOf } from "./server.ts";
+import { type PickedServer, serverOf } from "./server.ts";
 import { configFolder, STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
 import { readStore } from "./store.ts";
 
-export type { OAuthMetadata } from "./server.ts";
-
 /**
- * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `metadata` gives that server's endpoints for each call.
+ * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `grant` gives the Device Grant that signs in to that server, called with `env`'s values on each call.
  * `tokenEnv` names the variable that holds a token to use instead of the stored one, such as `ACME_TOKEN`.
  */
-export interface OAuthOptions<E extends z.ZodObject> {
-  readonly clientId: string;
+export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly env: E;
-  readonly metadata: (env: EnvOf<E>) => OAuthMetadata;
-  readonly scope?: string | undefined;
+  readonly grant: (env: EnvOf<E>) => DeviceGrant<F, T>;
   readonly tokenEnv: string;
 }
 
@@ -62,17 +59,15 @@ const Status = z.discriminatedUnion("signedIn", [
   }),
 ]);
 
-interface Picked<V> extends PickedServer {
+interface Picked<V, F, T> extends PickedServer<F, T> {
   readonly env: V;
 }
 
-export function oauth<E extends z.ZodObject>({
-  clientId,
+export function oauth<E extends z.ZodObject, F, T>({
   env,
-  metadata,
-  scope,
+  grant,
   tokenEnv,
-}: OAuthOptions<E>): OAuth<EnvOf<E>> {
+}: OAuthOptions<E, F, T>): OAuth<EnvOf<E>> {
   const owned = [...Object.keys(ConfigDirEnv.shape), tokenEnv].filter((name) =>
     Object.hasOwn(env.shape, name),
   );
@@ -84,16 +79,20 @@ export function oauth<E extends z.ZodObject>({
   const server = defineResource({
     env,
     uses: { configFolder },
-    create: (ctx): Picked<EnvOf<E>> => {
-      const picked = serverOf(metadata(ctx.env));
-      return { ...picked, env: ctx.env, store: storeAt(ctx.configFolder, picked) };
+    create: (ctx): Picked<EnvOf<E>, F, T> => {
+      const deviceGrant = grant(ctx.env);
+      const signInServer = serverOf("oauth: the Device Grant's server", deviceGrant.server);
+      return {
+        ...signInServer,
+        grant: deviceGrant,
+        env: ctx.env,
+        store: storeAt(ctx.configFolder, signInServer, deviceGrant),
+      };
     },
   });
-  const logout = logoutCommand({ clientId, server });
+  const logout = logoutCommand({ server });
   const signOut = { run: { command: logout, input: {} } };
   const login = loginCommand({
-    clientId,
-    scope,
     server,
     serverVariables: Object.keys(env.shape),
     logout,
@@ -129,8 +128,10 @@ export function oauth<E extends z.ZodObject>({
       }
       const tokens = await storedAuth({
         at: picked.store,
-        clientId,
-        fetch: ctx.fetch,
+        grant: picked.grant,
+        call: providerCall(ctx.fetch, (message, options) =>
+          ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+        ),
         clock: ctx.clock,
         signal: ctx.signal,
         fail: {
@@ -151,11 +152,6 @@ export function oauth<E extends z.ZodObject>({
             ),
           unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
           busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-          invalid: (error, hint) =>
-            ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
-              ...(error === undefined ? {} : { details: { error } }),
-              ...(hint === undefined ? {} : { hint }),
-            }),
         },
       });
       return { ...tokens, env: picked.env };

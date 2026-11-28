@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { urlOf } from "../fetch-input.ts";
-import { authDir, cli, EPOCH_MS, PROD_ENDPOINTS, storeTokens } from "./fixture.ts";
+import { authDir, cli, EPOCH_MS, PROD, PROD_ENDPOINTS, storeTokens } from "./fixture.ts";
 import { API_URL, REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
 import { expectSignedOut, HOUR_MS, runTwice, setUp } from "./stored.ts";
 
@@ -24,7 +24,8 @@ test("a command throwing ctx.auth.rejected() on a 401 fails TOKEN_REJECTED, retr
     issuedAt: EPOCH_MS,
     id: expect.any(String),
     afterRejection: true,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
 
   const again = await run(["api"]);
@@ -54,7 +55,8 @@ test("a rejected token that another call has already replaced fails TOKEN_REJECT
     refreshToken: "secret-refresh-other",
     expiresAt: EPOCH_MS + HOUR_MS,
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   };
   // Another call refreshes the set while this one's request is with the API.
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -79,7 +81,8 @@ test("two concurrent calls rejected with the same token send one refresh request
   expect(await setup.tokens()).toMatchObject({
     accessToken: refreshedAccessOf(1),
     afterRejection: true,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
 });
 
@@ -115,7 +118,8 @@ test("a refresh from create after a rejection stores afterRejection: false, so a
   expect(await tokens()).toMatchObject({
     accessToken: refreshedAccessOf(2),
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
   provider.revoke(refreshedAccessOf(2));
   expect((await run(["api"])).error?.code).toBe("TOKEN_REJECTED");

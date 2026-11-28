@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { expect, test } from "vitest";
 
 import { urlOf } from "../fetch-input.ts";
-import { authDir, cli, EPOCH_MS, PROD_ENDPOINTS, storeTokens } from "./fixture.ts";
+import { authDir, cli, EPOCH_MS, PROD, PROD_ENDPOINTS, storeTokens } from "./fixture.ts";
 import { API_URL, REFRESH_GRANT, refreshedAccessOf, refreshedRefreshOf } from "./provider.ts";
 import { expectSignedOut, HOUR_MS, runTwice, setUp } from "./stored.ts";
 
@@ -22,7 +22,8 @@ test("a Token Set within the margin of expiry is refreshed in create, and a refr
     issuedAt: EPOCH_MS,
     id: expect.any(String),
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
   expect(r.stdout + r.stderr).not.toContain("secret-");
 });
@@ -38,7 +39,8 @@ test("a refresh answer without refresh_token keeps the stored one", async () => 
     issuedAt: EPOCH_MS,
     id: expect.any(String),
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
 });
 
@@ -231,7 +233,8 @@ test("a refresh answer without expires_in stores a set without expiresAt", async
     issuedAt: EPOCH_MS,
     id: expect.any(String),
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
 });
 
@@ -282,7 +285,8 @@ test("a refresh token holding +, & and = reaches the provider whole", async () =
     refreshToken: awkward,
     expiresAt: EPOCH_MS + 30_000,
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
   expect((await run(["api"])).data).toEqual({ ok: true });
   expect(provider.refreshes().map((each) => each.body.refresh_token)).toEqual([awkward]);

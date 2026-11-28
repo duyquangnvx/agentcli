@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { ConfigDirEnv, configDir, defineResource, type Resource } from "../index.ts";
+import type { DeviceGrant } from "./grant.ts";
 import type { Server } from "./server.ts";
 import type { StoreAt } from "./store.ts";
 
@@ -20,9 +21,15 @@ export const configFolder: Resource<
   create: (ctx): string => configDir(ctx.cli, ctx.env),
 });
 
-export const storeAt = (folder: string, server: Server): StoreAt => ({
+export const storeAt = <F, T>(
+  folder: string,
+  server: Server,
+  grant: DeviceGrant<F, T>,
+): StoreAt<F, T> => ({
   dir: join(folder, "auth", server.folder),
   origin: server.origin,
+  flowData: grant.flowData,
+  tokenData: grant.tokenData,
 });
 
 export const STORE_UNREADABLE =

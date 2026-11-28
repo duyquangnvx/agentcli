@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { openStore } from "../../src/auth/store.ts";
 import { CliError } from "../../src/index.ts";
-import { authDir, fakeClock, PROD, scratch } from "./fixture.ts";
+import { authDir, fakeClock, prodStoreAt, scratch } from "./fixture.ts";
 import { setUp } from "./stored.ts";
 
 const SHORT_LIFETIME_HALF_MS = 16_000;
@@ -37,7 +37,7 @@ test("a lock file another call replaces between every lstat and open fails a loc
     return Object.assign(seen, { ino: seen.ino + BigInt(replacements) });
   });
   const store = openStore(
-    { dir, origin: PROD },
+    prodStoreAt(dir),
     { unreadable, busy },
     { clock: fakeClock().clock, signal: new AbortController().signal },
   );

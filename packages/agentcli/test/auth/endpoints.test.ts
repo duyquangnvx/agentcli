@@ -1,13 +1,12 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type OAuthMetadata, oauth } from "../../src/auth/index.ts";
+import { oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { CLI_NAME, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
 import { DEVICE_ENDPOINT, fakeProvider, TOKEN_ENDPOINT } from "./provider.ts";
 
 const { login, logout, status, auth } = oauth({
-  clientId: "acme-cli",
   env: z.object({
     ACME_STAGE: z
       .enum(["prod", "staging"])
@@ -16,10 +15,14 @@ const { login, logout, status, auth } = oauth({
       .describe("The stage to sign in to"),
     ACME_REGION: z.string().describe("The region, required"),
   }),
-  metadata: ({ ACME_STAGE }): OAuthMetadata => ({
-    tokenEndpoint: `${ACME_STAGE.origin}/token`,
-    deviceAuthorizationEndpoint: `${ACME_STAGE.origin}/device`,
-  }),
+  grant: ({ ACME_STAGE }) =>
+    rfc8628({
+      clientId: "acme-cli",
+      metadata: {
+        tokenEndpoint: `${ACME_STAGE.origin}/token`,
+        deviceAuthorizationEndpoint: `${ACME_STAGE.origin}/device`,
+      },
+    }),
   tokenEnv: "ACME_TOKEN",
 });
 
@@ -39,7 +42,7 @@ const cli = createCli({
   commands: { login, logout, status, whereami },
 });
 
-test("metadata gets env's values as parsed, defaults and transforms applied, and login and refresh go to the endpoints it gives", async () => {
+test("grant gets env's values as parsed, defaults and transforms applied, and login and refresh go to the endpoints it gives", async () => {
   const home = await scratch();
   const time = fakeClock();
   const provider = fakeProvider(time.clock);

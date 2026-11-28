@@ -3,20 +3,13 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import type { Resource } from "../index.ts";
+import type { DeviceGrant } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
 
-/** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
-export interface OAuthMetadata {
-  readonly tokenEndpoint: string;
-  readonly deviceAuthorizationEndpoint: string;
-  readonly revocationEndpoint?: string | undefined;
-}
-
-/** The sign-in server one call acts on: its endpoints, its origin, and the store folder its origin names. */
+/** The sign-in server one call acts on: its origin, and the store folder its origin names. */
 export interface Server {
   readonly origin: string;
   readonly folder: string;
-  readonly metadata: OAuthMetadata;
 }
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "localhost"]);
@@ -63,34 +56,34 @@ const folderOf = (url: URL): string => {
 const originIn = (url: string): string | undefined =>
   URL.canParse(url) ? new URL(url).origin : undefined;
 
-/**
- * The server `metadata` names, each endpoint checked to be a `ServerUrl`, since the device code and tokens go to them (RFC 8252 §8.3); an error names only the field and origin, as a user name, password or query may be secret.
- * Its store folder is named from the token endpoint's origin, such as `https_id.example.com` or `http_127.0.0.1_8080`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the origin, and no two origins share one.
- */
-export function serverOf(metadata: OAuthMetadata): Server {
-  const endpoints: OAuthMetadata = Object.freeze({
-    tokenEndpoint: metadata.tokenEndpoint,
-    deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
-    ...(metadata.revocationEndpoint === undefined
-      ? {}
-      : { revocationEndpoint: metadata.revocationEndpoint }),
-  });
-  for (const [field, url] of Object.entries(endpoints)) {
-    if (typeof url !== "string" || !isServerUrl(url)) {
-      const origin = typeof url === "string" ? originIn(url) : undefined;
-      throw new Error(
-        `oauth: metadata's ${field} must be an https:// URL, or http:// on 127.0.0.1, [::1] or localhost, with no user name or password; ${origin === undefined ? "it is not a URL" : `its origin is ${origin}`}.`,
-      );
-    }
-  }
-  const token = new URL(endpoints.tokenEndpoint);
-  return { origin: token.origin, folder: folderOf(token), metadata: endpoints };
+/** Throws naming `what` and only the origin, as a user name, password or query may be secret, unless `url` is a `ServerUrl`. */
+export function assertServerUrl(what: string, url: unknown): void {
+  if (typeof url === "string" && isServerUrl(url)) return;
+  const origin = typeof url === "string" ? originIn(url) : undefined;
+  throw new Error(
+    `${what} must be an https:// URL, or http:// on 127.0.0.1, [::1] or localhost, with no user name or password; ${origin === undefined ? "it is not a URL" : `its origin is ${origin}`}.`,
+  );
 }
 
-/** A server picked for one call, with where its store is. */
-export interface PickedServer extends Server {
-  readonly store: StoreAt;
+/**
+ * The server at `url`, checked to be a `ServerUrl` (RFC 8252 §8.3) as `what`.
+ * Its store folder is named from its origin, such as `https_id.example.com` or `http_127.0.0.1_8080`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the origin, and no two origins share one.
+ */
+export function serverOf(what: string, url: string): Server {
+  assertServerUrl(what, url);
+  const parsed = new URL(url);
+  return { origin: parsed.origin, folder: folderOf(parsed) };
+}
+
+/** A server picked for one call, with its Device Grant and where its store is. */
+export interface PickedServer<F, T> extends Server {
+  readonly grant: DeviceGrant<F, T>;
+  readonly store: StoreAt<F, T>;
 }
 
 /** The Resource that picks the server for one call from the CLI's `env`, and the one place its store is found. */
-export type ServerResource = Resource<PickedServer, object, Readonly<Record<never, never>>>;
+export type ServerResource<F, T> = Resource<
+  PickedServer<F, T>,
+  object,
+  Readonly<Record<never, never>>
+>;

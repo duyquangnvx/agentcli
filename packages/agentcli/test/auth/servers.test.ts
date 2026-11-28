@@ -5,10 +5,19 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth } from "../../src/auth/index.ts";
+import { oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
-import { authDir, cli, fakeClock, PROD, scratch, SERVER_ENV, storeTokens } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  deviceFile,
+  fakeClock,
+  PROD,
+  scratch,
+  SERVER_ENV,
+  storeTokens,
+} from "./fixture.ts";
 import { fakeProvider } from "./provider.ts";
 
 const STAGING = "https://id.staging.example.com";
@@ -109,7 +118,8 @@ test.each([
       accessToken: "stored-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: { tokenEndpoint: `${origin}/token` },
+      server: origin,
+      data: { tokenEndpoint: `${origin}/token` },
     },
     folder,
   );
@@ -137,16 +147,19 @@ test("a loopback server may send an http verification URI on its own host", asyn
 const HOUR_MS = 3_600_000;
 
 const split = oauth({
-  clientId: "acme-cli",
   env: z.object({
     ACME_REVOKE: z.string().default(PROD).describe("The revocation server's origin"),
     ACME_TOKEN_PATH: z.string().default("/token").describe("The token endpoint's path"),
   }),
-  metadata: (env) => ({
-    tokenEndpoint: `${PROD}${env.ACME_TOKEN_PATH}`,
-    deviceAuthorizationEndpoint: `${PROD}/device`,
-    revocationEndpoint: `${env.ACME_REVOKE}/revoke`,
-  }),
+  grant: (env) =>
+    rfc8628({
+      clientId: "acme-cli",
+      metadata: {
+        tokenEndpoint: `${PROD}${env.ACME_TOKEN_PATH}`,
+        deviceAuthorizationEndpoint: `${PROD}/device`,
+        revocationEndpoint: `${env.ACME_REVOKE}/revoke`,
+      },
+    }),
   tokenEnv: "ACME_TOKEN",
 });
 
@@ -229,7 +242,7 @@ test("a Token Set in a server's folder that records another origin's token endpo
     expiresAt: servers.time.clock.now() - 1,
     id: "set-1",
     afterRejection: false,
-    endpoints: { tokenEndpoint: `${STAGING}/token`, revocationEndpoint: `${STAGING}/revoke` },
+    data: { tokenEndpoint: `${STAGING}/token`, revocationEndpoint: `${STAGING}/revoke` },
   });
   expect((await run(["token"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
   expect((await run(["auth", "status"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");
@@ -281,18 +294,18 @@ test.each(["tokens.json", "device.json"])(
   "a %s whose recorded token endpoint is not a URL is a damaged store that login refuses and logout clears",
   async (file) => {
     const { home, servers, run } = await setUp();
-    const endpoints = { tokenEndpoint: "not a url" };
+    const data = { tokenEndpoint: "not a url" };
     const contents =
       file === "tokens.json"
-        ? { accessToken: "secret-access-1", id: "set-1", afterRejection: false, endpoints }
-        : {
+        ? { accessToken: "secret-access-1", id: "set-1", afterRejection: false, data }
+        : deviceFile({
             deviceCode: "secret-device-code-1",
             userCode: "USER-1",
             verificationUri: `${PROD}/activate`,
             expiresAt: servers.time.clock.now() + 900_000,
             interval: 5,
-            endpoints,
-          };
+            data,
+          });
     const path = await storeTokens(home, contents);
     if (file === "device.json") await rename(path, join(authDir(home), "device.json"));
     expect((await run(["auth", "login"])).error?.code).toBe("TOKEN_STORE_UNREADABLE");

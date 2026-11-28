@@ -33,5 +33,25 @@
     "file": "packages/agentcli/src/testkit/call.ts",
     "comment": "Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.",
     "reason": "Dependency: Node reports a child's exit and the data on the readiness socket as separate events in no fixed order."
+  },
+  {
+    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "comment": "The registered OAuth error codes (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5); any other text is the provider's own and may hold a secret, such as the device code.",
+    "reason": "Protocol: RFC 6749 and RFC 8628 register these codes; any other error text may hold a secret, so only these reach details.error."
+  },
+  {
+    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "comment": "Codes GitHub documents in place of a registered one (docs read 2026-11-21), each read as the code it stands for.",
+    "reason": "Vendor: GitHub documents these codes in place of the registered ones."
+  },
+  {
+    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "comment": "GitHub answers a refresh token already rotated away with `incorrect_client_credentials`, not `invalid_grant` (measured 2026-11-22).",
+    "reason": "Vendor: GitHub answers a rotated refresh token this way, as measured."
+  },
+  {
+    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "comment": "GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.",
+    "reason": "Vendor: GitHub departs from RFC 6749 §5.2 in the status of its error answers."
   }
 ]
