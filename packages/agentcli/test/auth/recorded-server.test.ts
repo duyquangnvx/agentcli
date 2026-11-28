@@ -29,6 +29,7 @@ const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () => withoutEndpoints,
   tokenEnv: "ACME_TOKEN",
+  tokenStore: "file",
 });
 
 const plain = createCli({

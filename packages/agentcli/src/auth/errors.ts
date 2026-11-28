@@ -19,6 +19,11 @@ export const AUTH_ERRORS = {
     description:
       "Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe.",
   },
+  TOKEN_STORE_UNAVAILABLE: {
+    exit: "failure",
+    description:
+      "The OS credential store that keeps the refresh token could not be reached, or refused it, such as a locked keychain or no Secret Service; the message names it, and the hint names AGENTCLI_TOKEN_STORE=file.",
+  },
   AUTH_PROVIDER_INVALID: {
     exit: "failure",
     description:

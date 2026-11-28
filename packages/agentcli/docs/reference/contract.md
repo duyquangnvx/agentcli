@@ -103,6 +103,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
 | `TOKEN_STORE_UNREADABLE` | 1 | `auth`, `login`, `logout`, `status` | A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it. |
 | `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout`, `status` | Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe. |
+| `TOKEN_STORE_UNAVAILABLE` | 1 | `auth`, `login` | The OS credential store that keeps the refresh token could not be reached, or refused it, such as a locked keychain or no Secret Service; the message names it, and the hint names AGENTCLI_TOKEN_STORE=file. |
 | `AUTH_PROVIDER_INVALID` | 1 | `auth`, `login` | The sign-in provider gave an answer that cannot be used; details.error holds its OAuth error code when it sent one, beside any of the provider's identifiers the Device Grant adds. |
 | `ACCOUNT_REQUIRED` | 2 | `auth`, `logout`, with identify | The call names no Account with --account, and must: it changes an Account's data, it is logout, or it reads while several Accounts are signed in; the message names those signed in. |
 | `ACCOUNT_WITH_TOKEN` | 2 | `auth`, with identify | --account was given while the token variable is set: that token decides the Account, so drop --account or unset the variable. |

@@ -24,6 +24,7 @@ const { login, logout, status, auth } = oauth({
       },
     }),
   tokenEnv: "ACME_TOKEN",
+  tokenStore: "file",
 });
 
 const whereami = defineCommand({

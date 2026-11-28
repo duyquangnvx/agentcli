@@ -161,6 +161,7 @@ const split = oauth({
       },
     }),
   tokenEnv: "ACME_TOKEN",
+  tokenStore: "file",
 });
 
 const splitCli = createCli({

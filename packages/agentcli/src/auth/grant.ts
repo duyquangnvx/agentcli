@@ -127,6 +127,7 @@ export type Refresh<T> = (afterRejection: boolean) => Promise<KernelRefreshAnswe
 export interface CheckedGrant<F, T> {
   start(): Promise<DeviceFlow<F>>;
   poll(flow: DeviceFlow<F>, timeoutMs: number): Promise<KernelPollAnswer<T>>;
+  readonly refreshes: boolean;
   refresher(set: TokenSet<T>): Refresh<T> | undefined;
 }
 
@@ -209,6 +210,7 @@ export function checkGrant<F, T>(
         ? { kind: "approved", set: setOf(answer.tokens, false) }
         : answer;
     },
+    refreshes: grant.refresh !== undefined,
     refresher: (set) => {
       const { refresh } = grant;
       const { refreshToken } = set;

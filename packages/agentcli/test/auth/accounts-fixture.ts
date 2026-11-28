@@ -26,6 +26,7 @@ const { login, logout, status, auth } = oauth({
       },
     }),
   tokenEnv: TOKEN_ENV,
+  tokenStore: "file",
   identify: async (token, ctx) => {
     identified.push(token);
     const account = identities.get(token);

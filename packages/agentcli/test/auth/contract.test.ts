@@ -19,6 +19,7 @@ const cliWith = (identify: OAuthOptions<z.ZodObject, unknown, unknown>["identify
         },
       }),
     tokenEnv: "ACME_TOKEN",
+    tokenStore: "file",
     identify,
   });
   const usesAuth = defineCommand({

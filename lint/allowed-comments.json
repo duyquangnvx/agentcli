@@ -53,5 +53,20 @@
     "file": "packages/agentcli/src/auth/rfc8628.ts",
     "comment": "GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.",
     "reason": "Vendor: GitHub departs from RFC 6749 §5.2 in the status of its error answers."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "secret-tool exits 1 both when nothing matched and on an error; only an error prints to stderr.",
+    "reason": "Dependency: libsecret's secret-tool has no exit code of its own for an item not found."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "PowerShell 5.1 reads and prints in the OEM code page and writes progress and errors to stderr as CLIXML unless told otherwise; every value on stdin and stdout is base64, so no code page can change it.",
+    "reason": "Platform: Windows PowerShell 5.1's console encoding and CLIXML stderr, as measured on Windows 11."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "By absolute path, so PATH cannot put another powershell.exe first; -EncodedCommand is not subject to the ExecutionPolicy, as -File is.",
+    "reason": "Platform: Windows resolves powershell.exe through PATH, and the ExecutionPolicy blocks -File scripts."
   }
 ]

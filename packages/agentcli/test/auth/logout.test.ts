@@ -131,6 +131,7 @@ test("without revocationEndpoint, login and logout sign in and out without revok
         metadata: { tokenEndpoint: TOKEN_ENDPOINT, deviceAuthorizationEndpoint: DEVICE_ENDPOINT },
       }),
     tokenEnv: TOKEN_ENV,
+    tokenStore: "file",
   });
   const plain = createCli({ name: CLI_NAME, version: "1.0.0", commands: { login, logout } });
   const { home, provider, stored } = await setUp();

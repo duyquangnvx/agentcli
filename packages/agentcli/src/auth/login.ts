@@ -17,7 +17,7 @@ import {
   type TokenSet,
 } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
-import { STORE_UNREADABLE } from "./store-dir.ts";
+import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import { accountAt, openStore, type StoredFlow, type StoreWriter } from "./store.ts";
 
 const MS_PER_S = 1000;
@@ -27,6 +27,7 @@ const POLL_TIMEOUT_MS = 30_000;
 const LOGIN_ERRORS = {
   TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
   TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+  TOKEN_STORE_UNAVAILABLE: AUTH_ERRORS.TOKEN_STORE_UNAVAILABLE,
   AUTH_PROVIDER_INVALID: AUTH_ERRORS.AUTH_PROVIDER_INVALID,
   LOGIN_DENIED,
   LOGIN_CANCELLED,
@@ -132,6 +133,12 @@ export function loginCommand<F, T>({
   const store = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
+    const unavailableAt = (at: typeof ctx.server.store) => (reason: string) =>
+      storeUnavailable(
+        (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
+        at,
+        reason,
+      );
     const tokenStore = openStore(
       ctx.server.store,
       {
@@ -142,6 +149,7 @@ export function loginCommand<F, T>({
                 hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
               }),
         busy,
+        unavailable: unavailableAt(ctx.server.store),
       },
       ctx,
     );
@@ -153,18 +161,21 @@ export function loginCommand<F, T>({
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
     const isSignedIn = async (): Promise<boolean> =>
       identify === undefined && (await tokenStore.tokens()) !== null;
-    const accountStore = (account: Account) =>
-      openStore(
-        accountAt(ctx.server.store, account.key),
+    const accountStore = (account: Account) => {
+      const at = accountAt(ctx.server.store, account.key);
+      return openStore(
+        at,
         {
           unreadable: (): CliError =>
             ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
               run: { command: logout, input: { account: account.key } },
             }),
           busy,
+          unavailable: unavailableAt(at),
         },
         ctx,
       );
+    };
     return {
       ...tokenStore,
       call,
@@ -238,14 +249,17 @@ export function loginCommand<F, T>({
 
   const identified = async (
     s: Store,
-    writer: Writer,
     identify: NonNullable<Store["identify"]>,
     set: TokenSet<T>,
   ): Promise<Account> => {
+    const parsed = AccountSchema.safeParse(await identify(set.accessToken, s.call));
+    if (!parsed.success) throw s.call.invalid();
+    return parsed.data;
+  };
+
+  const orClearFlow = async <R>(writer: Writer, work: () => Promise<R>): Promise<R> => {
     try {
-      const parsed = AccountSchema.safeParse(await identify(set.accessToken, s.call));
-      if (!parsed.success) throw s.call.invalid();
-      return parsed.data;
+      return await work();
     } catch (error) {
       await writer.clearDevice();
       throw error;
@@ -269,17 +283,20 @@ export function loginCommand<F, T>({
         if (standing.kind === "cancelled") return standing;
         const { identify } = s;
         if (identify === undefined) {
-          await writer.writeTokens(set);
+          await orClearFlow(writer, () => writer.writeTokens(set));
           await writer.clearDevice();
           return signedIn;
         }
-        const account = await identified(s, writer, identify, set);
-        await s
-          .accountStore(account)
-          .locked(
-            async (accountWriter) => accountWriter.writeTokens({ ...set, account }),
-            uncancelled,
-          );
+        const account = await orClearFlow(writer, async () => {
+          const identifiedAs = await identified(s, identify, set);
+          await s
+            .accountStore(identifiedAs)
+            .locked(
+              async (accountWriter) => accountWriter.writeTokens({ ...set, account: identifiedAs }),
+              uncancelled,
+            );
+          return identifiedAs;
+        });
         await writer.writeDevice({ ...standing.stored, signedInAs: account });
         return { kind: "signed-in", account };
       }, uncancelled),

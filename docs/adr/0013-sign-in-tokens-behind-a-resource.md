@@ -1,8 +1,10 @@
 ---
-status: accepted, amended by ADR 0023
+status: accepted, amended by ADR 0023 and ADR 0028
 ---
 
 Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per server.
+
+Amended by [ADR 0028](0028-refresh-tokens-in-the-os-credential-store.md): refresh tokens live in the OS credential store, reached through the OS's own tools.
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 

@@ -45,14 +45,14 @@ const expectNoSecrets = (printed: string) => {
   }
 };
 
-/** A scratch config folder, a fake clock and the fake GitHub, with `run` calling gh-agent against them and checking that it printed no secret. */
+/** A scratch config folder that also keeps the refresh token, so no run reaches the OS credential store, a fake clock and the fake GitHub, with `run` calling gh-agent against them and checking that it printed no secret. */
 const setUp = async () => {
   const home = await mkdtemp(join(tmpdir(), "gh-agent-"));
   const time = fakeClock();
   const github = fakeGitHub();
   const run = async (argv: readonly string[], env: Readonly<Record<string, string>> = {}) => {
     const r = await cli.run(argv, {
-      env: { XDG_CONFIG_HOME: home, ...env },
+      env: { XDG_CONFIG_HOME: home, AGENTCLI_TOKEN_STORE: "file", ...env },
       fetch: github.fetch,
       clock: time.clock,
     });

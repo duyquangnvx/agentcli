@@ -10,6 +10,7 @@ import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
+import { memoryCredentials } from "./memory-credentials.ts";
 import { API_URL } from "./provider.ts";
 
 export const TOKEN_ENV = "ACME_TOKEN";
@@ -127,6 +128,11 @@ export const prodStoreAt = (dir: string) => ({
   origin: PROD,
   flowData: prodGrant.flowData,
   tokenData: prodGrant.tokenData,
+  refreshTokens: {
+    kind: "file" as const,
+    credentials: memoryCredentials().store,
+    item: { service: `agentcli:${CLI_NAME}`, account: "https_id.example.com" },
+  },
 });
 
 const { login, logout, status, auth } = oauth({
@@ -136,6 +142,7 @@ const { login, logout, status, auth } = oauth({
   grant: (env) =>
     rfc8628({ clientId: "acme-cli", scope: "read write", metadata: endpointsAt(env[SERVER_ENV]) }),
   tokenEnv: TOKEN_ENV,
+  tokenStore: "file",
 });
 
 const MS_PER_S = 1000;

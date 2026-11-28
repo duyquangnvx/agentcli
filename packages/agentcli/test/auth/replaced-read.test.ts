@@ -39,7 +39,7 @@ test("a lock file another call replaces between every lstat and open fails a loc
   const store = openStore(
     prodStoreAt(dir),
     { unreadable, busy },
-    { clock: fakeClock().clock, signal: new AbortController().signal },
+    { clock: fakeClock().clock, signal: new AbortController().signal, log: () => undefined },
   );
   await expect(store.locked(async () => "taken")).rejects.toMatchObject({
     code: "TOKEN_STORE_BUSY",

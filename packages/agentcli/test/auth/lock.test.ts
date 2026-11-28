@@ -105,10 +105,15 @@ const steppedClock = () => {
 };
 
 const storeIn = (dir: string) =>
-  openStore(prodStoreAt(dir), { unreadable, busy }, { clock: fakeClock().clock, signal: never });
+  openStore(
+    prodStoreAt(dir),
+    { unreadable, busy },
+    { clock: fakeClock().clock, signal: never, log: () => undefined },
+  );
 
-const writeTokens = (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> =>
-  storeIn(dir).locked((writer) => writer.writeTokens(set));
+const writeTokens = async (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> => {
+  await storeIn(dir).locked((writer) => writer.writeTokens(set));
+};
 
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
   clock,

@@ -72,10 +72,11 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 
 ## Options
 
-- **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`. It may not declare `HOME`, `XDG_CONFIG_HOME` or the `tokenEnv` variable, which auth reads itself; `oauth()` throws naming the variable.
+- **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`. It may not declare `HOME`, `XDG_CONFIG_HOME`, `AGENTCLI_TOKEN_STORE` or the `tokenEnv` variable, which auth reads itself; `oauth()` throws naming the variable.
 - **`grant`**: a function from `env`'s parsed values to the Device Grant that signs in to that server, called once per call. A Device Grant whose `server` is not an `https://` URL, or `http://` on a loopback host, fails the call as `INTERNAL`.
 - **`tokenEnv`**: the variable that holds a token to use instead of the stored one, such as a personal access token in CI. It is declared on `auth` and `status`, so help lists it.
 - **`identify`**: optional, for a CLI that signs in as [several Accounts](#several-accounts) of one server. Without it, a server keeps one sign-in.
+- **`tokenStore`**: optional, [where refresh tokens are kept](#where-refresh-tokens-are-kept): `"credential-store"`, the OS credential store, by default, or `"file"`, the config folder.
 
 ## `rfc8628(options)`
 
@@ -167,7 +168,7 @@ Put `uses: { auth }` on each command that calls the API. Then `ctx.auth.env` hol
 - **`token()`** returns an access token to send. A stored token is refreshed with its refresh token, under the store's lock, when it is within 60 s of expiry. A token that lives for less than 2 minutes is refreshed halfway through its life instead. During `plan`, which may only read, `token()` returns the stored token as it is.
 - **`rejected(token)`** returns the error to throw when the API answered 401 to that token. If a refresh then stores a fresh token, the error is `TOKEN_REJECTED` (exit 4, retryable), and re-running the same call works. Otherwise it is `AUTH_REQUIRED` (exit 5), with the hint to run `login`. A token from `tokenEnv` always gives `AUTH_REQUIRED`, with a hint to fix the variable.
 
-Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
+Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
 
 ## `status` and `logout`
 
@@ -183,6 +184,23 @@ The tokens live in `<config folder>/auth/<server>/`, where the config folder is 
 With [`identify`](#several-accounts), each Account's sign-in and lock live in `<config folder>/auth/<server>/<account>/`, while a pending flow stays in `<server>/`. The account folder is named from the key: each UTF-8 byte of a character outside `a-z0-9-` is percent-encoded, `.` included, so `UCalice` becomes `%55%43alice` and no key can name `.`, `..` or a file of the server's folder. A name over 100 characters is shortened as a server's is. Each sign-in records its Account, and one recorded for a key whose folder is another is a damaged store. A link or file in place of `auth/`, the server's folder or the Account's makes that Account's store unreadable. A sign-in stored at `<server>/tokens.json` before the CLI gave `identify` is not read: sign in again.
 
 On Windows, the folder's `0700` and the files' `0600` modes have no effect. The store relies on the ACL of the user profile it sits in, which by default lets the user, SYSTEM and Administrators read it. An `XDG_CONFIG_HOME` outside the profile takes that folder's ACL instead.
+
+## Where refresh tokens are kept
+
+By default, each sign-in's refresh token lives in the OS credential store, and the rest of it, the access token and its expiry included, in `tokens.json` in the folder above. The kernel reaches the credential store through the tools the OS ships, with no native addon, and always passes the secret on the tool's stdin:
+
+| OS | Credential store | Tool |
+|---|---|---|
+| macOS | the login Keychain | `/usr/bin/security`; an item it creates is read back without an access dialog |
+| Linux | the Secret Service (GNOME Keyring, KWallet, KeePassXC) | `secret-tool`, from `libsecret-tools` on Debian and Ubuntu or `libsecret` on Fedora and Arch |
+| Windows | Credential Manager | Windows PowerShell 5.1, which ships with Windows |
+
+Each sign-in is one item, with service `agentcli:<name>` and account `<server>`, or `<server>/<key>` with [`identify`](#several-accounts), where `<server>` is the server's folder name, such as `agentcli:gh-agent` and `https_github.com`. A call reaches the credential store only when it refreshes the token, and `login` and `logout` do too, so most calls never do; on Windows each reach starts PowerShell, about 0.3 s.
+
+- **`AGENTCLI_TOKEN_STORE`**: `file` keeps new refresh tokens in `tokens.json` instead, as on a server with no Secret Service; `credential-store` overrides a CLI whose `tokenStore` is `"file"`. Any other value fails `ENV_INVALID`. A sign-in is always read from where it recorded its refresh token, so switching keeps existing sign-ins, and the next refresh or `login` writes to the place the variable picks.
+- **`TOKEN_STORE_UNAVAILABLE`** (exit 1): the credential store could not be reached, as with a locked keychain, no `secret-tool`, no session bus or a tool that did not answer within 10 s, or it refused a refresh token over its limit (2560 bytes on Windows). The message names the store and the reason, and the hint is to set `AGENTCLI_TOKEN_STORE=file` and run `login` again. Nothing falls back to a file on its own. `login` fails with it before storing anything, and the next `login` starts a new flow.
+- A sign-in whose item was removed from the credential store by hand fails `AUTH_REQUIRED` at its next refresh, as a refresh token the provider refused does, and is cleared.
+- `logout` reads the refresh token to revoke it, removes `tokens.json`, then the item. When the credential store cannot be reached, it logs so, revokes the access token instead, and still signs out; the item left behind is replaced by the next `login`.
 
 ## Writing a Device Grant
 

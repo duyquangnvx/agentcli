@@ -58,6 +58,7 @@ const setUp = async () => {
     env: z.object({}),
     grant: () => grantOf(script),
     tokenEnv: "ID_TOKEN",
+    tokenStore: "file",
   });
   const cli = createCli({
     name: "id",

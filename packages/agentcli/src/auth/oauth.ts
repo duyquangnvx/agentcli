@@ -11,24 +11,34 @@ import {
 } from "../index.ts";
 import { type Account, type Identify, signedInAs } from "./account.ts";
 import { type Auth, storedAuth } from "./auth.ts";
+import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
 import { type DeviceGrant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { type PickedServer, serverOf } from "./server.ts";
-import { configFolder, STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
+import {
+  configFolder,
+  STORE_UNREADABLE,
+  type StoreEnv,
+  storeAt,
+  storeUnavailable,
+  tokenStoreChoice,
+} from "./store-dir.ts";
 import { accountAt, readAccounts, readStore, type StoredAccount } from "./store.ts";
 
 /**
  * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `grant` gives the Device Grant that signs in to that server, called with `env`'s values on each call.
  * `tokenEnv` names the variable that holds a token to use instead of the stored one, such as `ACME_TOKEN`.
  * `identify`, for a CLI that signs in as several Accounts of one server, says which Account a token just issued signs in as; without it, a server keeps one Token Set.
+ * `tokenStore` is where refresh tokens are kept unless the Operator sets `AGENTCLI_TOKEN_STORE`: `credential-store`, the OS credential store, by default, or `file`, `tokens.json` in the config folder.
  */
 export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly env: E;
   readonly grant: (env: EnvOf<E>) => DeviceGrant<F, T>;
   readonly tokenEnv: string;
   readonly identify?: Identify<EnvOf<E>> | undefined;
+  readonly tokenStore?: TokenStoreKind | undefined;
 }
 
 export type { Auth } from "./auth.ts";
@@ -110,8 +120,9 @@ export function oauth<E extends z.ZodObject, F, T>({
   grant,
   tokenEnv,
   identify,
+  tokenStore = "credential-store",
 }: OAuthOptions<E, F, T>): OAuth<EnvOf<E>> {
-  const owned = [...Object.keys(ConfigDirEnv.shape), tokenEnv].filter((name) =>
+  const owned = [...Object.keys(ConfigDirEnv.shape), TOKEN_STORE_ENV, tokenEnv].filter((name) =>
     Object.hasOwn(env.shape, name),
   );
   if (owned.length > 0) {
@@ -122,7 +133,7 @@ export function oauth<E extends z.ZodObject, F, T>({
   const accounts = identify !== undefined;
   const server = defineResource({
     env,
-    uses: { configFolder },
+    uses: { configFolder, tokenStore: tokenStoreChoice(tokenStore) },
     create: (ctx): Picked<EnvOf<E>, F, T> => {
       const deviceGrant = grant(ctx.env);
       const signInServer = serverOf("oauth: the Device Grant's server", deviceGrant.server);
@@ -130,7 +141,7 @@ export function oauth<E extends z.ZodObject, F, T>({
         ...signInServer,
         grant: deviceGrant,
         env: ctx.env,
-        store: storeAt(ctx.configFolder, signInServer, deviceGrant),
+        store: storeAt(ctx.configFolder, signInServer, deviceGrant, ctx.tokenStore),
         ...(identify === undefined
           ? {}
           : { identify: (token, call) => identify(token, { ...call, env: ctx.env }) }),
@@ -223,15 +234,23 @@ export function oauth<E extends z.ZodObject, F, T>({
       };
       const account = await accountNow();
       const as = account === undefined ? "" : ` as ${account.key}`;
+      const at = account === undefined ? picked.store : accountAt(picked.store, account.key);
       const tokens = await storedAuth({
-        at: account === undefined ? picked.store : accountAt(picked.store, account.key),
+        at,
         grant: picked.grant,
         call: providerCall(ctx.fetch, (message, options) =>
           ctx.fail("AUTH_PROVIDER_INVALID", message, options),
         ),
         clock: ctx.clock,
         signal: ctx.signal,
+        log: (message) => ctx.log(message),
         fail: {
+          unavailable: (reason) =>
+            storeUnavailable(
+              (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
+              at,
+              reason,
+            ),
           signedOut: () =>
             ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signIn),
           signInAgain: () =>
