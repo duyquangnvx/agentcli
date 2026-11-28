@@ -109,6 +109,31 @@ test("after apply started the job, a check ignoring the signal past the grace en
   expect(r.stderr.split("\n").at(-1)).toMatch(/^\{"error":\{"code":"CANCELLED"/);
 });
 
+test("after apply started the job, the Cancel Grace running out on a TTY still ends with the way back", async () => {
+  vi.useFakeTimers();
+  let reached: () => void = () => undefined;
+  const checking = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const cli = startsJob({
+    output: z.string(),
+    run: () => {
+      reached();
+      return new Promise<never>(() => undefined);
+    },
+  });
+  const cancel = new AbortController();
+  const call = cli.run(["start"], { signal: cancel.signal, isTTY: true });
+  await checking;
+  cancel.abort("SIGINT");
+  await vi.advanceTimersByTimeAsync(2000);
+  const r = await call;
+  expect([r.exitCode, r.stdout]).toEqual([130, ""]);
+  expect(r.stderr).toBe(
+    `error [CANCELLED]: "x start" was cancelled by SIGINT after it started a job.\n  hint: ${BACK}`,
+  );
+});
+
 test("a write job's status run never sees wait", async () => {
   const clock = fakeClock();
   const seen: unknown[] = [];

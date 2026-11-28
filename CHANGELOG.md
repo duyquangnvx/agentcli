@@ -12,6 +12,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Fixed
 
 - `update` after `npm i -g` put back an older version than the one `skills.json` records no longer lists the recorded version's Skills as replaced in `--dry-run`: it syncs none, as the real run always did.
+- When the Cancel Grace runs out before a call started a job, `onRunEnd`'s `CANCELLED` message names the command, as `"x hang" was cancelled by SIGTERM.`, as it does for a call that ends on its own after a signal, instead of only the CLI's name.
 
 ## v0.5.0 (2026-11-27)
 
