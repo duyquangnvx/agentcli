@@ -209,14 +209,17 @@ export function loopbackLogin<F, T>(
     store.locked(async (writer): Promise<Found> => {
       if (await store.isSignedIn()) return signedIn;
       const current = await store.loopback();
-      if (current !== null && !expired(current)) {
-        return current.outcome === undefined
-          ? { kind: "pending", flow: current }
-          : { kind: "finished", flow: current };
+      if (current === null) {
+        const flow = await launched();
+        await writer.writeLoopback(flow);
+        return { kind: "started", flow };
       }
-      const flow = await launched();
-      await writer.writeLoopback(flow);
-      return { kind: "started", flow };
+      if (current.outcome !== undefined) return { kind: "finished", flow: current };
+      if (expired(current)) {
+        await writer.clearLoopback();
+        throw timedOut();
+      }
+      return { kind: "pending", flow: current };
     });
 
   const opened = async (flow: LoopbackFlow): Promise<void> => {
@@ -230,7 +233,9 @@ export function loopbackLogin<F, T>(
     }
   };
 
-  const ended = async (flow: LoopbackFlow): Promise<never> => {
+  const ended = async (flow: LoopbackFlow): Promise<LoopbackSettled> => {
+    const current = await store.loopback();
+    if (current?.id === flow.id && current.outcome !== undefined) return report(current);
     await store.locked(async (writer) => {
       const current = await store.loopback();
       if (current?.id === flow.id && current.outcome === undefined) await writer.clearLoopback();
@@ -256,7 +261,7 @@ export function loopbackLogin<F, T>(
   const planned = async (): Promise<"start" | "poll" | "signed-in"> => {
     if (await store.isSignedIn()) return "signed-in";
     const flow = await store.loopback();
-    return flow === null || expired(flow) ? "start" : "poll";
+    return flow === null ? "start" : "poll";
   };
 
   const settle = async (): Promise<LoopbackSettled> => {

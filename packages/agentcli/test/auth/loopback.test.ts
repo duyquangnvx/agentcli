@@ -127,10 +127,14 @@ describe("login with a Loopback Grant", () => {
     expect(done.error?.hint).toContain("machine running the CLI");
   });
 
-  it("starts a new flow once the stored one expired, and the replaced listener stops listening", async () => {
-    const { run, time, provider, browse, listeners } = await setUp();
+  it("fails AUTH_TIMEOUT once for a flow that expired without an outcome, then starts a new one, and the expired flow's listener stops listening", async () => {
+    const { run, time, provider, browse, listeners, storeDir } = await setUp();
     const first = await run();
     time.pass(LOOPBACK_FLOW_MS);
+
+    const timedOut = await run();
+    expect(timedOut.error?.code).toBe("AUTH_TIMEOUT");
+    expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
 
     const second = await run();
     expect(pendingUrl(second.data)).not.toBe(pendingUrl(first.data));
@@ -142,6 +146,29 @@ describe("login with a Loopback Grant", () => {
 
     await browse(provider.consent(pendingUrl(second.data)));
     expect((await run()).data).toEqual({ state: "signed-in" });
+  });
+
+  it("reports the failure an expired flow recorded once, then starts a new flow", async () => {
+    const { run, time, provider, browse } = await setUp();
+    const first = await run();
+    await browse(provider.consent(pendingUrl(first.data), { deny: true }));
+    time.pass(LOOPBACK_FLOW_MS);
+
+    expect((await run()).error?.code).toBe("LOGIN_DENIED");
+    expect((await run()).data).toMatchObject({ state: "pending" });
+  });
+
+  it("reports the Account an expired flow signed in as", async () => {
+    const { run, time, provider, browse } = await setUp(loopbackAccountsCli);
+    loopbackIdentities.set(codeAccessOf(1), { key: "UCalice", label: "Alice's Channel" });
+    const started = await run();
+    await browse(provider.consent(pendingUrl(started.data)));
+    time.pass(LOOPBACK_FLOW_MS);
+
+    expect((await run()).data).toEqual({
+      state: "signed-in",
+      account: { key: "UCalice", label: "Alice's Channel" },
+    });
   });
 
   it("stops the listener when logout clears the pending flow", async () => {
