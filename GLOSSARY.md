@@ -109,7 +109,7 @@ How one provider's browser sign-in is spoken on the wire: the authorization URL 
 _Avoid_: browser flow, PKCE flow, redirect flow
 
 **Account**:
-One identity a CLI signs in as on one server, such as one YouTube Channel, named by what the provider says it signed in as. A command that changes an Account's data names that Account as its Target.
+One identity a CLI signs in as on one server, such as one YouTube Channel, named by its key, what the provider says it signed in as, or by its label, what a person reads. A command that changes an Account's data names that Account as its Target.
 _Avoid_: profile, user, identity
 
 **Skill**:
