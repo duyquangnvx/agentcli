@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { Resource } from "../index.ts";
 import type { Account } from "./account.ts";
-import type { DeviceGrant, ProviderCall } from "./grant.ts";
+import type { Grant, ProviderCall } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
 
 /** The sign-in server one call acts on: its origin, and the store folder its origin names. */
@@ -84,7 +84,7 @@ export function serverOf(what: string, url: string): Server {
 
 /** A server picked for one call, with its Device Grant, where its store is, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
 export interface PickedServer<F, T> extends Server {
-  readonly grant: DeviceGrant<F, T>;
+  readonly grant: Grant<F, T>;
   readonly store: StoreAt<F, T>;
   readonly identify?: ((token: string, call: ProviderCall) => Promise<Account>) | undefined;
 }

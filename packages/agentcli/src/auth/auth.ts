@@ -1,6 +1,6 @@
 import { CliError, type Clock } from "../index.ts";
 import type { Account } from "./account.ts";
-import { checkGrant, type DeviceGrant, type ProviderCall, type Refresh } from "./grant.ts";
+import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./grant.ts";
 import {
   type IssuedSet,
   openStore,
@@ -43,7 +43,7 @@ interface AuthFailures {
 
 export interface StoredAuthOptions<F, T> {
   readonly at: StoreAt<F, T>;
-  readonly grant: DeviceGrant<F, T>;
+  readonly grant: Grant<F, T>;
   readonly call: ProviderCall;
   readonly clock: Clock;
   readonly signal: AbortSignal;
@@ -66,7 +66,7 @@ export async function storedAuth<F, T>({
   log,
   fail,
 }: StoredAuthOptions<F, T>): Promise<Tokens> {
-  const checkedGrant = checkGrant(grant, call, clock);
+  const checkedGrant = checkRefresh(grant, call, clock);
   const store = openStore(at, fail, { clock, signal, log });
   type Stored = StoredSet<T>;
   type Writer = StoreWriter<F, T>;

@@ -32,6 +32,7 @@ import { ServerUrl } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
+const LOOPBACK_FILE = "loopback.json";
 
 /** Where refresh tokens go: `kind` is where a new one is written, and `item` is the Token Set's item in the credential store, where one recorded there is read from. */
 export interface RefreshTokens {
@@ -58,6 +59,52 @@ export interface StoreAt<F, T> {
 export interface StoredFlow<F> extends DeviceFlow<F> {
   readonly signedInAs?: Account | undefined;
 }
+
+/** What the listener of a Loopback Grant's flow recorded: the sign-in it stored, or the failure that ended it, as the error the call reporting it fails with. */
+export type LoopbackOutcome =
+  | { readonly kind: "signed-in"; readonly account?: Account | undefined }
+  | {
+      readonly kind: "failed";
+      readonly code: string;
+      readonly message: string;
+      readonly hint?: string | undefined;
+      readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
+    };
+
+/** A Loopback Grant's pending flow as its server's folder keeps it: `id` is unique to each flow started, `expiresAt` is in epoch milliseconds, and `outcome` is set once its listener finished. */
+export interface LoopbackFlow {
+  readonly id: string;
+  readonly authorizationUrl: string;
+  readonly expiresAt: number;
+  readonly outcome?: LoopbackOutcome | undefined;
+}
+
+const Outcome: z.ZodType<LoopbackOutcome> = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("signed-in"), account: AccountSchema.optional() }),
+  z.object({
+    kind: z.literal("failed"),
+    code: z.string().min(1),
+    message: z.string(),
+    hint: z.string().optional(),
+    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  }),
+]);
+
+const loopbackFile = (origin: string): z.ZodType<LoopbackFlow> =>
+  z
+    .object({
+      server: z.literal(origin),
+      id: z.string().min(1),
+      authorizationUrl: ServerUrl,
+      expiresAt: EpochMs,
+      outcome: Outcome.optional(),
+    })
+    .transform((file): LoopbackFlow => ({
+      id: file.id,
+      authorizationUrl: file.authorizationUrl,
+      expiresAt: file.expiresAt,
+      ...(file.outcome === undefined ? {} : { outcome: file.outcome }),
+    }));
 
 type HeldRefreshToken =
   | { readonly in: "file"; readonly token: string }
@@ -199,6 +246,8 @@ export interface StoreWriter<F, T> {
   clearTokens(): Promise<string | null>;
   writeDevice(flow: StoredFlow<F>): Promise<void>;
   clearDevice(): Promise<string | null>;
+  writeLoopback(flow: LoopbackFlow): Promise<void>;
+  clearLoopback(): Promise<string | null>;
 }
 
 /** The store as it stands, read without throwing. */
@@ -206,6 +255,7 @@ interface StoreInspection<F, T> {
   readonly folder: StoreFolder;
   readonly tokens: StoreFile<StoredSet<T>>;
   readonly device: StoreFile<StoredFlow<F>>;
+  readonly loopback: StoreFile<LoopbackFlow>;
   readonly lockDamaged: boolean;
 }
 
@@ -215,6 +265,7 @@ export interface StoreReader<F, T> {
   tokens(): Promise<StoredSet<T> | null>;
   /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
   device(): Promise<StoredFlow<F> | null>;
+  loopback(): Promise<LoopbackFlow | null>;
   mayHoldTokens(): Promise<boolean>;
   inspect(): Promise<StoreInspection<F, T>>;
 }
@@ -243,6 +294,7 @@ export function readStore<F, T>(
 ): StoreReader<F, T> {
   const tokenSet = tokenFile(origin, tokenData, accountOf(accountKey));
   const deviceFlow = deviceFile(origin, flowData);
+  const loopbackFlow = loopbackFile(origin);
   const read = <V>(name: string, schema: z.ZodType<V>): Promise<V | null> =>
     unlessBusy(busy, async () => {
       const file = await inspectFile(dir, root, name, schema);
@@ -252,6 +304,7 @@ export function readStore<F, T>(
   return {
     tokens: () => read(TOKENS_FILE, tokenSet),
     device: () => read(DEVICE_FILE, deviceFlow),
+    loopback: () => read(LOOPBACK_FILE, loopbackFlow),
     mayHoldTokens: async () =>
       !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: () =>
@@ -261,6 +314,7 @@ export function readStore<F, T>(
           folder,
           tokens: await inspectFile(dir, root, TOKENS_FILE, tokenSet),
           device: await inspectFile(dir, root, DEVICE_FILE, deviceFlow),
+          loopback: await inspectFile(dir, root, LOOPBACK_FILE, loopbackFlow),
           lockDamaged: folder === "folder" && (await lockDamaged(dir)),
         };
       }),
@@ -421,6 +475,8 @@ export function openStore<F, T>(
       clearTokens: () => held(clearTokens),
       writeDevice: (flow) => held(() => write(DEVICE_FILE, flow)),
       clearDevice: () => held(() => clear(DEVICE_FILE)),
+      writeLoopback: (flow) => held(() => write(LOOPBACK_FILE, flow)),
+      clearLoopback: () => held(() => clear(LOOPBACK_FILE)),
     };
   };
   return {

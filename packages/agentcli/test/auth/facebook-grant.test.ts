@@ -63,6 +63,7 @@ const facebook = (
     return response.json().catch(() => undefined);
   };
   return {
+    kind: "device",
     server: GRAPH,
     flowData: FlowData,
     tokenData: TokenData,

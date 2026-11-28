@@ -540,6 +540,7 @@ test("inspect reads a store whose folder's parent is a file as absent, without t
     folder: "absent",
     tokens: { kind: "absent" },
     device: { kind: "absent" },
+    loopback: { kind: "absent" },
     lockDamaged: false,
   });
 });

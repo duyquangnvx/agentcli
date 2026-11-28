@@ -13,7 +13,7 @@ import { type Account, type Identify, signedInAs } from "./account.ts";
 import { type Auth, storedAuth } from "./auth.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
-import { type DeviceGrant, providerCall } from "./grant.ts";
+import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { type PickedServer, serverOf } from "./server.ts";
@@ -35,7 +35,7 @@ import { accountAt, readAccounts, readStore, type StoredAccount } from "./store.
  */
 export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly env: E;
-  readonly grant: (env: EnvOf<E>) => DeviceGrant<F, T>;
+  readonly grant: (env: EnvOf<E>) => Grant<F, T>;
   readonly tokenEnv: string;
   readonly identify?: Identify<EnvOf<E>> | undefined;
   readonly tokenStore?: TokenStoreKind | undefined;

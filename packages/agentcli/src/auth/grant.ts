@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CliError, CliErrorOptions, Clock, CtxFetch } from "../index.ts";
 import { detailsOwning, unavailableError } from "../internal/errors.ts";
 import { PROVIDER_INVALID, PROVIDER_UNAVAILABLE } from "./errors.ts";
-import { ServerUrl } from "./server.ts";
+import { assertServerUrl, ServerUrl } from "./server.ts";
 
 const MS_PER_S = 1000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -89,6 +89,7 @@ export type RefreshAnswer<T> =
 
 /** How one provider's device sign-in is spoken on the wire: `server`'s origin names the store folder and is recorded in each file, and `flowData` and `tokenData` validate the Device Grant's own data read back from it. Each method's contract is in docs/reference/auth.md. */
 export interface DeviceGrant<F, T> {
+  readonly kind: "device";
   readonly server: string;
   readonly flowData: z.ZodType<F>;
   readonly tokenData: z.ZodType<T>;
@@ -97,6 +98,34 @@ export interface DeviceGrant<F, T> {
   refresh?(call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>>;
   revocation?(set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined;
 }
+
+/** What a Loopback Grant puts in the authorization URL: where the provider redirects to, the `state` it sends back, and the PKCE `S256` challenge (RFC 7636). */
+export interface AuthorizationRequest {
+  readonly redirectUri: string;
+  readonly state: string;
+  readonly codeChallenge: string;
+}
+
+/** What a Loopback Grant exchanges for tokens: the code the redirect brought, the PKCE verifier whose challenge the authorization URL sent, and the same redirect URI. */
+export interface AuthorizationCode {
+  readonly code: string;
+  readonly codeVerifier: string;
+  readonly redirectUri: string;
+}
+
+/** How one provider's browser sign-in is spoken on the wire: `server`'s origin names the store folder and is recorded in each file, and `tokenData` validates the Loopback Grant's own data read back from it. Each method's contract is in docs/reference/auth.md. */
+export interface LoopbackGrant<T> {
+  readonly kind: "loopback";
+  readonly server: string;
+  readonly tokenData: z.ZodType<T>;
+  authorizationUrl(request: AuthorizationRequest): string;
+  exchange(call: ProviderCall, code: AuthorizationCode): Promise<IssuedTokens<T>>;
+  refresh?(call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>>;
+  revocation?(set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined;
+}
+
+/** How one provider's sign-in is spoken on the wire: a Device Grant or a Loopback Grant. */
+export type Grant<F, T> = DeviceGrant<F, T> | LoopbackGrant<T>;
 
 export const EpochMs: z.ZodNumber = z.number().int().min(-MAX_DATE_MS).max(MAX_DATE_MS);
 
@@ -124,11 +153,19 @@ type KernelRefreshAnswer<T> =
 
 export type Refresh<T> = (afterRejection: boolean) => Promise<KernelRefreshAnswer<T>>;
 
-export interface CheckedGrant<F, T> {
-  start(): Promise<DeviceFlow<F>>;
-  poll(flow: DeviceFlow<F>, timeoutMs: number): Promise<KernelPollAnswer<T>>;
+export interface CheckedRefresh<T> {
   readonly refreshes: boolean;
   refresher(set: TokenSet<T>): Refresh<T> | undefined;
+}
+
+export interface CheckedGrant<F, T> extends CheckedRefresh<T> {
+  start(): Promise<DeviceFlow<F>>;
+  poll(flow: DeviceFlow<F>, timeoutMs: number): Promise<KernelPollAnswer<T>>;
+}
+
+export interface CheckedLoopback<T> extends CheckedRefresh<T> {
+  authorizationUrl(request: AuthorizationRequest): string;
+  exchange(code: AuthorizationCode): Promise<TokenSet<T>>;
 }
 
 export const providerCall = (
@@ -155,11 +192,14 @@ export const slowedDown = <F>(flow: DeviceFlow<F>): DeviceFlow<F> => ({
   interval: flow.interval + SLOW_DOWN_S,
 });
 
-export function checkGrant<F, T>(
-  grant: DeviceGrant<F, T>,
-  call: ProviderCall,
-  clock: Clock,
-): CheckedGrant<F, T> {
+interface Checks<T> {
+  readonly checked: <V>(schema: z.ZodType<V>, value: unknown) => V;
+  readonly timeIn: (seconds: number) => number;
+  readonly setOf: (tokens: IssuedTokens<T>) => TokenSet<T>;
+  readonly refresh: CheckedRefresh<T>;
+}
+
+function checksOf<F, T>(grant: Grant<F, T>, call: ProviderCall, clock: Clock): Checks<T> {
   const timeIn = (seconds: number): number => {
     const at = Math.round(clock.now() + seconds * MS_PER_S);
     if (!Number.isFinite(at) || Math.abs(at) > MAX_DATE_MS) throw call.invalid();
@@ -172,7 +212,7 @@ export function checkGrant<F, T>(
   };
   const setOf = (
     tokens: IssuedTokens<T>,
-    afterRejection: boolean,
+    afterRejection = false,
     previousRefreshToken?: string,
   ): TokenSet<T> => {
     const issued = checked(Issued, tokens);
@@ -188,7 +228,38 @@ export function checkGrant<F, T>(
       data,
     };
   };
+  const refresh: CheckedRefresh<T> = {
+    refreshes: grant.refresh !== undefined,
+    refresher: (set) => {
+      const { refreshToken } = set;
+      const refreshOf = grant.refresh?.bind(grant);
+      if (refreshOf === undefined || refreshToken === undefined) return undefined;
+      return async (afterRejection) => {
+        const answer = await refreshOf(call, set);
+        return answer.kind === "refreshed"
+          ? { kind: "refreshed", set: setOf(answer.tokens, afterRejection, refreshToken) }
+          : answer;
+      };
+    },
+  };
+  return { checked, timeIn, setOf, refresh };
+}
+
+/** A Grant's refresh, its answers checked against the invariants no Grant may break. */
+export const checkRefresh = <F, T>(
+  grant: Grant<F, T>,
+  call: ProviderCall,
+  clock: Clock,
+): CheckedRefresh<T> => checksOf(grant, call, clock).refresh;
+
+export function checkGrant<F, T>(
+  grant: DeviceGrant<F, T>,
+  call: ProviderCall,
+  clock: Clock,
+): CheckedGrant<F, T> {
+  const { checked, timeIn, setOf, refresh } = checksOf(grant, call, clock);
   return {
+    ...refresh,
     start: async () => {
       const started = await grant.start(call);
       const flow = checked(Started, started);
@@ -206,21 +277,24 @@ export function checkGrant<F, T>(
     },
     poll: async (flow, timeoutMs) => {
       const answer = await grant.poll(call, flow, timeoutMs);
-      return answer.kind === "approved"
-        ? { kind: "approved", set: setOf(answer.tokens, false) }
-        : answer;
+      return answer.kind === "approved" ? { kind: "approved", set: setOf(answer.tokens) } : answer;
     },
-    refreshes: grant.refresh !== undefined,
-    refresher: (set) => {
-      const { refresh } = grant;
-      const { refreshToken } = set;
-      if (refresh === undefined || refreshToken === undefined) return undefined;
-      return async (afterRejection) => {
-        const answer = await refresh.call(grant, call, set);
-        return answer.kind === "refreshed"
-          ? { kind: "refreshed", set: setOf(answer.tokens, afterRejection, refreshToken) }
-          : answer;
-      };
+  };
+}
+
+export function checkLoopback<T>(
+  grant: LoopbackGrant<T>,
+  call: ProviderCall,
+  clock: Clock,
+): CheckedLoopback<T> {
+  const { setOf, refresh } = checksOf(grant, call, clock);
+  return {
+    ...refresh,
+    authorizationUrl: (request) => {
+      const url = grant.authorizationUrl(request);
+      assertServerUrl("The Loopback Grant's authorization URL", url);
+      return url;
     },
+    exchange: async (code) => setOf(await grant.exchange(call, code)),
   };
 }

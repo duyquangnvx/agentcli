@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0029
 ---
+
+Amended by [ADR 0029](0029-a-grant-is-a-device-grant-or-a-loopback-grant.md): a Grant is a Device Grant or a Loopback Grant.
 
 # The device sign-in is a Device Grant the CLI passes in
 

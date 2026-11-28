@@ -19,6 +19,7 @@ interface Script {
 }
 
 const grantOf = (script: Script): DeviceGrant<object, object> => ({
+  kind: "device",
   server: SERVER,
   flowData: z.object({}),
   tokenData: z.object({}),

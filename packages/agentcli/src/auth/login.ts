@@ -1,44 +1,54 @@
 import { z } from "zod";
 
-import {
-  type CliError,
-  type Command,
-  type Context,
-  DEFAULT_WAIT_S,
-  defineCommand,
-} from "../index.ts";
+import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
 import { type Account, AccountSchema } from "./account.ts";
-import { AUTH_ERRORS, LOGIN_CANCELLED, LOGIN_DENIED, STORE_BUSY } from "./errors.ts";
+import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
 import {
   checkGrant,
+  type DeviceGrant,
   type KernelPollAnswer,
+  type LoopbackGrant,
   providerCall,
   slowedDown,
   type TokenSet,
 } from "./grant.ts";
-import type { PickedServer, ServerResource } from "./server.ts";
+import { loopbackHost } from "./loopback-host.ts";
+import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
+import type { ServerResource } from "./server.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
-import { accountAt, openStore, type StoredFlow, type StoreWriter } from "./store.ts";
+import {
+  accountAt,
+  type LoopbackFlow,
+  openStore,
+  type StoredFlow,
+  type StoreWriter,
+} from "./store.ts";
 
 const MS_PER_S = 1000;
-/** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
-const POLL_TIMEOUT_MS = 30_000;
 
-const LOGIN_ERRORS = {
+const LOGIN_ERRORS: LoginErrors = {
   TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
   TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
   TOKEN_STORE_UNAVAILABLE: AUTH_ERRORS.TOKEN_STORE_UNAVAILABLE,
   AUTH_PROVIDER_INVALID: AUTH_ERRORS.AUTH_PROVIDER_INVALID,
-  LOGIN_DENIED,
-  LOGIN_CANCELLED,
-} as const;
-type LoginErrors = typeof LOGIN_ERRORS;
+  ...LOGIN_ONLY_ERRORS,
+};
+/** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
+const POLL_TIMEOUT_MS = 30_000;
 
 interface Plan {
-  readonly step: "start" | "poll" | "signed-in";
+  readonly step: "start" | "poll" | "signed-in" | "listen";
 }
 
-const Login = z.discriminatedUnion("state", [
+const AccountOutput = z
+  .object({
+    key: z.string().describe("What --account names it by"),
+    label: z.string().describe("What the provider calls it, for a person to read"),
+  })
+  .optional()
+  .describe("The Account signed in as, on a CLI that signs in as several");
+
+const Login = z.union([
   z.object({
     state: z.literal("pending"),
     userCode: z.string().describe("The code the Operator enters at verificationUri"),
@@ -54,15 +64,21 @@ const Login = z.discriminatedUnion("state", [
       .describe("How to run the next call: in the same environment, so it polls the same server"),
   }),
   z.object({
-    state: z.literal("signed-in"),
-    account: z
-      .object({
-        key: z.string().describe("What --account names it by"),
-        label: z.string().describe("What the provider calls it, for a person to read"),
-      })
-      .optional()
-      .describe("The Account signed in as, on a CLI that signs in as several"),
+    state: z.literal("pending"),
+    authorizationUrl: z
+      .string()
+      .describe(
+        "Where the Operator signs in, in a browser on the machine running the CLI, which the provider redirects back to",
+      ),
+    expiresAt: z.string().describe("When the sign-in expires, as ISO 8601"),
+    server: z.string().describe("The origin of the sign-in server this flow is with"),
+    hint: z
+      .string()
+      .describe(
+        "How to run the next call: in the same environment, so it waits on the same server",
+      ),
   }),
+  z.object({ state: z.literal("signed-in"), account: AccountOutput }),
 ]);
 type Login = z.input<typeof Login>;
 
@@ -125,12 +141,12 @@ export function loginCommand<F, T>({
     serverVariables.length === 0
       ? "Run next in the same environment as this call."
       : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
-  type Ctx = Context<LoginErrors> & { readonly server: PickedServer<F, T> };
+  type Ctx = LoopbackContext<F, T>;
   type Flow = StoredFlow<F>;
   type Writer = StoreWriter<F, T>;
   const signOut = { run: { command: logout, input: {} } };
 
-  const store = (ctx: Ctx) => {
+  const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
     const unavailableAt = (at: typeof ctx.server.store) => (reason: string) =>
@@ -156,7 +172,6 @@ export function loginCommand<F, T>({
     const call = providerCall(ctx.fetch, (message, options) =>
       ctx.fail("AUTH_PROVIDER_INVALID", message, options),
     );
-    const checkedGrant = checkGrant(ctx.server.grant, call, ctx.clock);
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
     const isSignedIn = async (): Promise<boolean> =>
@@ -180,12 +195,15 @@ export function loginCommand<F, T>({
       ...tokenStore,
       call,
       identify,
-      checkedGrant,
       expired,
       open,
       isSignedIn,
       accountStore,
     };
+  };
+  const store = (ctx: Ctx, grant: DeviceGrant<F, T>) => {
+    const base = baseStore(ctx);
+    return { ...base, checkedGrant: checkGrant(grant, base.call, ctx.clock) };
   };
   type Store = ReturnType<typeof store>;
 
@@ -408,22 +426,60 @@ export function loginCommand<F, T>({
     }
   };
 
+  const loopbackOf = (ctx: Ctx, grant: LoopbackGrant<T>) =>
+    loopbackLogin(ctx, grant, baseStore(ctx));
+
+  const listened = async (ctx: Ctx, grant: LoopbackGrant<T>, id: string): Promise<Login> => {
+    const outcome = await loopbackOf(ctx, grant).listen(id);
+    if (outcome === null) {
+      throw ctx.fail("LOGIN_CANCELLED", "The listener ended without a redirect that signed in.", {
+        hint: "Run login again only if the Operator wants to sign in.",
+      });
+    }
+    if (outcome.kind === "failed") throw ctx.fail("LOGIN_LISTENER_FAILED", outcome.message);
+    return signedInOutput({ kind: "signed-in", account: outcome.account });
+  };
+
+  const loopbackPendingOf = (flow: LoopbackFlow, server: string): Login => ({
+    state: "pending",
+    authorizationUrl: flow.authorizationUrl,
+    expiresAt: new Date(flow.expiresAt).toISOString(),
+    server,
+    hint: sameEnvironment,
+  });
+
   return defineCommand({
     description:
-      "Sign in through the provider's device flow: the first call returns a code for the Operator to enter, and the call its next names waits for their approval.",
+      "Sign in at the provider: the first call returns where the Operator signs in, a code to enter or a URL to open in a browser, and the call its next names waits for them to finish.",
     effect: "write",
     input: z.object({}),
     output: Login,
-    uses: { server },
+    uses: { server, loopback: loopbackHost },
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
-      const s = store(ctx);
+      const { grant } = ctx.server;
+      if (grant.kind === "loopback") {
+        if (ctx.loopback.listeningFor !== undefined) return { step: "listen" };
+        return { step: await loopbackOf(ctx, grant).planned() };
+      }
+      const s = store(ctx, grant);
       if (await s.isSignedIn()) return { step: "signed-in" };
       const flow = await s.device();
       return { step: flow === null || !s.open(flow) ? "start" : "poll" };
     },
     apply: async ({ step }, ctx) => {
-      const s = store(ctx);
+      const { grant } = ctx.server;
+      if (grant.kind === "loopback") {
+        const { listeningFor } = ctx.loopback;
+        if (step === "listen" && listeningFor !== undefined) {
+          return listened(ctx, grant, listeningFor);
+        }
+        const settled = await loopbackOf(ctx, grant).settle();
+        return settled.kind === "signed-in"
+          ? signedInOutput(settled)
+          : ctx.again(loopbackPendingOf(settled.flow, ctx.server.origin));
+      }
+      const s = store(ctx, grant);
       if (await s.isSignedIn()) return signedInOutput(signedIn);
       // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
       const flow = step === "start" ? null : await s.device();

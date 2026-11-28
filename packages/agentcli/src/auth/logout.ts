@@ -163,12 +163,12 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
       const key = await keyOf(ctx, input);
       const named = key === undefined ? {} : { account: key };
       const store = storeOf(ctx, key);
-      const { folder, tokens, device, lockDamaged } = await store.inspect();
+      const { folder, tokens, device, loopback, lockDamaged } = await store.inspect();
       if (folder !== "folder") return { ...named, revoke: false, clear: folder === "other" };
       return {
         ...named,
         revoke: (await revocationIn(ctx, store, tokens, device)) !== undefined,
-        clear: stored(tokens) || stored(device) || lockDamaged,
+        clear: stored(tokens) || stored(device) || stored(loopback) || lockDamaged,
       };
     },
     apply: async ({ account }, ctx): Promise<Logout> => {
@@ -182,12 +182,16 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
       for (const path of await store.repair()) movedAside(path);
       if (folder === "other") return { revoked: false, cleared: true };
       return store.locked(async (writer) => {
-        const { tokens, device } = await store.inspect();
+        const { tokens, device, loopback } = await store.inspect();
         const revocation = await revocationIn(ctx, store, tokens, device);
         const revoked = revocation === undefined ? false : await revoke(ctx, revocation);
         movedAside(await writer.clearTokens());
         movedAside(await writer.clearDevice());
-        return { revoked, cleared: stored(tokens) || stored(device) || lockDamaged };
+        movedAside(await writer.clearLoopback());
+        return {
+          revoked,
+          cleared: stored(tokens) || stored(device) || stored(loopback) || lockDamaged,
+        };
       });
     },
   });

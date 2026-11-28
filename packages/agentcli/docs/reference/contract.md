@@ -109,6 +109,8 @@ These are the codes the framework raises for every command, and the codes the su
 | `ACCOUNT_WITH_TOKEN` | 2 | `auth`, with identify | --account was given while the token variable is set: that token decides the Account, so drop --account or unset the variable. |
 | `LOGIN_DENIED` | 1 | `login` | The Operator denied the sign-in at the provider; tell them, and run login again only if they ask. |
 | `LOGIN_CANCELLED` | 1 | `login` | The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in. |
+| `AUTH_TIMEOUT` | 1 | `login` | The browser sign-in was not finished before its flow expired, or its redirect never reached the listener on the machine running the CLI; run login again, and open its URL in a browser on that machine. |
+| `LOGIN_LISTENER_FAILED` | 1 | `login` | The listener that waits for the browser's redirect on 127.0.0.1 could not start or stopped without an outcome; the message says why. |
 | `NPM_FAILED` | 1 | `setup`, `update` | npm exited non-zero, was stopped by a signal, or printed no single absolute global prefix; details hold its arguments and its stderr or stdout. |
 | `PACKAGE_NOT_FOUND` | 1 | `setup`, `update` | The registry has no such package; details name the package and the registry. |
 | `WRITE_DENIED` | 5 | `setup`, `update` | The filesystem denied access to the npm prefix, the package's own files, a Skill's folders or skills.json. |

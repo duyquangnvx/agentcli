@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { type CliError, ConfigDirEnv, configDir, defineResource, type Resource } from "../index.ts";
 import { TOKEN_STORE_ENV, TokenStoreKind } from "./credential-store.ts";
-import type { DeviceGrant } from "./grant.ts";
+import type { Grant } from "./grant.ts";
 import { credentialStore } from "./os-credentials.ts";
 import type { Server } from "./server.ts";
 import type { RefreshTokens, StoreAt } from "./store.ts";
@@ -52,16 +52,18 @@ export const tokenStoreChoice = (
     }),
   });
 
+const NO_DEVICE_FLOW = z.never();
+
 export const storeAt = <F, T>(
   folder: string,
   server: Server,
-  grant: DeviceGrant<F, T>,
+  grant: Grant<F, T>,
   { kind, credentials, service }: TokenStoreChoice,
 ): StoreAt<F, T> => ({
   dir: join(folder, "auth", server.folder),
   root: join(folder, "auth"),
   origin: server.origin,
-  flowData: grant.flowData,
+  flowData: grant.kind === "device" ? grant.flowData : NO_DEVICE_FLOW,
   tokenData: grant.tokenData,
   refreshTokens: { kind, credentials, item: { service, account: server.folder } },
 });

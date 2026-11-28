@@ -1,6 +1,6 @@
 ---
 title: auth
-description: Sign a CLI in to an OAuth API with the device flow, and send the stored token from commands.
+description: Sign a CLI in to an OAuth API with the device flow or a browser redirect, and send the stored token from commands.
 type: reference
 version: 0.3.x
 prerequisites: [index]
@@ -9,7 +9,7 @@ related: [define-command, define-resource, contract]
 
 # auth
 
-`oauth(options)` from `@duyquangnvx/agentcli/auth` returns three commands, `login`, `logout` and `status`, plus a Resource, `auth`, for an API that signs in with a device flow. `rfc8628(...)` is the Device Grant for the OAuth 2.0 device flow (RFC 8628); a provider whose device flow speaks another wire format gets a [Device Grant of its own](#writing-a-device-grant). An agent runs `login` and shows the Operator a code. The Operator approves it in a browser. After that, every command that uses `auth` sends a token that is kept fresh automatically. No client secret is involved. This page assumes the [setup](../index.md#install).
+`oauth(options)` from `@duyquangnvx/agentcli/auth` returns three commands, `login`, `logout` and `status`, plus a Resource, `auth`, for an API that signs in with OAuth. How `login` signs in is the Grant's: `rfc8628(...)` is the Device Grant for the OAuth 2.0 device flow (RFC 8628), and [`rfc8252(...)`](#rfc8252options) the Loopback Grant for a browser redirect to `127.0.0.1` (RFC 8252), for a provider that grants the scopes a CLI needs only that way, as Google does for most of YouTube, Gmail and Drive. A provider whose device flow speaks another wire format gets a [Device Grant of its own](#writing-a-device-grant). An agent runs `login` and shows the Operator a code. The Operator approves it in a browser. After that, every command that uses `auth` sends a token that is kept fresh automatically. No client secret is involved. This page assumes the [setup](../index.md#install).
 
 ```ts
 // github.ts
@@ -73,7 +73,7 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 ## Options
 
 - **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`. It may not declare `HOME`, `XDG_CONFIG_HOME`, `AGENTCLI_TOKEN_STORE` or the `tokenEnv` variable, which auth reads itself; `oauth()` throws naming the variable.
-- **`grant`**: a function from `env`'s parsed values to the Device Grant that signs in to that server, called once per call. A Device Grant whose `server` is not an `https://` URL, or `http://` on a loopback host, fails the call as `INTERNAL`.
+- **`grant`**: a function from `env`'s parsed values to the Grant that signs in to that server, a Device Grant (`kind: "device"`) or a Loopback Grant (`kind: "loopback"`), called once per call. A Grant whose `server` is not an `https://` URL, or `http://` on a loopback host, fails the call as `INTERNAL`. The store, its lock, refresh, a rejected token, `logout` and `status` are the same for both; only how `login` shows the sign-in and waits for it differs.
 - **`tokenEnv`**: the variable that holds a token to use instead of the stored one, such as a personal access token in CI. It is declared on `auth` and `status`, so help lists it.
 - **`identify`**: optional, for a CLI that signs in as [several Accounts](#several-accounts) of one server. Without it, a server keeps one sign-in.
 - **`tokenStore`**: optional, [where refresh tokens are kept](#where-refresh-tokens-are-kept): `"credential-store"`, the OS credential store, by default, or `"file"`, the config folder.
@@ -85,6 +85,37 @@ The Device Grant for the OAuth 2.0 device flow (RFC 8628), with refresh (RFC 674
 - **`clientId`**: the OAuth client ID of your app at the provider. It is public by design in the device flow. The app must have the device flow enabled.
 - **`metadata`**: the server's endpoints, named as in RFC 8414. `deviceAuthorizationEndpoint` and `tokenEndpoint` are required. `revocationEndpoint` is optional, and a sign-in made without one is only cleared by `logout`. Each endpoint must be an `https://` URL, or `http://` on `127.0.0.1`, `[::1]` or `localhost` as the URL parser normalizes the host (so `127.1` counts), with no user name or password; otherwise `rfc8628()` throws, and the call fails as `INTERNAL`, naming the field and the origin. A sign-in records the token and revocation endpoints its device flow started with, and its tokens are refreshed and revoked only there, whatever `metadata` gives later: removing `revocationEndpoint` does not stop `logout` from revoking a sign-in that recorded one, and adding one does not make `logout` revoke a sign-in that recorded none. A stored sign-in or pending flow whose token endpoint is not on the server's origin is a damaged store (`TOKEN_STORE_UNREADABLE`), which `logout` clears without revoking. When a variable holds a free URL, check it in `env` so a bad value fails `ENV_INVALID` instead.
 - **`scope`**: optional, sent as is.
+
+## `rfc8252(options)`
+
+The Loopback Grant for an installed app's Authorization Code grant (RFC 6749) with PKCE `S256` (RFC 7636) on a redirect to `http://127.0.0.1:<port>` (RFC 8252 §7.3), with refresh, Bearer tokens and revocation when there is a `revocationEndpoint`. Its server is the token endpoint's origin.
+
+```ts
+export const { login, logout, status, auth } = oauth({
+  env: z.object({}),
+  grant: () =>
+    rfc8252({
+      clientId: "<YOUR_DESKTOP_CLIENT_ID>",
+      clientSecret: "<ITS_CLIENT_SECRET>",
+      scope: "https://www.googleapis.com/auth/youtube.force-ssl",
+      metadata: {
+        authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenEndpoint: "https://oauth2.googleapis.com/token",
+        revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+      },
+      authorizationParameters: { access_type: "offline", prompt: "consent" },
+    }),
+  tokenEnv: "YT_TOKEN",
+});
+```
+
+- **`clientId`**: the OAuth client ID of your app, registered as an installed or desktop app.
+- **`clientSecret`**: optional, the secret such a client is issued. Shipped inside the CLI, it is not confidential (RFC 8252 §8.5), and it goes in the body of each token request as `client_secret_post`.
+- **`metadata`**: `authorizationEndpoint` and `tokenEndpoint` are required, `revocationEndpoint` optional, each checked as for `rfc8628`. A sign-in records the token and revocation endpoints, as with `rfc8628`.
+- **`scope`**: optional, sent as is.
+- **`authorizationParameters`**: optional, added to the authorization URL, such as Google's `access_type` and `prompt`. Naming one the grant sends itself (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`) throws.
+
+The redirect URI is `http://127.0.0.1:<port>`, with no path, on a port the listener picks for each sign-in, as RFC 8252 lets an installed app's client use any port.
 
 ## Several servers
 
@@ -160,6 +191,18 @@ Each Account refreshes, locks and handles a rejected token on its own. `status` 
 3. The agent runs the `next` call. It waits up to 600 s for the approval, polling at the interval the provider asks for, and then prints `{"state":"signed-in"}`. If the wait ends first, it prints `pending` again with the same `next`.
 
 A `login` while already signed in prints `{"state":"signed-in"}` and changes nothing. If the Operator denies the request, the call fails as `LOGIN_DENIED`, and the agent should not retry unless asked. Concurrent calls share one pending flow under a lock. A `logout` cancels a pending flow: a `login` still polling it, in this process or another, changes the store only while it still holds that flow, so it stores nothing, even if the Operator approves, and starts no new flow. At its next answer it fails as `LOGIN_CANCELLED`, except that `access_denied` still fails as `LOGIN_DENIED`. Once its flow has expired, a `login` that finds another login's unexpired flow in the store returns `pending` for that flow without writing.
+
+### With a Loopback Grant
+
+`login` takes two calls here too:
+
+1. The agent runs `yt auth login`. It starts a listener on `127.0.0.1` and prints `{"state":"pending","authorizationUrl":"https://accounts.google.com/...","expiresAt":"...","server":"https://oauth2.googleapis.com","hint":"..."}` with the same `next`. When stdin and stdout are both a terminal, it also opens `authorizationUrl` in the browser; a failure to open is logged, since the URL is in the data.
+2. The Operator opens `authorizationUrl` in a browser on the machine running the CLI and signs in. The provider redirects to the listener, which checks `state`, exchanges the code with its PKCE verifier, runs `identify` when there is one, stores the sign-in, and answers the browser with a page saying so.
+3. The agent runs the `next` call. It waits up to 600 s for what the listener recorded and prints `{"state":"signed-in"}`, or fails with the listener's error: `LOGIN_DENIED` when the Operator declined, `AUTH_PROVIDER_INVALID` for any other error the provider redirected with, or an exchange or `identify` that failed.
+
+The listener is the CLI run again, detached from the call, with the call's environment: it outlives the first call and exits on the first redirect with the right `state`, after 10 minutes, or as soon as the store no longer holds its flow, as after a `logout` or a newer `login`. A redirect with another `state` gets a 400 page, and the listener goes on waiting. The PKCE verifier stays in the listener's memory and never touches disk.
+
+There is no check that a browser can reach the listener. When the flow expires while `next` waits, the call fails `AUTH_TIMEOUT` (exit 1), whose hint says the redirect must reach the machine running the CLI: a browser on another machine cannot open `127.0.0.1` there. A `login` that finds the stored flow already expired starts a new one. A listener that cannot start fails `LOGIN_LISTENER_FAILED` (exit 1). A `login` while the flow is open returns the same `authorizationUrl`; one that finds the listener finished reports what it recorded, so with `identify`, a `login` right after a sign-in that no call reported prints that sign-in, and the next one starts a new flow.
 
 ## Sending the token: the `auth` Resource
 
@@ -257,6 +300,7 @@ export const facebook = (
     return response.json().catch(() => undefined);
   };
   return {
+    kind: "device",
     server: GRAPH,
     flowData: FlowData,
     tokenData: TokenData,
@@ -300,6 +344,7 @@ export const facebook = (
 
 `oauth({ env: z.object({}), grant: () => facebook(APP_ID, CLIENT_TOKEN), tokenEnv: "FB_TOKEN" })` then signs in with it.
 
+- **`kind`**: `"device"`.
 - **`server`**: an `https://` URL, or `http://` on a loopback host. Its origin names the store folder, is recorded in each store file, and is what `status` and a pending `login` print.
 - **`flowData`** and **`tokenData`**: Zod schemas for the Device Grant's own data in a pending flow and in a sign-in, such as a device code or the endpoints it started with. The store keeps that data as it is and reads it back through them, so a file they refuse is a damaged store.
 - **`start(call)`** starts a flow and answers its `userCode`, `verificationUri`, optional `verificationUriComplete`, `expiresIn` and `interval` in seconds, and `data`. Set `interval` to the provider's default when it sends none.
@@ -315,3 +360,13 @@ export const facebook = (
 The Facebook example matches each state on Graph's code and subcode together, since code 17 is a slow-down with subcode 1349172 and a rate limit with any other.
 
 agentcli turns `expiresIn` into times with its clock, keeps the old refresh token when a refresh brings none, adds 5 s to the interval on `slow-down`, and fails `AUTH_PROVIDER_INVALID` when a `verificationUri` is not a server URL, an access token is not one an `Authorization: Bearer` header can carry, or a lifetime is not positive.
+
+## Writing a Loopback Grant
+
+A provider whose browser sign-in departs from `rfc8252` on the wire gets a `LoopbackGrant` of its own. agentcli runs the listener, makes `state` and the PKCE verifier and challenge, and checks the redirect; the Loopback Grant only speaks to the provider:
+
+- **`kind`**: `"loopback"`.
+- **`server`** and **`tokenData`**: as for a Device Grant. A Loopback Grant keeps no data in a pending flow.
+- **`authorizationUrl({ redirectUri, state, codeChallenge })`** answers the URL the Operator opens, which must send all three, with the challenge as `S256`. A URL that is not a server URL fails the listener as a bug in the CLI.
+- **`exchange(call, { code, codeVerifier, redirectUri })`** exchanges the code the redirect brought and answers `tokens`, as `poll`'s `approved` does.
+- **`refresh(call, set)`** and **`revocation(set)`**: optional, as for a Device Grant.

@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { CliError, type CtxFetch } from "../index.ts";
-import { jsonOrUndefined } from "../internal/json.ts";
-import type { DeviceGrant, IssuedTokens, ProviderCall } from "./grant.ts";
+import type { CliError } from "../index.ts";
+import type { DeviceGrant, ProviderCall } from "./grant.ts";
+import { form, post, read, registeredOnly, revocationAt, tokensOf } from "./oauth-wire.ts";
 import { assertServerUrl, ServerUrl } from "./server.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
@@ -31,36 +31,9 @@ export interface Rfc8628Flow extends Rfc8628Endpoints {
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_GRANT = "refresh_token";
 const DEFAULT_INTERVAL_S = 5;
-const OK = 200;
-const BEARER = "bearer";
 
 const CLIENT_SETUP_HINT =
   "Tell the Operator to check the CLI's OAuth client ID and that Device Flow is enabled on its app at the provider.";
-
-// The registered OAuth error codes (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5); any other text is the provider's own and may hold a secret, such as the device code.
-const REGISTERED_ERRORS: ReadonlySet<string> = new Set([
-  "invalid_request",
-  "invalid_client",
-  "invalid_grant",
-  "unauthorized_client",
-  "unsupported_grant_type",
-  "invalid_scope",
-  "access_denied",
-  "unsupported_response_type",
-  "server_error",
-  "temporarily_unavailable",
-  "authorization_pending",
-  "slow_down",
-  "expired_token",
-]);
-
-// Codes GitHub documents in place of a registered one (docs read 2026-11-21), each read as the code it stands for.
-const GITHUB_ALIASES: ReadonlyMap<string, string> = new Map([
-  ["bad_refresh_token", "invalid_grant"],
-  ["token_expired", "expired_token"],
-  ["incorrect_device_code", "expired_token"],
-  ["bad_verification_code", "expired_token"],
-]);
 
 const GITHUB_CLIENT_SETUP_ERRORS: ReadonlySet<string> = new Set([
   "device_flow_disabled",
@@ -82,66 +55,9 @@ const DeviceAnswer = z.object({
   interval: z.number().optional(),
 });
 
-const TokenAnswer = z.object({
-  access_token: z.string(),
-  token_type: z.string(),
-  expires_in: z.number().optional(),
-  refresh_token: z.string().optional(),
-});
-
-const ErrorAnswer = z.object({ error: z.string() });
-// GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.
-const ErrorAnswerWith200 = z.object({ error: z.string(), access_token: z.never().optional() });
-
-const form = (fields: Readonly<Record<string, string | undefined>>): URLSearchParams =>
-  new URLSearchParams(
-    Object.entries(fields).flatMap(([name, value]): [string, string][] =>
-      value === undefined ? [] : [[name, value]],
-    ),
-  );
-
-const post = (
-  fetch: CtxFetch,
-  url: string,
-  body: URLSearchParams,
-  timeoutMs?: number,
-): Promise<Response> =>
-  fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-    body,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-  });
-
-type Read =
-  | { readonly ok: true; readonly body: unknown }
-  | { readonly ok: false; readonly error: string };
-
-const read = async (call: ProviderCall, response: Response): Promise<Read> => {
-  const body = jsonOrUndefined(await response.text());
-  const parsed = (response.status === OK ? ErrorAnswerWith200 : ErrorAnswer).safeParse(body);
-  if (parsed.success) {
-    return { ok: false, error: GITHUB_ALIASES.get(parsed.data.error) ?? parsed.data.error };
-  }
-  if (response.status === OK) return { ok: true, body };
-  throw call.invalid();
-};
-
 const unruled = (call: ProviderCall, error: string): CliError => {
   if (GITHUB_CLIENT_SETUP_ERRORS.has(error)) return call.invalid({ hint: CLIENT_SETUP_HINT });
-  return call.invalid(REGISTERED_ERRORS.has(error) ? { error } : undefined);
-};
-
-const tokensOf = <T>(call: ProviderCall, body: unknown, data: T): IssuedTokens<T> => {
-  const parsed = TokenAnswer.safeParse(body);
-  if (!parsed.success || parsed.data.token_type.toLowerCase() !== BEARER) throw call.invalid();
-  const answer = parsed.data;
-  return {
-    accessToken: answer.access_token,
-    ...(answer.expires_in === undefined ? {} : { expiresIn: answer.expires_in }),
-    ...(answer.refresh_token === undefined ? {} : { refreshToken: answer.refresh_token }),
-    data,
-  };
+  return registeredOnly(call, error);
 };
 
 const endpointsOf = ({
@@ -178,6 +94,7 @@ export function rfc8628({
   const recorded = endpointsOf(endpoints);
 
   return {
+    kind: "device",
     server,
     tokenData: Endpoints.refine(onServer),
     flowData: Endpoints.extend({ deviceCode: z.string().min(1) }).refine(onServer),
@@ -255,24 +172,9 @@ export function rfc8628({
     },
     revocation: (set) => {
       const endpoint = set.data.revocationEndpoint;
-      if (endpoint === undefined) return undefined;
-      const [token, hint] =
-        set.refreshToken === undefined
-          ? [set.accessToken, "access_token"]
-          : [set.refreshToken, "refresh_token"];
-      return async (call) => {
-        const response = await post(
-          call.fetch,
-          endpoint,
-          form({ token, token_type_hint: hint, client_id: clientId }),
-        );
-        if (response.status !== OK) {
-          throw new CliError(
-            "AUTH_PROVIDER_INVALID",
-            `The revocation endpoint answered ${response.status}.`,
-          );
-        }
-      };
+      return endpoint === undefined
+        ? undefined
+        : revocationAt(endpoint, set, { client_id: clientId });
     },
   };
 }

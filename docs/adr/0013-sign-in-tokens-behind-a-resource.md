@@ -1,10 +1,12 @@
 ---
-status: accepted, amended by ADR 0023 and ADR 0028
+status: accepted, amended by ADR 0023, ADR 0028 and ADR 0029
 ---
 
 Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per server.
 
 Amended by [ADR 0028](0028-refresh-tokens-in-the-os-credential-store.md): refresh tokens live in the OS credential store, reached through the OS's own tools.
+
+Amended by [ADR 0029](0029-a-grant-is-a-device-grant-or-a-loopback-grant.md): the browser flow is no longer deferred; a Loopback Grant signs in through it.
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 
