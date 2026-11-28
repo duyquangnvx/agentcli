@@ -7,7 +7,16 @@ import { expect, test } from "vitest";
 
 import type { Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
-import { authDir, cli, deviceFile, EPOCH_MS, PROD, PROD_ENDPOINTS, scratch } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  deviceFile,
+  EPOCH_MS,
+  lockDeadlineClock,
+  PROD,
+  PROD_ENDPOINTS,
+  scratch,
+} from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
@@ -66,7 +75,7 @@ testWithFileModes(
 );
 
 test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS, and the wait stops on cancel", async () => {
-  const { home, time, provider, run } = await setUp();
+  const { home, time, provider, run } = await setUp({}, lockDeadlineClock());
   await mkdir(authDir(home), { recursive: true });
   await writeFile(
     join(authDir(home), "lock.json"),

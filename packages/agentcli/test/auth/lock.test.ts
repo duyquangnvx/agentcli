@@ -35,6 +35,7 @@ import {
   cli,
   EPOCH_MS,
   fakeClock,
+  lockDeadlineClock,
   PROD_ENDPOINTS,
   prodStoreAt,
   scratch,
@@ -317,7 +318,7 @@ test("an empty lock file, as a process killed right after creating it leaves, is
   const dir = authDir(home);
   await mkdir(dir, { recursive: true });
   await writeFile(lockPath(dir), "");
-  const fresh = withLock(dir, lockCtx(fakeClock(EPOCH_MS).clock), async () => "ran");
+  const fresh = withLock(dir, lockCtx(lockDeadlineClock().clock), async () => "ran");
   await expect(fresh).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
 
   const old = (Date.now() - LOCK_STALE_MS - MS_PER_S) / MS_PER_S;
