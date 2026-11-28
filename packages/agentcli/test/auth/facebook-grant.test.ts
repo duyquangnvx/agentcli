@@ -1,8 +1,8 @@
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { type DeviceGrant, oauth, type ProviderCall } from "@duyquangnvx/agentcli/auth";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../../src/index.ts";
 import { formOf, urlOf } from "../fetch-input.ts";
 import { EPOCH_MS, fakeClock, scratch } from "./fixture.ts";
 
