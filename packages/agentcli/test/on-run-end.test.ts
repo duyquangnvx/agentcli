@@ -248,14 +248,14 @@ test("the hook gets the run's clock, the config folder, and a fetch that sends w
     env: { XDG_CONFIG_HOME: "/cfg" },
     fetch: send,
   });
-  expect(seen).toEqual({ now: time.clock.now(), configDir: "/cfg/x" });
+  expect(seen).toEqual({ now: time.clock.now(), configDir: join("/cfg", "x") });
   expect([status, send.mock.calls.length]).toEqual([202, 1]);
 });
 
 test.each([
-  [{}, "/from-file/x"],
-  [{ XDG_CONFIG_HOME: "" }, "/from-file/x"],
-  [{ XDG_CONFIG_HOME: "/from-env" }, "/from-env/x"],
+  [{}, join("/from-file", "x")],
+  [{ XDG_CONFIG_HOME: "" }, join("/from-file", "x")],
+  [{ XDG_CONFIG_HOME: "/from-env" }, join("/from-env", "x")],
 ])(
   "the hook's config folder reads XDG_CONFIG_HOME as commands do, the env file under the environment %j",
   async (env, expected) => {

@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Fixed
+
+- On Windows, the proxy warning and `ENV_INVALID` name each proxy variable once, as it is set, such as `HTTPS_PROXY`: Windows finds a variable under any case, so a set `HTTPS_PROXY` was named `https_proxy`, and an invalid one `https_proxy and HTTPS_PROXY`.
+
 ## v0.5.1 (2026-11-28)
 
 ### Changed

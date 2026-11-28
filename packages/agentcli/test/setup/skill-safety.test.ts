@@ -497,23 +497,26 @@ test("update at the installed and recorded version puts back a changed copy left
   expect(m.calls.filter(isInstall).length).toBe(installs);
 });
 
-test("update deletes a moved-aside folder a link goes through, then refuses the link, which now dangles, before installing", async () => {
-  const m = await setUpAt("1.0.0", [SKILL]);
-  const beside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
-  await theirFolder(beside, "moved aside earlier");
-  await relink(m, "tool", `../../.agents/skills/.tool-old-${LEFT}/../tool`);
-  m.release("1.1.0", [SKILL]);
+testWithPhysicalSymlinks(
+  "update deletes a moved-aside folder a link goes through, then refuses the link, which now dangles, before installing",
+  async () => {
+    const m = await setUpAt("1.0.0", [SKILL]);
+    const beside = join(m.home, `.agents/skills/.tool-old-${LEFT}`);
+    await theirFolder(beside, "moved aside earlier");
+    await relink(m, "tool", `../../.agents/skills/.tool-old-${LEFT}/../tool`);
+    m.release("1.1.0", [SKILL]);
 
-  const planned = await runOn(m, ["update", "--dry-run"]);
-  expect(planned.error).toBeUndefined();
-  expect(planned.data).toMatchObject({
-    skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
-  });
+    const planned = await runOn(m, ["update", "--dry-run"]);
+    expect(planned.error).toBeUndefined();
+    expect(planned.data).toMatchObject({
+      skills: { ...DEFERRED, leftovers: { restore: [], delete: [beside] } },
+    });
 
-  await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
-  expect(await isGone(beside)).toBe(true);
-  expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
-});
+    await refusesBeforeInstalling(m, ["update"], m.linkOf("tool"));
+    expect(await isGone(beside)).toBe(true);
+    expect(await skillText(m.copyOf("tool"))).toBe("skill of 1.0.0");
+  },
+);
 
 test("update puts back a declared Skill's unchanged copy an earlier run left moved aside, then replaces it", async () => {
   const m = await setUpAt("1.0.0", [SKILL]);

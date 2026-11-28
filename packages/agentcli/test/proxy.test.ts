@@ -13,12 +13,8 @@ import { testWithProxyFromEnv } from "./platform.ts";
 const fixtures = new URL("./fixtures/", import.meta.url);
 const fetchCli = fileURLToPath(new URL("./fixtures/fetch-cli.ts", import.meta.url));
 const certificate = fileURLToPath(new URL("self-signed.crt", fixtures));
-const refusingProxyFromEnv = fileURLToPath(
-  new URL("./fixtures/refusing-proxy-from-env.ts", import.meta.url),
-);
-const withoutProxySupport = fileURLToPath(
-  new URL("./fixtures/without-proxy-from-env.ts", import.meta.url),
-);
+const refusingProxyFromEnv = new URL("./fixtures/refusing-proxy-from-env.ts", import.meta.url).href;
+const withoutProxySupport = new URL("./fixtures/without-proxy-from-env.ts", import.meta.url).href;
 
 const PROXY_VARIABLES = [
   "HTTPS_PROXY",
