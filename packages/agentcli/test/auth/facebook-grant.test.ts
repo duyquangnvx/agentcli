@@ -129,15 +129,19 @@ const cli = createCli({
   },
 });
 
-const json = (body: unknown): Response => Response.json(body);
+const json = (body: unknown, status = 200): Response => Response.json(body, { status });
+
+interface Scripted extends GraphError {
+  readonly status?: number;
+}
 
 const fakeGraph = () => {
   const requests: { url: string; body: Record<string, string> }[] = [];
-  const script: GraphError[] = [];
+  const script: Scripted[] = [];
   const approved = new Set<string>();
   let flows = 0;
-  const graphError = ({ code, subcode }: GraphError): Response =>
-    json({ error: { code, error_subcode: subcode, fbtrace_id: "AbCdEf123" } });
+  const graphError = ({ code, subcode, status }: Scripted): Response =>
+    json({ error: { code, error_subcode: subcode, fbtrace_id: "AbCdEf123" } }, status);
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = urlOf(input);
     const body = Object.fromEntries(formOf(init?.body));
@@ -164,7 +168,7 @@ const fakeGraph = () => {
   return {
     fetch,
     requests,
-    answer: (...errors: GraphError[]) => script.push(...errors),
+    answer: (...errors: Scripted[]) => script.push(...errors),
     approve: () => approved.add(`secret-code-${flows}`),
   };
 };
@@ -203,17 +207,24 @@ test("login waits through a pending and a slow-down answer, polling 5 s slower a
   expect(r.stdout + r.stderr).not.toContain("secret-");
 });
 
-test("a rate-limited poll ends UNAVAILABLE, retryable, with the Graph API's identifiers, and keeps the flow for the next login", async () => {
-  const { graph, run } = await setUp();
-  await run(["auth", "login"]);
-  graph.answer({ code: 17, subcode: 2_446_079 });
-  const r = await run(["auth", "login"]);
-  expect([r.exitCode, r.error?.code]).toEqual([4, "UNAVAILABLE"]);
-  expect(r.error?.details).toEqual({ code: 17, error_subcode: 2_446_079, fbtrace_id: "AbCdEf123" });
-  expect(r.error?.hint).toBe("Re-run the same command later.");
-  graph.approve();
-  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in" });
-});
+test.each([200, 403])(
+  "a poll rate-limited on HTTP %i ends UNAVAILABLE, retryable, with the Graph API's identifiers, and keeps the flow for the next login",
+  async (status) => {
+    const { graph, run } = await setUp();
+    await run(["auth", "login"]);
+    graph.answer({ code: 17, subcode: 2_446_079, status });
+    const r = await run(["auth", "login"]);
+    expect([r.exitCode, r.error?.code]).toEqual([4, "UNAVAILABLE"]);
+    expect(r.error?.details).toEqual({
+      code: 17,
+      error_subcode: 2_446_079,
+      fbtrace_id: "AbCdEf123",
+    });
+    expect(r.error?.hint).toBe("Re-run the same command later.");
+    graph.approve();
+    expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in" });
+  },
+);
 
 test("a poll the Graph API refuses ends AUTH_PROVIDER_INVALID with its identifiers in details", async () => {
   const { graph, run } = await setUp();

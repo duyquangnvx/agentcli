@@ -132,6 +132,8 @@ test("a revocation the Device Grant fails as unavailable is logged, and logout s
   script.revoke = (call) => call.unavailable();
   const r = await run(["auth", "logout"]);
   expect([r.exitCode, r.data]).toEqual([0, { revoked: false, cleared: true }]);
-  expect(r.stderr).toContain("The provider did not revoke the token");
+  expect(r.stderr).toContain(
+    "The provider did not revoke the token: The sign-in provider turned the request away for now, such as for a rate limit.",
+  );
   expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: SERVER });
 });
