@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `--account`, on every command that uses `auth` with `identify` and on `logout`, names an Account by its label as well as its key, so `yt` takes a Channel's handle where it took its 24-character id. A value that names several Accounts signed in fails the new `ACCOUNT_AMBIGUOUS` (exit 2), which lists them as `key (label)`. See [ADR 0027](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0027-one-token-set-per-account.md) and the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-accounts).
+
 ## v0.7.0 (2026-11-28)
 
 ### Added

@@ -38,7 +38,12 @@ export const ACCOUNT_ERRORS = {
   ACCOUNT_REQUIRED: {
     exit: "usage",
     description:
-      "The call names no Account with --account, and must: it changes an Account's data, it is logout, or it reads while several Accounts are signed in; the message names those signed in.",
+      "The call names no Account with --account, by its key or its label, and must: it changes an Account's data, it is logout, or it reads while several Accounts are signed in; the message names those signed in.",
+  },
+  ACCOUNT_AMBIGUOUS: {
+    exit: "usage",
+    description:
+      "--account names several signed-in Accounts, by their labels or as one's key and another's label; the message lists them as key (label), so name the Account by its key.",
   },
   ACCOUNT_WITH_TOKEN: {
     exit: "usage",

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { CliError, type Command, type Context, defineCommand } from "../index.ts";
-import { signedInAs } from "./account.ts";
+import { accountNamed, ambiguous, NAME_AN_ACCOUNT, signedInAs } from "./account.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
@@ -10,6 +10,7 @@ import {
   type AccountAt,
   accountAt,
   type ClearingStore,
+  listAccounts,
   openClearingStore,
   openStore,
   readAccounts,
@@ -22,6 +23,7 @@ const LOGOUT_ERRORS = {
   TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
   TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
   ACCOUNT_REQUIRED: ACCOUNT_ERRORS.ACCOUNT_REQUIRED,
+  ACCOUNT_AMBIGUOUS: ACCOUNT_ERRORS.ACCOUNT_AMBIGUOUS,
 } as const;
 type LogoutErrors = typeof LOGOUT_ERRORS;
 
@@ -52,7 +54,7 @@ const AccountInput = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("The Account to sign out, by the key status lists; required"),
+    .describe("The Account to sign out, by the key or label status lists; required"),
 });
 
 const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
@@ -94,15 +96,29 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
     input: Readonly<Record<string, unknown>>,
   ): Promise<string | undefined> => {
     if (!accounts) return undefined;
-    const key = accountIn(input);
-    if (key !== undefined) return key;
+    const value = accountIn(input);
     const at = ctx.server.store;
-    const signedIn = await readAccounts(at, failures(ctx, at));
-    throw ctx.fail(
-      "ACCOUNT_REQUIRED",
-      `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
-      { hint: "Run it again with --account <key>, a key status lists." },
-    );
+    if (value === undefined) {
+      const signedIn = await readAccounts(at, failures(ctx, at));
+      throw ctx.fail(
+        "ACCOUNT_REQUIRED",
+        `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
+        { hint: NAME_AN_ACCOUNT },
+      );
+    }
+    const read = await listAccounts(at, failures(ctx, at).busy);
+    if (read.kind === "damaged") return value;
+    const named = accountNamed(read.accounts, value);
+    switch (named.kind) {
+      case "found":
+        return named.account.key;
+      case "ambiguous": {
+        const { message, hint } = ambiguous(value, ctx.server.origin, named.candidates);
+        throw ctx.fail("ACCOUNT_AMBIGUOUS", message, { hint });
+      }
+      case "none":
+        return value;
+    }
   };
 
   const storeOf = (ctx: Ctx, key: string | undefined): ClearingStore<F, T> => {
