@@ -25,7 +25,7 @@ import {
   storeUnavailable,
   tokenStoreChoice,
 } from "./store-dir.ts";
-import { accountAt, readAccounts, readStore, type StoredAccount } from "./store.ts";
+import { readAccounts, readStore, type StoredAccount } from "./store.ts";
 
 /**
  * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `grant` gives the Device Grant that signs in to that server, called with `env`'s values on each call.
@@ -234,9 +234,9 @@ export function oauth<E extends z.ZodObject, F, T>({
       };
       const account = await accountNow();
       const as = account === undefined ? "" : ` as ${account.key}`;
-      const at = account === undefined ? picked.store : accountAt(picked.store, account.key);
       const tokens = await storedAuth({
-        at,
+        at: picked.store,
+        account,
         grant: picked.grant,
         call: providerCall(ctx.fetch, (message, options) =>
           ctx.fail("AUTH_PROVIDER_INVALID", message, options),
@@ -245,11 +245,12 @@ export function oauth<E extends z.ZodObject, F, T>({
         signal: ctx.signal,
         log: (message) => ctx.log(message),
         fail: {
-          unavailable: (reason) =>
+          unavailable: (reason, cause) =>
             storeUnavailable(
               (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
-              at,
+              picked.store,
               reason,
+              cause,
             ),
           signedOut: () =>
             ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signIn),

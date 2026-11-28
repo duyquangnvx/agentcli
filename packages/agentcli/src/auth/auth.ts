@@ -2,7 +2,7 @@ import { CliError, type Clock } from "../index.ts";
 import type { Account } from "./account.ts";
 import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./grant.ts";
 import {
-  type IssuedSet,
+  openAccountStore,
   openStore,
   type StoreAt,
   type StoredSet,
@@ -38,11 +38,12 @@ interface AuthFailures {
   readonly rejected: () => CliError;
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
-  readonly unavailable: (reason: string) => CliError;
+  readonly unavailable: (reason: string, cause?: unknown) => CliError;
 }
 
 export interface StoredAuthOptions<F, T> {
   readonly at: StoreAt<F, T>;
+  readonly account: Account | undefined;
   readonly grant: Grant<F, T>;
   readonly call: ProviderCall;
   readonly clock: Clock;
@@ -51,14 +52,10 @@ export interface StoredAuthOptions<F, T> {
   readonly fail: AuthFailures;
 }
 
-interface Refreshing<T> {
-  readonly from: IssuedSet<T>;
-  readonly refresh: Refresh<T>;
-}
-
 /** `auth` for the Token Set in the store: refreshed under the lock, after reading it again, whenever it nears expiry. */
 export async function storedAuth<F, T>({
   at,
+  account,
   grant,
   call,
   clock,
@@ -67,7 +64,10 @@ export async function storedAuth<F, T>({
   fail,
 }: StoredAuthOptions<F, T>): Promise<Tokens> {
   const checkedGrant = checkRefresh(grant, call, clock);
-  const store = openStore(at, fail, { clock, signal, log });
+  const store =
+    account === undefined
+      ? openStore(at, fail, { clock, signal, log })
+      : openAccountStore(at, account, fail, { clock, signal, log });
   type Stored = StoredSet<T>;
   type Writer = StoreWriter<F, T>;
   // A token that lives less than twice the margin is refreshed halfway, not on every call.
@@ -90,33 +90,30 @@ export async function storedAuth<F, T>({
   /** For `token()`, which may run inside a dry run's plan: it never clears the store, and leaves that to the next call's `create`. */
   const keepStore = async (): Promise<CliError> => fail.signInAgain();
 
-  const refreshingOf = async (stored: Stored): Promise<Refreshing<T> | undefined | null> => {
+  const refreshingOf = async (stored: Stored): Promise<Refresh<T> | undefined | null> => {
     if (!checkedGrant.refreshes || stored.refreshToken === undefined) return undefined;
     const completed = await store.complete(stored);
     if (completed.kind === "unreachable") throw fail.unavailable(completed.reason);
     if (completed.kind === "missing") return null;
-    const refresh = checkedGrant.refresher(completed.set);
-    return refresh === undefined ? undefined : { from: completed.set, refresh };
+    return checkedGrant.refresher(completed.set);
   };
 
-  /** Under the lock: a new set from `refresh` of `from`, stored for `from`'s Account; `end` is the failure for a refresh token the provider no longer takes. */
+  /** Under the lock: a new set from `refresh`, stored; `end` is the failure for a refresh token the provider no longer takes. */
   const refreshed = async (
-    { from, refresh }: Refreshing<T>,
+    refresh: Refresh<T>,
     afterRejection: boolean,
     writer: Writer,
     end: (writer: Writer) => Promise<CliError>,
   ): Promise<Stored> => {
     const answer = await refresh(afterRejection);
     if (answer.kind === "invalid-grant") throw await end(writer);
-    return writer.writeTokens(
-      from.account === undefined ? answer.set : { ...answer.set, account: from.account },
-    );
+    return writer.writeTokens(answer.set);
   };
 
   /** Under the lock: `stored` refreshed, or as it is inside plan, which sends the token it has. */
   const renewed = async (
     stored: Stored,
-    refreshing: Refreshing<T>,
+    refreshing: Refresh<T>,
     writer: Writer,
     end: (writer: Writer) => Promise<CliError>,
   ): Promise<Stored> => {

@@ -7,7 +7,10 @@ import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
 import {
+  type AccountAt,
   accountAt,
+  type ClearingStore,
+  openClearingStore,
   openStore,
   readAccounts,
   type StoreAt,
@@ -78,7 +81,7 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
   ): ((call: ProviderCall) => Promise<void>) | undefined =>
     set === undefined ? undefined : ctx.server.grant.revocation?.(set);
 
-  const failures = (ctx: Ctx, at: StoreAt<F, T>) => ({
+  const failures = (ctx: Ctx, at: StoreAt<F, T> | AccountAt<F, T>) => ({
     unreadable: (): CliError =>
       ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
         hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
@@ -102,11 +105,12 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
     );
   };
 
-  const storeOf = (ctx: Ctx, key: string | undefined) => {
-    const at = key === undefined ? ctx.server.store : accountAt(ctx.server.store, key);
-    return openStore(at, failures(ctx, at), ctx);
+  const storeOf = (ctx: Ctx, key: string | undefined): ClearingStore<F, T> => {
+    if (key === undefined) return openStore(ctx.server.store, failures(ctx, ctx.server.store), ctx);
+    const at = accountAt(ctx.server.store, key);
+    return openClearingStore(at, failures(ctx, at), ctx);
   };
-  type Store = ReturnType<typeof storeOf>;
+  type Store = ClearingStore<F, T>;
 
   const revocationIn = async (
     ctx: Ctx,

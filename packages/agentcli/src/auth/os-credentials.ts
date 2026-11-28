@@ -10,14 +10,12 @@ import {
 
 const CREDENTIAL_TOOL_TIMEOUT_MS = 10_000;
 
-/** How a tool the store spawned ended, with what it printed. */
 export interface ToolOutcome {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }
 
-/** Runs `file` with `args`, writing `stdin` to it; rejects with `CredentialStoreUnavailable` when it cannot start or does not end in time. */
 export type RunTool = (
   file: string,
   args: readonly string[],

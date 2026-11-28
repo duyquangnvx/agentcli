@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
-import { type Account, AccountSchema } from "./account.ts";
+import type { Account } from "./account.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
 import {
   checkGrant,
@@ -15,10 +15,11 @@ import {
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
 import type { ServerResource } from "./server.ts";
+import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
-  accountAt,
   type ListeningFlow,
+  openAccountStore,
   openStore,
   type StoredFlow,
   type StoreWriter,
@@ -149,11 +150,12 @@ export function loginCommand<F, T>({
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
-    const unavailableAt = (at: typeof ctx.server.store) => (reason: string) =>
+    const unavailable = (reason: string, cause: unknown) =>
       storeUnavailable(
         (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
-        at,
+        ctx.server.store,
         reason,
+        cause,
       );
     const tokenStore = openStore(
       ctx.server.store,
@@ -165,7 +167,7 @@ export function loginCommand<F, T>({
                 hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
               }),
         busy,
-        unavailable: unavailableAt(ctx.server.store),
+        unavailable,
       },
       ctx,
     );
@@ -176,21 +178,20 @@ export function loginCommand<F, T>({
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
     const isSignedIn = async (): Promise<boolean> =>
       identify === undefined && (await tokenStore.tokens()) !== null;
-    const accountStore = (account: Account) => {
-      const at = accountAt(ctx.server.store, account.key);
-      return openStore(
-        at,
+    const accountStore = (account: Account) =>
+      openAccountStore(
+        ctx.server.store,
+        account,
         {
           unreadable: (): CliError =>
             ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
               run: { command: logout, input: { account: account.key } },
             }),
           busy,
-          unavailable: unavailableAt(at),
+          unavailable,
         },
         ctx,
       );
-    };
     return {
       ...tokenStore,
       call,
@@ -265,16 +266,6 @@ export function loginCommand<F, T>({
     );
   };
 
-  const identified = async (
-    s: Store,
-    identify: NonNullable<Store["identify"]>,
-    set: TokenSet<T>,
-  ): Promise<Account> => {
-    const parsed = AccountSchema.safeParse(await identify(set.accessToken, s.call));
-    if (!parsed.success) throw s.call.invalid();
-    return parsed.data;
-  };
-
   const orClearFlow = async <R>(writer: Writer, work: () => Promise<R>): Promise<R> => {
     try {
       return await work();
@@ -284,16 +275,14 @@ export function loginCommand<F, T>({
     }
   };
 
-  /** Stores the approved `set` while device.json still holds `flow`, keeping a set another call stored first; `identify` runs under the lock, so no other login takes the flow for expired meanwhile. */
+  /** Stores the approved `set` while device.json still holds `flow`, keeping a set another call stored first. */
   const storeApproved = async (
     s: Store,
     ctx: Ctx,
     flow: Flow,
     set: TokenSet<T>,
-  ): Promise<Settled<F>> => {
-    // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
-    const uncancelled = new AbortController().signal;
-    return unlessCancelled(
+  ): Promise<Settled<F>> =>
+    unlessCancelled(
       ctx,
       await s.locked(async (writer) => {
         const standing = await flowStanding(s, flow);
@@ -306,20 +295,14 @@ export function loginCommand<F, T>({
           return signedIn;
         }
         const account = await orClearFlow(writer, async () => {
-          const identifiedAs = await identified(s, identify, set);
-          await s
-            .accountStore(identifiedAs)
-            .locked(
-              async (accountWriter) => accountWriter.writeTokens({ ...set, account: identifiedAs }),
-              uncancelled,
-            );
+          const identifiedAs = await identified(identify, set, s.call);
+          await storedUncancelled(s.accountStore(identifiedAs), set);
           return identifiedAs;
         });
         await writer.writeDevice({ ...standing.stored, signedInAs: account });
         return { kind: "signed-in", account };
-      }, uncancelled),
+      }, STORING_OUTLIVES_CANCEL),
     );
-  };
 
   const stillPending = async (s: Store, ctx: Ctx, flow: Flow): Promise<Step<F>> => {
     const polling: Step<F> = { kind: "polling", flow };

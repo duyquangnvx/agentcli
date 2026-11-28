@@ -71,13 +71,15 @@ export const storeAt = <F, T>(
 export const STORE_UNREADABLE =
   "The token store cannot be read: its folder or a file in it is damaged, not readable, or not a plain folder and file.";
 
-/** `TOKEN_STORE_UNAVAILABLE` for the credential store of `at`, which failed for `reason`, made by the caller's `fail`. */
+/** `TOKEN_STORE_UNAVAILABLE` for the credential store of `at`, which failed for `reason` with `cause`, made by the caller's `fail`. */
 export const storeUnavailable = <F, T>(
-  fail: (message: string, options: { readonly hint: string }) => CliError,
+  fail: (message: string, options: { readonly hint: string; readonly cause?: unknown }) => CliError,
   { refreshTokens }: StoreAt<F, T>,
   reason: string,
+  cause?: unknown,
 ): CliError =>
   fail(`Could not use ${refreshTokens.credentials.name} for the refresh token: ${reason}.`, {
+    ...(cause === undefined ? {} : { cause }),
     hint:
       refreshTokens.kind === "credential-store"
         ? `Set ${TOKEN_STORE_ENV}=file to keep refresh tokens in the config folder instead, then run login again.`

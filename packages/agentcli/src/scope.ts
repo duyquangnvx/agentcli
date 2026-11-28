@@ -13,6 +13,7 @@ import { type CallDeadline, type Grace, signalOf } from "./deadline.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
+import { messageOf } from "./internal/message.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Outcome, SignalName } from "./output.ts";
 import type { Effect, Resource, ResourceContext } from "./resource.ts";
@@ -68,9 +69,6 @@ export interface Scope {
   /** Throws `Cancelled` once the call is cancelled or the scope is closing; called right before `run`, `plan`, `apply` or the first check starts. */
   proceed(): void;
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 interface Created {
   readonly resource: CompiledResource;
