@@ -67,7 +67,7 @@ export const LOGIN_ONLY_ERRORS = {
   LOGIN_LISTENER_FAILED: {
     exit: "failure",
     description:
-      "The listener that waits for the browser's redirect on 127.0.0.1 could not start or stopped without an outcome; the message says why.",
+      "The listener that waits for the browser's redirect on 127.0.0.1 could not start, as when the CLI runs through cli.run rather than main(), or stopped without an outcome; the message says why, and the next login starts a new one.",
   },
 } as const;
 

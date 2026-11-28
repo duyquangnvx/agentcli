@@ -6,7 +6,7 @@ Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per s
 
 Amended by [ADR 0028](0028-refresh-tokens-in-the-os-credential-store.md): refresh tokens live in the OS credential store, reached through the OS's own tools.
 
-Amended by [ADR 0029](0029-a-grant-is-a-device-grant-or-a-loopback-grant.md): the browser flow is no longer deferred; a Loopback Grant signs in through it.
+Amended by [ADR 0029](0029-a-grant-is-a-device-grant-or-a-loopback-grant.md): a browser sign-in is no longer deferred: a Loopback Grant does it.
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 
