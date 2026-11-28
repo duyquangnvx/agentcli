@@ -17,10 +17,13 @@ const FLOW_LIFETIME_S = 420;
 const INTERVAL_S = 5;
 const MS_PER_S = 1000;
 
-const PENDING = 1_349_174;
-const SLOW_DOWN = 1_349_172;
-const EXPIRED = 1_349_152;
-type Subcode = typeof PENDING | typeof SLOW_DOWN | typeof EXPIRED;
+interface GraphError {
+  readonly code: number;
+  readonly subcode: number;
+}
+const PENDING: GraphError = { code: 31, subcode: 1_349_174 };
+const SLOW_DOWN: GraphError = { code: 17, subcode: 1_349_172 };
+const EXPIRED: GraphError = { code: 463, subcode: 1_349_152 };
 
 const Started = z.object({
   code: z.string(),
@@ -30,7 +33,9 @@ const Started = z.object({
   interval: z.number(),
 });
 const Approved = z.object({ access_token: z.string(), expires_in: z.number() });
-const Failed = z.object({ error: z.object({ code: z.number(), error_subcode: z.number() }) });
+const Failed = z.object({
+  error: z.object({ code: z.number(), error_subcode: z.number().optional() }),
+});
 
 const FlowData = z.object({ code: z.string().min(1) });
 const TokenData = z.object({});
@@ -81,16 +86,14 @@ const facebook = (
         };
       }
       const failed = Failed.safeParse(body);
-      switch (failed.data?.error.error_subcode) {
-        case PENDING:
-          return { kind: "pending" };
-        case SLOW_DOWN:
-          return { kind: "slow-down" };
-        case EXPIRED:
-          return { kind: "expired" };
-        default:
-          throw call.invalid();
-      }
+      if (!failed.success) throw call.invalid();
+      const { code, error_subcode } = failed.data.error;
+      const is = (known: GraphError): boolean =>
+        code === known.code && error_subcode === known.subcode;
+      if (is(PENDING)) return { kind: "pending" };
+      if (is(SLOW_DOWN)) return { kind: "slow-down" };
+      if (is(EXPIRED)) return { kind: "expired" };
+      throw call.invalid();
     },
   };
 };
@@ -119,15 +122,17 @@ const json = (body: unknown): Response => Response.json(body);
 
 const fakeGraph = () => {
   const requests: { url: string; body: Record<string, string> }[] = [];
-  const script: Subcode[] = [];
+  const script: GraphError[] = [];
   const approved = new Set<string>();
   let flows = 0;
+  const graphError = ({ code, subcode }: GraphError): Response =>
+    json({ error: { code, error_subcode: subcode, fbtrace_id: "AbCdEf123" } });
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = urlOf(input);
     const body = Object.fromEntries(formOf(init?.body));
     requests.push({ url, body });
     if (body.access_token !== `${APP_ID}|${CLIENT_TOKEN}`) {
-      return json({ error: { code: 190, error_subcode: 0 } });
+      return graphError({ code: 190, subcode: 0 });
     }
     if (url === LOGIN_URL) {
       flows += 1;
@@ -141,16 +146,14 @@ const fakeGraph = () => {
     }
     if (url !== STATUS_URL) return new Response("not found", { status: 404 });
     const scripted = script.shift();
-    if (scripted !== undefined) return json({ error: { code: 31, error_subcode: scripted } });
-    if (!approved.has(body.code ?? "")) {
-      return json({ error: { code: 31, error_subcode: PENDING } });
-    }
+    if (scripted !== undefined) return graphError(scripted);
+    if (!approved.has(body.code ?? "")) return graphError(PENDING);
     return json({ access_token: `secret-access-${body.code}`, expires_in: TOKEN_LIFETIME_S });
   };
   return {
     fetch,
     requests,
-    answer: (...subcodes: Subcode[]) => script.push(...subcodes),
+    answer: (...errors: GraphError[]) => script.push(...errors),
     approve: () => approved.add(`secret-code-${flows}`),
   };
 };
