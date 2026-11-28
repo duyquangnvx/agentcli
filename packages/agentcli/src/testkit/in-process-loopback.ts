@@ -11,7 +11,7 @@ export interface InProcessLoopbackOptions {
   readonly login: readonly string[];
   readonly env: NonNullable<RunOptions["env"]>;
   readonly fetch: typeof fetch;
-  readonly clock: Clock | undefined;
+  readonly clock: Clock;
   readonly openBrowser?: LoopbackHost["openBrowser"];
   readonly reportDelayMs?: number;
 }
@@ -37,10 +37,7 @@ export function inProcessLoopback(cli: Cli, options: InProcessLoopbackOptions): 
     openBrowser = openNoBrowser,
     reportDelayMs = 0,
   } = options;
-  const listenerClock: Clock = {
-    now: clock === undefined ? () => Date.now() : () => clock.now(),
-    sleep,
-  };
+  const listenerClock: Clock = { now: () => clock.now(), sleep };
   const stoppers: AbortController[] = [];
   const listeners: Promise<RunResult>[] = [];
 

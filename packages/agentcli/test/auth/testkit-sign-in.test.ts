@@ -23,6 +23,8 @@ import { fakeProvider } from "./provider.ts";
 
 const LISTENER_VARIABLE = "AGENTCLI_LOOPBACK_FLOW";
 
+const WELL_UNDER_DEFAULT_TIMEOUT_MS = 2000;
+
 const ALICE: Account = { key: "UCalice", label: "Alice's Channel" };
 
 const identities = new Map<string, Account>();
@@ -168,6 +170,26 @@ describe("signIn", () => {
     expect(provider.exchanges()).toHaveLength(0);
     expect(await isClosed(redirectUri)).toBe(true);
   });
+
+  it(
+    "fails LOGIN_LISTENER_FAILED at once on a wrong state when the test passes no clock",
+    { timeout: WELL_UNDER_DEFAULT_TIMEOUT_MS },
+    async () => {
+      const { env, provider } = await setUp();
+
+      const result = await signIn(cli, {
+        env,
+        fetch: provider.fetch,
+        redirect: (authorizationUrl) => {
+          const params = new URL(provider.consent(authorizationUrl.href)).searchParams;
+          params.set("state", "forged");
+          return params;
+        },
+      });
+
+      expect(result.error?.code).toBe("LOGIN_LISTENER_FAILED");
+    },
+  );
 
   it("waits for a redirect answered asynchronously, and leaves no listener open once signed in", async () => {
     identities.set(codeAccessOf(1), ALICE);

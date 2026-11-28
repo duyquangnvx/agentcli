@@ -14,6 +14,16 @@ export interface SignInOptions {
 
 const DEFAULT_LOGIN: readonly string[] = ["auth", "login"];
 
+const clockFromNow = (): Clock => {
+  let now = Date.now();
+  return {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+};
+
 const Pending = z.object({ state: z.literal("pending"), authorizationUrl: z.url() });
 
 const SignedIn = z.object({ state: z.literal("signed-in") });
@@ -47,17 +57,17 @@ const reachedListener = async (target: URL): Promise<void> => {
 
 /**
  * Signs in through a Loopback Grant's `login` in-process: runs `login` with `cli.run`, calls `redirect` with the authorization URL it returns, sends the redirect to the listener, and calls `login` again as `next`.
- * It returns the `RunResult` of the last call it made and never throws for a failed `login`, and stops every listener before it returns. It rejects when `login` is not a Loopback Grant's or the sign-in cannot be played: no `redirect_uri`, a 404 from the listener, or a listener's `cli.run` rejecting.
+ * It returns the `RunResult` of the last call it made and never throws for a failed `login`, and stops every listener before it returns, the listener before `next` so its heartbeat cannot keep a flow alive that a wrong `state` left waiting. Without `clock`, the calls run on a fake clock from now whose sleeps return at once. It rejects when `login` is not a Loopback Grant's or the sign-in cannot be played: no `redirect_uri`, a 404 from the listener, or a listener's `cli.run` rejecting.
  */
 export async function signIn(cli: Cli, options: SignInOptions): Promise<RunResult> {
-  const { env, fetch: send, clock, login = DEFAULT_LOGIN, redirect } = options;
+  const { env, fetch: send, clock = clockFromNow(), login = DEFAULT_LOGIN, redirect } = options;
   const loopback = inProcessLoopback(cli, { login, env, fetch: send, clock });
 
   const call = (): Promise<RunResult> =>
     cli.run(login, {
       env,
       fetch: send,
-      ...(clock === undefined ? {} : { clock }),
+      clock,
       resources: [loopback.caller],
     });
 
