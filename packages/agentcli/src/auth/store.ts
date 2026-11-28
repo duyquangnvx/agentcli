@@ -363,27 +363,38 @@ const folderNames = async (dir: string): Promise<string[]> => {
   }
 };
 
-/** The Accounts signed in on the server whose folder is `at`, by key; a Token Set that is damaged, or recorded for a key whose folder is another, fails as `unreadable`. */
-export function readAccounts<F, T>(
-  at: StoreAt<F, T>,
-  { unreadable, busy }: StoreFailures,
-): Promise<StoredAccount[]> {
+export type AccountsRead =
+  | { readonly kind: "read"; readonly accounts: readonly StoredAccount[] }
+  | { readonly kind: "damaged" };
+
+/** The Accounts signed in on the server whose folder is `at`, by key, or `damaged` when a Token Set is damaged or recorded for a key whose folder is another. */
+export function listAccounts<F, T>(at: StoreAt<F, T>, busy: () => CliError): Promise<AccountsRead> {
   const tokenSet = tokenFile(at.origin, at.tokenData, AccountSchema);
-  return unlessBusy(busy, async () => {
+  return unlessBusy(busy, async (): Promise<AccountsRead> => {
     const folder = await storeFolder(at.dir, at.root);
-    if (folder === "other") throw unreadable();
-    if (folder === "absent") return [];
+    if (folder === "other") return { kind: "damaged" };
+    if (folder === "absent") return { kind: "read", accounts: [] };
     const accounts: StoredAccount[] = [];
     for (const name of await folderNames(at.dir)) {
       const file = await inspectFile(join(at.dir, name), at.root, TOKENS_FILE, tokenSet);
       if (file.kind === "absent") continue;
       const account = file.kind === "found" ? file.value.account : undefined;
-      if (account === undefined || accountFolder(account.key) !== name) throw unreadable();
+      if (account === undefined || accountFolder(account.key) !== name) return { kind: "damaged" };
       const { expiresAt } = file.kind === "found" ? file.value : {};
       accounts.push({ ...account, ...(expiresAt === undefined ? {} : { expiresAt }) });
     }
-    return accounts.toSorted(byKey);
+    return { kind: "read", accounts: accounts.toSorted(byKey) };
   });
+}
+
+/** The Accounts signed in on the server whose folder is `at`, by key; a damaged store fails as `unreadable`. */
+export async function readAccounts<F, T>(
+  at: StoreAt<F, T>,
+  { unreadable, busy }: StoreFailures,
+): Promise<readonly StoredAccount[]> {
+  const read = await listAccounts(at, busy);
+  if (read.kind === "damaged") throw unreadable();
+  return read.accounts;
 }
 
 const reasonOrRethrow = (error: unknown): string => {

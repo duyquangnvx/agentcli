@@ -32,10 +32,13 @@ import {
   setUpAt,
   skillText,
   theirFolder,
+  SETUP_FILE_WORK_TEST_MS,
 } from "./machine.ts";
 
 // oxlint-disable-next-line vitest/no-disabled-tests -- Windows resolves ".." in a symlink's target before following the links in it, so there this link points at the copy and update removes it.
 const testWithPhysicalSymlinks = test.skipIf(process.platform === "win32");
+
+vi.setConfig({ testTimeout: SETUP_FILE_WORK_TEST_MS });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();

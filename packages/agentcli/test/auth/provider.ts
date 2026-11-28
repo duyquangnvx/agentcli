@@ -87,6 +87,7 @@ const BAD_REQUEST = 400;
 const OK = 200;
 const SLOW_DOWN_S = 5;
 const DEFAULT_INTERVAL_S = 5;
+export const FEW_POLLS_INTERVAL_S = 200;
 
 /**
  * A fake RFC 8628 / RFC 6749 provider, as `cli.run`'s `fetch`. Each device request starts flow n (1, 2, ...).

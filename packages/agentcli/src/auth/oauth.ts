@@ -9,7 +9,14 @@ import {
   type EnvOf,
   type Resource,
 } from "../index.ts";
-import { type Account, type Identify, signedInAs } from "./account.ts";
+import {
+  type Account,
+  accountNamed,
+  ambiguous,
+  type Identify,
+  NAME_AN_ACCOUNT,
+  signedInAs,
+} from "./account.ts";
 import { type Auth, storedAuth } from "./auth.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
@@ -111,7 +118,7 @@ const AccountFlag = z.object({
     .min(1)
     .optional()
     .describe(
-      "The Account to act as, by the key status lists; required on a command that changes data, and when several are signed in",
+      "The Account to act as, by the key or label status lists; required on a command that changes data, and when several are signed in",
     ),
 });
 
@@ -211,8 +218,12 @@ export function oauth<E extends z.ZodObject, F, T>({
         });
         const listed = signedInAs(signedIn, picked.origin);
         if (named !== undefined) {
-          const found = signedIn.find((each) => each.key === named);
-          if (found !== undefined) return found;
+          const found = accountNamed(signedIn, named);
+          if (found.kind === "found") return found.account;
+          if (found.kind === "ambiguous") {
+            const { message, hint } = ambiguous(named, picked.origin, found.candidates);
+            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, { hint });
+          }
           throw ctx.fail(
             "AUTH_REQUIRED",
             `Not signed in to ${picked.origin} as ${named}; ${listed}.`,
@@ -229,7 +240,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           ctx.effect === "read"
             ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
             : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
-          { hint: "Run it again with --account <key>, one of the keys above." },
+          { hint: NAME_AN_ACCOUNT },
         );
       };
       const account = await accountNow();
@@ -298,7 +309,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           if (variableIn(ctx.env, tokenEnv) !== undefined) {
             return { signedIn: true, server: origin, source: "env" };
           }
-          const signedIn: StoredAccount[] = await readAccounts(store, {
+          const signedIn: readonly StoredAccount[] = await readAccounts(store, {
             unreadable: () =>
               ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
                 hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${store.dir} by hand.`,

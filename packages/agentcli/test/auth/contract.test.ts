@@ -5,7 +5,11 @@ import { type OAuthOptions, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { codesOf, contractCodes } from "../contract-codes.ts";
 
-const ONLY_WITH_IDENTIFY: ReadonlySet<string> = new Set(["ACCOUNT_REQUIRED", "ACCOUNT_WITH_TOKEN"]);
+const ONLY_WITH_IDENTIFY: ReadonlySet<string> = new Set([
+  "ACCOUNT_REQUIRED",
+  "ACCOUNT_AMBIGUOUS",
+  "ACCOUNT_WITH_TOKEN",
+]);
 
 const cliWith = (identify: OAuthOptions<z.ZodObject, unknown, unknown>["identify"]) => {
   const { login, logout, status, auth } = oauth({

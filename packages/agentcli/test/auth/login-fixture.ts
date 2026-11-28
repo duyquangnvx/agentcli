@@ -8,10 +8,12 @@ const MODE_BITS = 0o777;
 
 export const modeOf = async (path: string): Promise<number> => (await stat(path)).mode & MODE_BITS;
 
-/** A scratch store, a fake clock and a fake provider on that clock. */
-export const setUp = async (options: ProviderOptions = {}) => {
+/** A scratch store, a fake clock (`time`, fakeClock's unless given) and a fake provider on that clock. */
+export const setUp = async ({
+  time = fakeClock(),
+  ...options
+}: ProviderOptions & { readonly time?: ReturnType<typeof fakeClock> } = {}) => {
   const home = await scratch();
-  const time = fakeClock();
   const provider = fakeProvider(time.clock, options);
   const run = (extra: { signal?: AbortSignal; env?: Record<string, string> } = {}) =>
     cli.run(LOGIN, {

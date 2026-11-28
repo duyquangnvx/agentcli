@@ -33,7 +33,10 @@ import {
   setUpAt,
   skillText,
   theirFolder,
+  SETUP_FILE_WORK_TEST_MS,
 } from "./machine.ts";
+
+vi.setConfig({ testTimeout: SETUP_FILE_WORK_TEST_MS });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
