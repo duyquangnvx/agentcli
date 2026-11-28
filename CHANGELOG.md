@@ -4,6 +4,15 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `/auth` exports `rfc8628(...)`, the Device Grant for the OAuth 2.0 device flow, and the `DeviceGrant` interface with its types (`ProviderCall`, `StartedFlow`, `DeviceFlow`, `IssuedTokens`, `TokenSet`, `PollAnswer`, `RefreshAnswer`), so a provider whose device flow speaks another wire format, such as Facebook Login for Devices, signs in through `oauth()` with a Device Grant written in the CLI that needs it. A Device Grant declares its `server`, Zod schemas for its own data, `start`, `poll`, and optionally `refresh` and `revocation`; agentcli keeps the store, the lock, refreshing, 401 handling and the `login`, `logout` and `status` commands. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#writing-a-device-grant).
+
+### Changed
+
+- **Breaking:** `oauth()` from `/auth` takes `grant`, a function of `env`'s values that returns the Device Grant for the call, in place of `clientId`, `scope` and `metadata`: `oauth({ clientId, scope, env, metadata: (env) => endpoints, tokenEnv })` becomes `oauth({ env, grant: (env) => rfc8628({ clientId, scope, metadata: endpoints }), tokenEnv })`. An endpoint that is not an `https://` URL, or `http://` on a loopback host, still fails the call as `INTERNAL`, naming the field and its origin.
+- **Breaking:** each file in the token store records the origin of its server, and a file recorded for another server reads as damaged. Files written by an earlier version read as damaged too and are not migrated: `logout`, then sign in again. Store folders keep their names.
+
 ## v0.5.1 (2026-11-28)
 
 ### Changed
