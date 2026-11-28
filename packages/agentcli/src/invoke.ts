@@ -36,6 +36,7 @@ import {
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
+import type { CallSurroundings } from "./internal/surroundings.ts";
 import { type Clock, poll } from "./job.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
@@ -67,6 +68,7 @@ export interface CallHost {
   /** What a Job Command's wait is measured and slept with: the clock `cli.run` was given, else a monotonic one. */
   readonly waitClock: Clock;
   readonly failedBeforeCall?: CliError | undefined;
+  readonly surroundings: CallSurroundings;
 }
 
 /** An answer to the words, with the text a person sees on a TTY in place of the JSON. */
@@ -458,6 +460,7 @@ async function invoke(
       env,
       input: resourceInput,
       effect: command.effect,
+      surroundings: runtime.surroundings,
       shared: {
         log: runtime.log,
         fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),

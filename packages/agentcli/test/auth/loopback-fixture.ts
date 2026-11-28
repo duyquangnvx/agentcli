@@ -50,7 +50,7 @@ const accounts = oauth({
   },
 });
 
-const loopbackCli: Cli = createCli({
+export const loopbackCli: Cli = createCli({
   name: "acme",
   version: "1.0.0",
   commands: { auth: { login: plain.login, logout: plain.logout, status: plain.status } },
@@ -73,10 +73,7 @@ interface BrowserAnswer {
  * A scratch store, a fake clock for the calls, a fake provider, and listeners run in-process on the system clock in place of the spawned process.
  * `stop` cancels every listener still running; `listeners` holds their results.
  */
-export const setUpLoopback = async (
-  cli: Cli = loopbackCli,
-  { interactive = false, openFails = false } = {},
-) => {
+export const setUpLoopback = async (cli: Cli = loopbackCli, { openFails = false } = {}) => {
   const home = await scratch();
   const time = fakeClock();
   const provider = fakeCodeProvider();
@@ -84,20 +81,15 @@ export const setUpLoopback = async (
   const stopping = new AbortController();
   const listeners: Promise<RunResult>[] = [];
   const opened: string[] = [];
-  const hostFor = (
-    listeningFor: string | undefined,
-    report: LoopbackHost["report"],
-  ): LoopbackHost => ({
-    listeningFor,
-    interactive,
+  const hostFor = (report: LoopbackHost["report"]): LoopbackHost => ({
     report,
     launch: (flowId) =>
       new Promise((resolve, reject) => {
         const run = cli.run(LOGIN, {
-          env,
+          env: { ...env, AGENTCLI_LOOPBACK_FLOW: flowId },
           fetch: provider.fetch,
           signal: stopping.signal,
-          resources: [replace(loopbackHost, hostFor(flowId, resolve))],
+          resources: [replace(loopbackHost, hostFor(resolve))],
         });
         listeners.push(run);
         run.then(
@@ -110,7 +102,7 @@ export const setUpLoopback = async (
       opened.push(url);
     },
   });
-  const callerHost = hostFor(undefined, () => {
+  const callerHost = hostFor(() => {
     throw new Error("Only a listener reports.");
   });
   const run = (argv: readonly string[] = LOGIN, extra: { isTTY?: boolean } = {}) =>

@@ -9,6 +9,7 @@ import { authDir } from "./fixture.ts";
 import {
   LOGIN,
   loopbackAccountsCli,
+  loopbackCli,
   loopbackIdentities,
   setUpLoopback,
 } from "./loopback-fixture.ts";
@@ -159,21 +160,30 @@ describe("login with a Loopback Grant", () => {
     expect(listeners).toHaveLength(1);
   });
 
-  it("opens the browser only when interactive, and a failure to open is logged", async () => {
+  it("opens the browser only for a call a person reads, and a failure to open is logged", async () => {
     const quiet = await setUp();
     await quiet.run();
     expect(quiet.opened).toEqual([]);
     await quiet.stop();
 
-    const shown = await setUp(undefined, { interactive: true });
-    const started = await shown.run();
-    expect(shown.opened).toEqual([pendingUrl(started.data)]);
+    const shown = await setUp();
+    await shown.run(LOGIN, { isTTY: true });
+    expect(shown.opened).toEqual([pendingUrl(await shown.fileOf("loopback.json"))]);
     await shown.stop();
 
-    const failing = await setUp(undefined, { interactive: true, openFails: true });
-    const logged = await failing.run();
+    const failing = await setUp(undefined, { openFails: true });
+    const logged = await failing.run(LOGIN, { isTTY: true });
     expect(logged.exitCode).toBe(0);
     expect(logged.stderr).toContain("Could not open a browser");
+  });
+
+  it("fails LOGIN_LISTENER_FAILED at once, storing no flow, when the CLI runs in-process without main()", async () => {
+    const { home, storeDir } = await setUp();
+    const done = await loopbackCli.run(LOGIN, { env: { XDG_CONFIG_HOME: home } });
+    expect(done.exitCode).toBe(1);
+    expect(done.error?.code).toBe("LOGIN_LISTENER_FAILED");
+    expect(done.error?.message).toContain("main()");
+    expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
   });
 
   it("signs in as the Account identify names, in its own folder", async () => {

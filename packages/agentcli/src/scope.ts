@@ -13,6 +13,7 @@ import { type CallDeadline, type Grace, signalOf } from "./deadline.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
+import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Outcome, SignalName } from "./output.ts";
 import type { Effect, Resource, ResourceContext } from "./resource.ts";
 
@@ -52,6 +53,7 @@ export interface ScopeOptions {
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
   readonly input: EnvValues;
   readonly effect: Effect;
+  readonly surroundings: CallSurroundings;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
@@ -224,6 +226,7 @@ export async function inScope(
             ),
           ),
           effect: options.effect,
+          [SURROUNDINGS]: options.surroundings,
         }),
       );
       if (resource.dispose) options.deadline.track(creating);

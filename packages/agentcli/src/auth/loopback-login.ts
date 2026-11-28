@@ -7,7 +7,7 @@ import { frameworkError } from "../internal/errors.ts";
 import { type Account, AccountSchema } from "./account.ts";
 import type { LoginErrors } from "./errors.ts";
 import { checkLoopback, type LoopbackGrant, type ProviderCall, type TokenSet } from "./grant.ts";
-import type { LoopbackHost } from "./loopback-host.ts";
+import type { LoopbackCall, LoopbackHost } from "./loopback-host.ts";
 import { REGISTERED_ERRORS } from "./oauth-wire.ts";
 import type { PickedServer } from "./server.ts";
 import type { LoopbackFlow, LoopbackOutcome, StoreWriter, TokenStore } from "./store.ts";
@@ -37,6 +37,7 @@ const isFrameworkCode = (code: string): code is RecordedFrameworkCode =>
 export type LoopbackContext<F, T> = Context<LoginErrors> & {
   readonly server: PickedServer<F, T>;
   readonly loopback: LoopbackHost;
+  readonly loopbackCall: LoopbackCall;
 };
 
 /** The store as `login` reaches it: the server's folder, whether it holds a sign-in that makes `login` a no-op, and the store of an Account. */
@@ -219,7 +220,7 @@ export function loopbackLogin<F, T>(
     });
 
   const opened = async (flow: LoopbackFlow): Promise<void> => {
-    if (!ctx.loopback.interactive) return;
+    if (!ctx.loopbackCall.interactive) return;
     try {
       await ctx.loopback.openBrowser(flow.authorizationUrl);
     } catch (error) {

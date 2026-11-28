@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { FailOptions } from "./command.ts";
 import type { CliError, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Clock } from "./job.ts";
 import type { CliInfo } from "./package.ts";
 
@@ -66,6 +67,7 @@ export interface ResourceContext<
     message: string,
     options?: FailOptions<I>,
   ): CliError;
+  readonly [SURROUNDINGS]: CallSurroundings;
 }
 
 export interface DisposeContext {

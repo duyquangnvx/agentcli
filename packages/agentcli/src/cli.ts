@@ -19,6 +19,7 @@ import {
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
 import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
+import type { Relaunch } from "./internal/surroundings.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
 import { type Clock, monotonicClock, systemClock } from "./job.ts";
 import {
@@ -110,6 +111,7 @@ interface Host extends Pick<
   | "failedBeforeCall"
 > {
   readonly isTTY: boolean;
+  readonly relaunch: Relaunch | undefined;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
 }
 
@@ -232,6 +234,7 @@ export function createCli(config: CliConfig): Cli {
     const deadline = watchDeadline(host.signal, host.waitClock);
     const { outcome, path, command, render, wayBack, dryRun } = await call(argv, catalog, {
       ...host,
+      surroundings: { argv, env: host.env, isTTY: host.isTTY, relaunch: host.relaunch },
       log,
       fetch: host.sendWith(log),
       deadline,
@@ -294,6 +297,7 @@ export function createCli(config: CliConfig): Cli {
         },
         {
           isTTY: options.isTTY ?? false,
+          relaunch: undefined,
           readStdin: stdinOf(options.stdin),
           env: options.env ?? {},
           envFile: options.envFile,
@@ -342,6 +346,7 @@ export function createCli(config: CliConfig): Cli {
           },
           {
             isTTY: isatty(process.stdout.fd),
+            relaunch: relaunchOf(process.argv[1]),
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),
@@ -364,6 +369,11 @@ export function createCli(config: CliConfig): Cli {
     },
   };
 }
+
+const relaunchOf = (entry: string | undefined): Relaunch | undefined =>
+  entry === undefined
+    ? undefined
+    : { command: process.execPath, args: [...process.execArgv, entry] };
 
 /** How long output waits for a reader to take what was written before it, so one that never reads cannot hold the call. */
 const FLUSH_GRACE_MS = 500;

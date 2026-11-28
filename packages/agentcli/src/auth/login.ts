@@ -12,7 +12,7 @@ import {
   slowedDown,
   type TokenSet,
 } from "./grant.ts";
-import { loopbackHost } from "./loopback-host.ts";
+import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
 import type { ServerResource } from "./server.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
@@ -454,12 +454,12 @@ export function loginCommand<F, T>({
     effect: "write",
     input: z.object({}),
     output: Login,
-    uses: { server, loopback: loopbackHost },
+    uses: { server, loopback: loopbackHost, loopbackCall },
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const { grant } = ctx.server;
       if (grant.kind === "loopback") {
-        if (ctx.loopback.listeningFor !== undefined) return { step: "listen" };
+        if (ctx.loopbackCall.listeningFor !== undefined) return { step: "listen" };
         return { step: await loopbackOf(ctx, grant).planned() };
       }
       const s = store(ctx, grant);
@@ -470,7 +470,7 @@ export function loginCommand<F, T>({
     apply: async ({ step }, ctx) => {
       const { grant } = ctx.server;
       if (grant.kind === "loopback") {
-        const { listeningFor } = ctx.loopback;
+        const { listeningFor } = ctx.loopbackCall;
         if (step === "listen" && listeningFor !== undefined) {
           return listened(ctx, grant, listeningFor);
         }
