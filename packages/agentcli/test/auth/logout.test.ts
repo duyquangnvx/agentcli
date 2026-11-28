@@ -373,7 +373,7 @@ test("a logout that runs while an approved login waits for the lock to store its
   const { home, provider, run, stored } = await setUp();
   await run(["auth", "login"]);
   provider.approve();
-  const lock = join(authDir(home), "lock");
+  const lock = join(authDir(home), "lock.json");
   const time = fakeClock();
   let logout: unknown;
   const fetch: typeof globalThis.fetch = async (input, init) => {

@@ -27,6 +27,7 @@ export const storeAt = <F, T>(
   grant: DeviceGrant<F, T>,
 ): StoreAt<F, T> => ({
   dir: join(folder, "auth", server.folder),
+  root: join(folder, "auth"),
   origin: server.origin,
   flowData: grant.flowData,
   tokenData: grant.tokenData,

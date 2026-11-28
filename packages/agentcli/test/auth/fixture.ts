@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
@@ -96,7 +96,7 @@ export function lockWaitClock(
     sleep: async (ms, signal) => {
       if (ms !== LOCK_POLL_MS) return own.sleep(ms, signal);
       onLockWait();
-      if (existsSync(join(dir, "lock"))) return await delay(YIELD_MS);
+      if (existsSync(join(dir, "lock.json"))) return await delay(YIELD_MS);
       return own.sleep(ms, signal);
     },
   };
@@ -123,6 +123,7 @@ const prodGrant = rfc8628({ clientId: "acme-cli", metadata: endpointsAt(PROD) })
 /** Where the store in `dir` is for a server at `PROD` that signs in with `rfc8628`. */
 export const prodStoreAt = (dir: string) => ({
   dir,
+  root: dirname(dir),
   origin: PROD,
   flowData: prodGrant.flowData,
   tokenData: prodGrant.tokenData,

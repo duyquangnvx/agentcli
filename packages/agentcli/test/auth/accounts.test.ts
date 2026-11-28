@@ -1,0 +1,255 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, test } from "vitest";
+
+import {
+  ALICE,
+  ALICE_FOLDER,
+  accountsCli,
+  BOB,
+  BOB_FOLDER,
+  identities,
+  identified,
+  setUpAccounts,
+} from "./accounts-fixture.ts";
+import { authDir, cli, EPOCH_MS, fakeClock, PROD, scratch, TOKEN_ENV } from "./fixture.ts";
+import { accessTokenOf, refreshedAccessOf } from "./provider.ts";
+
+const HOUR_MS = 3_600_000;
+
+test("login runs identify on the new token and stores the Token Set in that Account's folder, naming it", async () => {
+  const s = await setUpAccounts();
+  const { started, done } = await s.signIn(ALICE);
+  expect(started.data).toMatchObject({ state: "pending", server: PROD });
+  expect(done.data).toEqual({ state: "signed-in", account: ALICE });
+  expect(identified.at(-1)).toBe(accessTokenOf(1));
+  expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
+    server: PROD,
+    account: ALICE,
+    accessToken: accessTokenOf(1),
+  });
+  expect(existsSync(join(authDir(s.home), "tokens.json"))).toBe(false);
+});
+
+test("a second login as another Account keeps the first, and status lists both with key, label and expiry", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const again = await s.run(["auth", "login"]);
+  expect(again.data).toMatchObject({ state: "pending" });
+  await s.signIn(BOB);
+  const status = await s.run(["auth", "status"]);
+  expect(status.data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    accounts: [
+      { key: ALICE.key, label: ALICE.label, expiresAt: expect.any(String) },
+      { key: BOB.key, label: BOB.label, expiresAt: expect.any(String) },
+    ],
+  });
+  const [alice] = (status.data as { accounts: { expiresAt: string }[] }).accounts;
+  expect(Date.parse(alice?.expiresAt ?? "")).toBeGreaterThan(EPOCH_MS + HOUR_MS - HOUR_MS / 2);
+});
+
+test("logging in again as a known Account replaces its Token Set and label", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const renamed = { key: ALICE.key, label: "Alice, renamed" };
+  const { done } = await s.signIn(renamed);
+  expect(done.data).toEqual({ state: "signed-in", account: renamed });
+  expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
+    account: renamed,
+    accessToken: accessTokenOf(2),
+  });
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [renamed] });
+});
+
+test("an identify that fails fails login with its error and stores nothing, and the next login starts a new flow", async () => {
+  const s = await setUpAccounts();
+  await s.run(["auth", "login"]);
+  s.provider.approve(1);
+  identities.delete(accessTokenOf(1));
+  const failed = await s.run(["auth", "login"]);
+  expect([failed.exitCode, failed.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(failed.error?.details).toEqual({ error: "unknown_token" });
+  expect(await s.entries()).not.toContain(ALICE_FOLDER);
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ signedIn: false, accounts: [] });
+  expect((await s.run(["auth", "login"])).data).toMatchObject({ state: "pending" });
+  expect(s.provider.deviceRequests()).toHaveLength(2);
+});
+
+test("two calls polling one flow both end signed in as the Account the first stored, which is stored once", async () => {
+  const s = await setUpAccounts();
+  await s.run(["auth", "login"]);
+  identities.set(accessTokenOf(1), ALICE);
+  s.provider.approve(1);
+  let firstDone: () => void = () => undefined;
+  const firstEnded = new Promise<void>((resolve) => {
+    firstDone = resolve;
+  });
+  let answered = 0;
+  const laterAnswerOnceFirstEnds: typeof globalThis.fetch = async (input, init) => {
+    const response = await s.provider.fetch(input, init);
+    answered += 1;
+    if (answered > 1) await firstEnded;
+    return response;
+  };
+  const start = s.time.clock.now();
+  const runs = [0, 1].map(() =>
+    accountsCli.run(["auth", "login"], {
+      env: { XDG_CONFIG_HOME: s.home },
+      fetch: laterAnswerOnceFirstEnds,
+      clock: fakeClock(start).clock,
+    }),
+  );
+  void Promise.race(runs).then(firstDone);
+  const both = await Promise.all(runs);
+  expect(both.map((r) => r.data)).toEqual([
+    { state: "signed-in", account: ALICE },
+    { state: "signed-in", account: ALICE },
+  ]);
+  expect(await s.entries()).toEqual([ALICE_FOLDER]);
+  expect(s.provider.deviceRequests()).toHaveLength(1);
+});
+
+test("a read takes no --account with one Account stored, and sends its token", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const r = await s.run(["read"]);
+  expect(r.data).toEqual({ token: accessTokenOf(1), account: ALICE.key });
+});
+
+test("a read with several Accounts stored and no --account is a Usage Error naming them; --account picks one", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  const r = await s.run(["read"]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
+  expect(r.error?.message).toContain(`${ALICE.key} (${ALICE.label})`);
+  expect(r.error?.message).toContain(`${BOB.key} (${BOB.label})`);
+  expect(r.error?.hint).toContain("--account");
+  expect((await s.run(["read", "--account", BOB.key])).data).toEqual({
+    token: accessTokenOf(2),
+    account: BOB.key,
+  });
+});
+
+test("a write command requires --account even with one Account stored, since the Account is its Target", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const r = await s.run(["write"]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
+  expect(r.error?.message).toContain(ALICE.key);
+  expect((await s.run(["write", "--account", ALICE.key])).data).toEqual({ account: ALICE.key });
+  const dryRun = await s.run(["write", "--account", ALICE.key, "--dry-run"]);
+  expect(dryRun.stderr).toContain(`"command":"acme write --account ${ALICE.key}"`);
+});
+
+test("--account naming an Account not signed in fails AUTH_REQUIRED naming those that are, with the hint to log in", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const r = await s.run(["read", "--account", "UCnobody"]);
+  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect(r.error?.message).toContain("UCnobody");
+  expect(r.error?.message).toContain(ALICE.key);
+  expect(r.error?.hint).toContain("Run: acme auth login");
+});
+
+test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hint to log in", async () => {
+  const s = await setUpAccounts();
+  for (const argv of [["read"], ["write"]]) {
+    const r = await s.run(argv);
+    expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+    expect(r.error?.hint).toContain("Run: acme auth login");
+  }
+});
+
+test("with the token variable set, --account is a Usage Error, and without it the variable's token is sent", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const env = { [TOKEN_ENV]: "secret-env-token" };
+  const refused = await s.run(["read", "--account", ALICE.key], env);
+  expect([refused.exitCode, refused.error?.code]).toEqual([2, "ACCOUNT_WITH_TOKEN"]);
+  expect(refused.error?.message).toContain(TOKEN_ENV);
+  expect((await s.run(["read"], env)).data).toEqual({ token: "secret-env-token" });
+  expect((await s.run(["write"], env)).data).toEqual({});
+  expect((await s.run(["auth", "status"], env)).data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "env",
+  });
+});
+
+test("logout requires --account and signs out only that Account, revoking its token", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  const bare = await s.run(["auth", "logout"]);
+  expect([bare.exitCode, bare.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
+  expect(bare.error?.message).toContain(BOB.key);
+  const out = await s.run(["auth", "logout", "--account", ALICE.key]);
+  expect(out.data).toEqual({ revoked: true, cleared: true });
+  expect(s.provider.revocations().map((r) => r.body.token)).toEqual(["secret-refresh-1"]);
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [BOB] });
+  expect((await s.run(["read"])).data).toEqual({ token: accessTokenOf(2), account: BOB.key });
+  const again = await s.run(["auth", "logout", "--account", ALICE.key]);
+  expect(again.data).toEqual({ revoked: false, cleared: false });
+});
+
+test("a refresh near expiry renews only the named Account's Token Set", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  s.time.pass(HOUR_MS);
+  const r = await s.run(["read", "--account", ALICE.key]);
+  expect(r.data).toEqual({ token: refreshedAccessOf(1), account: ALICE.key });
+  expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
+    account: ALICE,
+    accessToken: refreshedAccessOf(1),
+  });
+  expect(await s.tokensOf(BOB_FOLDER)).toMatchObject({ accessToken: accessTokenOf(2) });
+});
+
+test("a 401 refreshes the Account's set and fails TOKEN_REJECTED; another 401 signs out that Account alone", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  s.provider.revoke(accessTokenOf(1));
+  const first = await s.run(["read", "--account", ALICE.key]);
+  expect(first.error?.code).toBe("TOKEN_REJECTED");
+  s.provider.revoke(refreshedAccessOf(1));
+  const second = await s.run(["read", "--account", ALICE.key]);
+  expect(second.error?.code).toBe("AUTH_REQUIRED");
+  expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [BOB] });
+});
+
+test("an Account's folder is named by ADR 0023's rule with dots encoded, so no key reaches outside the server's folder", async () => {
+  const s = await setUpAccounts();
+  const keys = ["..", "lock", "device.json", "a/b", "é"];
+  for (const key of keys) await s.signIn({ key, label: key });
+  expect(await s.entries()).toEqual(
+    ["%2E%2E", "a%2Fb", "device%2Ejson", "lock", "%C3%A9"].toSorted(),
+  );
+  const status = (await s.run(["auth", "status"])).data as { accounts: { key: string }[] };
+  expect(status.accounts.map((each) => each.key).toSorted()).toEqual(keys.toSorted());
+});
+
+test("a long key's folder keeps a readable start and ends in ~ and a hash, and two long keys get two folders", async () => {
+  const s = await setUpAccounts();
+  const long = (end: string) => `${"k".repeat(120)}${end}`;
+  await s.signIn({ key: long("1"), label: "one" });
+  await s.signIn({ key: long("2"), label: "two" });
+  const folders = await s.entries();
+  expect(folders).toHaveLength(2);
+  for (const folder of folders) expect(folder).toMatch(/^k{67}~[0-9a-f]{32}$/);
+  expect((await s.run(["read", "--account", long("2")])).data).toMatchObject({
+    account: long("2"),
+  });
+});
+
+test("a CLI without identify has no --account flag", async () => {
+  const home = await scratch();
+  const r = await cli.run(["token", "--account", "x"], { env: { XDG_CONFIG_HOME: home } });
+  expect(r.error?.code).toBe("UNKNOWN_FLAG");
+});

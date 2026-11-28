@@ -59,7 +59,7 @@ const deadPid = (): number => {
   return pid;
 };
 
-const lockPath = (dir: string): string => join(dir, "lock");
+const lockPath = (dir: string): string => join(dir, "lock.json");
 const guardPath = (dir: string): string => join(dir, "lock.takeover");
 
 /** A lock or guard record as another process would have left it. */

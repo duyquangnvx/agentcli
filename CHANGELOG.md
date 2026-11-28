@@ -4,6 +4,15 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `oauth()` from `/auth` takes `identify(token, ctx) => { key, label }`, so a CLI signs in as several Accounts of one server, such as one YouTube Channel each. `login` runs it right after the provider issues the token, with `ctx.fetch`, the Device Grant's `invalid()` and `unavailable()` errors and `env`'s values. If it fails, `login` fails with its error and stores nothing. It prints `{"state":"signed-in","account":{"key","label"}}`, always starts a new flow, and logging in again as a known Account replaces its sign-in. Each Account keeps its sign-in and lock in `<configDir>/auth/<server>/<account>/`, the folder named from the key with every byte outside `a-z0-9-`, `.` included, percent-encoded. Refresh and a rejected token are per Account. Every command that uses `auth` takes `--account <key>`, and `ctx.auth.account` holds the Account. A `write` or `destructive` command and `logout` must name it, and a read must when several Accounts are signed in; otherwise they fail with the new `ACCOUNT_REQUIRED` (exit 2), whose message names the Accounts signed in. A `--account` naming no Account signed in fails `AUTH_REQUIRED`. With `tokenEnv` set, `--account` fails the new `ACCOUNT_WITH_TOKEN` (exit 2). `status` lists every Account with its key, label and expiry, and `logout --account` clears only that Account. Without `identify`, nothing changes. `/auth` exports the types `Account`, `Identify` and `IdentifyContext`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-accounts).
+- `defineResource()` takes `input`, a Zod object whose fields join the input of every command that uses the Resource as flags, as its `env` joins the command's environment. Help, `--schema`, `--input`, a dry run's call and `next`, including a write job's call that checks on its job, carry them, but the command's own `run`, `plan` and `apply` do not get them. `create` gets their values in `ctx.input` and the command's effect in `ctx.effect`, and the main entry exports the `Effect` type. A field the command's own input or another Resource also declares is a `createCli` issue.
+
+### Changed
+
+- The token store's lock file is `lock.json`, so every file in a server's folder has a dot in its name and none can be an Account's folder. A `lock` left by an earlier version is ignored.
+
 ## v0.6.1 (2026-11-28)
 
 ### Added

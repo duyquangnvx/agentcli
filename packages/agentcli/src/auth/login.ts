@@ -7,9 +7,9 @@ import {
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
+import { type Account, AccountSchema } from "./account.ts";
 import { AUTH_ERRORS, LOGIN_CANCELLED, LOGIN_DENIED, STORE_BUSY } from "./errors.ts";
 import {
-  type DeviceFlow,
   checkGrant,
   type KernelPollAnswer,
   providerCall,
@@ -18,7 +18,7 @@ import {
 } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
-import { openStore, type StoreWriter } from "./store.ts";
+import { accountAt, openStore, type StoredFlow, type StoreWriter } from "./store.ts";
 
 const MS_PER_S = 1000;
 /** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
@@ -52,13 +52,20 @@ const Login = z.discriminatedUnion("state", [
       .string()
       .describe("How to run the next call: in the same environment, so it polls the same server"),
   }),
-  z.object({ state: z.literal("signed-in") }),
+  z.object({
+    state: z.literal("signed-in"),
+    account: z
+      .object({
+        key: z.string().describe("What --account names it by"),
+        label: z.string().describe("What the provider calls it, for a person to read"),
+      })
+      .optional()
+      .describe("The Account signed in as, on a CLI that signs in as several"),
+  }),
 ]);
 type Login = z.input<typeof Login>;
 
-const SIGNED_IN = { state: "signed-in" } as const;
-
-const pendingOf = (flow: DeviceFlow<unknown>, server: string, hint: string): Login => ({
+const pendingOf = (flow: StoredFlow<unknown>, server: string, hint: string): Login => ({
   state: "pending",
   server,
   hint,
@@ -72,26 +79,34 @@ const pendingOf = (flow: DeviceFlow<unknown>, server: string, hint: string): Log
 
 interface SignedIn {
   readonly kind: "signed-in";
+  readonly account?: Account | undefined;
 }
 
 /** Where a call stands after acting under the lock: signed in, or waiting on this flow. */
-type Settled<F> = SignedIn | { readonly kind: "pending"; readonly flow: DeviceFlow<F> };
+type Settled<F> = SignedIn | { readonly kind: "pending"; readonly flow: StoredFlow<F> };
 
 const signedIn: SignedIn = { kind: "signed-in" };
+
+const signedInOutput = ({ account }: SignedIn): Login =>
+  account === undefined ? { state: "signed-in" } : { state: "signed-in", account };
 
 interface Cancelled {
   readonly kind: "cancelled";
 }
 type FlowStanding<F> =
-  | { readonly kind: "signed-in"; readonly deviceHoldsFlow: boolean }
-  | { readonly kind: "own"; readonly stored: DeviceFlow<F> }
+  | {
+      readonly kind: "signed-in";
+      readonly deviceHoldsFlow: boolean;
+      readonly account?: Account | undefined;
+    }
+  | { readonly kind: "own"; readonly stored: StoredFlow<F> }
   | Cancelled;
 
 const CANCELLED: Cancelled = { kind: "cancelled" };
 const isCancelled = (value: unknown): value is Cancelled => value === CANCELLED;
 
 /** Where a poll leaves a call: settled, or still polling this flow. */
-type Step<F> = Settled<F> | { readonly kind: "polling"; readonly flow: DeviceFlow<F> };
+type Step<F> = Settled<F> | { readonly kind: "polling"; readonly flow: StoredFlow<F> };
 
 export interface LoginOptions<F, T> {
   readonly server: ServerResource<F, T>;
@@ -110,16 +125,23 @@ export function loginCommand<F, T>({
       ? "Run next in the same environment as this call."
       : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
   type Ctx = Context<LoginErrors> & { readonly server: PickedServer<F, T> };
-  type Flow = DeviceFlow<F>;
+  type Flow = StoredFlow<F>;
   type Writer = StoreWriter<F, T>;
   const signOut = { run: { command: logout, input: {} } };
 
   const store = (ctx: Ctx) => {
+    const { identify } = ctx.server;
+    const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
     const tokenStore = openStore(
       ctx.server.store,
       {
-        unreadable: (): CliError => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
-        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+        unreadable: (): CliError =>
+          identify === undefined
+            ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut)
+            : ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+                hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
+              }),
+        busy,
       },
       ctx,
     );
@@ -128,7 +150,31 @@ export function loginCommand<F, T>({
     );
     const checkedGrant = checkGrant(ctx.server.grant, call, ctx.clock);
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
-    return { ...tokenStore, checkedGrant, expired };
+    const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
+    const isSignedIn = async (): Promise<boolean> =>
+      identify === undefined && (await tokenStore.tokens()) !== null;
+    const accountStore = (account: Account) =>
+      openStore(
+        accountAt(ctx.server.store, account.key),
+        {
+          unreadable: (): CliError =>
+            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+              run: { command: logout, input: { account: account.key } },
+            }),
+          busy,
+        },
+        ctx,
+      );
+    return {
+      ...tokenStore,
+      call,
+      identify,
+      checkedGrant,
+      expired,
+      open,
+      isSignedIn,
+      accountStore,
+    };
   };
   type Store = ReturnType<typeof store>;
 
@@ -138,19 +184,41 @@ export function loginCommand<F, T>({
     return { kind: "pending", flow };
   };
 
-  /** Under the lock: the flow in device.json, unless it is expired; else a new one. */
+  /** Under the lock: the flow in device.json, unless it is expired or done; else a new one. */
   const flowNow = async (s: Store): Promise<Settled<F>> =>
     s.locked(async (writer) => {
-      if ((await s.tokens()) !== null) return signedIn;
+      if (await s.isSignedIn()) return signedIn;
       const current = await s.device();
-      if (current !== null && !s.expired(current)) return { kind: "pending", flow: current };
+      if (current !== null && s.open(current)) return { kind: "pending", flow: current };
       return started(s, writer);
     });
 
+  /**
+   * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
+   */
+  const flowStanding = async (s: Store, flow: Flow): Promise<FlowStanding<F>> => {
+    const stored = await s.device();
+    const current = stored !== null && stored.id === flow.id ? stored : null;
+    if (current?.signedInAs !== undefined) {
+      return { kind: "signed-in", deviceHoldsFlow: false, account: current.signedInAs };
+    }
+    if (await s.isSignedIn()) return { kind: "signed-in", deviceHoldsFlow: current !== null };
+    return current === null ? CANCELLED : { kind: "own", stored: current };
+  };
+
+  const finishAlreadySignedIn = async (
+    writer: Writer,
+    standing: Extract<FlowStanding<F>, { readonly kind: "signed-in" }>,
+  ): Promise<SignedIn> => {
+    if (standing.deviceHoldsFlow) await writer.clearDevice();
+    return { kind: "signed-in", account: standing.account };
+  };
+
   const deny = async (s: Store, ctx: Ctx, flow: Flow): Promise<Settled<F>> => {
     const settled = await s.locked(async (writer): Promise<Settled<F> | null> => {
-      if ((await s.tokens()) !== null) return signedIn;
-      if ((await s.device())?.id === flow.id) await writer.clearDevice();
+      const standing = await flowStanding(s, flow);
+      if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
+      if (standing.kind === "own") await writer.clearDevice();
       return null;
     });
     if (settled !== null) return settled;
@@ -159,26 +227,7 @@ export function loginCommand<F, T>({
     });
   };
 
-  /**
-   * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
-   */
-  const flowStanding = async (s: Store, flow: Flow): Promise<FlowStanding<F>> => {
-    const stored = await s.device();
-    const current = stored !== null && stored.id === flow.id ? stored : null;
-    if ((await s.tokens()) !== null)
-      return { kind: "signed-in", deviceHoldsFlow: current !== null };
-    return current === null ? CANCELLED : { kind: "own", stored: current };
-  };
-
-  const finishAlreadySignedIn = async (
-    writer: Writer,
-    deviceHoldsFlow: boolean,
-  ): Promise<SignedIn> => {
-    if (deviceHoldsFlow) await writer.clearDevice();
-    return signedIn;
-  };
-
-  const unlessCancelled = <T>(ctx: Ctx, judged: T | Cancelled): T => {
+  const unlessCancelled = <V>(ctx: Ctx, judged: V | Cancelled): V => {
     if (!isCancelled(judged)) return judged;
     throw ctx.fail(
       "LOGIN_CANCELLED",
@@ -187,41 +236,67 @@ export function loginCommand<F, T>({
     );
   };
 
-  /** Stores the approved `set` while device.json still holds `flow`, keeping a set another call stored first. */
+  const identified = async (
+    s: Store,
+    writer: Writer,
+    identify: NonNullable<Store["identify"]>,
+    set: TokenSet<T>,
+  ): Promise<Account> => {
+    try {
+      const parsed = AccountSchema.safeParse(await identify(set.accessToken, s.call));
+      if (!parsed.success) throw s.call.invalid();
+      return parsed.data;
+    } catch (error) {
+      await writer.clearDevice();
+      throw error;
+    }
+  };
+
+  /** Stores the approved `set` while device.json still holds `flow`, keeping a set another call stored first; `identify` runs under the lock, so no other login takes the flow for expired meanwhile. */
   const storeApproved = async (
     s: Store,
     ctx: Ctx,
     flow: Flow,
     set: TokenSet<T>,
-  ): Promise<Settled<F>> =>
-    unlessCancelled(
+  ): Promise<Settled<F>> => {
+    // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
+    const uncancelled = new AbortController().signal;
+    return unlessCancelled(
       ctx,
-      await s.locked(
-        async (writer) => {
-          const standing = await flowStanding(s, flow);
-          if (standing.kind === "signed-in")
-            return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
-          if (standing.kind === "cancelled") return standing;
+      await s.locked(async (writer) => {
+        const standing = await flowStanding(s, flow);
+        if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
+        if (standing.kind === "cancelled") return standing;
+        const { identify } = s;
+        if (identify === undefined) {
           await writer.writeTokens(set);
           await writer.clearDevice();
           return signedIn;
-        },
-        // A granted set dropped here costs the Operator a second approval, so storing it outlives a cancel.
-        new AbortController().signal,
-      ),
+        }
+        const account = await identified(s, writer, identify, set);
+        await s
+          .accountStore(account)
+          .locked(
+            async (accountWriter) => accountWriter.writeTokens({ ...set, account }),
+            uncancelled,
+          );
+        await writer.writeDevice({ ...standing.stored, signedInAs: account });
+        return { kind: "signed-in", account };
+      }, uncancelled),
     );
+  };
 
   const stillPending = async (s: Store, ctx: Ctx, flow: Flow): Promise<Step<F>> => {
     const polling: Step<F> = { kind: "polling", flow };
-    if ((await s.device())?.id === flow.id && !(await s.mayHoldTokens())) {
+    const current = await s.device();
+    if (current?.id === flow.id && current.signedInAs === undefined && !(await s.mayHoldTokens())) {
       return polling;
     }
     return unlessCancelled(
       ctx,
       await s.locked(async (writer): Promise<Step<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in")
-          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
+        if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
         return standing.kind === "own" ? polling : standing;
       }),
     );
@@ -233,8 +308,7 @@ export function loginCommand<F, T>({
       ctx,
       await s.locked(async (writer): Promise<Step<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in")
-          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
+        if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
         if (standing.kind === "cancelled") return standing;
         const slower = slowedDown(standing.stored);
         await writer.writeDevice(slower);
@@ -247,13 +321,10 @@ export function loginCommand<F, T>({
       ctx,
       await s.locked(async (writer): Promise<Settled<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
-        if (standing.kind === "signed-in")
-          return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
+        if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
         if (standing.kind === "own") return started(s, writer);
         const current = await s.device();
-        return current !== null && !s.expired(current)
-          ? { kind: "pending", flow: current }
-          : standing;
+        return current !== null && s.open(current) ? { kind: "pending", flow: current } : standing;
       }),
     );
 
@@ -330,19 +401,18 @@ export function loginCommand<F, T>({
     errors: LOGIN_ERRORS,
     plan: async (_input, ctx): Promise<Plan> => {
       const s = store(ctx);
-      if ((await s.tokens()) !== null) return { step: "signed-in" };
+      if (await s.isSignedIn()) return { step: "signed-in" };
       const flow = await s.device();
-      return { step: flow === null || s.expired(flow) ? "start" : "poll" };
+      return { step: flow === null || !s.open(flow) ? "start" : "poll" };
     },
     apply: async ({ step }, ctx) => {
       const s = store(ctx);
-      if ((await s.tokens()) !== null) return SIGNED_IN;
+      if (await s.isSignedIn()) return signedInOutput(signedIn);
       // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
       const flow = step === "start" ? null : await s.device();
-      const settled =
-        flow === null || s.expired(flow) ? await flowNow(s) : await poll(s, ctx, flow);
+      const settled = flow === null || !s.open(flow) ? await flowNow(s) : await poll(s, ctx, flow);
       return settled.kind === "signed-in"
-        ? SIGNED_IN
+        ? signedInOutput(settled)
         : ctx.again(pendingOf(settled.flow, ctx.server.origin, sameEnvironment));
     },
   });

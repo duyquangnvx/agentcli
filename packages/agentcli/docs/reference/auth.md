@@ -75,6 +75,7 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 - **`env`**: the variables that pick the server to sign in to, a Zod object declared like a command's `env`. `z.object({})` for a CLI with one server. They join the `env` of `login`, `logout`, `status` and every command that uses `auth`, so a missing or malformed one fails `MISSING_ENV` or `ENV_INVALID`. It may not declare `HOME`, `XDG_CONFIG_HOME` or the `tokenEnv` variable, which auth reads itself; `oauth()` throws naming the variable.
 - **`grant`**: a function from `env`'s parsed values to the Device Grant that signs in to that server, called once per call. A Device Grant whose `server` is not an `https://` URL, or `http://` on a loopback host, fails the call as `INTERNAL`.
 - **`tokenEnv`**: the variable that holds a token to use instead of the stored one, such as a personal access token in CI. It is declared on `auth` and `status`, so help lists it.
+- **`identify`**: optional, for a CLI that signs in as [several Accounts](#several-accounts) of one server. Without it, a server keeps one sign-in.
 
 ## `rfc8628(options)`
 
@@ -109,6 +110,46 @@ export const { login, logout, status, auth } = oauth({
 
 Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. Set the variable for the whole session (`export ACME_SERVER=staging`) rather than per command: `login`'s `next` repeats the command line only, and run without the variable it acts on the default server instead, starting a new flow there when that server has none. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
 
+## Several Accounts
+
+A CLI that acts as several Accounts of one server, such as one YouTube Channel each, gives `identify`. It says which Account an access token signs in as, with a `key` that names it and a `label` a person reads:
+
+```ts
+const Channels = z.object({ items: z.array(z.object({ id: z.string(), snippet: z.object({ title: z.string() }) })) });
+
+export const { login, logout, status, auth } = oauth({
+  env: z.object({}),
+  grant: () =>
+    rfc8628({
+      clientId: "<YOUR_OAUTH_CLIENT_ID>",
+      metadata: {
+        deviceAuthorizationEndpoint: "https://oauth2.googleapis.com/device/code",
+        tokenEndpoint: "https://oauth2.googleapis.com/token",
+      },
+    }),
+  tokenEnv: "YT_TOKEN",
+  identify: async (token, ctx) => {
+    const response = await ctx.fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const channel = Channels.safeParse(await response.json().catch(() => null)).data?.items[0];
+    if (!response.ok || channel === undefined) throw ctx.invalid();
+    return { key: channel.id, label: channel.snippet.title };
+  },
+});
+```
+
+`login` runs `identify` right after the provider issues the token. `ctx` holds `fetch`, the `invalid()` and `unavailable()` errors a [Device Grant](#writing-a-device-grant) throws, and `env`'s values. If `identify` fails, `login` fails with its error, stores nothing, and the next `login` starts a new flow. Otherwise `login` prints `{"state":"signed-in","account":{"key":"...","label":"..."}}`. `login` takes no `--account`, since the provider says who signed in. It always starts a new flow, even when Accounts are signed in, and logging in again as a known Account replaces its sign-in and label.
+
+Every command that uses `auth` takes `--account <key>`, and `ctx.auth.account` holds the Account it acts as:
+
+- A `write` or `destructive` command must name its Account, even when only one is signed in, since the Account is its Target. Without `--account` it fails `ACCOUNT_REQUIRED` (exit 2), and the message lists the Accounts signed in.
+- A read may leave it out when exactly one Account is signed in. With several signed in, it fails `ACCOUNT_REQUIRED` the same way.
+- A `--account` that names no Account signed in fails `AUTH_REQUIRED`, naming those that are, with the hint to run `login`. So does any call when no Account is signed in.
+- With `tokenEnv` set, the token decides the Account, so `--account` fails `ACCOUNT_WITH_TOKEN` (exit 2), and `ctx.auth.account` is unset.
+
+Each Account refreshes, locks and handles a rejected token on its own. `status` and `logout` change as described [below](#status-and-logout).
+
 ## Signing in: `login`
 
 `login` is a `write` command with no input. An agent signs in like this:
@@ -126,16 +167,20 @@ Put `uses: { auth }` on each command that calls the API. Then `ctx.auth.env` hol
 - **`token()`** returns an access token to send. A stored token is refreshed with its refresh token, under the store's lock, when it is within 60 s of expiry. A token that lives for less than 2 minutes is refreshed halfway through its life instead. During `plan`, which may only read, `token()` returns the stored token as it is.
 - **`rejected(token)`** returns the error to throw when the API answered 401 to that token. If a refresh then stores a fresh token, the error is `TOKEN_REJECTED` (exit 4, retryable), and re-running the same call works. Otherwise it is `AUTH_REQUIRED` (exit 5), with the hint to run `login`. A token from `tokenEnv` always gives `AUTH_REQUIRED`, with a hint to fix the variable.
 
-Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY` and `AUTH_PROVIDER_INVALID` to every command that uses it. They are described in the [Contract](contract.md#error-codes).
+Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
 
 ## `status` and `logout`
 
 - **`status`** reads the store without calling the provider. It prints `{"signedIn":false,"server":"<origin>"}`, or `{"signedIn":true,"server":"<origin>","source":"env"|"store","expiresAt"?:"..."}`, where `server` is the origin of the server of the Device Grant the environment picks.
 - **`logout`** is a `write` command. When the Device Grant can revoke the stored sign-in (with `rfc8628`, when it recorded a `revocationEndpoint`), it asks the provider to revoke it: `rfc8628` revokes the refresh token, or else the access token. Then it clears the stored sign-in and any pending flow. It prints `{"revoked":boolean,"cleared":boolean}`. A failed revocation is logged, and the call still signs out. `logout --dry-run` prints `{"revoke":boolean,"clear":boolean}`. It is also the fix that the hint of `TOKEN_STORE_UNREADABLE` names.
 
+With [`identify`](#several-accounts), `status` prints `{"signedIn":boolean,"server":"<origin>","source":"store","accounts":[{"key":"...","label":"...","expiresAt"?:"..."}]}`, every Account signed in, sorted by key, or `{"signedIn":true,"server":"<origin>","source":"env"}` with `tokenEnv` set. `logout` must name the Account it signs out with `--account <key>`, and fails `ACCOUNT_REQUIRED` without it. It revokes and clears only that Account's sign-in, leaving the others and any pending flow; its dry run adds `account` to what it prints. A new `login` replaces a pending flow.
+
 ## The token store
 
 The tokens live in `<config folder>/auth/<server>/`, where the config folder is `$XDG_CONFIG_HOME/<name>` or `~/.config/<name>` (see [`configDir`](create-cli.md#the-config-folder)) and `<server>` is named from the origin of the Device Grant's server, such as `https_id.example.com` or `http_127.0.0.1_8080`; a name over 100 characters is shortened and ends in `~` and a hash of the origin. Each file records that origin, and a file recorded for another server, or written before agentcli recorded it, is a damaged store: `logout`, then sign in again. A link or file in place of `auth/` or of the server's folder makes the store unreadable, and `logout` removes it. The folder and files are created readable only by the user, and every change happens under a lock file. Point `XDG_CONFIG_HOME` at a scratch folder to keep tests and trial runs away from the real store.
+
+With [`identify`](#several-accounts), each Account's sign-in and lock live in `<config folder>/auth/<server>/<account>/`, while a pending flow stays in `<server>/`. The account folder is named from the key: each UTF-8 byte of a character outside `a-z0-9-` is percent-encoded, `.` included, so `UCalice` becomes `%55%43alice` and no key can name `.`, `..` or a file of the server's folder. A name over 100 characters is shortened as a server's is. Each sign-in records its Account, and one recorded for a key whose folder is another is a damaged store. A link or file in place of `auth/`, the server's folder or the Account's makes that Account's store unreadable. A sign-in stored at `<server>/tokens.json` before the CLI gave `identify` is not read: sign in again.
 
 On Windows, the folder's `0700` and the files' `0600` modes have no effect. The store relies on the ACL of the user profile it sits in, which by default lets the user, SYSTEM and Administrators read it. An `XDG_CONFIG_HOME` outside the profile takes that folder's ACL instead.
 

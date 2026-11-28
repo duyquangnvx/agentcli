@@ -1,8 +1,10 @@
 ---
-status: accepted, amended by ADR 0026
+status: accepted, amended by ADR 0026 and ADR 0027
 ---
 
 Amended by [ADR 0026](0026-the-device-sign-in-is-a-device-grant.md): the store folder is named from the Device Grant's server, which each file records.
+
+Amended by [ADR 0027](0027-one-token-set-per-account.md): a CLI that gives `identify` keeps one Token Set per Account in the server's folder, named with `--account`.
 
 # One token store per server, picked by the environment
 

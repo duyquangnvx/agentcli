@@ -1,3 +1,4 @@
+export type { Account, Identify, IdentifyContext } from "./account.ts";
 export type {
   DeviceFlow,
   DeviceGrant,

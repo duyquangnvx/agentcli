@@ -28,6 +28,20 @@ export const AUTH_ERRORS = {
 
 export type AuthErrors = typeof AUTH_ERRORS;
 
+/** The codes `auth` adds on a CLI that signs in as several Accounts. */
+export const ACCOUNT_ERRORS = {
+  ACCOUNT_REQUIRED: {
+    exit: "usage",
+    description:
+      "The call names no Account with --account, and must: it changes an Account's data, it is logout, or it reads while several Accounts are signed in; the message names those signed in.",
+  },
+  ACCOUNT_WITH_TOKEN: {
+    exit: "usage",
+    description:
+      "--account was given while the token variable is set: that token decides the Account, so drop --account or unset the variable.",
+  },
+} as const;
+
 export const LOGIN_DENIED = {
   exit: "failure",
   description:

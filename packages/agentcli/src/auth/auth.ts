@@ -1,12 +1,7 @@
 import { CliError, type Clock } from "../index.ts";
-import {
-  checkGrant,
-  type DeviceGrant,
-  type ProviderCall,
-  type Refresh,
-  type TokenSet,
-} from "./grant.ts";
-import { openStore, type StoreAt, type StoreWriter } from "./store.ts";
+import type { Account } from "./account.ts";
+import { checkGrant, type DeviceGrant, type ProviderCall, type Refresh } from "./grant.ts";
+import { openStore, type StoreAt, type StoredSet, type StoreWriter } from "./store.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
 const REFRESH_MARGIN_S = 60;
@@ -24,9 +19,10 @@ export interface Tokens {
   rejected(token: string): Promise<CliError>;
 }
 
-/** What `ctx.auth` holds on a command that uses `auth`: its tokens, and the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too. */
+/** What `ctx.auth` holds on a command that uses `auth`: its tokens, the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too, and the Account the stored token signs in as on a CLI that signs in as several. */
 export interface Auth<V = unknown> extends Tokens {
   readonly env: V;
+  readonly account?: Account | undefined;
 }
 
 /** The failures `auth` raises, each made by the Resource's `fail` captured in `create`. */
@@ -58,7 +54,7 @@ export async function storedAuth<F, T>({
 }: StoredAuthOptions<F, T>): Promise<Tokens> {
   const checkedGrant = checkGrant(grant, call, clock);
   const store = openStore(at, fail, { clock, signal });
-  type Stored = TokenSet<T>;
+  type Stored = StoredSet<T>;
   type Writer = StoreWriter<F, T>;
   // A token that lives less than twice the margin is refreshed halfway, not on every call.
   const marginOf = ({ expiresAt, issuedAt }: Stored & { expiresAt: number }): number =>
@@ -80,8 +76,9 @@ export async function storedAuth<F, T>({
   /** For `token()`, which may run inside a dry run's plan: it never clears the store, and leaves that to the next call's `create`. */
   const keepStore = async (): Promise<CliError> => fail.signInAgain();
 
-  /** Under the lock: a new set from `refresh`, stored; `end` is the failure for a refresh token the provider no longer takes. */
+  /** Under the lock: a new set from `refresh` of `from`, stored for `from`'s Account; `end` is the failure for a refresh token the provider no longer takes. */
   const refreshed = async (
+    from: Stored,
     refresh: Refresh<T>,
     afterRejection: boolean,
     writer: Writer,
@@ -89,8 +86,10 @@ export async function storedAuth<F, T>({
   ): Promise<Stored> => {
     const answer = await refresh(afterRejection);
     if (answer.kind === "invalid-grant") throw await end(writer);
-    await writer.writeTokens(answer.set);
-    return answer.set;
+    const set: Stored =
+      from.account === undefined ? answer.set : { ...answer.set, account: from.account };
+    await writer.writeTokens(set);
+    return set;
   };
 
   /** Under the lock: `stored` refreshed, or as it is inside plan, which sends the token it has. */
@@ -101,7 +100,7 @@ export async function storedAuth<F, T>({
     end: (writer: Writer) => Promise<CliError>,
   ): Promise<Stored> => {
     try {
-      return await refreshed(refresh, false, writer, end);
+      return await refreshed(stored, refresh, false, writer, end);
     } catch (error) {
       if (refusedInPlan(error)) return stored;
       throw error;
@@ -145,7 +144,7 @@ export async function storedAuth<F, T>({
         // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
         const refresh = checkedGrant.refresher(stored);
         if (stored.afterRejection || refresh === undefined) return signOut(writer);
-        current = await refreshed(refresh, true, writer, signOut);
+        current = await refreshed(stored, refresh, true, writer, signOut);
         return fail.rejected();
       });
     },
