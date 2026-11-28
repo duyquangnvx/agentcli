@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.6.1 (2026-11-28)
+
 ### Added
 
 - A Device Grant's `ProviderCall` has `unavailable({ retryAt?, details? })`, the framework's `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as a rate limit `ctx.fetch` does not read as one: Graph's codes 4, 17, 32 and 613 come on a 400 or 403. As for a 429 or 503 from `ctx.fetch`, `retryAt` goes into the hint and `details.retryAt`, and `details` hold only the provider's identifiers that hold no secret, which the Device Grant decides. `login` and a refresh in `auth` fail with it, and `logout` logs it and clears the sign-in. `/auth` exports its option type, `ProviderUnavailable`.
