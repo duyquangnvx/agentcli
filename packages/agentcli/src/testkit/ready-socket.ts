@@ -3,10 +3,9 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { READY_BYTE } from "../internal/ready.ts";
 import { withCleanup } from "./cleanup.ts";
 
-export const READY_SOCKET_VARIABLE = "AGENTCLI_READY_SOCKET";
-const READY_BYTE = 0x0a;
 const FOLDER_PREFIX = "agentcli-";
 const SOCKET_NAME = "r";
 const MKDTEMP_SUFFIX_BYTES = 6;

@@ -1,7 +1,5 @@
 import { type Clock, systemClock } from "./job.ts";
-import type { Outcome, SignalName } from "./output.ts";
-
-const CANCEL_GRACE_MS = 2000;
+import { CANCEL_GRACE_MS, type Outcome, type SignalName } from "./output.ts";
 
 const DISPOSE_GRACE_MS = 2000;
 

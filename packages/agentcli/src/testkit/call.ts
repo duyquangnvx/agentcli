@@ -8,8 +8,9 @@ import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { READY_SOCKET_VARIABLE } from "../internal/ready.ts";
 import { withCleanup } from "./cleanup.ts";
-import { listenForReady, READY_SOCKET_VARIABLE, type ReadySocket } from "./ready-socket.ts";
+import { listenForReady, type ReadySocket } from "./ready-socket.ts";
 
 export const CALL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;

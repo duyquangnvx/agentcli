@@ -1,20 +1,9 @@
 import { createConnection, type Socket } from "node:net";
-import { isAbsolute } from "node:path";
-
-import { z } from "zod";
 
 import { type CliError, frameworkError } from "./errors.ts";
+import { READY_BYTE, READY_SOCKET_VARIABLE, readySocketOf } from "./internal/ready.ts";
 
-export const READY_SOCKET_VARIABLE = "AGENTCLI_READY_SOCKET";
-const READY_BYTE = "\n";
 const HINT = `Set ${READY_SOCKET_VARIABLE} to the absolute path of a Unix socket that is listening, or unset it.`;
-
-const ReadySocket = z.string().refine(isAbsolute);
-
-export const readySocketOf = (value: string): string | undefined => {
-  const parsed = ReadySocket.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
-};
 
 export async function signalReady(
   value: string,
@@ -51,7 +40,7 @@ function sent(path: string, signal: AbortSignal): Promise<Error | undefined> {
     const onAbort = () => done(undefined);
     try {
       socket = createConnection({ path }, () => {
-        socket.write(READY_BYTE, (error) => done(error ?? undefined));
+        socket.write(Buffer.of(READY_BYTE), (error) => done(error ?? undefined));
       });
     } catch (error) {
       if (error instanceof Error) resolve(error);

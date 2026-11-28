@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
 
-import { readySocketOf } from "../src/ready.ts";
+import { readySocketOf } from "../src/internal/ready.ts";
 
 const RUNS = 300;
 
