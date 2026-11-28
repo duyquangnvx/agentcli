@@ -19,6 +19,7 @@ interface Script {
 }
 
 const grantOf = (script: Script): DeviceGrant<object, object> => ({
+  kind: "device",
   server: SERVER,
   flowData: z.object({}),
   tokenData: z.object({}),
@@ -58,6 +59,7 @@ const setUp = async () => {
     env: z.object({}),
     grant: () => grantOf(script),
     tokenEnv: "ID_TOKEN",
+    tokenStore: "file",
   });
   const cli = createCli({
     name: "id",

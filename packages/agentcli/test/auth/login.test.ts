@@ -595,7 +595,7 @@ test("two pollers that both get slow_down store both increases", async () => {
 const LAST_POLL = DEFAULT_WAIT_S / 5 - 1;
 
 const loginStoringOnNextSleep = (home: string, time: ReturnType<typeof fakeClock>) => {
-  const lock = join(authDir(home), "lock");
+  const lock = join(authDir(home), "lock.json");
   let holding = false;
   const take = async (tokensMeanwhile?: string) => {
     await writeFile(

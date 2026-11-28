@@ -19,6 +19,11 @@ export const AUTH_ERRORS = {
     description:
       "Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe.",
   },
+  TOKEN_STORE_UNAVAILABLE: {
+    exit: "failure",
+    description:
+      "The OS credential store that keeps the refresh token could not be reached, or refused it, such as a locked keychain or no Secret Service; the message names it, and the hint names AGENTCLI_TOKEN_STORE=file.",
+  },
   AUTH_PROVIDER_INVALID: {
     exit: "failure",
     description:
@@ -28,17 +33,52 @@ export const AUTH_ERRORS = {
 
 export type AuthErrors = typeof AUTH_ERRORS;
 
-export const LOGIN_DENIED = {
-  exit: "failure",
-  description:
-    "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
+/** The codes `auth` adds on a CLI that signs in as several Accounts. */
+export const ACCOUNT_ERRORS = {
+  ACCOUNT_REQUIRED: {
+    exit: "usage",
+    description:
+      "The call names no Account with --account, and must: it changes an Account's data, it is logout, or it reads while several Accounts are signed in; the message names those signed in.",
+  },
+  ACCOUNT_WITH_TOKEN: {
+    exit: "usage",
+    description:
+      "--account was given while the token variable is set: that token decides the Account, so drop --account or unset the variable.",
+  },
 } as const;
 
-export const LOGIN_CANCELLED = {
-  exit: "failure",
-  description:
-    "The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in.",
+/** The codes only `login` declares, beside those of the token store and the provider it shares with `auth`. */
+export const LOGIN_ONLY_ERRORS = {
+  LOGIN_DENIED: {
+    exit: "failure",
+    description:
+      "The Operator denied the sign-in at the provider; tell them, and run login again only if they ask.",
+  },
+  LOGIN_CANCELLED: {
+    exit: "failure",
+    description:
+      "The pending sign-in this call polled was cleared, as by a logout, or replaced by another login's, so nothing was stored; run login again only if the Operator wants to sign in.",
+  },
+  AUTH_TIMEOUT: {
+    exit: "failure",
+    description:
+      "The browser sign-in was not finished before its flow expired, or its redirect never reached the listener on the machine running the CLI; run login again, and open its URL in a browser on that machine.",
+  },
+  LOGIN_LISTENER_FAILED: {
+    exit: "failure",
+    description:
+      "The listener that waits for the browser's redirect on 127.0.0.1 could not start, as when the CLI runs through cli.run rather than main(), or stopped without an outcome; the message says why, and the next login starts a new one.",
+  },
 } as const;
+
+export type LoginErrors = Pick<
+  AuthErrors,
+  | "TOKEN_STORE_UNREADABLE"
+  | "TOKEN_STORE_BUSY"
+  | "TOKEN_STORE_UNAVAILABLE"
+  | "AUTH_PROVIDER_INVALID"
+> &
+  typeof LOGIN_ONLY_ERRORS;
 
 export const STORE_BUSY =
   "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";

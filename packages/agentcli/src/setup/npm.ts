@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { CliError, defineResource, type Resource } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { messageOf } from "../internal/message.ts";
 import { AgentcliField } from "./declared.ts";
 import { packageNotFound, skillInvalid, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
@@ -90,7 +91,7 @@ const npmBesideNode =
     try {
       cli = npmCliBesideNode();
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = messageOf(error);
       return Promise.resolve(notStarted(`No npm beside ${process.execPath}: ${reason}`));
     }
     return new Promise((resolve) => {

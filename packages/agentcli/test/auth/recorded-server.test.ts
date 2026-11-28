@@ -14,6 +14,7 @@ const FlowData = z.object({ code: z.string().min(1) });
 const TokenData = z.object({});
 
 const withoutEndpoints: DeviceGrant<z.infer<typeof FlowData>, z.infer<typeof TokenData>> = {
+  kind: "device",
   server: PROD,
   flowData: FlowData,
   tokenData: TokenData,
@@ -29,6 +30,7 @@ const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () => withoutEndpoints,
   tokenEnv: "ACME_TOKEN",
+  tokenStore: "file",
 });
 
 const plain = createCli({

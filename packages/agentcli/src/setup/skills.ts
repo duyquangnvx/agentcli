@@ -15,6 +15,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
+import { messageOf } from "../internal/message.ts";
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
@@ -397,7 +398,7 @@ export const discardAside = async (
   try {
     await rm(aside, { recursive: true, force: true });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     log(`Could not delete ${aside}, which the sync replaced (${reason}); delete it by hand.`);
   }
 };

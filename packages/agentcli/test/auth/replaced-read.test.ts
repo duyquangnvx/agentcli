@@ -25,12 +25,12 @@ const unreadable = () => new CliError("TOKEN_STORE_UNREADABLE", "The store canno
 test("a lock file another call replaces between every lstat and open fails a locked call TOKEN_STORE_BUSY", async () => {
   const dir = authDir(await scratch());
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "lock"), "{}");
+  await writeFile(join(dir, "lock.json"), "{}");
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   let replacements = 0;
   vi.mocked(lstat).mockImplementation(async (path, options) => {
     const seen = await actual.lstat(path, { bigint: true });
-    if (basename(String(path)) !== "lock" || options?.bigint !== true) {
+    if (basename(String(path)) !== "lock.json" || options?.bigint !== true) {
       return actual.lstat(path, options);
     }
     replacements += 1;
@@ -39,7 +39,7 @@ test("a lock file another call replaces between every lstat and open fails a loc
   const store = openStore(
     prodStoreAt(dir),
     { unreadable, busy },
-    { clock: fakeClock().clock, signal: new AbortController().signal },
+    { clock: fakeClock().clock, signal: new AbortController().signal, log: () => undefined },
   );
   await expect(store.locked(async () => "taken")).rejects.toMatchObject({
     code: "TOKEN_STORE_BUSY",

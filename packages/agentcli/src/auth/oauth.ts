@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  type CliError,
   type Command,
   ConfigDirEnv,
   defineCommand,
@@ -8,23 +9,36 @@ import {
   type EnvOf,
   type Resource,
 } from "../index.ts";
+import { type Account, type Identify, signedInAs } from "./account.ts";
 import { type Auth, storedAuth } from "./auth.ts";
-import { AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
-import { type DeviceGrant, providerCall } from "./grant.ts";
+import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
+import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
+import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { type PickedServer, serverOf } from "./server.ts";
-import { configFolder, STORE_UNREADABLE, type StoreEnv, storeAt } from "./store-dir.ts";
-import { readStore } from "./store.ts";
+import {
+  configFolder,
+  STORE_UNREADABLE,
+  type StoreEnv,
+  storeAt,
+  storeUnavailable,
+  tokenStoreChoice,
+} from "./store-dir.ts";
+import { readAccounts, readStore, type StoredAccount } from "./store.ts";
 
 /**
  * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `grant` gives the Device Grant that signs in to that server, called with `env`'s values on each call.
  * `tokenEnv` names the variable that holds a token to use instead of the stored one, such as `ACME_TOKEN`.
+ * `identify`, for a CLI that signs in as several Accounts of one server, says which Account a token just issued signs in as; without it, a server keeps one Token Set.
+ * `tokenStore` is where refresh tokens are kept unless the Operator sets `AGENTCLI_TOKEN_STORE`: `credential-store`, the OS credential store, by default, or `file`, `tokens.json` in the config folder.
  */
 export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly env: E;
-  readonly grant: (env: EnvOf<E>) => DeviceGrant<F, T>;
+  readonly grant: (env: EnvOf<E>) => Grant<F, T>;
   readonly tokenEnv: string;
+  readonly identify?: Identify<EnvOf<E>> | undefined;
+  readonly tokenStore?: TokenStoreKind | undefined;
 }
 
 export type { Auth } from "./auth.ts";
@@ -45,30 +59,70 @@ const ServerField = z
   .string()
   .describe("The origin of the sign-in server the environment picks, which status reports on");
 
+const SourceField = z
+  .enum(["env", "store"])
+  .describe(
+    "Where the token commands send comes from: the token variable or the server's stored sign-in",
+  );
+
+const ExpiresAtField = z
+  .string()
+  .optional()
+  .describe("When the stored access token expires, as ISO 8601");
+
 const Status = z.discriminatedUnion("signedIn", [
   z.object({ signedIn: z.literal(false), server: ServerField }),
   z.object({
     signedIn: z.literal(true),
     server: ServerField,
-    source: z
-      .enum(["env", "store"])
-      .describe(
-        "Where the token commands send comes from: the token variable or the server's stored sign-in",
-      ),
-    expiresAt: z.string().optional().describe("When the stored access token expires, as ISO 8601"),
+    source: SourceField,
+    expiresAt: ExpiresAtField,
   }),
 ]);
+
+const AccountsStatus = z.discriminatedUnion("source", [
+  z.object({ signedIn: z.literal(true), server: ServerField, source: z.literal("env") }),
+  z.object({
+    signedIn: z.boolean().describe("Whether any Account is signed in"),
+    server: ServerField,
+    source: z.literal("store"),
+    accounts: z
+      .array(
+        z.object({
+          key: z.string().describe("What --account names it by"),
+          label: z.string().describe("What the provider calls it, for a person to read"),
+          expiresAt: ExpiresAtField,
+        }),
+      )
+      .describe("Every Account signed in to the server, by key"),
+  }),
+]);
+
+const isoOf = (expiresAt: number | undefined): { expiresAt?: string } =>
+  expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt).toISOString() };
 
 interface Picked<V, F, T> extends PickedServer<F, T> {
   readonly env: V;
 }
 
+const AccountFlag = z.object({
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The Account to act as, by the key status lists; required on a command that changes data, and when several are signed in",
+    ),
+});
+
 export function oauth<E extends z.ZodObject, F, T>({
   env,
   grant,
   tokenEnv,
+  identify,
+  tokenStore = "credential-store",
 }: OAuthOptions<E, F, T>): OAuth<EnvOf<E>> {
-  const owned = [...Object.keys(ConfigDirEnv.shape), tokenEnv].filter((name) =>
+  const owned = [...Object.keys(ConfigDirEnv.shape), TOKEN_STORE_ENV, tokenEnv].filter((name) =>
     Object.hasOwn(env.shape, name),
   );
   if (owned.length > 0) {
@@ -76,9 +130,10 @@ export function oauth<E extends z.ZodObject, F, T>({
       `oauth: env declares ${owned.join(", ")}, which auth reads itself; remove ${owned.length === 1 ? "it" : "them"} from env.`,
     );
   }
+  const accounts = identify !== undefined;
   const server = defineResource({
     env,
-    uses: { configFolder },
+    uses: { configFolder, tokenStore: tokenStoreChoice(tokenStore) },
     create: (ctx): Picked<EnvOf<E>, F, T> => {
       const deviceGrant = grant(ctx.env);
       const signInServer = serverOf("oauth: the Device Grant's server", deviceGrant.server);
@@ -86,12 +141,17 @@ export function oauth<E extends z.ZodObject, F, T>({
         ...signInServer,
         grant: deviceGrant,
         env: ctx.env,
-        store: storeAt(ctx.configFolder, signInServer, deviceGrant),
+        store: storeAt(ctx.configFolder, signInServer, deviceGrant, ctx.tokenStore),
+        ...(identify === undefined
+          ? {}
+          : { identify: (token, call) => identify(token, { ...call, env: ctx.env }) }),
       };
     },
   });
-  const logout = logoutCommand({ server });
-  const signOut = { run: { command: logout, input: {} } };
+  const logout = logoutCommand({ server, accounts });
+  const signOut = (key: string | undefined) => ({
+    run: { command: logout, input: key === undefined ? {} : { account: key } },
+  });
   const login = loginCommand({
     server,
     serverVariables: Object.keys(env.shape),
@@ -105,14 +165,27 @@ export function oauth<E extends z.ZodObject, F, T>({
       .describe("A token to send instead of signing in, such as a personal access token"),
   });
 
+  const authErrors: AuthErrors & Partial<typeof ACCOUNT_ERRORS> = accounts
+    ? { ...AUTH_ERRORS, ...ACCOUNT_ERRORS }
+    : AUTH_ERRORS;
+
   const auth = defineResource({
     env: Env,
+    input: accounts ? AccountFlag : z.object({}),
     uses: { server },
-    errors: AUTH_ERRORS,
+    errors: authErrors,
     create: async (ctx): Promise<Auth<EnvOf<E>>> => {
       const picked = ctx.server;
       const fromEnv = variableIn(ctx.env, tokenEnv);
+      const named = variableIn(ctx.input, "account");
       if (fromEnv !== undefined) {
+        if (named !== undefined) {
+          throw ctx.fail(
+            "ACCOUNT_WITH_TOKEN",
+            `--account names an Account, but ${tokenEnv} is set, and its token decides the Account.`,
+            { hint: `Drop --account to act as ${tokenEnv}'s token, or unset ${tokenEnv}.` },
+          );
+        }
         return {
           env: picked.env,
           token: async () => fromEnv,
@@ -126,20 +199,65 @@ export function oauth<E extends z.ZodObject, F, T>({
             ),
         };
       }
+      const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
+      const accountNow = async (): Promise<Account | undefined> => {
+        if (!accounts) return undefined;
+        const signedIn = await readAccounts(picked.store, {
+          unreadable: () =>
+            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+              hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${picked.store.dir} by hand.`,
+            }),
+          busy,
+        });
+        const listed = signedInAs(signedIn, picked.origin);
+        if (named !== undefined) {
+          const found = signedIn.find((each) => each.key === named);
+          if (found !== undefined) return found;
+          throw ctx.fail(
+            "AUTH_REQUIRED",
+            `Not signed in to ${picked.origin} as ${named}; ${listed}.`,
+            signIn,
+          );
+        }
+        if (signedIn.length === 0) {
+          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}.`, signIn);
+        }
+        const [only] = signedIn;
+        if (ctx.effect === "read" && only !== undefined && signedIn.length === 1) return only;
+        throw ctx.fail(
+          "ACCOUNT_REQUIRED",
+          ctx.effect === "read"
+            ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
+            : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
+          { hint: "Run it again with --account <key>, one of the keys above." },
+        );
+      };
+      const account = await accountNow();
+      const as = account === undefined ? "" : ` as ${account.key}`;
       const tokens = await storedAuth({
         at: picked.store,
+        account,
         grant: picked.grant,
         call: providerCall(ctx.fetch, (message, options) =>
           ctx.fail("AUTH_PROVIDER_INVALID", message, options),
         ),
         clock: ctx.clock,
         signal: ctx.signal,
+        log: (message) => ctx.log(message),
         fail: {
-          signedOut: () => ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}.`, signIn),
+          unavailable: (reason, cause) =>
+            storeUnavailable(
+              (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
+              picked.store,
+              reason,
+              cause,
+            ),
+          signedOut: () =>
+            ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signIn),
           signInAgain: () =>
             ctx.fail(
               "AUTH_REQUIRED",
-              `The stored sign-in to ${picked.origin} can no longer be used.`,
+              `The stored sign-in to ${picked.origin}${as} can no longer be used.`,
               signIn,
             ),
           rejected: () =>
@@ -150,46 +268,81 @@ export function oauth<E extends z.ZodObject, F, T>({
                 hint: "Re-run the same call.",
               },
             ),
-          unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
-          busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+          unreadable: (): CliError =>
+            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(account?.key)),
+          busy,
         },
       });
-      return { ...tokens, env: picked.env };
-    },
-  });
-
-  const status = defineCommand({
-    description:
-      "Say whether this CLI is signed in to the server the environment picks, and whether its token comes from the environment or the store, without calling the provider.",
-    input: z.object({}),
-    output: Status,
-    env: Env,
-    uses: { server },
-    errors: {
-      TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
-      TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
-    },
-    run: async (_input, ctx): Promise<z.input<typeof Status>> => {
-      const { origin } = ctx.server;
-      if (variableIn(ctx.env, tokenEnv) !== undefined) {
-        return { signedIn: true, server: origin, source: "env" };
-      }
-      const store = readStore(ctx.server.store, {
-        unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
-        busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-      });
-      const stored = await store.tokens();
-      if (stored === null) return { signedIn: false, server: origin };
       return {
-        signedIn: true,
-        server: origin,
-        source: "store",
-        ...(stored.expiresAt === undefined
-          ? {}
-          : { expiresAt: new Date(stored.expiresAt).toISOString() }),
+        ...tokens,
+        env: picked.env,
+        ...(account === undefined ? {} : { account: { key: account.key, label: account.label } }),
       };
     },
   });
+
+  const status = accounts
+    ? defineCommand({
+        description:
+          "List every Account signed in to the server the environment picks, or say the token comes from the environment, without calling the provider.",
+        input: z.object({}),
+        output: AccountsStatus,
+        env: Env,
+        uses: { server },
+        errors: {
+          TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+          TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+        },
+        run: async (_input, ctx): Promise<z.input<typeof AccountsStatus>> => {
+          const { origin, store } = ctx.server;
+          if (variableIn(ctx.env, tokenEnv) !== undefined) {
+            return { signedIn: true, server: origin, source: "env" };
+          }
+          const signedIn: StoredAccount[] = await readAccounts(store, {
+            unreadable: () =>
+              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+                hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${store.dir} by hand.`,
+              }),
+            busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+          });
+          return {
+            signedIn: signedIn.length > 0,
+            server: origin,
+            source: "store",
+            accounts: signedIn.map(({ key, label, expiresAt }) => ({
+              key,
+              label,
+              ...isoOf(expiresAt),
+            })),
+          };
+        },
+      })
+    : defineCommand({
+        description:
+          "Say whether this CLI is signed in to the server the environment picks, and whether its token comes from the environment or the store, without calling the provider.",
+        input: z.object({}),
+        output: Status,
+        env: Env,
+        uses: { server },
+        errors: {
+          TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+          TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+        },
+        run: async (_input, ctx): Promise<z.input<typeof Status>> => {
+          const { origin } = ctx.server;
+          if (variableIn(ctx.env, tokenEnv) !== undefined) {
+            return { signedIn: true, server: origin, source: "env" };
+          }
+          const store = readStore(ctx.server.store, {
+            unreadable: () =>
+              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(undefined)),
+            busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+          });
+          const stored = await store.tokens();
+          if (stored === null) return { signedIn: false, server: origin };
+          return { signedIn: true, server: origin, source: "store", ...isoOf(stored.expiresAt) };
+        },
+      });
 
   return { login, logout, status, auth };
 }

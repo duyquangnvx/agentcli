@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import type { Resource } from "../index.ts";
-import type { DeviceGrant } from "./grant.ts";
+import type { Account } from "./account.ts";
+import type { Grant, ProviderCall } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
 
 /** The sign-in server one call acts on: its origin, and the store folder its origin names. */
@@ -42,16 +43,22 @@ const MAX_FOLDER = 100;
 const HASH_CHARS = 32;
 const HASHED = "~";
 
-const folderOf = (url: URL): string => {
-  const readable = [
-    url.protocol.slice(0, -1),
-    hostFolder(url.hostname),
-    ...(url.port === "" ? [] : [url.port]),
-  ].join("_");
+/** `readable` as a folder name: over 100 characters, its start and `~` and a hash of `whole`; `readable` never holds `~`, so the two kinds cannot collide. */
+export const shortened = (readable: string, whole: string): string => {
   if (readable.length <= MAX_FOLDER) return readable;
-  const hash = createHash("sha256").update(url.origin).digest("hex").slice(0, HASH_CHARS);
+  const hash = createHash("sha256").update(whole).digest("hex").slice(0, HASH_CHARS);
   return `${readable.slice(0, MAX_FOLDER - HASH_CHARS - HASHED.length)}${HASHED}${hash}`;
 };
+
+const folderOf = (url: URL): string =>
+  shortened(
+    [
+      url.protocol.slice(0, -1),
+      hostFolder(url.hostname),
+      ...(url.port === "" ? [] : [url.port]),
+    ].join("_"),
+    url.origin,
+  );
 
 const originIn = (url: string): string | undefined =>
   URL.canParse(url) ? new URL(url).origin : undefined;
@@ -75,10 +82,11 @@ export function serverOf(what: string, url: string): Server {
   return { origin: parsed.origin, folder: folderOf(parsed) };
 }
 
-/** A server picked for one call, with its Device Grant and where its store is. */
+/** A server picked for one call, with its Device Grant, where its store is, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
 export interface PickedServer<F, T> extends Server {
-  readonly grant: DeviceGrant<F, T>;
+  readonly grant: Grant<F, T>;
   readonly store: StoreAt<F, T>;
+  readonly identify?: ((token: string, call: ProviderCall) => Promise<Account>) | undefined;
 }
 
 /** The Resource that picks the server for one call from the CLI's `env`, and the one place its store is found. */

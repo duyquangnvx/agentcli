@@ -26,7 +26,7 @@ test("a lock entry that stays held while repair looks at it fails repair TOKEN_S
   const store = openStore(
     prodStoreAt(dir),
     { unreadable, busy },
-    { clock: fakeClock().clock, signal: new AbortController().signal },
+    { clock: fakeClock().clock, signal: new AbortController().signal, log: () => undefined },
   );
   const repaired = store.repair();
   await expect(repaired).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });

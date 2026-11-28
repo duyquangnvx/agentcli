@@ -54,7 +54,7 @@ testWithFileModes(
     await chmod(authDir(home), 0o755);
     const { pid } = spawnSync(process.execPath, ["-e", ""]);
     await writeFile(
-      join(authDir(home), "lock"),
+      join(authDir(home), "lock.json"),
       JSON.stringify({ pid, takenAt: EPOCH_MS, id: "dead-holder" }),
     );
     const r = await run();
@@ -69,7 +69,7 @@ test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS
   const { home, time, provider, run } = await setUp();
   await mkdir(authDir(home), { recursive: true });
   await writeFile(
-    join(authDir(home), "lock"),
+    join(authDir(home), "lock.json"),
     JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "live-holder" }),
   );
   const started = time.clock.now();
@@ -121,7 +121,7 @@ test("a symlink or a FIFO in place of the lock file is a damaged store, failing 
   for (const make of LOCK_STAND_INS) {
     const { home, run, time } = await setUp();
     await mkdir(authDir(home), { recursive: true });
-    const lock = join(authDir(home), "lock");
+    const lock = join(authDir(home), "lock.json");
     if (make === "symlink") {
       const target = join(await scratch(), "elsewhere");
       writeFileSync(target, JSON.stringify({ pid: process.pid, takenAt: EPOCH_MS, id: "x" }));

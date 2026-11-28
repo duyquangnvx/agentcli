@@ -7,6 +7,7 @@ const SPAWNED_SUITES = [
   "examples/todo/test/conformance.test.ts",
   "examples/github/test/conformance.test.ts",
   "packages/agentcli/test/auth/conformance.test.ts",
+  "packages/agentcli/test/auth/loopback-process.test.ts",
   "packages/agentcli/test/setup/real-npm.test.ts",
   "packages/agentcli/test/setup/cancel.test.ts",
   "packages/agentcli/test/process.test.ts",

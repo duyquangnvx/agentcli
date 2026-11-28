@@ -1,12 +1,20 @@
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { type Account, AccountSchema, accountFolder, mayBeAccountFolder } from "./account.ts";
+import {
+  type CredentialItem,
+  type CredentialStore,
+  CredentialStoreUnavailable,
+  type TokenStoreKind,
+} from "./credential-store.ts";
 import {
   ensureDir,
+  errnoOf,
   isEntryAbsent,
   isStoreDir,
   type Regular,
@@ -24,16 +32,116 @@ import { ServerUrl } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
+const LOOPBACK_FILE = "loopback.json";
 
-/** Where a server's store is: its folder, the origin it is keyed by, which each file records, and the Device Grant's schemas for its own data. */
+/** Where refresh tokens go: `kind` is where a new one is written, and `item` is the Token Set's item in the credential store, where one recorded there is read from. */
+export interface RefreshTokens {
+  readonly kind: TokenStoreKind;
+  readonly credentials: CredentialStore;
+  readonly item: CredentialItem;
+}
+
+/** Where a server's store is: its folder, the `auth` folder above it, the origin it is keyed by, which each file records, the Device Grant's schemas for its own data, and where its refresh token goes. */
 export interface StoreAt<F, T> {
   readonly dir: string;
+  readonly root: string;
   readonly origin: string;
   readonly flowData: z.ZodType<F>;
   readonly tokenData: z.ZodType<T>;
+  readonly refreshTokens: RefreshTokens;
+  readonly accountKey?: undefined;
 }
 
-const tokenFile = <T>(origin: string, data: z.ZodType<T>): z.ZodType<TokenSet<T>> =>
+/** Where the store of the Account `accountKey` is, in its server's folder; its Token Set must record that key. */
+export type AccountAt<F, T> = Omit<StoreAt<F, T>, "accountKey"> & { readonly accountKey: string };
+
+/** A pending flow as its server's folder keeps it: `signedInAs` is set once a `login` stored the Token Set it gave, for an Account. */
+export interface StoredFlow<F> extends DeviceFlow<F> {
+  readonly signedInAs?: Account | undefined;
+}
+
+/** What the listener of a Loopback Grant's flow recorded: the sign-in it stored, or the failure that ended it, as the error the call reporting it fails with. */
+export type LoopbackOutcome =
+  | { readonly kind: "signed-in"; readonly account?: Account | undefined }
+  | {
+      readonly kind: "failed";
+      readonly code: string;
+      readonly message: string;
+      readonly hint?: string | undefined;
+      readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
+    };
+
+/**
+ * A Loopback Grant's pending flow as its server's folder keeps it: `id` is unique to each flow started, and `expiresAt` and `heartbeatAt`, when its listener last showed it runs, are in epoch milliseconds.
+ * `authorizationUrl` is set once the listener reported it, and `outcome` once the listener finished.
+ */
+export interface LoopbackFlow {
+  readonly id: string;
+  readonly expiresAt: number;
+  readonly heartbeatAt: number;
+  readonly authorizationUrl?: string | undefined;
+  readonly outcome?: LoopbackOutcome | undefined;
+}
+
+export interface ListeningFlow extends LoopbackFlow {
+  readonly authorizationUrl: string;
+}
+
+const Outcome: z.ZodType<LoopbackOutcome> = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("signed-in"), account: AccountSchema.optional() }),
+  z.object({
+    kind: z.literal("failed"),
+    code: z.string().min(1),
+    message: z.string(),
+    hint: z.string().optional(),
+    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  }),
+]);
+
+const loopbackFile = (origin: string): z.ZodType<LoopbackFlow> =>
+  z
+    .object({
+      server: z.literal(origin),
+      id: z.string().min(1),
+      expiresAt: EpochMs,
+      heartbeatAt: EpochMs,
+      authorizationUrl: ServerUrl.optional(),
+      outcome: Outcome.optional(),
+    })
+    .transform((file): LoopbackFlow => ({
+      id: file.id,
+      expiresAt: file.expiresAt,
+      heartbeatAt: file.heartbeatAt,
+      ...(file.authorizationUrl === undefined ? {} : { authorizationUrl: file.authorizationUrl }),
+      ...(file.outcome === undefined ? {} : { outcome: file.outcome }),
+    }));
+
+type HeldRefreshToken =
+  | { readonly in: "file"; readonly token: string }
+  | { readonly in: "credential-store" };
+
+/** A Token Set as `tokens.json` keeps it, with the Account it signs in as when it has one, and where its refresh token is. */
+export interface StoredSet<T> extends Omit<TokenSet<T>, "refreshToken"> {
+  readonly account?: Account | undefined;
+  readonly refreshToken?: HeldRefreshToken | undefined;
+}
+
+interface IssuedSet<T> extends TokenSet<T> {
+  readonly account?: Account | undefined;
+}
+
+type CompletedSet<T> =
+  | { readonly kind: "complete"; readonly set: IssuedSet<T> }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreachable"; readonly reason: string };
+
+const IN_CREDENTIAL_STORE = { in: "credential-store" } as const;
+
+const tokenFile = <T>(
+  origin: string,
+  data: z.ZodType<T>,
+  account: z.ZodType<Account> | undefined,
+): z.ZodType<StoredSet<T>> =>
   z
     .object({
       server: z.literal(origin),
@@ -42,20 +150,30 @@ const tokenFile = <T>(origin: string, data: z.ZodType<T>): z.ZodType<TokenSet<T>
       expiresAt: EpochMs.optional(),
       issuedAt: EpochMs.optional(),
       refreshToken: z.string().min(1).optional(),
+      refreshTokenIn: z.literal("credential-store").optional(),
       afterRejection: z.boolean(),
       data,
+      account: account ?? z.undefined().optional(),
     })
-    .transform((file): TokenSet<T> => ({
+    .refine((file) => file.refreshToken === undefined || file.refreshTokenIn === undefined)
+    .transform((file): StoredSet<T> => ({
       id: file.id,
       accessToken: file.accessToken,
       ...(file.expiresAt === undefined ? {} : { expiresAt: file.expiresAt }),
       ...(file.issuedAt === undefined ? {} : { issuedAt: file.issuedAt }),
-      ...(file.refreshToken === undefined ? {} : { refreshToken: file.refreshToken }),
+      ...(file.refreshToken === undefined
+        ? {}
+        : { refreshToken: { in: "file", token: file.refreshToken } }),
+      ...(file.refreshTokenIn === undefined ? {} : { refreshToken: IN_CREDENTIAL_STORE }),
       afterRejection: file.afterRejection,
       data: file.data,
+      ...(file.account === undefined ? {} : { account: file.account }),
     }));
 
-const deviceFile = <F>(origin: string, data: z.ZodType<F>): z.ZodType<DeviceFlow<F>> =>
+const accountOf = (key: string | undefined): z.ZodType<Account> | undefined =>
+  key === undefined ? undefined : z.object({ key: z.literal(key), label: z.string() });
+
+const deviceFile = <F>(origin: string, data: z.ZodType<F>): z.ZodType<StoredFlow<F>> =>
   z
     .object({
       server: z.literal(origin),
@@ -66,8 +184,9 @@ const deviceFile = <F>(origin: string, data: z.ZodType<F>): z.ZodType<DeviceFlow
       expiresAt: EpochMs,
       interval: z.number().positive(),
       data,
+      signedInAs: AccountSchema.optional(),
     })
-    .transform((file): DeviceFlow<F> => ({
+    .transform((file): StoredFlow<F> => ({
       id: file.id,
       userCode: file.userCode,
       verificationUri: file.verificationUri,
@@ -77,6 +196,7 @@ const deviceFile = <F>(origin: string, data: z.ZodType<F>): z.ZodType<DeviceFlow
       expiresAt: file.expiresAt,
       interval: file.interval,
       data: file.data,
+      ...(file.signedInAs === undefined ? {} : { signedInAs: file.signedInAs }),
     }));
 
 /** What a store file holds: nothing, a valid value, or something damaged or unreadable. */
@@ -90,10 +210,11 @@ const DAMAGED = { kind: "damaged" } as const;
 
 const inspectFile = async <T>(
   dir: string,
+  root: string,
   name: string,
   schema: z.ZodType<T>,
 ): Promise<StoreFile<T>> => {
-  const folder = await storeFolder(dir);
+  const folder = await storeFolder(dir, root);
   if (folder !== "folder") return folder === "absent" ? ABSENT : DAMAGED;
   let read: Regular;
   try {
@@ -113,39 +234,54 @@ export interface StoreFailures {
   readonly busy: () => CliError;
 }
 
-/** The call a store's lock waits within. */
+/** The failures an open store raises: also a credential store a Token Set's write could not reach, for `reason`, which a caller that writes no Token Set, such as `logout`, leaves out. */
+export interface WriterFailures extends StoreFailures {
+  readonly unavailable?: ((reason: string, cause: unknown) => CliError) | undefined;
+}
+
+/** The call a store's lock waits within, and where it logs a credential store item it could not remove. */
 export interface StoreCall {
   readonly clock: Clock;
   readonly signal: AbortSignal;
+  readonly log: (message: string) => void;
 }
 
-/** What `locked` hands its work: the only way to change the store, refusing once the work settles. A clear returns the path an entry that was not a regular file was moved aside to, if any. */
+/**
+ * What `locked` hands its work: the only way to change the store, refusing once the work settles. A clear returns the path an entry that was not a regular file was moved aside to, if any.
+ * `writeTokens` writes a new refresh token to the credential store before `tokens.json`, so a process killed between the two never loses it, and answers the set as stored; `clearTokens` removes `tokens.json` before the item, and logs an item the credential store could not remove.
+ */
 export interface StoreWriter<F, T> {
-  writeTokens(set: TokenSet<T>): Promise<void>;
+  writeTokens(set: TokenSet<T>): Promise<StoredSet<T>>;
   clearTokens(): Promise<string | null>;
-  writeDevice(flow: DeviceFlow<F>): Promise<void>;
+  writeDevice(flow: StoredFlow<F>): Promise<void>;
   clearDevice(): Promise<string | null>;
+  writeLoopback(flow: LoopbackFlow): Promise<void>;
+  clearLoopback(): Promise<string | null>;
 }
 
 /** The store as it stands, read without throwing. */
 interface StoreInspection<F, T> {
   readonly folder: StoreFolder;
-  readonly tokens: StoreFile<TokenSet<T>>;
-  readonly device: StoreFile<DeviceFlow<F>>;
+  readonly tokens: StoreFile<StoredSet<T>>;
+  readonly device: StoreFile<StoredFlow<F>>;
+  readonly loopback: StoreFile<LoopbackFlow>;
   readonly lockDamaged: boolean;
 }
 
 /** The store read without its lock. */
 export interface StoreReader<F, T> {
   /** The stored token set, null when there is none; a damaged one fails as `unreadable`. */
-  tokens(): Promise<TokenSet<T> | null>;
+  tokens(): Promise<StoredSet<T> | null>;
   /** The stored device flow, null when there is none; a damaged one fails as `unreadable`. */
-  device(): Promise<DeviceFlow<F> | null>;
+  device(): Promise<StoredFlow<F> | null>;
+  loopback(): Promise<LoopbackFlow | null>;
   mayHoldTokens(): Promise<boolean>;
   inspect(): Promise<StoreInspection<F, T>>;
 }
 
+/** The store, with `complete`, which answers a stored set with its refresh token, read from the credential store when it is kept there. */
 export interface TokenStore<F, T> extends StoreReader<F, T> {
+  complete(set: StoredSet<T>): Promise<CompletedSet<T>>;
   /** Runs `work` holding the lock, waiting for it until `signal` (the call's by default) aborts or the wait ends, which fails as `busy`. */
   locked<R>(work: (writer: StoreWriter<F, T>) => Promise<R>, signal?: AbortSignal): Promise<R>;
   /** Removes an entry in the folder's place that is not a folder, and moves a damaged lock aside so it can be taken; returns the paths moved aside. */
@@ -162,64 +298,214 @@ const unlessBusy = async <T>(busy: () => CliError, read: () => Promise<T>): Prom
 };
 
 export function readStore<F, T>(
-  { dir, origin, flowData, tokenData }: StoreAt<F, T>,
+  { dir, root, origin, flowData, tokenData, accountKey }: StoreAt<F, T> | AccountAt<F, T>,
   { unreadable, busy }: StoreFailures,
 ): StoreReader<F, T> {
-  const tokenSet = tokenFile(origin, tokenData);
+  const tokenSet = tokenFile(origin, tokenData, accountOf(accountKey));
   const deviceFlow = deviceFile(origin, flowData);
+  const loopbackFlow = loopbackFile(origin);
   const read = <V>(name: string, schema: z.ZodType<V>): Promise<V | null> =>
     unlessBusy(busy, async () => {
-      const file = await inspectFile(dir, name, schema);
+      const file = await inspectFile(dir, root, name, schema);
       if (file.kind === "damaged") throw unreadable();
       return file.kind === "found" ? file.value : null;
     });
   return {
     tokens: () => read(TOKENS_FILE, tokenSet),
     device: () => read(DEVICE_FILE, deviceFlow),
+    loopback: () => read(LOOPBACK_FILE, loopbackFlow),
     mayHoldTokens: async () =>
       !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: () =>
       unlessBusy(busy, async () => {
-        const folder = await storeFolder(dir);
+        const folder = await storeFolder(dir, root);
         return {
           folder,
-          tokens: await inspectFile(dir, TOKENS_FILE, tokenSet),
-          device: await inspectFile(dir, DEVICE_FILE, deviceFlow),
+          tokens: await inspectFile(dir, root, TOKENS_FILE, tokenSet),
+          device: await inspectFile(dir, root, DEVICE_FILE, deviceFlow),
+          loopback: await inspectFile(dir, root, LOOPBACK_FILE, loopbackFlow),
           lockDamaged: folder === "folder" && (await lockDamaged(dir)),
         };
       }),
   };
 }
 
-export function openStore<F, T>(
+/** The store of the Account `key` in the server's folder `at`, whose credential store item is named `<server folder>/<key>`. */
+export const accountAt = <F, T>(at: StoreAt<F, T>, key: string): AccountAt<F, T> => ({
+  ...at,
+  dir: join(at.dir, accountFolder(key)),
+  refreshTokens: {
+    ...at.refreshTokens,
+    item: { ...at.refreshTokens.item, account: `${at.refreshTokens.item.account}/${key}` },
+  },
+  accountKey: key,
+});
+
+/** An Account signed in on a server, with when its stored access token expires. */
+export interface StoredAccount extends Account {
+  readonly expiresAt?: number | undefined;
+}
+
+const byKey = (a: Account, b: Account): number => {
+  if (a.key === b.key) return 0;
+  return a.key < b.key ? -1 : 1;
+};
+
+const folderNames = async (dir: string): Promise<string[]> => {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries.flatMap((entry) =>
+      entry.isDirectory() && mayBeAccountFolder(entry.name) ? [entry.name] : [],
+    );
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT" || errnoOf(error) === "ENOTDIR") return [];
+    throw error;
+  }
+};
+
+/** The Accounts signed in on the server whose folder is `at`, by key; a Token Set that is damaged, or recorded for a key whose folder is another, fails as `unreadable`. */
+export function readAccounts<F, T>(
   at: StoreAt<F, T>,
   { unreadable, busy }: StoreFailures,
-  { clock, signal }: StoreCall,
+): Promise<StoredAccount[]> {
+  const tokenSet = tokenFile(at.origin, at.tokenData, AccountSchema);
+  return unlessBusy(busy, async () => {
+    const folder = await storeFolder(at.dir, at.root);
+    if (folder === "other") throw unreadable();
+    if (folder === "absent") return [];
+    const accounts: StoredAccount[] = [];
+    for (const name of await folderNames(at.dir)) {
+      const file = await inspectFile(join(at.dir, name), at.root, TOKENS_FILE, tokenSet);
+      if (file.kind === "absent") continue;
+      const account = file.kind === "found" ? file.value.account : undefined;
+      if (account === undefined || accountFolder(account.key) !== name) throw unreadable();
+      const { expiresAt } = file.kind === "found" ? file.value : {};
+      accounts.push({ ...account, ...(expiresAt === undefined ? {} : { expiresAt }) });
+    }
+    return accounts.toSorted(byKey);
+  });
+}
+
+const reasonOrRethrow = (error: unknown): string => {
+  if (error instanceof CredentialStoreUnavailable) return error.message;
+  throw error;
+};
+
+type TokensFile<T> = Omit<IssuedSet<T>, "refreshToken"> &
+  (
+    | { readonly refreshToken?: string; readonly refreshTokenIn?: undefined }
+    | { readonly refreshToken?: undefined; readonly refreshTokenIn: "credential-store" }
+  );
+
+const tokensFileOf = <T>({ refreshToken, ...rest }: IssuedSet<T>, kept: boolean): TokensFile<T> => {
+  if (refreshToken === undefined) return rest;
+  return kept ? { ...rest, refreshTokenIn: "credential-store" } : { ...rest, refreshToken };
+};
+
+const storedOf = <T>({ refreshToken, ...rest }: IssuedSet<T>, kept: boolean): StoredSet<T> => {
+  if (refreshToken === undefined) return rest;
+  return {
+    ...rest,
+    refreshToken: kept ? IN_CREDENTIAL_STORE : { in: "file", token: refreshToken },
+  };
+};
+
+type ClearingWriter<F, T> = Omit<StoreWriter<F, T>, "writeTokens">;
+
+export interface ClearingStore<F, T> extends Omit<TokenStore<F, T>, "locked"> {
+  locked<R>(work: (writer: ClearingWriter<F, T>) => Promise<R>, signal?: AbortSignal): Promise<R>;
+}
+
+function storeAt<F, T>(
+  at: StoreAt<F, T> | AccountAt<F, T>,
+  account: Account | undefined,
+  { unreadable, busy, unavailable }: WriterFailures,
+  { clock, signal, log }: StoreCall,
 ): TokenStore<F, T> {
-  const { dir, origin } = at;
-  const write = async (name: string, value: TokenSet<T> | DeviceFlow<F>): Promise<void> => {
-    await ensureDir(dir, unreadable);
+  const { dir, root, origin, accountKey, refreshTokens } = at;
+  const { credentials, item } = refreshTokens;
+  const tokenSet = tokenFile(origin, at.tokenData, accountOf(accountKey));
+  let itemHoldsUnderThisLock: string | undefined;
+  const keep = async (refreshToken: string): Promise<void> => {
+    if (itemHoldsUnderThisLock === refreshToken) return;
+    try {
+      await credentials.write(item, refreshToken);
+    } catch (error) {
+      if (unavailable === undefined) throw error;
+      throw unavailable(reasonOrRethrow(error), error);
+    }
+    itemHoldsUnderThisLock = refreshToken;
+  };
+  const complete = async (set: StoredSet<T>): Promise<CompletedSet<T>> => {
+    const { refreshToken, ...rest } = set;
+    if (refreshToken === undefined) return { kind: "complete", set: rest };
+    if (refreshToken.in === "file") {
+      return { kind: "complete", set: { ...rest, refreshToken: refreshToken.token } };
+    }
+    let read: string | null;
+    try {
+      read = await credentials.read(item);
+    } catch (error) {
+      return { kind: "unreachable", reason: reasonOrRethrow(error) };
+    }
+    if (read === null) return { kind: "missing" };
+    itemHoldsUnderThisLock = read;
+    return { kind: "complete", set: { ...rest, refreshToken: read } };
+  };
+  const write = async (
+    name: string,
+    value: TokensFile<T> | StoredFlow<F> | LoopbackFlow,
+  ): Promise<void> => {
+    await ensureDir(dir, unreadable, root);
     await replaceWith(dir, name, JSON.stringify({ server: origin, ...value }));
   };
   const clear = async (name: string): Promise<string | null> =>
-    (await isStoreDir(dir, unreadable)) ? removeEntry(dir, name, unreadable) : null;
+    (await isStoreDir(dir, unreadable, root)) ? removeEntry(dir, name, unreadable) : null;
+  const writeTokens = async (issued: TokenSet<T>): Promise<StoredSet<T>> => {
+    const set: IssuedSet<T> = account === undefined ? issued : { ...issued, account };
+    const { refreshToken } = set;
+    const kept = refreshTokens.kind === "credential-store" && refreshToken !== undefined;
+    if (kept) await keep(refreshToken);
+    await write(TOKENS_FILE, tokensFileOf(set, kept));
+    return storedOf(set, kept);
+  };
+  const clearTokens = async (): Promise<string | null> => {
+    const before = await inspectFile(dir, root, TOKENS_FILE, tokenSet);
+    const movedAside = await clear(TOKENS_FILE);
+    if (before.kind !== "found" || before.value.refreshToken?.in !== "credential-store") {
+      return movedAside;
+    }
+    itemHoldsUnderThisLock = undefined;
+    try {
+      await credentials.remove(item);
+    } catch (error) {
+      log(
+        `The refresh token stays in ${credentials.name}, which could not be reached: ${reasonOrRethrow(error)}. The next login replaces it.`,
+      );
+    }
+    return movedAside;
+  };
   const writerUntil = (released: () => boolean): StoreWriter<F, T> => {
     const held = <R>(change: () => Promise<R>): Promise<R> =>
       released()
         ? Promise.reject(new Error("A store writer was used after its lock was released."))
         : change();
     return {
-      writeTokens: (set) => held(() => write(TOKENS_FILE, set)),
-      clearTokens: () => held(() => clear(TOKENS_FILE)),
+      writeTokens: (set) => held(() => writeTokens(set)),
+      clearTokens: () => held(clearTokens),
       writeDevice: (flow) => held(() => write(DEVICE_FILE, flow)),
       clearDevice: () => held(() => clear(DEVICE_FILE)),
+      writeLoopback: (flow) => held(() => write(LOOPBACK_FILE, flow)),
+      clearLoopback: () => held(() => clear(LOOPBACK_FILE)),
     };
   };
   return {
     ...readStore(at, { unreadable, busy }),
+    complete,
     locked: (work, lockSignal = signal) =>
       unlessBusy(busy, () =>
-        withLock(dir, { clock, signal: lockSignal, busy, unreadable }, async () => {
+        withLock(dir, { clock, signal: lockSignal, busy, unreadable, root }, async () => {
+          itemHoldsUnderThisLock = undefined;
           let released = false;
           try {
             return await work(writerUntil(() => released));
@@ -230,9 +516,28 @@ export function openStore<F, T>(
       ),
     repair: () =>
       unlessBusy(busy, async () => {
-        const stray = await strayFolder(dir);
+        const stray = await strayFolder(dir, root);
         if (stray?.kind === "other") await rm(stray.path, { force: true });
         return stray === null ? repairLock(dir, unreadable) : [];
       }),
   };
 }
+
+export const openStore = <F, T>(
+  at: StoreAt<F, T>,
+  failures: WriterFailures,
+  call: StoreCall,
+): TokenStore<F, T> => storeAt(at, undefined, failures, call);
+
+export const openAccountStore = <F, T>(
+  at: StoreAt<F, T>,
+  account: Account,
+  failures: WriterFailures,
+  call: StoreCall,
+): TokenStore<F, T> => storeAt(accountAt(at, account.key), account, failures, call);
+
+export const openClearingStore = <F, T>(
+  at: AccountAt<F, T>,
+  failures: StoreFailures,
+  call: StoreCall,
+): ClearingStore<F, T> => storeAt(at, undefined, failures, call);

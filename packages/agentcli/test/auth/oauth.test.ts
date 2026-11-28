@@ -16,6 +16,7 @@ const runWith = async (endpoints: OAuthMetadata) => {
     env: z.object({}),
     grant: () => rfc8628({ clientId: "c", metadata: endpoints }),
     tokenEnv: "T",
+    tokenStore: "file",
   });
   const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status } });
   const home = await scratch();
@@ -86,6 +87,7 @@ test.each([
   ["XDG_CONFIG_HOME", z.object({ XDG_CONFIG_HOME: z.string().optional() })],
   ["HOME, XDG_CONFIG_HOME", ConfigDirEnv],
   ["T", z.object({ T: z.string().optional(), STAGE: z.string().optional() })],
+  ["AGENTCLI_TOKEN_STORE", z.object({ AGENTCLI_TOKEN_STORE: z.string().optional() })],
 ])("oauth() refuses an env that declares %s, which auth reads itself", (name, env) => {
   const grant = () => rfc8628({ clientId: "c", metadata: secure });
   expect(() => oauth({ env, grant, tokenEnv: "T" })).toThrow(`oauth: env declares ${name}`);

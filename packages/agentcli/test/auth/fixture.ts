@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
+import { memoryCredentials } from "./memory-credentials.ts";
 import { API_URL } from "./provider.ts";
 
 export const TOKEN_ENV = "ACME_TOKEN";
@@ -96,7 +97,7 @@ export function lockWaitClock(
     sleep: async (ms, signal) => {
       if (ms !== LOCK_POLL_MS) return own.sleep(ms, signal);
       onLockWait();
-      if (existsSync(join(dir, "lock"))) return await delay(YIELD_MS);
+      if (existsSync(join(dir, "lock.json"))) return await delay(YIELD_MS);
       return own.sleep(ms, signal);
     },
   };
@@ -123,9 +124,15 @@ const prodGrant = rfc8628({ clientId: "acme-cli", metadata: endpointsAt(PROD) })
 /** Where the store in `dir` is for a server at `PROD` that signs in with `rfc8628`. */
 export const prodStoreAt = (dir: string) => ({
   dir,
+  root: dirname(dir),
   origin: PROD,
   flowData: prodGrant.flowData,
   tokenData: prodGrant.tokenData,
+  refreshTokens: {
+    kind: "file" as const,
+    credentials: memoryCredentials().store,
+    item: { service: `agentcli:${CLI_NAME}`, account: "https_id.example.com" },
+  },
 });
 
 const { login, logout, status, auth } = oauth({
@@ -135,6 +142,7 @@ const { login, logout, status, auth } = oauth({
   grant: (env) =>
     rfc8628({ clientId: "acme-cli", scope: "read write", metadata: endpointsAt(env[SERVER_ENV]) }),
   tokenEnv: TOKEN_ENV,
+  tokenStore: "file",
 });
 
 const MS_PER_S = 1000;

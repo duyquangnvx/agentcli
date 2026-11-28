@@ -35,14 +35,19 @@
     "reason": "Dependency: Node reports a child's exit and the data on the readiness socket as separate events in no fixed order."
   },
   {
-    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "file": "packages/agentcli/src/auth/oauth-wire.ts",
     "comment": "The registered OAuth error codes (RFC 6749 §4.1.2.1 and §5.2, RFC 8628 §3.5); any other text is the provider's own and may hold a secret, such as the device code.",
     "reason": "Protocol: RFC 6749 and RFC 8628 register these codes; any other error text may hold a secret, so only these reach details.error."
   },
   {
-    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "file": "packages/agentcli/src/auth/oauth-wire.ts",
     "comment": "Codes GitHub documents in place of a registered one (docs read 2026-11-21), each read as the code it stands for.",
     "reason": "Vendor: GitHub documents these codes in place of the registered ones."
+  },
+  {
+    "file": "packages/agentcli/src/auth/loopback-host.ts",
+    "comment": "rundll32 takes the URL as one argument; `cmd /c start` would split it at each `&`.",
+    "reason": "Platform: cmd parses `&` in an argument Node passes unquoted, and an authorization URL always holds several."
   },
   {
     "file": "packages/agentcli/src/auth/rfc8628.ts",
@@ -50,8 +55,23 @@
     "reason": "Vendor: GitHub answers a rotated refresh token this way, as measured."
   },
   {
-    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "file": "packages/agentcli/src/auth/oauth-wire.ts",
     "comment": "GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.",
     "reason": "Vendor: GitHub departs from RFC 6749 §5.2 in the status of its error answers."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "secret-tool exits 1 both when nothing matched and on an error; only an error prints to stderr.",
+    "reason": "Dependency: libsecret's secret-tool has no exit code of its own for an item not found."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "PowerShell 5.1 reads and prints in the OEM code page and writes progress and errors to stderr as CLIXML unless told otherwise; every value on stdin and stdout is base64, so no code page can change it.",
+    "reason": "Platform: Windows PowerShell 5.1's console encoding and CLIXML stderr, as measured on Windows 11."
+  },
+  {
+    "file": "packages/agentcli/src/auth/os-credentials.ts",
+    "comment": "By absolute path, so PATH cannot put another powershell.exe first; -EncodedCommand is not subject to the ExecutionPolicy, as -File is.",
+    "reason": "Platform: Windows resolves powershell.exe through PATH, and the ExecutionPolicy blocks -File scripts."
   }
 ]

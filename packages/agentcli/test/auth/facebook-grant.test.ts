@@ -63,6 +63,7 @@ const facebook = (
     return response.json().catch(() => undefined);
   };
   return {
+    kind: "device",
     server: GRAPH,
     flowData: FlowData,
     tokenData: TokenData,
@@ -113,6 +114,7 @@ const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () => facebook(APP_ID, CLIENT_TOKEN),
   tokenEnv: "FB_TOKEN",
+  tokenStore: "file",
 });
 
 const cli = createCli({

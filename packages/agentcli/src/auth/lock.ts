@@ -23,7 +23,7 @@ export const LOCK_POLL_MS = 50;
 export const LOCK_WAIT_MS = 45_000;
 const GUARD_STALE_MS = 10_000;
 
-const LOCK_FILE = "lock";
+const LOCK_FILE = "lock.json";
 const GUARD_FILE = "lock.takeover";
 
 const HolderRecord = z.object({
@@ -42,6 +42,7 @@ export interface LockContext {
   readonly busy: () => CliError;
   readonly unreadable: () => CliError;
   readonly pause?: ((step: LockStep) => Promise<void>) | undefined;
+  readonly root?: string | undefined;
 }
 
 const pidExists = (pid: number): boolean => {
@@ -95,7 +96,7 @@ export async function repairLock(dir: string, unreadable: () => CliError): Promi
   return moved;
 }
 
-const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockContext) => {
+const lockIn = (dir: string, { clock, signal, busy, unreadable, pause, root }: LockContext) => {
   const stop = async (step: LockStep): Promise<void> => {
     await pause?.(step);
   };
@@ -214,7 +215,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause }: LockCon
   const ended = (deadline: number): boolean => signal.aborted || clock.now() >= deadline;
 
   const take = async (): Promise<string> => {
-    await ensureDir(dir, unreadable);
+    await ensureDir(dir, unreadable, root);
     const deadline = clock.now() + LOCK_WAIT_MS;
     for (;;) {
       if (ended(deadline)) throw busy();

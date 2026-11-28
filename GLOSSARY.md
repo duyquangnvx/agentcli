@@ -93,12 +93,24 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Token Set**:
-What signing in leaves on the machine for one CLI and one server: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+What signing in leaves on the machine for one CLI, one server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state
+
+**Grant**:
+How one provider's sign-in is spoken on the wire: a Device Grant or a Loopback Grant.
+_Avoid_: provider, adapter, strategy, flow
 
 **Device Grant**:
 How one provider's device sign-in is spoken on the wire: starting a flow, polling it, and, when the provider has them, refreshing and revoking its tokens.
 _Avoid_: provider, adapter, strategy
+
+**Loopback Grant**:
+How one provider's browser sign-in is spoken on the wire: the authorization URL a person opens, the redirect back to a listener on the person's own machine, the exchange of its code, and, when the provider has them, refreshing and revoking its tokens.
+_Avoid_: browser flow, PKCE flow, redirect flow
+
+**Account**:
+One identity a CLI signs in as on one server, such as one YouTube Channel, named by what the provider says it signed in as. A command that changes an Account's data names that Account as its Target.
+_Avoid_: profile, user, identity
 
 **Skill**:
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.

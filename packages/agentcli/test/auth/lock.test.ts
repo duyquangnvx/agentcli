@@ -59,7 +59,7 @@ const deadPid = (): number => {
   return pid;
 };
 
-const lockPath = (dir: string): string => join(dir, "lock");
+const lockPath = (dir: string): string => join(dir, "lock.json");
 const guardPath = (dir: string): string => join(dir, "lock.takeover");
 
 /** A lock or guard record as another process would have left it. */
@@ -105,10 +105,15 @@ const steppedClock = () => {
 };
 
 const storeIn = (dir: string) =>
-  openStore(prodStoreAt(dir), { unreadable, busy }, { clock: fakeClock().clock, signal: never });
+  openStore(
+    prodStoreAt(dir),
+    { unreadable, busy },
+    { clock: fakeClock().clock, signal: never, log: () => undefined },
+  );
 
-const writeTokens = (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> =>
-  storeIn(dir).locked((writer) => writer.writeTokens(set));
+const writeTokens = async (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> => {
+  await storeIn(dir).locked((writer) => writer.writeTokens(set));
+};
 
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
   clock,
@@ -535,6 +540,7 @@ test("inspect reads a store whose folder's parent is a file as absent, without t
     folder: "absent",
     tokens: { kind: "absent" },
     device: { kind: "absent" },
+    loopback: { kind: "absent" },
     lockDamaged: false,
   });
 });

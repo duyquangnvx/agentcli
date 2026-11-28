@@ -9,6 +9,7 @@ import {
   startedFailure,
   type WayBack,
 } from "./errors.ts";
+import { messageOf } from "./internal/message.ts";
 import { kebab } from "./schema.ts";
 
 const MS_PER_SECOND = 1000;
@@ -172,7 +173,7 @@ function serialized(data: unknown, label: string, indent?: number): string {
   } catch (error) {
     throw frameworkError(
       "OUTPUT_INVALID",
-      `"${label}" returned data JSON cannot hold: ${error instanceof Error ? error.message : String(error)}`,
+      `"${label}" returned data JSON cannot hold: ${messageOf(error)}`,
       { hint: BUG_HINT, cause: error },
     );
   }

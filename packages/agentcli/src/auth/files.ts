@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { CliError } from "../index.ts";
@@ -86,32 +86,48 @@ const folderAt = async (path: string): Promise<StoreFolder> => {
   }
 };
 
-/** The first of the store folder `dir` and the `auth` folder holding it that is not a real directory, with what stands there. */
+const foldersDown = (root: string, dir: string): string[] => {
+  const below = relative(root, dir)
+    .split(sep)
+    .filter((name) => name !== "");
+  return [root, ...below.map((_name, index) => join(root, ...below.slice(0, index + 1)))];
+};
+
+/** The first of `root`, the `auth` folder, and the folders below it down to the store folder `dir` that is not a real directory, with what stands there. */
 export const strayFolder = async (
   dir: string,
+  root: string = dirname(dir),
 ): Promise<{ readonly path: string; readonly kind: "absent" | "other" } | null> => {
-  for (const path of [dirname(dir), dir]) {
+  for (const path of foldersDown(root, dir)) {
     const kind = await folderAt(path);
     if (kind !== "folder") return { path, kind };
   }
   return null;
 };
 
-/** What stands at the store folder `dir`: a link or file in place of it or of the `auth` folder holding it is `other`, so nothing is read or written through it. */
-export const storeFolder = async (dir: string): Promise<StoreFolder> =>
-  (await strayFolder(dir))?.kind ?? "folder";
+/** What stands at the store folder `dir`: a link or file in place of it or of a folder holding it below `root` is `other`, so nothing is read or written through it. */
+export const storeFolder = async (dir: string, root?: string): Promise<StoreFolder> =>
+  (await strayFolder(dir, root))?.kind ?? "folder";
 
 /** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
-export const isStoreDir = async (dir: string, unreadable: () => CliError): Promise<boolean> => {
-  const folder = await storeFolder(dir);
+export const isStoreDir = async (
+  dir: string,
+  unreadable: () => CliError,
+  root?: string,
+): Promise<boolean> => {
+  const folder = await storeFolder(dir, root);
   if (folder === "other") throw unreadable();
   return folder === "folder";
 };
 
-export const ensureDir = async (dir: string, unreadable: () => CliError): Promise<void> => {
-  if (!(await isStoreDir(dir, unreadable))) {
+export const ensureDir = async (
+  dir: string,
+  unreadable: () => CliError,
+  root?: string,
+): Promise<void> => {
+  if (!(await isStoreDir(dir, unreadable, root))) {
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
-    await isStoreDir(dir, unreadable);
+    await isStoreDir(dir, unreadable, root);
   }
   await chmod(dir, DIR_MODE);
 };

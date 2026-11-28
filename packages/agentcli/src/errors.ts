@@ -6,6 +6,7 @@ import {
   frameworkDefOf,
   frameworkError,
 } from "./internal/errors.ts";
+import { messageOf } from "./internal/message.ts";
 import type { CliInfo } from "./package.ts";
 
 export {
@@ -95,7 +96,7 @@ export function classify(error: unknown, declared: ErrorCodes, label: string): F
   if (!(error instanceof CliError)) {
     return {
       code: "INTERNAL",
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
       exit: FRAMEWORK_ERRORS.INTERNAL.exit,
       ...stackOf(error),
     };

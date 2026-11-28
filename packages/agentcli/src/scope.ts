@@ -13,8 +13,10 @@ import { type CallDeadline, type Grace, signalOf } from "./deadline.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
+import { messageOf } from "./internal/message.ts";
+import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Outcome, SignalName } from "./output.ts";
-import type { Resource, ResourceContext } from "./resource.ts";
+import type { Effect, Resource, ResourceContext } from "./resource.ts";
 
 /** The resources a call creates: those its command uses, except replaced ones and those only they use. */
 export function activeResources(
@@ -50,6 +52,9 @@ export interface ScopeOptions {
   readonly replaced: ReadonlyMap<Resource, unknown>;
   /** Each declaration's parsed variables. */
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
+  readonly input: EnvValues;
+  readonly effect: Effect;
+  readonly surroundings: CallSurroundings;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
@@ -64,9 +69,6 @@ export interface Scope {
   /** Throws `Cancelled` once the call is cancelled or the scope is closing; called right before `run`, `plan`, `apply` or the first check starts. */
   proceed(): void;
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 interface Created {
   readonly resource: CompiledResource;
@@ -216,6 +218,13 @@ export async function inScope(
           ...valuesOf(resource.uses),
           ...shared,
           env: (resource.env && options.env.get(resource.env)) ?? {},
+          input: Object.fromEntries(
+            Object.keys(resource.input?.shape ?? {}).flatMap((key) =>
+              Object.hasOwn(options.input, key) ? [[key, options.input[key]]] : [],
+            ),
+          ),
+          effect: options.effect,
+          [SURROUNDINGS]: options.surroundings,
         }),
       );
       if (resource.dispose) options.deadline.track(creating);
