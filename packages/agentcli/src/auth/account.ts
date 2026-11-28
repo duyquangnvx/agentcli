@@ -43,11 +43,32 @@ const percentEncoded = (char: string): string =>
 export const accountFolder = (key: string): string =>
   shortened(key.replaceAll(NOT_KEPT, percentEncoded), key);
 
+/** Names Accounts for a message, as `UCx (Label), …`. */
+export const listedAs = (accounts: readonly Account[]): string =>
+  accounts.map(({ key, label }) => `${key} (${label})`).join(", ");
+
 /** Names the Accounts signed in on `server` for a message, as `signed in as UCx (Label), …`. */
 export const signedInAs = (accounts: readonly Account[], server: string): string =>
   accounts.length === 0
     ? `no Account is signed in to ${server}`
-    : `signed in to ${server} as ${accounts.map(({ key, label }) => `${key} (${label})`).join(", ")}`;
+    : `signed in to ${server} as ${listedAs(accounts)}`;
+
+export type AccountNamed =
+  | { readonly kind: "found"; readonly account: Account }
+  | { readonly kind: "ambiguous"; readonly candidates: readonly Account[] }
+  | { readonly kind: "none" };
+
+/** The Account `--account <value>` names among `signedIn`: by its key or its label, matched exactly, an empty label never matching. */
+export const accountNamed = (signedIn: readonly Account[], value: string): AccountNamed => {
+  const candidates = signedIn.filter(
+    ({ key, label }) => key === value || (label !== "" && label === value),
+  );
+  const [only] = candidates;
+  if (only === undefined) return { kind: "none" };
+  return candidates.length === 1
+    ? { kind: "found", account: only }
+    : { kind: "ambiguous", candidates };
+};
 
 /** Whether a folder in a server's folder may be an Account's: every other entry there has a dot in its name. */
 export const mayBeAccountFolder = (name: string): boolean => !name.includes(".");

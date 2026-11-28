@@ -9,7 +9,7 @@ import {
   type EnvOf,
   type Resource,
 } from "../index.ts";
-import { type Account, type Identify, signedInAs } from "./account.ts";
+import { type Account, accountNamed, type Identify, listedAs, signedInAs } from "./account.ts";
 import { type Auth, storedAuth } from "./auth.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
@@ -111,7 +111,7 @@ const AccountFlag = z.object({
     .min(1)
     .optional()
     .describe(
-      "The Account to act as, by the key status lists; required on a command that changes data, and when several are signed in",
+      "The Account to act as, by the key or label status lists; required on a command that changes data, and when several are signed in",
     ),
 });
 
@@ -211,8 +211,15 @@ export function oauth<E extends z.ZodObject, F, T>({
         });
         const listed = signedInAs(signedIn, picked.origin);
         if (named !== undefined) {
-          const found = signedIn.find((each) => each.key === named);
-          if (found !== undefined) return found;
+          const found = accountNamed(signedIn, named);
+          if (found.kind === "found") return found.account;
+          if (found.kind === "ambiguous") {
+            throw ctx.fail(
+              "ACCOUNT_AMBIGUOUS",
+              `--account ${named} names several Accounts signed in to ${picked.origin}: ${listedAs(found.candidates)}.`,
+              { hint: "Run it again with --account <key>, the key of one of them." },
+            );
+          }
           throw ctx.fail(
             "AUTH_REQUIRED",
             `Not signed in to ${picked.origin} as ${named}; ${listed}.`,
@@ -229,7 +236,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           ctx.effect === "read"
             ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
             : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
-          { hint: "Run it again with --account <key>, one of the keys above." },
+          { hint: "Run it again with --account <key>, one of the keys above, or its label." },
         );
       };
       const account = await accountNow();

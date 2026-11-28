@@ -135,6 +135,47 @@ test("a read with several Accounts stored and no --account is a Usage Error nami
   });
 });
 
+test("--account picks an Account by its label as well as by its key, and ctx.auth.account holds its key", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  expect((await s.run(["read", "--account", BOB.label])).data).toEqual({
+    token: accessTokenOf(2),
+    account: BOB.key,
+  });
+  expect((await s.run(["write", "--account", ALICE.label])).data).toEqual({ account: ALICE.key });
+});
+
+test("--account naming several Accounts, by their labels or as one's key and another's label, fails ACCOUNT_AMBIGUOUS listing them, with the hint to use the key", async () => {
+  const s = await setUpAccounts();
+  const twin = { key: "UCtwin", label: ALICE.label };
+  const confusing = { key: "UCconfusing", label: BOB.key };
+  for (const account of [ALICE, BOB, twin, confusing]) await s.signIn(account);
+  for (const { value, candidates, other } of [
+    { value: ALICE.label, candidates: [ALICE, twin], other: BOB },
+    { value: BOB.key, candidates: [BOB, confusing], other: ALICE },
+  ]) {
+    const r = await s.run(["read", "--account", value]);
+    expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_AMBIGUOUS"]);
+    for (const { key, label } of candidates)
+      expect(r.error?.message).toContain(`${key} (${label})`);
+    expect(r.error?.message).not.toContain(`${other.key} (`);
+    expect(r.error?.hint).toContain("key");
+  }
+});
+
+test("a label matches exactly, with no case folding, @ added or spaces trimmed", async () => {
+  const s = await setUpAccounts();
+  await s.signIn({ key: "UChandle", label: "@handle" });
+  for (const value of ["handle", "@Handle", " @handle", "@handle "]) {
+    const r = await s.run(["read", "--account", value]);
+    expect([value, r.error?.code]).toEqual([value, "AUTH_REQUIRED"]);
+  }
+  expect((await s.run(["read", "--account", "@handle"])).data).toMatchObject({
+    account: "UChandle",
+  });
+});
+
 test("a write command requires --account even with one Account stored, since the Account is its Target", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
