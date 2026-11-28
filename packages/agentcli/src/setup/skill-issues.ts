@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { isShipped } from "../index.ts";
@@ -9,23 +9,14 @@ import {
   type SkillFileKind,
   skillFileProblem,
 } from "./declared.ts";
-import { deniedSync, isNothingThere, skillInvalid } from "./errors.ts";
+import { deniedSync, skillInvalid } from "./errors.ts";
+import { isRegularFile, jsRealpathOf, type Present, presentAt } from "./what-is-at.ts";
 
-const reachable = <T>(path: string, read: () => T): T | null =>
-  deniedSync(path, () => {
-    try {
-      return read();
-    } catch (error) {
-      if (isNothingThere(error)) return null;
-      throw error;
-    }
-  });
+const presentOf = (path: string): Present | null => deniedSync(path, () => presentAt(path));
 
-const lstatOf = (path: string): Stats | null => reachable(path, () => lstatSync(path));
+const realpathOrNull = (path: string): string | null => deniedSync(path, () => jsRealpathOf(path));
 
-const realpathOrNull = (path: string): string | null => reachable(path, () => realpathSync(path));
-
-const isSymlink = (path: string): boolean => lstatOf(path)?.isSymbolicLink() ?? false;
+const isSymlink = (path: string): boolean => presentOf(path)?.kind === "link";
 
 const outsideIssue = (packageDir: string, skill: string): string[] => {
   if (isSymlink(join(packageDir, skill))) {
@@ -39,10 +30,10 @@ const outsideIssue = (packageDir: string, skill: string): string[] => {
 };
 
 const skillFileKind = (skillFile: string): SkillFileKind => {
-  const found = lstatOf(skillFile);
+  const found = presentOf(skillFile);
   if (found === null) return "missing";
-  if (found.isSymbolicLink()) return "link";
-  return found.isFile() ? "file" : "other";
+  if (found.kind === "link") return "link";
+  return isRegularFile(found) ? "file" : "other";
 };
 
 const fileIssues = (

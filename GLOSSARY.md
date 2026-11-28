@@ -44,6 +44,10 @@ _Avoid_: async command, background task
 The behaviour every agentcli CLI promises its callers: its streams, Framework Lines, Exit Classes, global flags and Command Line grammar. It is versioned by semver and checked by the testkit.
 _Avoid_: spec, protocol
 
+**Cancel Grace**:
+The time, counted from SIGINT or SIGTERM, a call has to end with its own outcome, before its Resources are disposed and it exits 130 or 143.
+_Avoid_: timeout, shutdown grace
+
 **Usage Error**:
 A failure caused by how the command was called; the same call with corrected arguments or environment can succeed.
 _Avoid_: validation error, bad request
@@ -95,6 +99,10 @@ _Avoid_: credentials, session, auth state
 **Skill**:
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.
 _Avoid_: manual, prompt, agent docs
+
+**Skill Sync**:
+What `setup` or `update` does so that the agent's skill folders hold exactly the Skills the installed version declares: add, Adopt, replace, remove or keep each one, after first finishing whatever an earlier stopped run left half done.
+_Avoid_: skill install, skill copy
 
 **Adopt**:
 What `setup` or `update` does to a Skill it finds installed but unrecorded, when it is the same Skill: record it as the CLI's own and replace it, keeping the old copy aside.

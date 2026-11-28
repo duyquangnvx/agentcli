@@ -2,26 +2,41 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { type CliInfo, configDir } from "../index.ts";
 import {
   adoptionOf,
+  backupRootIn,
   assertBackupFolders,
   assertBackupFree,
   backupPathOf,
   copyBackupIn,
   linkBackupIn,
-  lstatOrNull,
   moveIntoBackup,
 } from "./adopt.ts";
+import { skillNameOf } from "./declared.ts";
 import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
+import { once } from "./once.ts";
+import { readPackage } from "./package.ts";
 import {
   EMPTY_RECORD,
+  readRecord,
+  recordPathIn,
   type RecordedLink,
   type RecordedSkill,
   type SkillsRecord,
   writeRecord,
 } from "./record.ts";
+import { installedSkills } from "./skill-issues.ts";
 import {
+  assertLinkFolders,
   assertShipped,
+  clearLeftovers,
+  copyRootOf,
+  homeOf,
+  linkFoldersFrom,
+  linkFoldersOf,
+  placesOf,
+  type SkillEnv,
   type Claim,
   hashOf,
   clearStaged,
@@ -39,6 +54,7 @@ import {
   standingAt,
   undoSwap,
 } from "./skills.ts";
+import { presentAt } from "./what-is-at.ts";
 
 const SkillPlaceSchema = z.object({
   name: z.string().describe("The Skill's name, its folder's base name"),
@@ -113,7 +129,7 @@ export const SkillChanges: z.ZodType<SkillChanges> = z.object({
     ),
 });
 
-export const NO_SKILL_CHANGES: SkillChanges = {
+const NO_SKILL_CHANGES: SkillChanges = {
   add: [],
   adopt: [],
   replace: [],
@@ -162,7 +178,7 @@ const disposalOf = async (path: string, claim: Claim): Promise<Disposal> => {
   return standing === "ours" ? "remove" : "keep";
 };
 
-export type InstalledFrom = (name: string) => string | null;
+type InstalledFrom = (name: string) => string | null;
 
 type ResumedPlace = Pick<SkillPlace, "name" | "copy" | "links">;
 
@@ -176,9 +192,9 @@ const isCopyToResume = async (
   moved: boolean,
   installedFrom: InstalledFrom,
 ): Promise<CopyResume> => {
-  const stats = await lstatOrNull(copy);
-  if (stats === null) return { resumable: true, hash: null };
-  if (!stats.isDirectory()) return { resumable: false };
+  const present = presentAt(copy);
+  if (present === null) return { resumable: true, hash: null };
+  if (present.kind !== "folder") return { resumable: false };
   const found = await hashOf(copy);
   if (found === hash) return { resumable: true, hash: found };
   const from = moved ? installedFrom(name) : null;
@@ -187,21 +203,22 @@ const isCopyToResume = async (
 };
 
 const isLinkToResume = async (link: string, { copy, links }: RecordedSkill): Promise<boolean> => {
-  const stats = await lstatOrNull(link);
-  if (stats === null) return true;
-  if (stats.isSymbolicLink()) return linksTo(link, copy);
+  const present = presentAt(link);
+  if (present === null) return true;
+  if (present.kind === "link") return linksTo(link, copy);
   const recorded = links.find(({ path }) => path === link)?.hash ?? null;
-  return stats.isDirectory() && recorded === (await hashOf(link));
+  return present.kind === "folder" && recorded === (await hashOf(link));
 };
 
 const provenCopyOf = async (
   place: ResumedPlace,
   entry: RecordedSkill & { readonly backup: string },
-  { cliName, installedFrom }: { readonly cliName: string; readonly installedFrom: InstalledFrom },
+  cliName: string,
+  installedFrom: InstalledFrom,
 ): Promise<string | null> =>
   deniedAsWriteDenied(place.copy, async () => {
     await assertBackupFolders(entry.backup, cliName);
-    const moved = (await lstatOrNull(copyBackupIn(entry.backup))) !== null;
+    const moved = presentAt(copyBackupIn(entry.backup)) !== null;
     const copy = await isCopyToResume(place, entry, moved, installedFrom);
     if (!copy.resumable) throw skillConflict(place.copy, cliName);
     for (const link of place.links) {
@@ -210,27 +227,28 @@ const provenCopyOf = async (
     return copy.hash;
   });
 
-export type ProvenCopies = ReadonlyMap<string, string | null>;
+type ProvenCopies = ReadonlyMap<string, string | null>;
 
-export async function provenCopiesOf(
+interface DeclaredNames {
+  readonly names: ReadonlySet<string>;
+  readonly installedFrom: InstalledFrom;
+}
+
+async function provenCopiesOf(
   record: SkillsRecord | null,
   linkFolders: readonly string[],
-  {
-    declared,
-    ...options
-  }: {
-    readonly cliName: string;
-    readonly installedFrom: InstalledFrom;
-    readonly declared: () => Promise<ReadonlySet<string>>;
-  },
+  cliName: string,
+  declared: () => Promise<DeclaredNames>,
 ): Promise<ProvenCopies> {
   const proven = new Map<string, string | null>();
   for (const [name, entry] of Object.entries(record?.skills ?? {})) {
     const { backup } = entry;
-    if (backup === undefined || !(await declared()).has(name)) continue;
+    if (backup === undefined) continue;
+    const { names, installedFrom } = await declared();
+    if (!names.has(name)) continue;
     const links = linkFolders.map((folder) => join(folder, name));
     const place = { name, copy: entry.copy, links };
-    proven.set(name, await provenCopyOf(place, { ...entry, backup }, options));
+    proven.set(name, await provenCopyOf(place, { ...entry, backup }, cliName, installedFrom));
   }
   return proven;
 }
@@ -238,7 +256,7 @@ export async function provenCopiesOf(
 const claimOfProven = (hash: string | null): Claim | undefined =>
   hash === null ? undefined : { kind: "copy", hash };
 
-export type Resume =
+type Resume =
   | { readonly kind: "check"; readonly installedFrom: InstalledFrom }
   | { readonly kind: "proven"; readonly copies: ProvenCopies };
 
@@ -254,7 +272,7 @@ const provenHashOf = async (
   { cliName, resume }: PlanOptions,
 ): Promise<string | null> => {
   if (resume.kind === "check") {
-    return provenCopyOf(place, entry, { cliName, installedFrom: resume.installedFrom });
+    return provenCopyOf(place, entry, cliName, resume.installedFrom);
   }
   const hash = resume.copies.get(place.name);
   if (hash === undefined) {
@@ -295,7 +313,7 @@ const adoptionsOf = async (
   return { adopt, claims };
 };
 
-export const anyAdoptable = async (declared: readonly SkillPlace[]): Promise<boolean> => {
+const anyAdoptable = async (declared: readonly SkillPlace[]): Promise<boolean> => {
   for (const place of declared) if ((await adoptionOf(place)).kind === "same") return true;
   return false;
 };
@@ -324,7 +342,7 @@ const withAdopting = async (
   };
 };
 
-export async function planSync(
+async function planSync(
   declared: readonly SkillPlace[],
   record: SkillsRecord | null,
   options: PlanOptions,
@@ -370,15 +388,14 @@ const moveAside = (
 ): Promise<void> =>
   deniedAsWriteDenied(copy, async () => {
     const copyBackup = copyBackupIn(backup);
-    const stats = await lstatOrNull(copy);
-    const isOld = stats?.isDirectory() === true && (await hashOf(copy)) === hash;
-    if (isOld && (await lstatOrNull(copyBackup)) === null) {
+    const isOld = presentAt(copy)?.kind === "folder" && (await hashOf(copy)) === hash;
+    if (isOld && presentAt(copyBackup) === null) {
       await moveIntoBackup(copy, copyBackup, backup, cliName);
     }
     for (const [i, link] of links.entries()) {
       const linkBackup = linkBackupIn(backup, i);
-      const isFolder = (await lstatOrNull(link))?.isDirectory() === true;
-      if (isFolder && (await lstatOrNull(linkBackup)) === null) {
+      const isFolder = presentAt(link)?.kind === "folder";
+      if (isFolder && presentAt(linkBackup) === null) {
         await moveIntoBackup(link, linkBackup, backup, cliName);
       }
     }
@@ -432,10 +449,10 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
-export const leftoversIn = (record: SkillsRecord | null): Promise<Leftovers> =>
+const leftoversIn = (record: SkillsRecord | null): Promise<Leftovers> =>
   leftoversOf(Object.values(record?.skills ?? {}).flatMap(pathsOf));
 
-export async function applySync(
+async function applySync(
   changes: SkillChanges,
   record: SkillsRecord | null,
   recordPath: string,
@@ -505,4 +522,151 @@ export async function applySync(
   }
   await step({ ...adopted(declaredOnly(current, declared)), version });
   return { ...changes, kept, overwritten };
+}
+
+interface SyncEnv extends SkillEnv {
+  readonly XDG_CONFIG_HOME?: string | undefined;
+}
+
+const anyLeftovers = ({ restore, delete: deleted }: Leftovers): boolean =>
+  restore.length > 0 || deleted.length > 0;
+
+const installedFromIn =
+  (packageDir: string): InstalledFrom =>
+  (name) => {
+    const path = installedSkills(packageDir).find((skill) => skillNameOf(skill) === name);
+    return path === undefined ? null : join(packageDir, path);
+  };
+
+interface DeclaredSkills {
+  readonly packageDir: string;
+  readonly skills: readonly string[];
+}
+
+export type DeclaredSource = () => Promise<DeclaredSkills>;
+
+export type SyncWhen =
+  | { readonly kind: "always" }
+  | { readonly kind: "versionChanged"; readonly version: string };
+
+type SkillPreview =
+  | { readonly kind: "plan"; readonly skills: SkillChanges }
+  | {
+      readonly kind: "recoveryPending";
+      readonly leftovers: Leftovers;
+      readonly skills: SkillChanges;
+    };
+
+interface SkillSyncRun {
+  readonly declared: DeclaredSource;
+  readonly install: () => Promise<string>;
+  readonly log: (message: string) => void;
+}
+
+/**
+ * Syncs `always`, or on `versionChanged` only as [ADR 0024](../../../../docs/adr/0024-setup-adopts-the-same-skill-installed-earlier.md) decides for `update`, judged by the preview on `declared` and by the run again on the installed package.
+ * Reads the self-validating `declared` at most once, after recovering what a stopped run left; `install` returns the installed package's folder, and the sync never runs npm itself.
+ */
+export interface SkillSync {
+  readonly preview: (declared: DeclaredSource) => Promise<SkillPreview>;
+  readonly run: (steps: SkillSyncRun) => Promise<SkillChanges>;
+}
+
+const NOTHING_PROVEN: ProvenCopies = new Map();
+
+export function skillSync(
+  cli: CliInfo,
+  env: SyncEnv,
+  links: readonly string[] | undefined,
+  when: SyncWhen,
+): SkillSync {
+  const home = homeOf(env);
+  const copyRoot = copyRootOf(home);
+  const folders = linkFoldersOf(links, env, home);
+  const config = configDir(cli, { HOME: home, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME });
+  const recordPath = recordPathIn(config);
+  const backupRoot = backupRootIn(config);
+  const recorded = () => readRecord(recordPath, cli.name, copyRoot);
+  const assertFolders = () =>
+    assertLinkFolders(folders, copyRoot, linkFoldersFrom(links), cli.name);
+  const placesIn = ({ packageDir, skills }: DeclaredSkills) =>
+    placesOf(skills, packageDir, copyRoot, folders);
+  const planned = (
+    declared: DeclaredSkills,
+    record: SkillsRecord | null,
+    resume: Resume = { kind: "check", installedFrom: installedFromIn(declared.packageDir) },
+  ): Promise<SkillChanges> =>
+    planSync(placesIn(declared), record, { cliName: cli.name, backupRoot, resume });
+  const judge = async (declared: DeclaredSkills, record: SkillsRecord | null): Promise<void> => {
+    await planned(declared, record);
+  };
+  const syncs = async (
+    rule: SyncWhen,
+    record: SkillsRecord | null,
+    declared: DeclaredSource,
+  ): Promise<boolean> => {
+    if (rule.kind === "always") return true;
+    if (record === null) return anyAdoptable(placesIn(await declared()));
+    return record.version !== rule.version;
+  };
+  const provenCopies = (
+    record: SkillsRecord | null,
+    declared: DeclaredSource,
+  ): Promise<ProvenCopies> =>
+    provenCopiesOf(record, folders, cli.name, async () => {
+      const skills = await declared();
+      return {
+        names: new Set(placesIn(skills).map(({ name }) => name)),
+        installedFrom: installedFromIn(skills.packageDir),
+      };
+    });
+  return {
+    preview: async (declared) => {
+      const read = once(declared);
+      const record = await recorded();
+      const leftovers = await leftoversIn(record);
+      if (anyLeftovers(leftovers)) {
+        await assertFolders();
+        const skills = { ...NO_SKILL_CHANGES, leftovers, deferred: true };
+        return { kind: "recoveryPending", leftovers, skills };
+      }
+      if (when.kind === "versionChanged" && record === null && (await read()).skills.length > 0) {
+        await assertFolders();
+      }
+      if (!(await syncs(when, record, read))) return { kind: "plan", skills: NO_SKILL_CHANGES };
+      await assertFolders();
+      return { kind: "plan", skills: await planned(await read(), record) };
+    },
+    run: async ({ declared, install, log }) => {
+      const read = once(declared);
+      const cleared = await leftoversIn(await recorded());
+      await clearLeftovers(cleared);
+      const before = await recorded();
+      const proving = before !== null && (await syncs(when, before, read));
+      if (when.kind === "always" || proving || anyLeftovers(cleared)) await assertFolders();
+      if (proving && anyLeftovers(cleared)) await judge(await read(), before);
+      const proven = proving ? await provenCopies(before, read) : NOTHING_PROVEN;
+      const installedDir = await install();
+      const record = await recorded();
+      const installedPackage = once(async () => ({
+        packageDir: installedDir,
+        skills: installedSkills(installedDir),
+      }));
+      const versionOf = () => readPackage(installedDir).version;
+      const after: SyncWhen =
+        when.kind === "always" ? when : { kind: "versionChanged", version: versionOf() };
+      if (!(await syncs(after, record, installedPackage))) {
+        return { ...NO_SKILL_CHANGES, leftovers: cleared };
+      }
+      const installed = await installedPackage();
+      await assertFolders();
+      const changes = await planned(installed, record, { kind: "proven", copies: proven });
+      const synced = await applySync(changes, record, recordPath, versionOf(), {
+        cliName: cli.name,
+        log,
+        proven,
+      });
+      return { ...synced, leftovers: cleared };
+    },
+  };
 }
