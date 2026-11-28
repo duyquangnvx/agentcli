@@ -96,6 +96,10 @@ _Avoid_: flag, experiment, arm
 What signing in leaves on the machine for one CLI and one server: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state
 
+**Device Grant**:
+How one provider's device sign-in is spoken on the wire: starting a flow, polling it, and, when the provider has them, refreshing and revoking its tokens.
+_Avoid_: provider, adapter, strategy
+
 **Skill**:
 One of the documents a CLI ships and installs into the agent's skill folders, each under its own name; most CLIs ship one. It tells an agent when to reach for the CLI, then points it at the docs of the version installed, where the workflows live.
 _Avoid_: manual, prompt, agent docs
