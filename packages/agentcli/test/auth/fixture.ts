@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
-import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
+import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { memoryCredentials } from "./memory-credentials.ts";
@@ -101,6 +101,16 @@ export function lockWaitClock(
       return own.sleep(ms, signal);
     },
   };
+}
+
+/** A fake clock from `start` whose lock waits jump to their deadline, so a call waiting on a lock that stays held fails busy in about two rounds instead of polling through `LOCK_WAIT_MS`. */
+export function lockDeadlineClock(start = EPOCH_MS) {
+  const time = fakeClock(start);
+  const clock: Clock = {
+    now: time.clock.now,
+    sleep: (ms, signal) => time.clock.sleep(ms === LOCK_POLL_MS ? LOCK_WAIT_MS : ms, signal),
+  };
+  return { ...time, clock };
 }
 
 /** A fetch that records every request and answers none. */

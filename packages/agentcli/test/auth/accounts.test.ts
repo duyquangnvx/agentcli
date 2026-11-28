@@ -14,7 +14,7 @@ import {
   setUpAccounts,
 } from "./accounts-fixture.ts";
 import { authDir, cli, EPOCH_MS, fakeClock, PROD, scratch, TOKEN_ENV } from "./fixture.ts";
-import { accessTokenOf, refreshedAccessOf } from "./provider.ts";
+import { accessTokenOf, FEW_POLLS_INTERVAL_S, refreshedAccessOf } from "./provider.ts";
 
 const HOUR_MS = 3_600_000;
 
@@ -33,7 +33,7 @@ test("login runs identify on the new token and stores the Token Set in that Acco
 });
 
 test("a second login as another Account keeps the first, and status lists both with key, label and expiry", async () => {
-  const s = await setUpAccounts();
+  const s = await setUpAccounts({ interval: FEW_POLLS_INTERVAL_S });
   await s.signIn(ALICE);
   const again = await s.run(["auth", "login"]);
   expect(again.data).toMatchObject({ state: "pending" });

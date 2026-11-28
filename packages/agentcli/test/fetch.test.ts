@@ -205,13 +205,14 @@ const sendTo = createCli({
         method: z.string().describe("HTTP method"),
         url: z.string().describe("Where to send it"),
         idempotent: z.boolean().optional().describe("Mark the request safe or unsafe to resend"),
+        timeoutMs: z.number().int().positive().optional().describe("The request's deadline in ms"),
       }),
       positionals: ["method", "url"],
       examples: [{ input: { method: "GET", url: "http://localhost/" } }],
-      async run({ idempotent, ...input }, ctx) {
+      async run({ idempotent, timeoutMs = DEADLINE_MS, ...input }, ctx) {
         const response = await ctx.fetch(input.url, {
           method: input.method,
-          timeoutMs: DEADLINE_MS,
+          timeoutMs,
           ...(idempotent === undefined ? {} : { idempotent }),
         });
         return {
@@ -604,25 +605,33 @@ async function untrusted(): Promise<{ server: HttpsServer; reached: () => number
   return { server, reached: () => reached };
 }
 
+const TLS_HANDSHAKE_DEADLINE_MS = 10_000;
+const REAL_TLS_TEST_MS = 20_000;
+const tlsDeadline = ["--timeout-ms", String(TLS_HANDSHAKE_DEADLINE_MS)];
+
 const NOT_SECURE_HINT =
   "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.";
 
-test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE before the request reaches it", async () => {
-  const { server, reached } = await untrusted();
-  let origin = "";
-  const r = await listening(server, "https", (at) => {
-    origin = at;
-    return sendTo.run(["send", "POST", `${at}/me/feed`]);
-  });
-  expect(r.exitCode).toBe(1);
-  expect(r.error).toMatchObject({
-    code: "CONNECTION_NOT_SECURE",
-    retryable: false,
-    message: `POST ${origin}/me/feed failed: the connection could not be secured.`,
-    hint: NOT_SECURE_HINT,
-  });
-  expect(reached()).toBe(0);
-});
+test(
+  "a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE before the request reaches it",
+  async () => {
+    const { server, reached } = await untrusted();
+    let origin = "";
+    const r = await listening(server, "https", (at) => {
+      origin = at;
+      return sendTo.run(["send", "POST", `${at}/me/feed`, ...tlsDeadline]);
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({
+      code: "CONNECTION_NOT_SECURE",
+      retryable: false,
+      message: `POST ${origin}/me/feed failed: the connection could not be secured.`,
+      hint: NOT_SECURE_HINT,
+    });
+    expect(reached()).toBe(0);
+  },
+  REAL_TLS_TEST_MS,
+);
 
 test.each(["PUT", "DELETE"])(
   "a %s redirected to a server whose certificate fails verification fails CONNECTION_NOT_SECURE without saying nothing was sent",
@@ -635,7 +644,7 @@ test.each(["PUT", "DELETE"])(
           first += 1;
           response.writeHead(307, { location: `${secure}/moved` }).end();
         },
-        (origin) => sendTo.run(["send", method, `${origin}/me/feed`]),
+        (origin) => sendTo.run(["send", method, `${origin}/me/feed`, ...tlsDeadline]),
       ),
     );
     expect(first).toBe(1);
@@ -643,6 +652,7 @@ test.each(["PUT", "DELETE"])(
     expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
     expect(r.error?.message).not.toMatch(/could not be sent/);
   },
+  REAL_TLS_TEST_MS,
 );
 
 test.each([
@@ -668,7 +678,7 @@ test("a POST to a server that does not speak TLS fails UNANSWERED, as any OpenSS
   expect(r.error?.code).toBe("UNANSWERED");
 });
 
-test.each(["POST", "GET"])(
+test.each(["POST", "GET", "PUT", "DELETE"])(
   "a certificate that fails verification, which can only fail the handshake, makes a %s fail CONNECTION_NOT_SECURE",
   async (method) => {
     const r = await cli.run(["send", method, "/me/feed"], {

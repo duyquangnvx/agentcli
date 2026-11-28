@@ -40,7 +40,7 @@
   "packages/agentcli/test/again.test.ts local(no-comments)": 3,
   "packages/agentcli/test/auth/fixture.ts local(no-comments)": 1,
   "packages/agentcli/test/auth/lock.test.ts local(no-comments)": 9,
-  "packages/agentcli/test/auth/login.test.ts local(no-comments)": 8,
+  "packages/agentcli/test/auth/login.test.ts local(no-comments)": 7,
   "packages/agentcli/test/auth/logout.test.ts local(no-comments)": 2,
   "packages/agentcli/test/auth/provider-departures.test.ts local(no-comments)": 1,
   "packages/agentcli/test/auth/provider.ts local(no-comments)": 21,
