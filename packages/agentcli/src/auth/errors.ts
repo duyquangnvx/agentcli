@@ -43,3 +43,5 @@ export const LOGIN_CANCELLED = {
 export const STORE_BUSY =
   "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
+export const PROVIDER_UNAVAILABLE =
+  "The sign-in provider turned the request away for now, such as for a rate limit.";

@@ -149,3 +149,22 @@ export function frameworkError(
   raisedByFramework.set(error, FRAMEWORK_ERRORS[code]);
   return error;
 }
+
+export interface Unavailable {
+  readonly retryAt?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+  readonly cause?: unknown;
+}
+
+/** The framework's `UNAVAILABLE`, naming `retryAt`, an ISO time, in its details and hint when known. */
+export function unavailableError(
+  message: string,
+  { retryAt, details, cause }: Unavailable = {},
+): CliError {
+  const all = { ...details, ...(retryAt ? { retryAt } : {}) };
+  return frameworkError("UNAVAILABLE", message, {
+    hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
+    ...(Object.keys(all).length === 0 ? {} : { details: all }),
+    cause,
+  });
+}

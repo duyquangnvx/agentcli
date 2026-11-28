@@ -1,5 +1,6 @@
 import agentcli from "../package.json" with { type: "json" };
 import { BUG_HINT, type CliError, frameworkError } from "./errors.ts";
+import { unavailableError } from "./internal/errors.ts";
 import type { CliInfo } from "./package.ts";
 import { isProxyConfigError } from "./proxy.ts";
 
@@ -141,13 +142,8 @@ function retryAtOf(response: Response): string | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
-function unavailable(target: string, why: string, { cause, retryAt }: Failure): CliError {
-  return frameworkError("UNAVAILABLE", `${target} ${why}.`, {
-    hint: retryAt ? `Re-run the same command after ${retryAt}.` : "Re-run the same command later.",
-    ...(retryAt ? { details: { retryAt } } : {}),
-    cause,
-  });
-}
+const unavailable = (target: string, why: string, failure: Failure): CliError =>
+  unavailableError(`${target} ${why}.`, failure);
 
 function notSecure(target: string, cause: unknown): CliError {
   return frameworkError(

@@ -34,8 +34,13 @@ const Started = z.object({
 });
 const Approved = z.object({ access_token: z.string(), expires_in: z.number() });
 const Failed = z.object({
-  error: z.object({ code: z.number(), error_subcode: z.number().optional() }),
+  error: z.object({
+    code: z.number(),
+    error_subcode: z.number().optional(),
+    fbtrace_id: z.string().optional(),
+  }),
 });
+const RATE_LIMITED = new Set([4, 17, 32, 613]);
 
 const FlowData = z.object({ code: z.string().min(1) });
 const TokenData = z.object({});
@@ -87,13 +92,19 @@ const facebook = (
       }
       const failed = Failed.safeParse(body);
       if (!failed.success) throw call.invalid();
-      const { code, error_subcode } = failed.data.error;
+      const { code, error_subcode, fbtrace_id } = failed.data.error;
       const is = (known: GraphError): boolean =>
         code === known.code && error_subcode === known.subcode;
       if (is(PENDING)) return { kind: "pending" };
       if (is(SLOW_DOWN)) return { kind: "slow-down" };
       if (is(EXPIRED)) return { kind: "expired" };
-      throw call.invalid();
+      const details = {
+        code,
+        ...(error_subcode === undefined ? {} : { error_subcode }),
+        ...(fbtrace_id === undefined ? {} : { fbtrace_id }),
+      };
+      if (RATE_LIMITED.has(code)) throw call.unavailable({ details });
+      throw call.invalid({ details });
     },
   };
 };
@@ -190,6 +201,27 @@ test("login waits through a pending and a slow-down answer, polling 5 s slower a
     graph.requests.filter(({ url }) => url === STATUS_URL).map(({ body }) => body.code),
   ).toEqual(["secret-code-1", "secret-code-1", "secret-code-1"]);
   expect(r.stdout + r.stderr).not.toContain("secret-");
+});
+
+test("a rate-limited poll ends UNAVAILABLE, retryable, with the Graph API's identifiers, and keeps the flow for the next login", async () => {
+  const { graph, run } = await setUp();
+  await run(["auth", "login"]);
+  graph.answer({ code: 17, subcode: 2_446_079 });
+  const r = await run(["auth", "login"]);
+  expect([r.exitCode, r.error?.code]).toEqual([4, "UNAVAILABLE"]);
+  expect(r.error?.details).toEqual({ code: 17, error_subcode: 2_446_079, fbtrace_id: "AbCdEf123" });
+  expect(r.error?.hint).toBe("Re-run the same command later.");
+  graph.approve();
+  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in" });
+});
+
+test("a poll the Graph API refuses ends AUTH_PROVIDER_INVALID with its identifiers in details", async () => {
+  const { graph, run } = await setUp();
+  await run(["auth", "login"]);
+  graph.answer({ code: 190, subcode: 460 });
+  const r = await run(["auth", "login"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(r.error?.details).toEqual({ code: 190, error_subcode: 460, fbtrace_id: "AbCdEf123" });
 });
 
 test("status after signing in names the Graph API's origin and when the token expires", async () => {
