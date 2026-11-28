@@ -91,6 +91,10 @@ Without the fake `clock`, the status checks would sleep for real, 1 s and then 2
 
 `resources: [replace(resource, fake)]` swaps a Resource for a value checked against its `create`'s return type. The real `create` and `dispose` never run, so neither does anything they connect to. The [defineResource page](../reference/define-resource.md#replace-in-tests) has the snippet.
 
+## Sign in
+
+A command that uses [`auth`](../reference/auth.md) needs a signed-in Account. With a Device Grant, run `login` through `cli.run` against a fake provider that approves the code, then run it again as `next`. With a Loopback Grant, `login` cannot start its listener under `cli.run`; [`signIn`](../reference/testkit.md#signin) runs it in-process and lets the test answer the provider's redirect. Either way the scratch store then holds a Token Set, and the commands run with `--account` against it.
+
 ## Test the text a person sees
 
 Pass `isTTY: true` to get `render`'s text and the human error format instead of JSON. `data` and `error` are then unset, so assert on `stdout` and `stderr`.

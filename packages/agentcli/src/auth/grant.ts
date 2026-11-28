@@ -4,8 +4,9 @@ import { z } from "zod";
 
 import type { CliError, CliErrorOptions, Clock, CtxFetch } from "../index.ts";
 import { detailsOwning, unavailableError } from "../internal/errors.ts";
+import { ServerUrl } from "../internal/server-url.ts";
 import { PROVIDER_INVALID, PROVIDER_UNAVAILABLE } from "./errors.ts";
-import { assertServerUrl, ServerUrl } from "./server.ts";
+import { assertServerUrl } from "./server.ts";
 
 const MS_PER_S = 1000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
