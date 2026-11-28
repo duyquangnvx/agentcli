@@ -10,10 +10,18 @@ import { checkLoopback, type LoopbackGrant, type ProviderCall, type TokenSet } f
 import type { LoopbackCall, LoopbackHost } from "./loopback-host.ts";
 import { REGISTERED_ERRORS } from "./oauth-wire.ts";
 import type { PickedServer } from "./server.ts";
-import type { LoopbackFlow, LoopbackOutcome, StoreWriter, TokenStore } from "./store.ts";
+import type {
+  ListeningFlow,
+  LoopbackFlow,
+  LoopbackOutcome,
+  StoreWriter,
+  TokenStore,
+} from "./store.ts";
 
 /** How long a Loopback Grant's flow, and the listener waiting on it, lasts. */
 export const LOOPBACK_FLOW_MS = 600_000;
+export const LISTENER_STALE_MS = 15_000;
+const HEARTBEAT_MS = 5000;
 const OUTCOME_POLL_MS = 1000;
 const FLOW_CHECK_MS = 1000;
 
@@ -49,7 +57,10 @@ export interface LoginStore<F, T> extends TokenStore<F, T> {
 
 type LoopbackSettled =
   | { readonly kind: "signed-in"; readonly account?: Account | undefined }
-  | { readonly kind: "pending"; readonly flow: LoopbackFlow };
+  | { readonly kind: "pending"; readonly flow: ListeningFlow };
+
+const isListening = (flow: LoopbackFlow): flow is ListeningFlow =>
+  flow.authorizationUrl !== undefined;
 
 const escaped = (text: string): string =>
   text
@@ -174,55 +185,69 @@ export function loopbackLogin<F, T>(
       hint: "The redirect must reach the machine running the CLI: run login again, and open its authorizationUrl in a browser on this machine.",
     });
 
-  const report = async (flow: LoopbackFlow): Promise<LoopbackSettled> => {
-    await store.locked(async (writer) => {
-      const current = await store.loopback();
-      if (current?.id === flow.id) await writer.clearLoopback();
-    });
-    const { outcome } = flow;
-    if (outcome === undefined || outcome.kind === "signed-in") {
-      return { kind: "signed-in", account: outcome?.account };
+  const listenerStopped = (): CliError =>
+    ctx.fail(
+      "LOGIN_LISTENER_FAILED",
+      "The listener waiting for the browser's redirect stopped before the sign-in finished.",
+      { hint: "Run login again: it starts a new listener." },
+    );
+
+  const stale = (flow: LoopbackFlow): boolean =>
+    ctx.clock.now() - flow.heartbeatAt > LISTENER_STALE_MS;
+
+  const concluded = async (
+    writer: StoreWriter<F, T>,
+    current: LoopbackFlow,
+  ): Promise<LoopbackSettled> => {
+    const { outcome } = current;
+    if (outcome === undefined && !expired(current) && isListening(current) && !stale(current)) {
+      return { kind: "pending", flow: current };
     }
-    throw failureOf(outcome);
+    await writer.clearLoopback();
+    if (outcome?.kind === "signed-in") return { kind: "signed-in", account: outcome.account };
+    if (outcome !== undefined) throw failureOf(outcome);
+    throw expired(current) ? timedOut() : listenerStopped();
   };
 
-  const launched = async (): Promise<LoopbackFlow> => {
-    const id = randomUUID();
+  const started = async (writer: StoreWriter<F, T>): Promise<ListeningFlow> => {
+    const now = ctx.clock.now();
+    const flow = { id: randomUUID(), expiresAt: now + LOOPBACK_FLOW_MS, heartbeatAt: now };
+    await writer.writeLoopback(flow);
+    let authorizationUrl: string;
     try {
-      const { authorizationUrl } = await ctx.loopback.launch(id);
-      return { id, authorizationUrl, expiresAt: ctx.clock.now() + LOOPBACK_FLOW_MS };
+      ({ authorizationUrl } = await ctx.loopback.launch(flow.id));
     } catch (error) {
+      await writer.clearLoopback();
       throw ctx.fail(
         "LOGIN_LISTENER_FAILED",
         `The listener for the browser's redirect could not start: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
       );
     }
+    const listening = { ...flow, authorizationUrl, heartbeatAt: ctx.clock.now() };
+    await writer.writeLoopback(listening);
+    return listening;
   };
 
-  type Found =
-    | LoopbackSettled
-    | { readonly kind: "started"; readonly flow: LoopbackFlow }
-    | { readonly kind: "finished"; readonly flow: LoopbackFlow };
+  type Found = LoopbackSettled | { readonly kind: "started"; readonly flow: ListeningFlow };
 
   const flowNow = (): Promise<Found> =>
     store.locked(async (writer): Promise<Found> => {
       if (await store.isSignedIn()) return signedIn;
       const current = await store.loopback();
-      if (current === null) {
-        const flow = await launched();
-        await writer.writeLoopback(flow);
-        return { kind: "started", flow };
-      }
-      if (current.outcome !== undefined) return { kind: "finished", flow: current };
-      if (expired(current)) {
-        await writer.clearLoopback();
-        throw timedOut();
-      }
-      return { kind: "pending", flow: current };
+      if (current === null) return { kind: "started", flow: await started(writer) };
+      return concluded(writer, current);
     });
 
-  const opened = async (flow: LoopbackFlow): Promise<void> => {
+  const rejudged = (flow: LoopbackFlow): Promise<LoopbackSettled> =>
+    store.locked(async (writer) => {
+      const current = await store.loopback();
+      if (current?.id === flow.id) return concluded(writer, current);
+      if (await store.isSignedIn()) return signedIn;
+      throw cancelled();
+    });
+
+  const opened = async (flow: ListeningFlow): Promise<void> => {
     if (!ctx.loopbackCall.interactive) return;
     try {
       await ctx.loopback.openBrowser(flow.authorizationUrl);
@@ -233,28 +258,17 @@ export function loopbackLogin<F, T>(
     }
   };
 
-  const ended = async (flow: LoopbackFlow): Promise<LoopbackSettled> => {
-    const current = await store.loopback();
-    if (current?.id === flow.id && current.outcome !== undefined) return report(current);
-    await store.locked(async (writer) => {
-      const current = await store.loopback();
-      if (current?.id === flow.id && current.outcome === undefined) await writer.clearLoopback();
-    });
-    throw timedOut();
-  };
-
-  const wait = async (flow: LoopbackFlow): Promise<LoopbackSettled> => {
+  const wait = async (flow: ListeningFlow): Promise<LoopbackSettled> => {
     const end = Math.min(ctx.clock.now() + DEFAULT_WAIT_S * MS_PER_S, flow.expiresAt);
     while (!ctx.signal.aborted && ctx.clock.now() < end) {
       await ctx.clock.sleep(Math.min(OUTCOME_POLL_MS, end - ctx.clock.now()), ctx.signal);
       const current = await store.loopback();
-      if (current?.id !== flow.id) {
-        if (await store.isSignedIn()) return signedIn;
-        throw cancelled();
+      if (current?.id !== flow.id || current.outcome !== undefined || stale(current)) {
+        const settled = await rejudged(flow);
+        if (settled.kind === "signed-in") return settled;
       }
-      if (current.outcome !== undefined) return report(current);
     }
-    if (!ctx.signal.aborted && expired(flow)) return ended(flow);
+    if (!ctx.signal.aborted && expired(flow)) return rejudged(flow);
     return { kind: "pending", flow };
   };
 
@@ -271,8 +285,6 @@ export function loopbackLogin<F, T>(
       case "started":
         await opened(found.flow);
         return { kind: "pending", flow: found.flow };
-      case "finished":
-        return report(found.flow);
       case "pending":
         return wait(found.flow);
       case "signed-in":
@@ -317,9 +329,9 @@ export function loopbackLogin<F, T>(
     return { kind: "signed-in", account };
   };
 
-  const ownFlow = async (id: string): Promise<boolean> => {
+  const ownFlow = async (id: string): Promise<LoopbackFlow | null> => {
     const current = await store.loopback();
-    return current?.id === id && current.outcome === undefined;
+    return current?.id === id && current.outcome === undefined ? current : null;
   };
 
   const finish = async (
@@ -327,7 +339,7 @@ export function loopbackLogin<F, T>(
     params: URLSearchParams,
     exchange: (code: string) => Promise<TokenSet<T>>,
   ): Promise<LoopbackOutcome | null> => {
-    if (!(await ownFlow(id))) return null;
+    if ((await ownFlow(id)) === null) return null;
     const error = params.get("error");
     const code = params.get("code");
     let set: TokenSet<T>;
@@ -345,6 +357,22 @@ export function loopbackLogin<F, T>(
       return recorded(id, async () => outcome);
     }
     return recorded(id, (writer) => signIn(writer, set));
+  };
+
+  const beat = (id: string): Promise<void> =>
+    store.locked(async (writer) => {
+      const own = await ownFlow(id);
+      if (own !== null) await writer.writeLoopback({ ...own, heartbeatAt: ctx.clock.now() });
+    });
+
+  const watched = async (id: string, stop: AbortSignal, handling: () => boolean): Promise<void> => {
+    while (!stop.aborted) {
+      const own = await ownFlow(id);
+      const left = own === null ? 0 : own.expiresAt - ctx.clock.now();
+      if (!handling() && left <= 0) return;
+      if (own !== null && ctx.clock.now() - own.heartbeatAt >= HEARTBEAT_MS) await beat(id);
+      await ctx.clock.sleep(left > 0 ? Math.min(FLOW_CHECK_MS, left) : FLOW_CHECK_MS, stop);
+    }
   };
 
   const listen = async (id: string): Promise<LoopbackOutcome | null> => {
@@ -406,11 +434,7 @@ export function loopbackLogin<F, T>(
       ctx.loopback.report({
         authorizationUrl: checked.authorizationUrl({ redirectUri, state, codeChallenge }),
       });
-      const endsAt = ctx.clock.now() + LOOPBACK_FLOW_MS;
-      while (!stop.aborted && ctx.clock.now() < endsAt) {
-        await ctx.clock.sleep(Math.min(FLOW_CHECK_MS, endsAt - ctx.clock.now()), stop);
-        if (!stop.aborted && !handling && !(await ownFlow(id))) break;
-      }
+      await watched(id, stop, () => handling);
       if (handling && !done.signal.aborted) {
         await new Promise((resolve) => done.signal.addEventListener("abort", resolve));
       }

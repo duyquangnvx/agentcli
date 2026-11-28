@@ -1,9 +1,9 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
+import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
 import { codeAccessOf, codeRefreshOf } from "./code-provider.ts";
 import { authDir } from "./fixture.ts";
 import {
@@ -27,6 +27,8 @@ afterEach(async () => {
   await current?.stop();
   current = undefined;
 });
+
+const LISTENER_BEATS_WITHIN = { timeout: 5000 };
 
 const pendingUrl = (data: unknown): string => {
   const { authorizationUrl } = data as { authorizationUrl: string };
@@ -118,8 +120,13 @@ describe("login with a Loopback Grant", () => {
   });
 
   it("fails AUTH_TIMEOUT when the flow expires while next waits, with a hint on where the redirect must go", async () => {
-    const { run } = await setUp();
+    const { run, time, fileOf } = await setUp();
     await run();
+    time.pass(LOOPBACK_FLOW_MS - LISTENER_STALE_MS / 2);
+    await vi.waitFor(async () => {
+      const { heartbeatAt } = (await fileOf("loopback.json")) as { heartbeatAt: number };
+      expect(heartbeatAt).toBe(time.clock.now());
+    }, LISTENER_BEATS_WITHIN);
 
     const done = await run();
     expect(done.exitCode).toBe(1);
@@ -169,6 +176,48 @@ describe("login with a Loopback Grant", () => {
       state: "signed-in",
       account: { key: "UCalice", label: "Alice's Channel" },
     });
+  });
+
+  it("keeps listening when login stores the flow only after the listener started checking for it", async () => {
+    const { run, provider, browse } = await setUp(undefined, { launchDelayMs: 1500 });
+    const started = await run();
+
+    expect((await browse(provider.consent(pendingUrl(started.data)))).text).toContain("Signed in");
+    expect((await run()).data).toEqual({ state: "signed-in" });
+  });
+
+  it("stops listening once the flow's expiresAt passes", async () => {
+    const { run, time, provider, browse, listeners } = await setUp();
+    const started = await run();
+    time.pass(LOOPBACK_FLOW_MS);
+
+    expect((await listeners[0])?.error?.code).toBe("LOGIN_CANCELLED");
+    await expect(browse(provider.consent(pendingUrl(started.data)))).rejects.toThrow();
+  });
+
+  it("fails LOGIN_LISTENER_FAILED while next waits once the listener stops beating, and the next login starts a new flow", async () => {
+    const { run, stop, storeDir } = await setUp();
+    const first = await run();
+    await stop();
+
+    const dead = await run();
+    expect(dead.error?.code).toBe("LOGIN_LISTENER_FAILED");
+    expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
+
+    const again = await run();
+    expect(pendingUrl(again.data)).not.toBe(pendingUrl(first.data));
+  });
+
+  it("fails LOGIN_LISTENER_FAILED at once for a flow whose heartbeat is older than the threshold", async () => {
+    const { run, stop, time } = await setUp();
+    await run();
+    await stop();
+    time.pass(LISTENER_STALE_MS + 1);
+    const before = time.clock.now();
+
+    const dead = await run();
+    expect(dead.error?.code).toBe("LOGIN_LISTENER_FAILED");
+    expect(time.clock.now()).toBe(before);
   });
 
   it("stops the listener when logout clears the pending flow", async () => {

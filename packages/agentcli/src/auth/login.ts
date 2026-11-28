@@ -18,7 +18,7 @@ import type { ServerResource } from "./server.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
   accountAt,
-  type LoopbackFlow,
+  type ListeningFlow,
   openStore,
   type StoredFlow,
   type StoreWriter,
@@ -440,7 +440,7 @@ export function loginCommand<F, T>({
     return signedInOutput({ kind: "signed-in", account: outcome.account });
   };
 
-  const loopbackPendingOf = (flow: LoopbackFlow, server: string): Login => ({
+  const loopbackPendingOf = (flow: ListeningFlow, server: string): Login => ({
     state: "pending",
     authorizationUrl: flow.authorizationUrl,
     expiresAt: new Date(flow.expiresAt).toISOString(),

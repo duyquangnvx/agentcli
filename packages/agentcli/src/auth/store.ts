@@ -71,12 +71,20 @@ export type LoopbackOutcome =
       readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
     };
 
-/** A Loopback Grant's pending flow as its server's folder keeps it: `id` is unique to each flow started, `expiresAt` is in epoch milliseconds, and `outcome` is set once its listener finished. */
+/**
+ * A Loopback Grant's pending flow as its server's folder keeps it: `id` is unique to each flow started, and `expiresAt` and `heartbeatAt`, when its listener last showed it runs, are in epoch milliseconds.
+ * `authorizationUrl` is set once the listener reported it, and `outcome` once the listener finished.
+ */
 export interface LoopbackFlow {
   readonly id: string;
-  readonly authorizationUrl: string;
   readonly expiresAt: number;
+  readonly heartbeatAt: number;
+  readonly authorizationUrl?: string | undefined;
   readonly outcome?: LoopbackOutcome | undefined;
+}
+
+export interface ListeningFlow extends LoopbackFlow {
+  readonly authorizationUrl: string;
 }
 
 const Outcome: z.ZodType<LoopbackOutcome> = z.discriminatedUnion("kind", [
@@ -95,14 +103,16 @@ const loopbackFile = (origin: string): z.ZodType<LoopbackFlow> =>
     .object({
       server: z.literal(origin),
       id: z.string().min(1),
-      authorizationUrl: ServerUrl,
       expiresAt: EpochMs,
+      heartbeatAt: EpochMs,
+      authorizationUrl: ServerUrl.optional(),
       outcome: Outcome.optional(),
     })
     .transform((file): LoopbackFlow => ({
       id: file.id,
-      authorizationUrl: file.authorizationUrl,
       expiresAt: file.expiresAt,
+      heartbeatAt: file.heartbeatAt,
+      ...(file.authorizationUrl === undefined ? {} : { authorizationUrl: file.authorizationUrl }),
       ...(file.outcome === undefined ? {} : { outcome: file.outcome }),
     }));
 
