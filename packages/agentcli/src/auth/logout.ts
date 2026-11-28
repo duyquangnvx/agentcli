@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 import { CliError, type Command, type Context, defineCommand } from "../index.ts";
-import { AUTH_ERRORS, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import type { ProviderCall, TokenSet } from "./grant.ts";
+import { AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
+import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
 import { openStore, type StoreFile } from "./store.ts";
@@ -45,7 +45,10 @@ const revocable = <T>(
 export function logoutCommand<F, T>({ server }: LogoutOptions<F, T>): Command {
   type Ctx = Context<LogoutErrors> & { readonly server: PickedServer<F, T> };
 
-  const revocationOf = (ctx: Ctx, set: TokenSet<T> | undefined) =>
+  const revocationOf = (
+    ctx: Ctx,
+    set: TokenSet<T> | undefined,
+  ): ((call: ProviderCall) => Promise<void>) | undefined =>
     set === undefined ? undefined : ctx.server.grant.revocation?.(set);
 
   const storeOf = (ctx: Ctx) => {
@@ -68,14 +71,10 @@ export function logoutCommand<F, T>({ server }: LogoutOptions<F, T>): Command {
     ctx: Ctx,
     revocation: (call: ProviderCall) => Promise<void>,
   ): Promise<boolean> => {
-    const call: ProviderCall = {
-      fetch: ctx.fetch,
-      invalid: ({ error, hint } = {}) =>
-        new CliError("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
-          ...(error === undefined ? {} : { details: { error } }),
-          ...(hint === undefined ? {} : { hint }),
-        }),
-    };
+    const call = providerCall(
+      ctx.fetch,
+      (message, options) => new CliError("AUTH_PROVIDER_INVALID", message, options),
+    );
     try {
       await revocation(call);
       return true;

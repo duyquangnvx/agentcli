@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
-import type { CliError, Clock, CtxFetch } from "../index.ts";
+import type { CliError, CliErrorOptions, Clock, CtxFetch } from "../index.ts";
+import { PROVIDER_INVALID } from "./errors.ts";
 import { ServerUrl } from "./server.ts";
 
 const MS_PER_S = 1000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
-/** RFC 6750 §2.1 b64token: what an `Authorization: Bearer` header can carry. */
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
 const SLOW_DOWN_S = 5;
 
@@ -75,10 +75,7 @@ export type RefreshAnswer<T> =
   | { readonly kind: "refreshed"; readonly tokens: IssuedTokens<T> }
   | { readonly kind: "invalid-grant" };
 
-/**
- * How one provider's device sign-in is spoken on the wire. `server` is the URL whose origin names the store folder and is recorded in each store file; `flowData` and `tokenData` validate the Device Grant's own data when the store reads it back.
- * `poll` is given at most `timeoutMs` to answer. Without `refresh`, a token is used until it expires; `revocation` returns how to revoke `set`, or undefined when it cannot be.
- */
+/** How one provider's device sign-in is spoken on the wire: `server`'s origin names the store folder and is recorded in each file, and `flowData` and `tokenData` validate the Device Grant's own data read back from it. Each method's contract is in docs/reference/auth.md. */
 export interface DeviceGrant<F, T> {
   readonly server: string;
   readonly flowData: z.ZodType<F>;
@@ -105,34 +102,44 @@ const Issued = z.object({
   refreshToken: z.string().min(1).optional(),
 });
 
-/** What the kernel answers for a poll: a Device Grant's answer, an approval turned into the Token Set to store. */
 export type KernelPollAnswer<T> =
   | Exclude<PollAnswer<T>, { readonly kind: "approved" }>
   | { readonly kind: "approved"; readonly set: TokenSet<T> };
 
-/** The kernel's side of a Device Grant: checks each answer against the invariants every Device Grant keeps, and turns lifetimes into times with `clock`. */
-export interface GrantCall<F, T> {
+type KernelRefreshAnswer<T> =
+  | { readonly kind: "refreshed"; readonly set: TokenSet<T> }
+  | { readonly kind: "invalid-grant" };
+
+export type Refresh<T> = (afterRejection: boolean) => Promise<KernelRefreshAnswer<T>>;
+
+export interface CheckedGrant<F, T> {
   start(): Promise<DeviceFlow<F>>;
   poll(flow: DeviceFlow<F>, timeoutMs: number): Promise<KernelPollAnswer<T>>;
-  refreshes(set: TokenSet<T>): boolean;
-  refresh(
-    set: TokenSet<T>,
-    afterRejection: boolean,
-  ): Promise<
-    { readonly kind: "refreshed"; readonly set: TokenSet<T> } | { readonly kind: "invalid-grant" }
-  >;
+  refresher(set: TokenSet<T>): Refresh<T> | undefined;
 }
+
+export const providerCall = (
+  fetch: CtxFetch,
+  invalid: (message: string, options: CliErrorOptions) => CliError,
+): ProviderCall => ({
+  fetch,
+  invalid: ({ error, hint } = {}) =>
+    invalid(PROVIDER_INVALID, {
+      ...(error === undefined ? {} : { details: { error } }),
+      ...(hint === undefined ? {} : { hint }),
+    }),
+});
 
 export const slowedDown = <F>(flow: DeviceFlow<F>): DeviceFlow<F> => ({
   ...flow,
   interval: flow.interval + SLOW_DOWN_S,
 });
 
-export function grantCall<F, T>(
+export function checkGrant<F, T>(
   grant: DeviceGrant<F, T>,
   call: ProviderCall,
   clock: Clock,
-): GrantCall<F, T> {
+): CheckedGrant<F, T> {
   const timeIn = (seconds: number): number => {
     const at = Math.round(clock.now() + seconds * MS_PER_S);
     if (!Number.isFinite(at) || Math.abs(at) > MAX_DATE_MS) throw call.invalid();
@@ -183,13 +190,16 @@ export function grantCall<F, T>(
         ? { kind: "approved", set: setOf(answer.tokens, false) }
         : answer;
     },
-    refreshes: (set) => grant.refresh !== undefined && set.refreshToken !== undefined,
-    refresh: async (set, afterRejection) => {
-      if (grant.refresh === undefined) return { kind: "invalid-grant" };
-      const answer = await grant.refresh(call, set);
-      return answer.kind === "refreshed"
-        ? { kind: "refreshed", set: setOf(answer.tokens, afterRejection, set.refreshToken) }
-        : answer;
+    refresher: (set) => {
+      const { refresh } = grant;
+      const { refreshToken } = set;
+      if (refresh === undefined || refreshToken === undefined) return undefined;
+      return async (afterRejection) => {
+        const answer = await refresh.call(grant, call, set);
+        return answer.kind === "refreshed"
+          ? { kind: "refreshed", set: setOf(answer.tokens, afterRejection, refreshToken) }
+          : answer;
+      };
     },
   };
 }

@@ -7,17 +7,12 @@ import {
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
-import {
-  AUTH_ERRORS,
-  LOGIN_CANCELLED,
-  LOGIN_DENIED,
-  PROVIDER_INVALID,
-  STORE_BUSY,
-} from "./errors.ts";
+import { AUTH_ERRORS, LOGIN_CANCELLED, LOGIN_DENIED, STORE_BUSY } from "./errors.ts";
 import {
   type DeviceFlow,
-  grantCall,
+  checkGrant,
   type KernelPollAnswer,
+  providerCall,
   slowedDown,
   type TokenSet,
 } from "./grant.ts";
@@ -128,25 +123,17 @@ export function loginCommand<F, T>({
       },
       ctx,
     );
-    const provider = grantCall(
-      ctx.server.grant,
-      {
-        fetch: ctx.fetch,
-        invalid: ({ error, hint } = {}) =>
-          ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
-            ...(error === undefined ? {} : { details: { error } }),
-            ...(hint === undefined ? {} : { hint }),
-          }),
-      },
-      ctx.clock,
+    const call = providerCall(ctx.fetch, (message, options) =>
+      ctx.fail("AUTH_PROVIDER_INVALID", message, options),
     );
+    const checkedGrant = checkGrant(ctx.server.grant, call, ctx.clock);
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
-    return { ...tokenStore, provider, expired };
+    return { ...tokenStore, checkedGrant, expired };
   };
   type Store = ReturnType<typeof store>;
 
   const started = async (s: Store, writer: Writer): Promise<Settled<F>> => {
-    const flow = await s.provider.start();
+    const flow = await s.checkedGrant.start();
     await writer.writeDevice(flow);
     return { kind: "pending", flow };
   };
@@ -302,7 +289,7 @@ export function loginCommand<F, T>({
   ): Promise<KernelPollAnswer<T> | null> => {
     const timeoutMs = Math.min(POLL_TIMEOUT_MS, Math.ceil(end - ctx.clock.now()));
     try {
-      return await s.provider.poll(flow, timeoutMs);
+      return await s.checkedGrant.poll(flow, timeoutMs);
     } catch (error) {
       if (ctx.signal.aborted || ctx.clock.now() >= end) return null;
       throw error;

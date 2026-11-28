@@ -19,13 +19,11 @@ export interface Rfc8628Options {
   readonly metadata: OAuthMetadata;
 }
 
-/** The endpoints a sign-in started with, the only ones its device code and tokens are ever sent to. */
 export interface Rfc8628Endpoints {
   readonly tokenEndpoint: string;
   readonly revocationEndpoint?: string | undefined;
 }
 
-/** A pending flow's data: its device code and the endpoints it started with. */
 export interface Rfc8628Flow extends Rfc8628Endpoints {
   readonly deviceCode: string;
 }
@@ -154,11 +152,7 @@ const endpointsOf = ({
   ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }),
 });
 
-/**
- * The OAuth 2.0 device grant (RFC 8628) with refresh (RFC 6749 §6), Bearer tokens (RFC 6750) and revocation (RFC 7009) when `metadata` has a `revocationEndpoint`, and GitHub's departures from them.
- * Its server is the token endpoint's origin. A sign-in records the token and revocation endpoints its flow started with, and is polled, refreshed and revoked only there; a stored token endpoint on another origin is a damaged store.
- * Throws, naming only the field and its origin, unless each endpoint is an `https://` URL, or `http://` on a loopback host, with no user name or password.
- */
+/** The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation, and GitHub's departures from them, whose server is the token endpoint's origin. Throws, naming only the field and its origin, unless each endpoint is an `https://` URL, or `http://` on a loopback host, with no user name or password. */
 export function rfc8628({
   clientId,
   scope,

@@ -1,5 +1,11 @@
-import { CliError, type Clock, type CtxFetch } from "../index.ts";
-import { type DeviceGrant, grantCall, type ProviderProblem, type TokenSet } from "./grant.ts";
+import { CliError, type Clock } from "../index.ts";
+import {
+  checkGrant,
+  type DeviceGrant,
+  type ProviderCall,
+  type Refresh,
+  type TokenSet,
+} from "./grant.ts";
 import { openStore, type StoreAt, type StoreWriter } from "./store.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
@@ -30,13 +36,12 @@ interface AuthFailures {
   readonly rejected: () => CliError;
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
-  readonly invalid: (problem?: ProviderProblem) => CliError;
 }
 
 export interface StoredAuthOptions<F, T> {
   readonly at: StoreAt<F, T>;
   readonly grant: DeviceGrant<F, T>;
-  readonly fetch: CtxFetch;
+  readonly call: ProviderCall;
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly fail: AuthFailures;
@@ -46,12 +51,12 @@ export interface StoredAuthOptions<F, T> {
 export async function storedAuth<F, T>({
   at,
   grant,
-  fetch,
+  call,
   clock,
   signal,
   fail,
 }: StoredAuthOptions<F, T>): Promise<Tokens> {
-  const provider = grantCall(grant, { fetch, invalid: fail.invalid }, clock);
+  const checkedGrant = checkGrant(grant, call, clock);
   const store = openStore(at, fail, { clock, signal });
   type Stored = TokenSet<T>;
   type Writer = StoreWriter<F, T>;
@@ -75,14 +80,14 @@ export async function storedAuth<F, T>({
   /** For `token()`, which may run inside a dry run's plan: it never clears the store, and leaves that to the next call's `create`. */
   const keepStore = async (): Promise<CliError> => fail.signInAgain();
 
-  /** Under the lock: a new set for `stored`, stored; `end` is the failure for a refresh token the provider no longer takes. */
+  /** Under the lock: a new set from `refresh`, stored; `end` is the failure for a refresh token the provider no longer takes. */
   const refreshed = async (
-    stored: Stored,
+    refresh: Refresh<T>,
     afterRejection: boolean,
     writer: Writer,
     end: (writer: Writer) => Promise<CliError>,
   ): Promise<Stored> => {
-    const answer = await provider.refresh(stored, afterRejection);
+    const answer = await refresh(afterRejection);
     if (answer.kind === "invalid-grant") throw await end(writer);
     await writer.writeTokens(answer.set);
     return answer.set;
@@ -91,11 +96,12 @@ export async function storedAuth<F, T>({
   /** Under the lock: `stored` refreshed, or as it is inside plan, which sends the token it has. */
   const renewed = async (
     stored: Stored,
+    refresh: Refresh<T>,
     writer: Writer,
     end: (writer: Writer) => Promise<CliError>,
   ): Promise<Stored> => {
     try {
-      return await refreshed(stored, false, writer, end);
+      return await refreshed(refresh, false, writer, end);
     } catch (error) {
       if (refusedInPlan(error)) return stored;
       throw error;
@@ -108,7 +114,8 @@ export async function storedAuth<F, T>({
       const stored = await store.tokens();
       if (stored === null) throw fail.signedOut();
       if (!nearExpiry(stored)) return stored;
-      if (provider.refreshes(stored)) return renewed(stored, writer, end);
+      const refresh = checkedGrant.refresher(stored);
+      if (refresh !== undefined) return renewed(stored, refresh, writer, end);
       if (expired(stored)) throw await end(writer);
       return stored;
     });
@@ -136,8 +143,9 @@ export async function storedAuth<F, T>({
         if (stored === null) return fail.signedOut();
         if (stored.id !== sentFrom) return fail.rejected();
         // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
-        if (stored.afterRejection || !provider.refreshes(stored)) return signOut(writer);
-        current = await refreshed(stored, true, writer, signOut);
+        const refresh = checkedGrant.refresher(stored);
+        if (stored.afterRejection || refresh === undefined) return signOut(writer);
+        current = await refreshed(refresh, true, writer, signOut);
         return fail.rejected();
       });
     },

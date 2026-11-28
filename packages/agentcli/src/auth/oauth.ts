@@ -9,8 +9,8 @@ import {
   type Resource,
 } from "../index.ts";
 import { type Auth, storedAuth } from "./auth.ts";
-import { AUTH_ERRORS, type AuthErrors, PROVIDER_INVALID, STORE_BUSY } from "./errors.ts";
-import type { DeviceGrant } from "./grant.ts";
+import { AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
+import { type DeviceGrant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { type PickedServer, serverOf } from "./server.ts";
@@ -80,13 +80,13 @@ export function oauth<E extends z.ZodObject, F, T>({
     env,
     uses: { configFolder },
     create: (ctx): Picked<EnvOf<E>, F, T> => {
-      const picked = grant(ctx.env);
-      const at = serverOf("oauth: the Device Grant's server", picked.server);
+      const deviceGrant = grant(ctx.env);
+      const signInServer = serverOf("oauth: the Device Grant's server", deviceGrant.server);
       return {
-        ...at,
-        grant: picked,
+        ...signInServer,
+        grant: deviceGrant,
         env: ctx.env,
-        store: storeAt(ctx.configFolder, at, picked),
+        store: storeAt(ctx.configFolder, signInServer, deviceGrant),
       };
     },
   });
@@ -129,7 +129,9 @@ export function oauth<E extends z.ZodObject, F, T>({
       const tokens = await storedAuth({
         at: picked.store,
         grant: picked.grant,
-        fetch: ctx.fetch,
+        call: providerCall(ctx.fetch, (message, options) =>
+          ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+        ),
         clock: ctx.clock,
         signal: ctx.signal,
         fail: {
@@ -150,11 +152,6 @@ export function oauth<E extends z.ZodObject, F, T>({
             ),
           unreadable: () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut),
           busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-          invalid: ({ error, hint } = {}) =>
-            ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
-              ...(error === undefined ? {} : { details: { error } }),
-              ...(hint === undefined ? {} : { hint }),
-            }),
         },
       });
       return { ...tokens, env: picked.env };
