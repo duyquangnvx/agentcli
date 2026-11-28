@@ -103,16 +103,24 @@ const result = await signIn(cli, {
 expect(result.data).toEqual({ state: "signed-in", account: { key: "UCalice", label: "Alice" } });
 
 const videos = await cli.run(["videos", "list", "--account", "UCalice"], { env, fetch: provider.fetch });
+
+const forged = await signIn(cli, {
+  env,
+  fetch: provider.fetch,
+  redirect: () => new URLSearchParams({ code: "code-2", state: "not-the-listener's" }),
+});
+expect(forged.error?.code).toBe("LOGIN_LISTENER_FAILED");
 ```
 
 It runs `login` through `cli.run`, reads `authorizationUrl` from the pending result, calls `redirect` with it, sends the query `redirect` answers to the listener's `redirect_uri` as the browser would, and runs `login` again as `next`. After it, the scratch store holds a real Token Set, so a command test signs in once and then calls commands with `--account`, refreshing and handling a 401 for real.
 
 - It never throws for a failed `login`: it resolves to the `RunResult` of the last call it made, the first one if `login` failed before it was pending, else `next`'s, which is `signed-in` with the Account `identify` named on success. A `login` already signed in resolves to its first result.
-- It stops every listener before it resolves, failure or not, so no listener or port is left open. It stops the listener before it calls `next`, so a redirect the listener refused, such as one with the wrong `state`, leaves `next` waiting on a stopped listener: `next` fails `LOGIN_LISTENER_FAILED` once the listener's heartbeat is 15 s old on `clock`, at once on a fake clock whose sleep moves its time, and after 15 real seconds on the system clock.
+- It stops every listener before it resolves, failure or not, so no listener or port is left open. It stops the listener before it calls `next`, so the listener's heartbeat cannot keep the flow alive while `next` waits.
+- A redirect with the wrong `state` ends `LOGIN_LISTENER_FAILED`. The listener answers such a request 400 and goes on waiting for the right one (RFC 8252 §8.9), so nothing is recorded, and only the stopped listener's heartbeat going stale, 15 s old on `clock`, ends the flow. On `signIn`'s own clock, or a fake one whose sleep moves its time, that happens at once.
 - `redirect` may be async. An error it throws, such as a failed assertion, rejects `signIn`.
 - It rejects, rather than resolving to a call's result, when it cannot play the sign-in: the authorization URL has no `redirect_uri`, the listener answers the redirect 404, as for a query `redirect` left empty, or a listener's `cli.run` rejects. Any other page the listener answers, such as the 400 for a wrong `state`, is left for `next` to report.
-- The listener runs in-process on the test's `fetch`, and sends to the provider's token endpoint and `identify` as the spawned one would. It reads `now` from `clock`, while its own waits are short real ones, since a fake sleep that returns at once would starve the redirect's request. Nothing is spawned, so it runs on every platform `cli.run` does, Windows included.
-- A `login` that is not a Loopback Grant's, one that returns neither a pending `authorizationUrl` nor `signed-in`, rejects at once with an error saying so.
+- The listener runs in-process on the test's `fetch`, and sends to the provider's token endpoint and `identify` as the spawned one would. It reads `now` from the calls' clock, while its own waits are short real ones, since a fake sleep that returns at once would starve the redirect's request. Nothing is spawned, so it runs on every platform `cli.run` does, Windows included.
+- A `login` that is not a Loopback Grant's, one whose first call succeeds but returns neither a pending `authorizationUrl` nor `signed-in` and starts no listener, rejects after `login`'s first call with an error saying so. A first call that fails resolves to its `RunResult`, as any failed `login` does.
 
 A Device Grant's `login` needs no `signIn`: it already runs under `cli.run`, the test's fake provider approving the code and the test calling `login` again as `next`.
 
@@ -120,7 +128,7 @@ A Device Grant's `login` needs no `signIn`: it already runs under `cli.run`, the
 
 - **`env`**: each call's environment, as `cli.run` takes it, such as a scratch `XDG_CONFIG_HOME` and `AGENTCLI_TOKEN_STORE=file`. The listener gets it too.
 - **`fetch`**: the test's fake provider, which `login`, its listener and `identify` send with.
-- **`clock`**: optional; what the calls read the time from and sleep with, as `cli.run`'s `clock`. The listener reads only `now` from it. The default is the system clock.
+- **`clock`**: optional; what the two `login` calls read the time from and sleep with, as `cli.run`'s `clock`. The listener reads only `now` from it. The default is a fake clock of `signIn`'s own that starts at the current time and whose every sleep moves its time on and returns at once, so every case, a wrong `state` included, finishes at once.
 - **`login`**: optional; the `login` command's words. The default is `["auth", "login"]`.
 - **`redirect(authorizationUrl)`**: plays the provider at its authorization page. It gets the authorization URL as a `URL`, can check its parameters, and answers the redirect's query as `URLSearchParams`: `{ code, state }`, a wrong `state`, or the provider's `{ error, state }`. It may return a promise.
 
