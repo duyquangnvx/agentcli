@@ -1,15 +1,15 @@
 ---
 title: testkit
-description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance.
+description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance, and sign in through a Loopback Grant's login in a test with signIn.
 type: reference
 version: 0.3.x
 prerequisites: [index]
-related: [contract, test-a-cli]
+related: [contract, test-a-cli, auth]
 ---
 
 # testkit
 
-`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. This page assumes the [setup](../index.md#install).
+`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
 
 ```ts
 // test/conformance.test.ts
@@ -42,7 +42,7 @@ test("the CLI keeps the agentcli Contract", { timeout: 60_000 }, async () => {
 
 It resolves to `{ ran, failures }`. `ran` lists each check that judged at least one call, so a check missing from it found nothing to judge, such as `destructive-guard` in a CLI with no destructive command. Each failure is `{ check, argv, expected, actual }`. It needs POSIX process groups and signals, so it throws on Windows. To run a `.ts` bin, use Node 23.6 or later, or put `tsx` in `command`, as in `["npx", "tsx", bin]`.
 
-## Options
+## checkConformance options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
 - **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
@@ -83,3 +83,43 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
 | `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before, and sends it to the command's own process only, as `docker stop` and `kill <pid>` do. A launcher in `command` that forwards it delivers it once; a wrapper, such as `sh -c`, must `exec` the CLI or forward signals for the CLI's shutdown to be what is checked, since otherwise the wrapper's own handling of SIGTERM is judged. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when its 10 s deadline, which restarts when it signals ready, passes first, as never ready if it had not signalled ready by then. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |
+
+## signIn
+
+`signIn(cli, options)` from `@duyquangnvx/agentcli/testkit` signs in through a [Loopback Grant](auth.md#rfc8252options)'s `login` in a test. Under `cli.run` such a `login` fails `LOGIN_LISTENER_FAILED` at once, since only `main()` has an entry to run again as the listener; `signIn` runs the listener in-process instead and lets the test play the provider and the browser.
+
+```ts
+import { signIn } from "@duyquangnvx/agentcli/testkit";
+
+const env = { XDG_CONFIG_HOME: scratch, AGENTCLI_TOKEN_STORE: "file" };
+const result = await signIn(cli, {
+  env,
+  fetch: provider.fetch,
+  redirect: (authorizationUrl) => {
+    expect(authorizationUrl.searchParams.get("access_type")).toBe("offline");
+    return new URLSearchParams({ code: "code-1", state: authorizationUrl.searchParams.get("state") ?? "" });
+  },
+});
+expect(result.data).toEqual({ state: "signed-in", account: { key: "UCalice", label: "Alice" } });
+
+const videos = await cli.run(["videos", "list", "--account", "UCalice"], { env, fetch: provider.fetch });
+```
+
+It runs `login` through `cli.run`, reads `authorizationUrl` from the pending result, calls `redirect` with it, sends the query `redirect` answers to the listener's `redirect_uri` as the browser would, and runs `login` again as `next`. After it, the scratch store holds a real Token Set, so a command test signs in once and then calls commands with `--account`, refreshing and handling a 401 for real.
+
+- It never throws for a failed `login`: it resolves to the `RunResult` of the last call it made, the first one if `login` failed before it was pending, else `next`'s, which is `signed-in` with the Account `identify` named on success. A `login` already signed in resolves to its first result.
+- It stops every listener before it resolves, failure or not, so no listener or port is left open. It stops the listener before it calls `next`, so a redirect the listener refused, such as one with the wrong `state`, leaves `next` waiting on a stopped listener: `next` fails `LOGIN_LISTENER_FAILED` once the listener's heartbeat is 15 s old on `clock`, at once on a fake clock whose sleep moves its time, and after 15 real seconds on the system clock.
+- `redirect` may be async. An error it throws, such as a failed assertion, rejects `signIn`.
+- The listener runs in-process on the test's `fetch`, and sends to the provider's token endpoint and `identify` as the spawned one would. It reads `now` from `clock`, while its own waits are short real ones, since a fake sleep that returns at once would starve the redirect's request. Nothing is spawned, so it runs on every platform `cli.run` does, Windows included.
+- A `login` that is not a Loopback Grant's, one that returns neither a pending `authorizationUrl` nor `signed-in`, rejects at once with an error saying so.
+
+A Device Grant's `login` needs no `signIn`: it already runs under `cli.run`, the test's fake provider approving the code and the test calling `login` again as `next`.
+
+### signIn options
+
+- **`env`**: each call's environment, as `cli.run` takes it, such as a scratch `XDG_CONFIG_HOME` and `AGENTCLI_TOKEN_STORE=file`. The listener gets it too.
+- **`fetch`**: the test's fake provider, which `login`, its listener and `identify` send with.
+- **`clock`**: optional; what the calls read the time from and sleep with, as `cli.run`'s `clock`. The listener reads only `now` from it. The default is the system clock.
+- **`login`**: optional; the `login` command's words. The default is `["auth", "login"]`.
+- **`redirect(authorizationUrl)`**: plays the provider at its authorization page. It gets the authorization URL as a `URL`, can check its parameters, and answers the redirect's query as `URLSearchParams`: `{ code, state }`, a wrong `state`, or the provider's `{ error, state }`. It may return a promise.
+
