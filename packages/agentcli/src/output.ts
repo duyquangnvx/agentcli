@@ -11,6 +11,17 @@ import {
 } from "./errors.ts";
 import { kebab } from "./schema.ts";
 
+const MS_PER_SECOND = 1000;
+
+/** The signals that cancel a call. */
+export type SignalName = "SIGINT" | "SIGTERM";
+
+// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
+export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
+
+/** How long a call may take to end on its own after a signal, before it exits with its signal's `SIGNAL_EXIT`. */
+export const CANCEL_GRACE_MS = 2000;
+
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
@@ -21,7 +32,8 @@ export const OUTPUT_CONTRACT: string =
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   "That last line is written before the data, so under 2>&1 it comes first. " +
-  "SIGINT or SIGTERM cancels the call: it ends with its own outcome within 2 s, or else exits 130 or 143 with no last line, " +
+  `SIGINT or SIGTERM cancels the call: it ends with its own outcome within ${CANCEL_GRACE_MS / MS_PER_SECOND} s, ` +
+  `or else exits ${SIGNAL_EXIT.SIGINT} or ${SIGNAL_EXIT.SIGTERM} with no last line, ` +
   "unless it had started a job: then the last line is a CANCELLED Error Line whose hint names the call that checks on it. " +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
@@ -49,12 +61,6 @@ const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
   job: "still running",
   again: "waiting",
 };
-
-/** The signals that cancel a call. */
-export type SignalName = "SIGINT" | "SIGTERM";
-
-// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
-export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
 
 /** How a call ended; only this module turns it into streams and an exit code. */
 export type Outcome =

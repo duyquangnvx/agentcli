@@ -18,6 +18,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
+import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
 import { type Clock, monotonicClock, systemClock } from "./job.ts";
 import {
@@ -30,7 +31,7 @@ import {
 } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
-import { READY_SOCKET_VARIABLE, signalReady } from "./ready.ts";
+import { signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import { guardOutput } from "./stdio.ts";
