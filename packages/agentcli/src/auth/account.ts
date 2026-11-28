@@ -43,8 +43,7 @@ const percentEncoded = (char: string): string =>
 export const accountFolder = (key: string): string =>
   shortened(key.replaceAll(NOT_KEPT, percentEncoded), key);
 
-/** Names Accounts for a message, as `UCx (Label), …`. */
-export const listedAs = (accounts: readonly Account[]): string =>
+const listedAs = (accounts: readonly Account[]): string =>
   accounts.map(({ key, label }) => `${key} (${label})`).join(", ");
 
 /** Names the Accounts signed in on `server` for a message, as `signed in as UCx (Label), …`. */
@@ -52,6 +51,20 @@ export const signedInAs = (accounts: readonly Account[], server: string): string
   accounts.length === 0
     ? `no Account is signed in to ${server}`
     : `signed in to ${server} as ${listedAs(accounts)}`;
+
+/** The ACCOUNT_AMBIGUOUS message and hint for `--account <value>` naming each of `candidates` on `server`. */
+export const ambiguous = (
+  value: string,
+  server: string,
+  candidates: readonly Account[],
+): { readonly message: string; readonly hint: string } => ({
+  message: `--account ${value} names several Accounts signed in to ${server}: ${listedAs(candidates)}.`,
+  hint: "Run it again with --account <key>, the key of one of them.",
+});
+
+/** The hint of ACCOUNT_REQUIRED, whose message lists the Accounts signed in. */
+export const NAME_AN_ACCOUNT =
+  "Run it again with --account <key>, one of the keys above, or its label.";
 
 export type AccountNamed =
   | { readonly kind: "found"; readonly account: Account }
