@@ -1,11 +1,13 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { Cli } from "@duyquangnvx/agentcli";
+import { signIn } from "@duyquangnvx/agentcli/testkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
-import { codeAccessOf, codeRefreshOf } from "./code-provider.ts";
-import { authDir } from "./fixture.ts";
+import { codeAccessOf, codeRefreshOf, fakeCodeProvider } from "./code-provider.ts";
+import { authDir, scratch } from "./fixture.ts";
 import {
   LOGIN,
   loopbackAccountsCli,
@@ -29,6 +31,8 @@ afterEach(async () => {
 });
 
 const LISTENER_BEATS_WITHIN = { timeout: 5000 };
+
+type CodeProvider = ReturnType<typeof fakeCodeProvider>;
 
 const pendingUrl = (data: unknown): string => {
   const { authorizationUrl } = data as { authorizationUrl: string };
@@ -93,30 +97,6 @@ describe("login with a Loopback Grant", () => {
 
     expect((await browse(redirect.href)).status).toBe(200);
     expect((await run()).data).toEqual({ state: "signed-in" });
-  });
-
-  it("fails LOGIN_DENIED when the provider redirects with access_denied, storing nothing", async () => {
-    const { run, provider, browse, storeDir } = await setUp();
-    const started = await run();
-    await browse(provider.consent(pendingUrl(started.data), { deny: true }));
-
-    const done = await run();
-    expect(done.exitCode).toBe(1);
-    expect(done.error?.code).toBe("LOGIN_DENIED");
-    expect(await isGone(join(storeDir, "tokens.json"))).toBe(true);
-    expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
-  });
-
-  it("fails AUTH_PROVIDER_INVALID naming a registered error the provider redirects with", async () => {
-    const { run, provider, browse } = await setUp();
-    const started = await run();
-    await browse(provider.consent(pendingUrl(started.data), { error: "invalid_scope" }));
-
-    const done = await run();
-    expect(done.error).toMatchObject({
-      code: "AUTH_PROVIDER_INVALID",
-      details: { error: "invalid_scope" },
-    });
   });
 
   it("fails AUTH_TIMEOUT when the flow expires while next waits, with a hint on where the redirect must go", async () => {
@@ -280,22 +260,59 @@ describe("login with a Loopback Grant", () => {
     expect(status.data).toMatchObject({ accounts: [{ key: "UCalice" }] });
   });
 
-  it("fails as identify does, storing nothing", async () => {
-    const { run, provider, browse } = await setUp(loopbackAccountsCli);
-    const started = await run();
-    await browse(provider.consent(pendingUrl(started.data)));
-    const done = await run();
-    expect(done.error).toMatchObject({
-      code: "AUTH_PROVIDER_INVALID",
-      details: { error: "unknown_token" },
-    });
-    expect((await run(["auth", "status"])).data).toMatchObject({ accounts: [] });
-  });
-
   it("dry-runs a first login as starting a flow", async () => {
     const { run } = await setUp();
     const planned = await run([...LOGIN, "--dry-run"]);
     expect(planned.exitCode).toBe(0);
     expect(planned.dryRun).toBeDefined();
+  });
+});
+
+describe("login with a Loopback Grant, signed in through signIn", () => {
+  const signedInBy = async (
+    cli: Cli,
+    consent: (provider: CodeProvider, authorizationUrl: URL) => string,
+  ) => {
+    const home = await scratch();
+    const env = { XDG_CONFIG_HOME: home };
+    const provider = fakeCodeProvider();
+    const result = await signIn(cli, {
+      env,
+      fetch: provider.fetch,
+      redirect: (url) => new URL(consent(provider, url)).searchParams,
+    });
+    const run = (argv: readonly string[]) => cli.run(argv, { env, fetch: provider.fetch });
+    return { result, run, storeDir: authDir(home) };
+  };
+
+  it("fails LOGIN_DENIED when the provider redirects with access_denied, storing nothing", async () => {
+    const { result, storeDir } = await signedInBy(loopbackCli, (provider, url) =>
+      provider.consent(url.href, { deny: true }),
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.error?.code).toBe("LOGIN_DENIED");
+    expect(await isGone(join(storeDir, "tokens.json"))).toBe(true);
+    expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
+  });
+
+  it("fails AUTH_PROVIDER_INVALID naming a registered error the provider redirects with", async () => {
+    const { result } = await signedInBy(loopbackCli, (provider, url) =>
+      provider.consent(url.href, { error: "invalid_scope" }),
+    );
+    expect(result.error).toMatchObject({
+      code: "AUTH_PROVIDER_INVALID",
+      details: { error: "invalid_scope" },
+    });
+  });
+
+  it("fails as identify does, storing nothing", async () => {
+    const { result, run } = await signedInBy(loopbackAccountsCli, (provider, url) =>
+      provider.consent(url.href),
+    );
+    expect(result.error).toMatchObject({
+      code: "AUTH_PROVIDER_INVALID",
+      details: { error: "unknown_token" },
+    });
+    expect((await run(["auth", "status"])).data).toMatchObject({ accounts: [] });
   });
 });
