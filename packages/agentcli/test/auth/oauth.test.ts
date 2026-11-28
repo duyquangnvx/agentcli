@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type OAuthMetadata, oauth } from "../../src/auth/index.ts";
+import { type OAuthMetadata, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { ConfigDirEnv, createCli } from "../../src/index.ts";
 import { noServer, scratch } from "./fixture.ts";
 
@@ -13,9 +13,8 @@ const secure = {
 
 const runWith = async (endpoints: OAuthMetadata) => {
   const { login, logout, status } = oauth({
-    clientId: "c",
     env: z.object({}),
-    metadata: () => endpoints,
+    grant: () => rfc8628({ clientId: "c", metadata: endpoints }),
     tokenEnv: "T",
   });
   const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status } });
@@ -88,7 +87,6 @@ test.each([
   ["HOME, XDG_CONFIG_HOME", ConfigDirEnv],
   ["T", z.object({ T: z.string().optional(), STAGE: z.string().optional() })],
 ])("oauth() refuses an env that declares %s, which auth reads itself", (name, env) => {
-  expect(() => oauth({ clientId: "c", env, metadata: () => secure, tokenEnv: "T" })).toThrow(
-    `oauth: env declares ${name}`,
-  );
+  const grant = () => rfc8628({ clientId: "c", metadata: secure });
+  expect(() => oauth({ env, grant, tokenEnv: "T" })).toThrow(`oauth: env declares ${name}`);
 });

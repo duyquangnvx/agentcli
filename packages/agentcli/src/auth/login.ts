@@ -7,7 +7,6 @@ import {
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
-import { type PollAnswer, pollDeviceFlow, SLOW_DOWN_S, startDeviceFlow } from "./device-flow.ts";
 import {
   AUTH_ERRORS,
   LOGIN_CANCELLED,
@@ -15,10 +14,16 @@ import {
   PROVIDER_INVALID,
   STORE_BUSY,
 } from "./errors.ts";
+import {
+  type DeviceFlow,
+  grantCall,
+  type KernelPollAnswer,
+  slowedDown,
+  type TokenSet,
+} from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
-import { type DeviceFlow, openStore, type StoreWriter, type TokenSet } from "./store.ts";
-import type { ProviderCall } from "./token-endpoint.ts";
+import { openStore, type StoreWriter } from "./store.ts";
 
 const MS_PER_S = 1000;
 /** ctx.fetch's own deadline; a poll gets less when the wait or the flow ends sooner. */
@@ -58,7 +63,7 @@ type Login = z.input<typeof Login>;
 
 const SIGNED_IN = { state: "signed-in" } as const;
 
-const pendingOf = (flow: DeviceFlow, server: string, hint: string): Login => ({
+const pendingOf = (flow: DeviceFlow<unknown>, server: string, hint: string): Login => ({
   state: "pending",
   server,
   hint,
@@ -70,48 +75,48 @@ const pendingOf = (flow: DeviceFlow, server: string, hint: string): Login => ({
   expiresAt: new Date(flow.expiresAt).toISOString(),
 });
 
-/** Where a call stands after acting under the lock: signed in, or waiting on this flow. */
-type Settled =
-  | { readonly kind: "signed-in" }
-  | { readonly kind: "pending"; readonly flow: DeviceFlow };
+interface SignedIn {
+  readonly kind: "signed-in";
+}
 
-const signedIn: Settled = { kind: "signed-in" };
+/** Where a call stands after acting under the lock: signed in, or waiting on this flow. */
+type Settled<F> = SignedIn | { readonly kind: "pending"; readonly flow: DeviceFlow<F> };
+
+const signedIn: SignedIn = { kind: "signed-in" };
 
 interface Cancelled {
   readonly kind: "cancelled";
 }
-type FlowStanding =
+type FlowStanding<F> =
   | { readonly kind: "signed-in"; readonly deviceHoldsFlow: boolean }
-  | { readonly kind: "own"; readonly stored: DeviceFlow }
+  | { readonly kind: "own"; readonly stored: DeviceFlow<F> }
   | Cancelled;
 
 const CANCELLED: Cancelled = { kind: "cancelled" };
 const isCancelled = (value: unknown): value is Cancelled => value === CANCELLED;
 
 /** Where a poll leaves a call: settled, or still polling this flow. */
-type Step = Settled | { readonly kind: "polling"; readonly flow: DeviceFlow };
+type Step<F> = Settled<F> | { readonly kind: "polling"; readonly flow: DeviceFlow<F> };
 
-export interface LoginOptions {
-  readonly clientId: string;
-  readonly scope: string | undefined;
-  readonly server: ServerResource;
+export interface LoginOptions<F, T> {
+  readonly server: ServerResource<F, T>;
   readonly serverVariables: readonly string[];
   /** Named in the hint of a store that cannot be read. */
   readonly logout: Command;
 }
 
-export function loginCommand({
-  clientId,
-  scope,
+export function loginCommand<F, T>({
   server,
   serverVariables,
   logout,
-}: LoginOptions): Command {
+}: LoginOptions<F, T>): Command {
   const sameEnvironment =
     serverVariables.length === 0
       ? "Run next in the same environment as this call."
       : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
-  type Ctx = Context<LoginErrors> & { readonly server: PickedServer };
+  type Ctx = Context<LoginErrors> & { readonly server: PickedServer<F, T> };
+  type Flow = DeviceFlow<F>;
+  type Writer = StoreWriter<F, T>;
   const signOut = { run: { command: logout, input: {} } };
 
   const store = (ctx: Ctx) => {
@@ -123,29 +128,31 @@ export function loginCommand({
       },
       ctx,
     );
-    const provider: ProviderCall = {
-      fetch: ctx.fetch,
-      clock: ctx.clock,
-      invalid: (error, hint) =>
-        ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
-          ...(error === undefined ? {} : { details: { error } }),
-          ...(hint === undefined ? {} : { hint }),
-        }),
-    };
-    const expired = (flow: DeviceFlow): boolean => ctx.clock.now() >= flow.expiresAt;
-    const client = { clientId, scope, ...ctx.server.metadata };
-    return { ...tokenStore, provider, expired, client };
+    const provider = grantCall(
+      ctx.server.grant,
+      {
+        fetch: ctx.fetch,
+        invalid: ({ error, hint } = {}) =>
+          ctx.fail("AUTH_PROVIDER_INVALID", PROVIDER_INVALID, {
+            ...(error === undefined ? {} : { details: { error } }),
+            ...(hint === undefined ? {} : { hint }),
+          }),
+      },
+      ctx.clock,
+    );
+    const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
+    return { ...tokenStore, provider, expired };
   };
   type Store = ReturnType<typeof store>;
 
-  const started = async (s: Store, writer: StoreWriter): Promise<Settled> => {
-    const flow = await startDeviceFlow(s.provider, s.client);
+  const started = async (s: Store, writer: Writer): Promise<Settled<F>> => {
+    const flow = await s.provider.start();
     await writer.writeDevice(flow);
     return { kind: "pending", flow };
   };
 
   /** Under the lock: the flow in device.json, unless it is expired; else a new one. */
-  const flowNow = async (s: Store): Promise<Settled> =>
+  const flowNow = async (s: Store): Promise<Settled<F>> =>
     s.locked(async (writer) => {
       if ((await s.tokens()) !== null) return signedIn;
       const current = await s.device();
@@ -153,10 +160,10 @@ export function loginCommand({
       return started(s, writer);
     });
 
-  const deny = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> => {
-    const settled = await s.locked(async (writer): Promise<Settled | null> => {
+  const deny = async (s: Store, ctx: Ctx, flow: Flow): Promise<Settled<F>> => {
+    const settled = await s.locked(async (writer): Promise<Settled<F> | null> => {
       if ((await s.tokens()) !== null) return signedIn;
-      if ((await s.device())?.deviceCode === flow.deviceCode) await writer.clearDevice();
+      if ((await s.device())?.id === flow.id) await writer.clearDevice();
       return null;
     });
     if (settled !== null) return settled;
@@ -168,18 +175,18 @@ export function loginCommand({
   /**
    * GitHub answers a device code another poller redeemed with `slow_down` on every poll, never `invalid_grant` (measured 2026-11-22).
    */
-  const flowStanding = async (s: Store, flow: DeviceFlow): Promise<FlowStanding> => {
+  const flowStanding = async (s: Store, flow: Flow): Promise<FlowStanding<F>> => {
     const stored = await s.device();
-    const current = stored !== null && stored.deviceCode === flow.deviceCode ? stored : null;
+    const current = stored !== null && stored.id === flow.id ? stored : null;
     if ((await s.tokens()) !== null)
       return { kind: "signed-in", deviceHoldsFlow: current !== null };
     return current === null ? CANCELLED : { kind: "own", stored: current };
   };
 
   const finishAlreadySignedIn = async (
-    writer: StoreWriter,
+    writer: Writer,
     deviceHoldsFlow: boolean,
-  ): Promise<Settled> => {
+  ): Promise<SignedIn> => {
     if (deviceHoldsFlow) await writer.clearDevice();
     return signedIn;
   };
@@ -197,9 +204,9 @@ export function loginCommand({
   const storeApproved = async (
     s: Store,
     ctx: Ctx,
-    flow: DeviceFlow,
-    set: TokenSet,
-  ): Promise<Settled> =>
+    flow: Flow,
+    set: TokenSet<T>,
+  ): Promise<Settled<F>> =>
     unlessCancelled(
       ctx,
       await s.locked(
@@ -217,14 +224,14 @@ export function loginCommand({
       ),
     );
 
-  const stillPending = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Step> => {
-    const polling: Step = { kind: "polling", flow };
-    if ((await s.device())?.deviceCode === flow.deviceCode && !(await s.mayHoldTokens())) {
+  const stillPending = async (s: Store, ctx: Ctx, flow: Flow): Promise<Step<F>> => {
+    const polling: Step<F> = { kind: "polling", flow };
+    if ((await s.device())?.id === flow.id && !(await s.mayHoldTokens())) {
       return polling;
     }
     return unlessCancelled(
       ctx,
-      await s.locked(async (writer): Promise<Step | Cancelled> => {
+      await s.locked(async (writer): Promise<Step<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
         if (standing.kind === "signed-in")
           return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
@@ -234,24 +241,24 @@ export function loginCommand({
   };
 
   /** Adds to the interval device.json holds for `flow`, so another poller's increase is kept and the next call polls at it too. */
-  const slowDown = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Step> =>
+  const slowDown = async (s: Store, ctx: Ctx, flow: Flow): Promise<Step<F>> =>
     unlessCancelled(
       ctx,
-      await s.locked(async (writer): Promise<Step | Cancelled> => {
+      await s.locked(async (writer): Promise<Step<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
         if (standing.kind === "signed-in")
           return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
         if (standing.kind === "cancelled") return standing;
-        const slower = { ...standing.stored, interval: standing.stored.interval + SLOW_DOWN_S };
+        const slower = slowedDown(standing.stored);
         await writer.writeDevice(slower);
         return { kind: "polling", flow: slower };
       }),
     );
 
-  const restarted = async (s: Store, ctx: Ctx, flow: DeviceFlow): Promise<Settled> =>
+  const restarted = async (s: Store, ctx: Ctx, flow: Flow): Promise<Settled<F>> =>
     unlessCancelled(
       ctx,
-      await s.locked(async (writer): Promise<Settled | Cancelled> => {
+      await s.locked(async (writer): Promise<Settled<F> | Cancelled> => {
         const standing = await flowStanding(s, flow);
         if (standing.kind === "signed-in")
           return finishAlreadySignedIn(writer, standing.deviceHoldsFlow);
@@ -264,7 +271,12 @@ export function loginCommand({
     );
 
   /** What one poll's answer leaves: a settled call, or the flow to keep polling. */
-  const actOn = async (s: Store, ctx: Ctx, flow: DeviceFlow, answer: PollAnswer): Promise<Step> => {
+  const actOn = async (
+    s: Store,
+    ctx: Ctx,
+    flow: Flow,
+    answer: KernelPollAnswer<T>,
+  ): Promise<Step<F>> => {
     // Only an approval is acted on after a cancel: the others can wait for the next call, while its device code is spent.
     if (ctx.signal.aborted && answer.kind !== "approved") return { kind: "polling", flow };
     switch (answer.kind) {
@@ -285,12 +297,12 @@ export function loginCommand({
   const pollOnce = async (
     s: Store,
     ctx: Ctx,
-    flow: DeviceFlow,
+    flow: Flow,
     end: number,
-  ): Promise<PollAnswer | null> => {
+  ): Promise<KernelPollAnswer<T> | null> => {
     const timeoutMs = Math.min(POLL_TIMEOUT_MS, Math.ceil(end - ctx.clock.now()));
     try {
-      return await pollDeviceFlow(s.provider, s.client, flow, timeoutMs);
+      return await s.provider.poll(flow, timeoutMs);
     } catch (error) {
       if (ctx.signal.aborted || ctx.clock.now() >= end) return null;
       throw error;
@@ -298,7 +310,7 @@ export function loginCommand({
   };
 
   /** Waits one interval and polls once, unless the wait ends first. */
-  const step = async (s: Store, ctx: Ctx, flow: DeviceFlow, end: number): Promise<Step> => {
+  const step = async (s: Store, ctx: Ctx, flow: Flow, end: number): Promise<Step<F>> => {
     await ctx.clock.sleep(Math.min(flow.interval * MS_PER_S, end - ctx.clock.now()), ctx.signal);
     if (ctx.signal.aborted || ctx.clock.now() >= end) return { kind: "polling", flow };
     const answer = await pollOnce(s, ctx, flow, end);
@@ -306,7 +318,7 @@ export function loginCommand({
   };
 
   /** Polls `flow` until a final answer, its expiry, the wait or a cancel, whichever comes first. */
-  const poll = async (s: Store, ctx: Ctx, start: DeviceFlow): Promise<Settled> => {
+  const poll = async (s: Store, ctx: Ctx, start: Flow): Promise<Settled<F>> => {
     const waitEnd = ctx.clock.now() + DEFAULT_WAIT_S * MS_PER_S;
     let flow = start;
     for (;;) {

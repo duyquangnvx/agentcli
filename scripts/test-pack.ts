@@ -129,16 +129,19 @@ const AUTH_CLI = `import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { oauth } from "${AUTH_ENTRY}";
+import { oauth, rfc8628 } from "${AUTH_ENTRY}";
 import { z } from "zod";
 
 const { login, logout, status, auth } = oauth({
-  clientId: "acme-cli",
   env: z.object({}),
-  metadata: () => ({
-    tokenEndpoint: "https://id.example.com/token",
-    deviceAuthorizationEndpoint: "https://id.example.com/device",
-  }),
+  grant: () =>
+    rfc8628({
+      clientId: "acme-cli",
+      metadata: {
+        tokenEndpoint: "https://id.example.com/token",
+        deviceAuthorizationEndpoint: "https://id.example.com/device",
+      },
+    }),
   tokenEnv: "ACME_TOKEN",
 });
 const whoami = defineCommand({

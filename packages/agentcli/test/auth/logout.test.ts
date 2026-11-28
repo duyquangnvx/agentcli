@@ -8,17 +8,17 @@ import { promisify } from "node:util";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth } from "../../src/auth/index.ts";
+import { oauth, rfc8628 } from "../../src/auth/index.ts";
 import { type Clock, createCli } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
   cli,
   CLI_NAME,
+  deviceFile,
   EPOCH_MS,
   fakeClock,
   PROD,
-  PROD_ENDPOINTS,
   scratch,
   storeTokens,
   TOKEN_ENV,
@@ -63,14 +63,15 @@ const storeFlow = async (home: string): Promise<void> => {
   await mkdir(authDir(home), { recursive: true });
   await writeFile(
     join(authDir(home), "device.json"),
-    JSON.stringify({
-      deviceCode: "secret-device-code-1",
-      userCode: "USER-1",
-      verificationUri: "https://id.example.com/activate",
-      expiresAt: EPOCH_MS + 900_000,
-      interval: 5,
-      endpoints: PROD_ENDPOINTS,
-    }),
+    JSON.stringify(
+      deviceFile({
+        deviceCode: "secret-device-code-1",
+        userCode: "USER-1",
+        verificationUri: "https://id.example.com/activate",
+        expiresAt: EPOCH_MS + 900_000,
+        interval: 5,
+      }),
+    ),
   );
 };
 
@@ -114,7 +115,7 @@ test("with no refresh token stored, logout revokes the access token", async () =
 
 test("a Token Set signed in without a revocationEndpoint is only cleared, also when the env now gives one", async () => {
   const { home, provider, run, stored } = await setUp();
-  await storeTokens(home, { ...signedIn, endpoints: { tokenEndpoint: TOKEN_ENDPOINT } });
+  await storeTokens(home, { ...signedIn, data: { tokenEndpoint: TOKEN_ENDPOINT } });
   expect((await run([...LOGOUT, "--dry-run"])).data).toEqual({ revoke: false, clear: true });
   expect((await run()).data).toEqual({ revoked: false, cleared: true });
   expect(provider.requests).toEqual([]);
@@ -123,12 +124,12 @@ test("a Token Set signed in without a revocationEndpoint is only cleared, also w
 
 test("without revocationEndpoint, login and logout sign in and out without revoking", async () => {
   const { login, logout } = oauth({
-    clientId: "acme-cli",
     env: z.object({}),
-    metadata: () => ({
-      tokenEndpoint: TOKEN_ENDPOINT,
-      deviceAuthorizationEndpoint: DEVICE_ENDPOINT,
-    }),
+    grant: () =>
+      rfc8628({
+        clientId: "acme-cli",
+        metadata: { tokenEndpoint: TOKEN_ENDPOINT, deviceAuthorizationEndpoint: DEVICE_ENDPOINT },
+      }),
     tokenEnv: TOKEN_ENV,
   });
   const plain = createCli({ name: CLI_NAME, version: "1.0.0", commands: { login, logout } });

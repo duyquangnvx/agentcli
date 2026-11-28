@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 
 import type { Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
-import { authDir, cli, EPOCH_MS, PROD_ENDPOINTS, scratch } from "./fixture.ts";
+import { authDir, cli, deviceFile, EPOCH_MS, PROD, PROD_ENDPOINTS, scratch } from "./fixture.ts";
 import { LOGIN, modeOf, setUp } from "./login-fixture.ts";
 import { accessTokenOf, DEVICE_GRANT, deviceCodeOf, refreshTokenOf } from "./provider.ts";
 
@@ -34,7 +34,8 @@ testWithFileModes(
       issuedAt: EPOCH_MS + 5000,
       id: expect.any(String),
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      server: PROD,
+      data: PROD_ENDPOINTS,
     });
     expect(await modeOf(join(authDir(home), "tokens.json"))).toBe(0o600);
     expect(await modeOf(authDir(home))).toBe(0o700);
@@ -102,14 +103,15 @@ test("a device.json whose verificationUri is not an https URL is a damaged store
   await mkdir(authDir(home), { recursive: true });
   await writeFile(
     join(authDir(home), "device.json"),
-    JSON.stringify({
-      deviceCode: "secret-device-code-1",
-      userCode: "USER-1",
-      verificationUri: "http://id.example.com/activate",
-      expiresAt: EPOCH_MS + 900_000,
-      interval: 5,
-      endpoints: PROD_ENDPOINTS,
-    }),
+    JSON.stringify(
+      deviceFile({
+        deviceCode: "secret-device-code-1",
+        userCode: "USER-1",
+        verificationUri: "http://id.example.com/activate",
+        expiresAt: EPOCH_MS + 900_000,
+        interval: 5,
+      }),
+    ),
   );
   const r = await run();
   expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);

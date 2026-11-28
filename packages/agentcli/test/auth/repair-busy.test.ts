@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { StoreFileBusy } from "../../src/auth/files.ts";
 import { openStore } from "../../src/auth/store.ts";
 import { CliError } from "../../src/index.ts";
-import { authDir, fakeClock, PROD, scratch } from "./fixture.ts";
+import { authDir, fakeClock, prodStoreAt, scratch } from "./fixture.ts";
 
 vi.mock("../../src/auth/files.ts", async (importOriginal) => {
   const files = await importOriginal<typeof import("../../src/auth/files.ts")>();
@@ -24,7 +24,7 @@ test("a lock entry that stays held while repair looks at it fails repair TOKEN_S
   const dir = authDir(await scratch());
   await mkdir(dir, { recursive: true });
   const store = openStore(
-    { dir, origin: PROD },
+    prodStoreAt(dir),
     { unreadable, busy },
     { clock: fakeClock().clock, signal: new AbortController().signal },
   );

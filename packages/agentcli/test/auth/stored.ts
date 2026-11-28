@@ -11,6 +11,7 @@ import {
   EPOCH_MS,
   fakeClock,
   lockWaitClock,
+  PROD,
   PROD_ENDPOINTS,
   scratch,
   storeTokens,
@@ -33,7 +34,8 @@ export const setUp = async (
     ...(options.refreshToken === false ? {} : { refreshToken: "secret-refresh-old" }),
     id: "set-1",
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   };
   await storeTokens(home, stored);
   const run = (argv: readonly string[]) =>

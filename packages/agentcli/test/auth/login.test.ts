@@ -9,6 +9,7 @@ import { urlOf } from "../fetch-input.ts";
 import {
   authDir,
   cli,
+  deviceFile,
   EPOCH_MS,
   fakeClock,
   lockWaitClock,
@@ -65,14 +66,13 @@ test("a login that planned start returns the flow another call stored since its 
   const { home, time, provider, run } = await setUp();
   await run();
   time.pass(900_000);
-  const other = {
+  const other = deviceFile({
     deviceCode: "secret-other-device-code",
     userCode: "OTHER-1",
     verificationUri: VERIFICATION_URI,
     expiresAt: time.clock.now() + 900_000,
     interval: 5,
-    endpoints: PROD_ENDPOINTS,
-  };
+  });
   let landed = false;
   // login's first clock read is plan judging the expired flow; another call's fresh flow lands right after it.
   const clock: Clock = {
@@ -369,14 +369,13 @@ test("expired_token when device.json already holds a different flow returns pend
   const { home, time, provider, run } = await setUp();
   await run();
   provider.answerPolls("expired_token");
-  const other = {
+  const other = deviceFile({
     deviceCode: "secret-other-device-code",
     userCode: "OTHER-1",
     verificationUri: VERIFICATION_URI,
     expiresAt: EPOCH_MS + 900_000,
     interval: 5,
-    endpoints: PROD_ENDPOINTS,
-  };
+  });
   // Another login started a new flow while this one's poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = await provider.fetch(input, init);
@@ -418,7 +417,8 @@ test("a token answer without expires_in or refresh_token is stored, and auth use
     issuedAt: expect.any(Number),
     id: expect.any(String),
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   });
   expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: home } })).data).toEqual({
     token: accessTokenOf(1),
@@ -511,7 +511,8 @@ test("an approval that finds a Token Set already stored returns signed-in and ke
     accessToken: "secret-first",
     id: "set-1",
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    server: PROD,
+    data: PROD_ENDPOINTS,
   };
   // Another login stored its set while this one's approving poll was on its way.
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -586,8 +587,8 @@ test("two pollers that both get slow_down store both increases", async () => {
   );
   expect(both.map((r) => r.exitCode)).toEqual([0, 0]);
   expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toMatchObject({
-    deviceCode: deviceCodeOf(1),
     interval: 15,
+    data: { deviceCode: deviceCodeOf(1) },
   });
 });
 
@@ -613,7 +614,8 @@ const loginStoringOnNextSleep = (home: string, time: ReturnType<typeof fakeClock
           accessToken: "secret-access-other",
           id: "other-set",
           afterRejection: false,
-          endpoints: PROD_ENDPOINTS,
+          server: PROD,
+          data: PROD_ENDPOINTS,
         });
         await rm(lock);
       }
@@ -772,14 +774,13 @@ test.each(["authorization_pending", "slow_down", "expired_token"] as const)(
       clock: time.clock,
     });
     provider.answerPolls(answer);
-    const other = {
+    const other = deviceFile({
       deviceCode: "secret-other-device-code",
       userCode: "OTHER-1",
       verificationUri: VERIFICATION_URI,
       expiresAt: time.clock.now() + 900_000,
       interval: 5,
-      endpoints: PROD_ENDPOINTS,
-    };
+    });
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const response = await provider.fetch(input, init);
       if (urlOf(input) === TOKEN_ENDPOINT) {

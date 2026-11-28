@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, test } from "vitest";
 
+import type { TokenSet } from "../../src/auth/grant.ts";
 import {
   LOCK_POLL_MS,
   LOCK_STALE_MS,
@@ -25,10 +26,19 @@ import {
   type LockStep,
   withLock,
 } from "../../src/auth/lock.ts";
-import { openStore, type TokenSet } from "../../src/auth/store.ts";
+import type { Rfc8628Endpoints } from "../../src/auth/rfc8628.ts";
+import { openStore } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
-import { authDir, cli, EPOCH_MS, fakeClock, PROD, PROD_ENDPOINTS, scratch } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  EPOCH_MS,
+  fakeClock,
+  PROD_ENDPOINTS,
+  prodStoreAt,
+  scratch,
+} from "./fixture.ts";
 
 // Stale locks, the takeover guard and file modes cannot be staged reliably through oauth(), so these lines test the lock and the store at their own seams.
 
@@ -95,13 +105,9 @@ const steppedClock = () => {
 };
 
 const storeIn = (dir: string) =>
-  openStore(
-    { dir, origin: PROD },
-    { unreadable, busy },
-    { clock: fakeClock().clock, signal: never },
-  );
+  openStore(prodStoreAt(dir), { unreadable, busy }, { clock: fakeClock().clock, signal: never });
 
-const writeTokens = (dir: string, set: TokenSet): Promise<void> =>
+const writeTokens = (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> =>
   storeIn(dir).locked((writer) => writer.writeTokens(set));
 
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
@@ -131,7 +137,7 @@ testWithFileModes(
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      data: PROD_ENDPOINTS,
     });
     expect(await modeOf(authDir(fresh))).toBe(0o700);
     expect(await modeOf(join(authDir(fresh), "tokens.json"))).toBe(0o600);
@@ -143,7 +149,7 @@ testWithFileModes(
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      data: PROD_ENDPOINTS,
     });
     expect(await modeOf(authDir(loose))).toBe(0o700);
     expect((await cli.run(["token"], { env: { XDG_CONFIG_HOME: loose } })).data).toEqual({
@@ -163,7 +169,7 @@ testWithFileModes(
         accessToken: "a-1",
         id: "set-1",
         afterRejection: false,
-        endpoints: PROD_ENDPOINTS,
+        data: PROD_ENDPOINTS,
       });
     } finally {
       process.umask(before);
@@ -205,7 +211,7 @@ const writeThenLock = async (home: string): Promise<unknown[]> => [
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      data: PROD_ENDPOINTS,
     }),
   ),
   await codeOf(withLock(authDir(home), lockCtx(fakeClock().clock), async () => {})),
@@ -229,7 +235,7 @@ test("concurrent writes each use a temporary name of their own: one whole file i
     accessToken: `access-${i}-${"x".repeat(4096)}`,
     id: "set-1",
     afterRejection: false,
-    endpoints: PROD_ENDPOINTS,
+    data: PROD_ENDPOINTS,
   }));
   await storeIn(authDir(home)).locked(async (writer) => {
     await Promise.all(sets.map((set) => writer.writeTokens(set)));
@@ -249,7 +255,7 @@ test.runIf(process.platform === "win32")(
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      data: PROD_ENDPOINTS,
     };
     await writeTokens(authDir(home), set);
     const held = await open(join(authDir(home), "tokens.json"), "r");
@@ -273,7 +279,7 @@ test("a write whose rename fails leaves no temporary file behind", async () => {
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
-      endpoints: PROD_ENDPOINTS,
+      data: PROD_ENDPOINTS,
     }),
   ).rejects.toThrow();
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
@@ -505,7 +511,7 @@ test("the store writes and clears a token set or device flow only inside locked"
   store.writeDevice;
   // @ts-expect-error clearing exists only on what locked hands its work
   store.clearDevice;
-  const set = { accessToken: "a-1", id: "set-1", afterRejection: false, endpoints: PROD_ENDPOINTS };
+  const set = { accessToken: "a-1", id: "set-1", afterRejection: false, data: PROD_ENDPOINTS };
   await store.locked((writer) => writer.writeTokens(set));
   expect(await store.tokens()).toEqual(set);
   await store.locked((writer) => writer.clearTokens());
@@ -515,7 +521,7 @@ test("the store writes and clears a token set or device flow only inside locked"
 test("a writer kept past its locked work refuses to write or clear", async () => {
   const store = storeIn(authDir(await scratch()));
   const kept = await store.locked(async (writer) => writer);
-  const set = { accessToken: "a-1", id: "set-1", afterRejection: false, endpoints: PROD_ENDPOINTS };
+  const set = { accessToken: "a-1", id: "set-1", afterRejection: false, data: PROD_ENDPOINTS };
   await expect(kept.writeTokens(set)).rejects.toThrow(/lock/);
   await expect(kept.clearDevice()).rejects.toThrow(/lock/);
   expect(await store.tokens()).toBeNull();
