@@ -14,7 +14,7 @@ import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
 import type { Outcome, SignalName } from "./output.ts";
-import type { Resource, ResourceContext } from "./resource.ts";
+import type { Effect, Resource, ResourceContext } from "./resource.ts";
 
 /** The resources a call creates: those its command uses, except replaced ones and those only they use. */
 export function activeResources(
@@ -50,6 +50,8 @@ export interface ScopeOptions {
   readonly replaced: ReadonlyMap<Resource, unknown>;
   /** Each declaration's parsed variables. */
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
+  readonly input: EnvValues;
+  readonly effect: Effect;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
@@ -216,6 +218,12 @@ export async function inScope(
           ...valuesOf(resource.uses),
           ...shared,
           env: (resource.env && options.env.get(resource.env)) ?? {},
+          input: Object.fromEntries(
+            Object.keys(resource.input?.shape ?? {}).flatMap((key) =>
+              Object.hasOwn(options.input, key) ? [[key, options.input[key]]] : [],
+            ),
+          ),
+          effect: options.effect,
         }),
       );
       if (resource.dispose) options.deadline.track(creating);

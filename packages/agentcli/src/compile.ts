@@ -20,6 +20,7 @@ import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
 import {
   type DisposeContext,
+  type Effect,
   RESERVED_KEYS,
   type Resource,
   type ResourceContext,
@@ -135,13 +136,12 @@ export type Shape = ReadShape | ListRunShape | ReadJobShape | WriteShape | Write
 /** The field the framework adds to a Job Command's input: how long the call waits for the job. */
 export const WAIT = "wait";
 
-/** An input field, and whether the framework adds it, as `list` adds `limit` and `cursor`. */
+/** An input field, and who adds it: the command's author, the framework, as `list` adds `limit` and `cursor`, or a resource the command uses. */
 export interface InputField extends FieldSpec {
-  readonly owner: "author" | "framework";
+  readonly owner: "author" | "framework" | "resource";
 }
 
-/** A command with everything the framework adds to it, read by every other module. */
-export type Effect = "read" | "write" | "destructive";
+export type { Effect } from "./resource.ts";
 
 /** The field the framework adds to a destructive command's input, repeating its Target. */
 export const CONFIRM = "confirm";
@@ -164,8 +164,9 @@ export interface CompiledResource {
   /** The `uses` key that first reached it, naming it in logs. */
   readonly name: string;
   readonly env: z.ZodObject | undefined;
+  readonly input: z.ZodObject | undefined;
   readonly uses: readonly Used[];
-  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues>) => unknown;
+  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues, EnvValues>) => unknown;
   readonly dispose: ((value: unknown, ctx: DisposeContext) => unknown) | undefined;
 }
 
@@ -398,11 +399,39 @@ function confirmed(input: z.ZodObject, target: string): z.ZodObject {
   });
 }
 
-function inputFields(own: z.ZodObject, called: z.ZodObject): InputField[] {
-  return fieldsFrom(called).map((field) => ({
-    ...field,
-    owner: Object.hasOwn(own.shape, field.key) ? "author" : "framework",
-  }));
+function inputFields(
+  own: z.ZodObject,
+  called: z.ZodObject,
+  added: ReadonlySet<string>,
+): InputField[] {
+  const ownerOf = (key: string): InputField["owner"] => {
+    if (Object.hasOwn(own.shape, key)) return "author";
+    return added.has(key) ? "resource" : "framework";
+  };
+  return fieldsFrom(called).map((field) => ({ ...field, owner: ownerOf(field.key) }));
+}
+
+function resourceInput(
+  resources: readonly CompiledResource[],
+  input: z.ZodObject,
+): { readonly shape: z.ZodRawShape; readonly issues: readonly string[] } {
+  const owners = new Map<string, string[]>();
+  const shape: Record<string, z.ZodType> = {};
+  for (const { input: added, name } of resources) {
+    for (const [key, schema] of Object.entries<z.ZodType>(added?.shape ?? {})) {
+      owners.set(key, [...(owners.get(key) ?? []), `resource "${name}"`]);
+      shape[key] = schema;
+    }
+  }
+  const issues = [...owners].flatMap(([key, by]) => {
+    if (by.length > 1) {
+      return [`Input field "${key}" is added by both ${by.join(" and ")}; rename one.`];
+    }
+    return Object.hasOwn(input.shape, key)
+      ? [`Input field "${key}" is added by ${by.join("")}; remove it from input.`]
+      : [];
+  });
+  return { shape, issues };
 }
 
 function confirmOf(definition: Command, fields: readonly InputField[]): Confirm | undefined {
@@ -495,6 +524,7 @@ function joinResources(used: readonly Used[]): Joined {
         resource,
         name,
         env: resource.env,
+        input: resource.input,
         uses: own.used,
         create: (ctx) => resource.create(ctx),
         dispose: resource.dispose && ((value, ctx) => resource.dispose?.(value, ctx)),
@@ -581,12 +611,15 @@ function compile(
     ...errorIssues,
   ];
   if (issues.length) return { ok: false, issues };
-  const { shape, input } = shapeOf(definition, job, status);
+  const { shape, input: ownInput } = shapeOf(definition, job, status);
+  const added = resourceInput(joined.resources, ownInput);
+  if (added.issues.length) return { ok: false, issues: added.issues };
+  const input = ownInput.extend(added.shape);
   const ownEnv = [...(definition.env ? [definition.env] : []), ...(status?.ownEnv ?? [])];
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
-  const fields = inputFields(definition.input, input);
+  const fields = inputFields(definition.input, input, new Set(Object.keys(added.shape)));
   return {
     ok: true,
     compiled: {

@@ -166,6 +166,21 @@ const without = (
 ): Readonly<Record<string, unknown>> =>
   Object.fromEntries(Object.entries(values).filter(([each]) => each !== key));
 
+const resourceKeys = (command: Compiled): ReadonlySet<string> =>
+  new Set(command.fields.flatMap((field) => (field.owner === "resource" ? [field.key] : [])));
+
+function splitResourceInput(
+  command: Compiled,
+  values: Readonly<Record<string, unknown>>,
+): { readonly own: Record<string, unknown>; readonly resources: Record<string, unknown> } {
+  const keys = resourceKeys(command);
+  const entries = Object.entries(values);
+  return {
+    own: Object.fromEntries(entries.filter(([key]) => !keys.has(key))),
+    resources: Object.fromEntries(entries.filter(([key]) => keys.has(key))),
+  };
+}
+
 /** The parsed input of a List Command, which its Compiled input gives `limit` and maybe `cursor`. */
 function listInput(input: z.output<z.ZodObject>): z.output<z.ZodObject> & ListInput {
   const { limit, cursor } = input;
@@ -311,12 +326,17 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
     command: [cliName, ...status.path].join(" "),
     input: resumed.input,
   });
-  const given = without(resumed.input, WAIT);
+  const carriedFlags = Object.fromEntries(
+    Object.entries(splitResourceInput(call.command, call.given).resources).filter(([key]) =>
+      resourceKeys(status).has(key),
+    ),
+  );
+  const given = { ...carriedFlags, ...without(resumed.input, WAIT) };
   const line = lineOf(handBack(status, given, { kind: "resume", by: label }, call.carried));
   call.runtime.started({ kind: "line", line });
   return follow(call, {
     status,
-    input: splitWait(status.input.parse(given)).rest,
+    input: splitResourceInput(status, splitWait(status.input.parse(given)).rest).own,
     waitS,
     line,
   });
@@ -390,10 +410,11 @@ async function invoke(
   const paths = options.fields === undefined ? undefined : pathsOf(options.fields);
   // A dry run prints the changes, which no schema describes.
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
-  const { given, parsed: input } = await beforeSignal(
+  const { given, parsed: parsedInput } = await beforeSignal(
     inputOf(command, parsed, label, runtime.readStdin),
     runtime.signal,
   );
+  const { own: input, resources: resourceInput } = splitResourceInput(command, parsedInput);
   const carried: Carried = {
     cliName: runtime.cli.name,
     fields: paths?.join(","),
@@ -435,6 +456,8 @@ async function invoke(
       resources,
       replaced: runtime.replaced,
       env,
+      input: resourceInput,
+      effect: command.effect,
       shared: {
         log: runtime.log,
         fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),

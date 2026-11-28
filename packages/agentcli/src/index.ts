@@ -34,6 +34,7 @@ export type { OnRunEnd, RunEnd, RunEndContext, RunEndOutcome } from "./run-end.t
 export { AgentcliFields, DOCS_ENTRY, isShipped, normalizePackagePath } from "./package.ts";
 export type {
   DisposeContext,
+  Effect,
   EnvOf,
   Replacement,
   Resource,

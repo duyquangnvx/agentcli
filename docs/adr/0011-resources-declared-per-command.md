@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0027
 ---
+
+Amended by [ADR 0027](0027-one-token-set-per-account.md): a Resource may declare `input`, whose fields join each command that uses it as flags, as its `env` does.
 
 # Resources are declared by the commands that use them
 
