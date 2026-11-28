@@ -612,46 +612,30 @@ const tlsDeadline = ["--timeout-ms", String(TLS_HANDSHAKE_DEADLINE_MS)];
 const NOT_SECURE_HINT =
   "Re-running is safe but fails the same way until the server's certificate verifies; check the URL, or the CA certificates this machine trusts.";
 
-test("a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE before the request reaches it", async () => {
-  const { server, reached } = await untrusted();
-  let origin = "";
-  const r = await listening(server, "https", (at) => {
-    origin = at;
-    return sendTo.run(["send", "POST", `${at}/me/feed`, ...tlsDeadline]);
-  });
-  expect(r.exitCode).toBe(1);
-  expect(r.error).toMatchObject({
-    code: "CONNECTION_NOT_SECURE",
-    retryable: false,
-    message: `POST ${origin}/me/feed failed: the connection could not be secured.`,
-    hint: NOT_SECURE_HINT,
-  });
-  expect(reached()).toBe(0);
-});
-
-const redirectingToUntrusted: typeof fetch = async (_input, init) => {
-  if (init?.redirect === "manual") {
-    return new Response(null, { status: 307, headers: { location: "https://untrusted.test/" } });
-  }
-  throw new TypeError("fetch failed", {
-    cause: Object.assign(new Error("self-signed certificate"), {
-      code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-    }),
-  });
-};
+test(
+  "a server whose certificate fails verification fails exit 1 CONNECTION_NOT_SECURE before the request reaches it",
+  async () => {
+    const { server, reached } = await untrusted();
+    let origin = "";
+    const r = await listening(server, "https", (at) => {
+      origin = at;
+      return sendTo.run(["send", "POST", `${at}/me/feed`, ...tlsDeadline]);
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.error).toMatchObject({
+      code: "CONNECTION_NOT_SECURE",
+      retryable: false,
+      message: `POST ${origin}/me/feed failed: the connection could not be secured.`,
+      hint: NOT_SECURE_HINT,
+    });
+    expect(reached()).toBe(0);
+  },
+  REAL_TLS_TEST_MS,
+);
 
 test.each(["PUT", "DELETE"])(
   "a %s redirected to a server whose certificate fails verification fails CONNECTION_NOT_SECURE without saying nothing was sent",
   async (method) => {
-    const r = await cli.run(["send", method, "/me/feed"], { fetch: redirectingToUntrusted });
-    expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
-    expect(r.error?.message).not.toMatch(/could not be sent/);
-  },
-);
-
-test(
-  "a PUT redirected to a real server whose certificate fails verification fails CONNECTION_NOT_SECURE before reaching it",
-  async () => {
     const { server, reached } = await untrusted();
     let first = 0;
     const r = await listening(server, "https", (secure) =>
@@ -660,12 +644,13 @@ test(
           first += 1;
           response.writeHead(307, { location: `${secure}/moved` }).end();
         },
-        (origin) => sendTo.run(["send", "PUT", `${origin}/me/feed`, ...tlsDeadline]),
+        (origin) => sendTo.run(["send", method, `${origin}/me/feed`, ...tlsDeadline]),
       ),
     );
     expect(first).toBe(1);
     expect(reached()).toBe(0);
     expect(r.error).toMatchObject({ code: "CONNECTION_NOT_SECURE", hint: NOT_SECURE_HINT });
+    expect(r.error?.message).not.toMatch(/could not be sent/);
   },
   REAL_TLS_TEST_MS,
 );
@@ -693,7 +678,7 @@ test("a POST to a server that does not speak TLS fails UNANSWERED, as any OpenSS
   expect(r.error?.code).toBe("UNANSWERED");
 });
 
-test.each(["POST", "GET"])(
+test.each(["POST", "GET", "PUT", "DELETE"])(
   "a certificate that fails verification, which can only fail the handshake, makes a %s fail CONNECTION_NOT_SECURE",
   async (method) => {
     const r = await cli.run(["send", method, "/me/feed"], {
