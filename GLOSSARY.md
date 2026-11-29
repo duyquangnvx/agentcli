@@ -84,6 +84,10 @@ _Avoid_: failed request, lost request
 The person who installs, upgrades and configures a CLI on a machine, as opposed to the agent that calls it.
 _Avoid_: admin, user
 
+**Env File**:
+The file in a CLI's config folder where the Operator writes declared variables once, so they need not be exported into every session. A variable set in the environment wins over the Env File.
+_Avoid_: dotenv, config file, .env
+
 **Eval Task**:
 A prompt given to a real agent, the store it starts from, and the rule that says whether the agent's result passed, so that a design choice is settled by how agents behave.
 _Avoid_: test case, benchmark, scenario

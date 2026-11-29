@@ -21,6 +21,7 @@ export type {
 } from "./command.ts";
 export { defineCommand } from "./command.ts";
 export type { EnvSource } from "./config-dir.ts";
+export type { EnvOrigin } from "./env.ts";
 export { ConfigDirEnv, configDir } from "./config-dir.ts";
 export type { CliErrorOptions, ErrorCodeDef, ErrorCodes } from "./errors.ts";
 export { CliError, cliTooOld } from "./errors.ts";

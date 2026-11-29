@@ -10,6 +10,7 @@ import {
   type Used,
 } from "./compile.ts";
 import { type CallDeadline, type Grace, signalOf } from "./deadline.ts";
+import type { EnvOrigin } from "./env.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
@@ -52,6 +53,7 @@ export interface ScopeOptions {
   readonly replaced: ReadonlyMap<Resource, unknown>;
   /** Each declaration's parsed variables. */
   readonly env: ReadonlyMap<z.ZodObject, EnvValues>;
+  readonly envFrom: (name: string) => EnvOrigin | undefined;
   readonly input: EnvValues;
   readonly effect: Effect;
   readonly surroundings: CallSurroundings;
@@ -218,6 +220,14 @@ export async function inScope(
           ...valuesOf(resource.uses),
           ...shared,
           env: (resource.env && options.env.get(resource.env)) ?? {},
+          envFrom: (name) => {
+            if (!Object.hasOwn(resource.env?.shape ?? {}, name)) {
+              throw new Error(
+                `envFrom: expected a variable the Resource declares in env (${Object.keys(resource.env?.shape ?? {}).join(", ") || "none"}), got ${name}.`,
+              );
+            }
+            return options.envFrom(name);
+          },
           input: Object.fromEntries(
             Object.keys(resource.input?.shape ?? {}).flatMap((key) =>
               Object.hasOwn(options.input, key) ? [[key, options.input[key]]] : [],

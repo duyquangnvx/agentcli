@@ -3,7 +3,16 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { authDir, cli, plans, scratch, storeTokens, TOKEN_ENV } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  plans,
+  PROD,
+  scratch,
+  SERVER_ENV,
+  storeTokens,
+  TOKEN_ENV,
+} from "./fixture.ts";
 
 test("with tokenEnv set, ctx.auth.token() returns it, also when it is set only in the env file", async () => {
   const home = await scratch();
@@ -108,4 +117,68 @@ test("an empty tokenEnv in the environment falls through to the env file, and wi
     envFile,
   });
   expect(fromStore.data).toEqual({ token: "stored-1" });
+});
+
+const STAGING = "https://id.staging.example.com";
+
+test("with the server set in the environment, a token only in the env file is ignored, and AUTH_REQUIRED says why", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${TOKEN_ENV}=pat-file\n`);
+  const r = await cli.run(["token"], {
+    env: { XDG_CONFIG_HOME: home, [SERVER_ENV]: STAGING },
+    envFile,
+  });
+  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect(r.error?.hint).toBe(
+    `${TOKEN_ENV} in ${envFile} was ignored because ${SERVER_ENV} is set in the environment; set ${TOKEN_ENV} in the environment too, or sign in. Run: acme auth login`,
+  );
+});
+
+test("a token in the env file is still used when the environment sets the server to the env file's value", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${SERVER_ENV}=${STAGING}\n${TOKEN_ENV}=pat-file\n`);
+  const r = await cli.run(["token"], {
+    env: { XDG_CONFIG_HOME: home, [SERVER_ENV]: STAGING },
+    envFile,
+  });
+  expect(r.data).toEqual({ token: "pat-file" });
+});
+
+test("a token set in the environment is used with the server from the env file", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${SERVER_ENV}=${STAGING}\n`);
+  const r = await cli.run(["token"], {
+    env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-shell" },
+    envFile,
+  });
+  expect(r.data).toEqual({ token: "pat-shell" });
+});
+
+test("status reports on the store when the env file's token is ignored for the environment's server", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${TOKEN_ENV}=pat-file\n`);
+  const r = await cli.run(["auth", "status"], {
+    env: { XDG_CONFIG_HOME: home, [SERVER_ENV]: STAGING },
+    envFile,
+  });
+  expect(r.data).toEqual({ signedIn: false, server: STAGING });
+});
+
+test("with the env file's token ignored, auth uses the store of the server the environment picks", async () => {
+  const home = await scratch();
+  const envFile = join(home, "env");
+  await writeFile(envFile, `${TOKEN_ENV}=pat-file\n`);
+  await storeTokens(home, { accessToken: "stored-1", id: "set-1", afterRejection: false });
+  const run = (argv: readonly string[]) =>
+    cli.run(argv, { env: { XDG_CONFIG_HOME: home, [SERVER_ENV]: PROD }, envFile });
+  expect((await run(["token"])).data).toEqual({ token: "stored-1" });
+  expect((await run(["auth", "status"])).data).toMatchObject({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+  });
 });
