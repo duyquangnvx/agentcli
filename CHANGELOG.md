@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.8.0 (2026-11-29)
+
 ### Added
 
 - A Resource's `create` gets `ctx.envFrom(name)`, which says where one of the variables it declares in `env` comes from: `{ from: "environment", matchesFile }`, `matchesFile` true when the env file holds the same value, `{ from: "env-file", path }`, or `undefined` when it is not set. A name the Resource does not declare throws. The main entry exports the `EnvOrigin` type. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md).
