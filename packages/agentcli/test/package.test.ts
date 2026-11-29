@@ -43,6 +43,7 @@ test("ctx.cli names the CLI, its version and package name from package.json, its
     version: "2.3.4",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: join(dir, "docs"),
     changelog: null,
   });
@@ -74,6 +75,7 @@ test("ctx.cli of a CLI given a version has no package folder and no docs", async
     version: "1.0.0",
     packageName: null,
     packageDir: null,
+    registry: null,
     docs: null,
     changelog: null,
   });
@@ -90,6 +92,7 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
     version: "1.0.0",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: null,
     changelog: null,
   });
@@ -102,6 +105,31 @@ test("ctx.cli of a package whose manifest names no package has no package name",
   const { data } = await cli.run(["about"]);
 
   expect(data).toMatchObject({ packageName: null });
+});
+
+test("ctx.cli's registry is publishConfig.registry, unless createCli names one", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", publishConfig: { registry: "https://npm.acme.dev/" } },
+  });
+  const read = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const given = createCli({
+    name: "acme",
+    packageDir: dir,
+    registry: "https://mirror.acme.dev/",
+    commands: { about },
+  });
+  const versioned = createCli({
+    name: "acme",
+    version: "1.0.0",
+    registry: "https://mirror.acme.dev/",
+    commands: { about },
+  });
+
+  expect((await read.run(["about"])).data).toMatchObject({ registry: "https://npm.acme.dev/" });
+  expect((await given.run(["about"])).data).toMatchObject({ registry: "https://mirror.acme.dev/" });
+  expect((await versioned.run(["about"])).data).toMatchObject({
+    registry: "https://mirror.acme.dev/",
+  });
 });
 
 test("--version prints the version package.json declares, with no docs or changelog when none is declared", async () => {
@@ -274,6 +302,7 @@ test.each([
     version: "1.0.0",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: join(dir, "docs"),
     changelog: null,
   });

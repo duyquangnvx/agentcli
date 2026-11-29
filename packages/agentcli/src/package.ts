@@ -13,6 +13,7 @@ export interface CliInfo {
   readonly packageName: string | null;
   /** The package root, absolute, or null when `createCli` was given a `version` instead. */
   readonly packageDir: string | null;
+  readonly registry: string | null;
   /** The declared docs folder, absolute, or null when none is declared. */
   readonly docs: string | null;
   /** The declared changelog, absolute, or null when none is declared. */
@@ -46,6 +47,7 @@ const Manifest = z.object({
   name: z.string().min(1).optional(),
   version: z.string().min(1),
   files: z.array(z.string()).optional(),
+  publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
   agentcli: AgentcliFields.optional(),
 });
 
@@ -193,8 +195,12 @@ function checkChangelog(
   return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
 }
 
-/** Reads `name`, `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files. */
-export function readPackage(name: string, givenDir: string): CliPackage {
+/** Reads `name`, `version`, `publishConfig.registry`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files; a given `registry` wins over `publishConfig.registry`. */
+export function readPackage(
+  name: string,
+  givenDir: string,
+  registry: string | undefined,
+): CliPackage {
   const packageDir = resolve(givenDir);
   const path = join(packageDir, "package.json");
   const file = parseFile(path);
@@ -206,7 +212,7 @@ export function readPackage(name: string, givenDir: string): CliPackage {
       issues: parsed.error.issues.map((issue) => `${path}: ${issueLine(issue)}`),
     };
   }
-  const { name: packageName = null, version, files, agentcli = {} } = parsed.data;
+  const { name: packageName = null, version, files, publishConfig, agentcli = {} } = parsed.data;
   const docs = agentcli.docs === undefined ? null : checkDocs(packageDir, files, agentcli.docs);
   const changelog =
     agentcli.changelog === undefined ? null : checkChangelog(packageDir, files, agentcli.changelog);
@@ -217,6 +223,7 @@ export function readPackage(name: string, givenDir: string): CliPackage {
     version,
     packageName,
     packageDir,
+    registry: registry ?? publishConfig?.registry ?? null,
     docs: docs?.path ?? null,
     changelog: changelog?.path ?? null,
   };

@@ -47,7 +47,7 @@ export const cli = createCli({
 - **`agentcli.skills`**: a list of Skill folders, each inside the package. Each folder holds a `SKILL.md` that is a regular file, not a symlink, because npm does not pack symlinks. Each folder must be shipped by `files`. No two folder names may match ignoring case.
 - **`agentcli.docs`**: the CLI's [docs folder](create-cli.md#the-docs-folder), which `--version` names and the [Skill Header](#skillheaderof) sends agents to.
 - **`agentcli.changelog`**: optional, the CLI's [changelog](create-cli.md#the-changelog), which `--version` and `update` name and the Skill Header lets agents read.
-- **`publishConfig.registry`**: optional, the registry `setup` installs from. Without it, npm uses its configured registry. For a scoped package the Setup Line passes `--@scope:registry=<url>`, otherwise `--registry=<url>`.
+- **`publishConfig.registry`**: optional, the registry `setup` and `update` install from, unless [`createCli`'s `registry`](create-cli.md#config) names another. Without either, npm uses its configured registry. For a scoped package the Setup Line passes `--@scope:registry=<url>`, otherwise `--registry=<url>`.
 
 ## setup
 
@@ -94,7 +94,6 @@ A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>
 
 ## Options
 
-- **`registry`**: install from this registry instead of `publishConfig.registry`.
 - **`links`**: the folders that get a link to each Skill's copy, each absolute or starting with `~/`. This replaces the default Claude Code folder. Any other path makes `globalSetup` throw.
 
 ## Other exports

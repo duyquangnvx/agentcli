@@ -8,6 +8,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - A Resource's `create` gets `ctx.envFrom(name)`, which says where one of the variables it declares in `env` comes from: `{ from: "environment", matchesFile }`, `matchesFile` true when the env file holds the same value, `{ from: "env-file", path }`, or `undefined` when it is not set. A name the Resource does not declare throws. The main entry exports the `EnvOrigin` type. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md).
 
+### Changed
+
+- **Breaking:** the registry a CLI installs from moves from `globalSetup({ registry })` to `createCli({ registry })`, and `ctx.cli.registry` holds it, else `publishConfig.registry`, else `null`. `setup`, `update` and `cliTooOld()` all read it there, so `CLI_TOO_OLD`'s hint now installs a package published to its own registry, such as `npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest` for a scoped package, or with `--registry=<url>` for an unscoped one. `cliTooOld()` takes `registry` with the rest of `ctx.cli`. To upgrade, move `registry` from `globalSetup({ registry })` to `createCli({ registry })`; a CLI that passes `cliTooOld()` an object of its own adds `registry`. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#config).
+
 ### Fixed
 
 - `/auth` no longer sends a `tokenEnv` token set only in the env file when the environment sets one of `oauth({ env })`'s variables to a value other than the env file's, since that token belongs to the env file's server. Commands using `auth` use the store instead, `status` reports on the store, and every `AUTH_REQUIRED` hint says the token was ignored and why. A token set in the environment is still always used. See [ADR 0031](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0031-the-env-file-token-follows-its-server.md).

@@ -42,7 +42,6 @@ const Installed = z.object({
 });
 
 export interface SetupOptions {
-  readonly registry?: string | undefined;
   readonly links?: readonly string[] | undefined;
 }
 
@@ -55,8 +54,8 @@ const runningDir = (cli: CliInfo): string => {
   return cli.packageDir;
 };
 
-const runningPackage = (cli: CliInfo, registry: string | undefined): Package =>
-  readPackage(runningDir(cli), registry);
+const runningPackage = (cli: CliInfo): Package =>
+  readPackage(runningDir(cli), cli.registry ?? undefined);
 
 interface InstallContext {
   readonly npm: NpmRun;
@@ -113,7 +112,7 @@ const SetUp = Installed.extend({
   skills: SkillChanges.describe("The Skills setup adds, adopts, replaces, removes and keeps"),
 });
 
-export function setupCommand({ registry, links }: SetupOptions): Command {
+export function setupCommand({ links }: SetupOptions): Command {
   return defineCommand({
     description:
       "Install the latest version of this CLI globally, from its registry, and sync the Skills it declares.",
@@ -124,7 +123,7 @@ export function setupCommand({ registry, links }: SetupOptions): Command {
     errors: SETUP_ERRORS,
     uses: { npm },
     plan: async (_input, ctx) => {
-      const pkg = runningPackage(ctx.cli, registry);
+      const pkg = runningPackage(ctx.cli);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const target = once(async () => ({
         latest: await calls.latestVersion(),
@@ -200,7 +199,7 @@ const runningOrRegistrySkills =
       : await registrySkills(calls, target.package, target.latest),
   });
 
-export function updateCommand({ registry, links }: SetupOptions): Command {
+export function updateCommand({ links }: SetupOptions): Command {
   return defineCommand({
     description: "Upgrade this global install to its latest version.",
     effect: "write",
@@ -210,7 +209,7 @@ export function updateCommand({ registry, links }: SetupOptions): Command {
     errors: { ...SETUP_ERRORS, ...UPDATE_ONLY_ERRORS },
     uses: { npm },
     plan: async (_input, ctx) => {
-      const pkg = runningPackage(ctx.cli, registry);
+      const pkg = runningPackage(ctx.cli);
       const running = parseVersion(pkg.version);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const prefix = await calls.globalPrefix();
