@@ -341,10 +341,9 @@ export const accountAt = <F, T>(at: StoreAt<F, T>, key: string): AccountAt<F, T>
   accountKey: key,
 });
 
-/** An Account signed in on a server, with when its stored access token expires. */
-export interface StoredAccount extends Account {
-  readonly expiresAt?: number | undefined;
-}
+/** An Account with a stored sign-in on a server, with when its stored access token expires and where its refresh token is, if it has one. */
+export interface StoredAccount
+  extends Account, Pick<StoredSet<unknown>, "expiresAt" | "refreshToken"> {}
 
 const byKey = (a: Account, b: Account): number => {
   if (a.key === b.key) return 0;
@@ -380,8 +379,12 @@ export function listAccounts<F, T>(at: StoreAt<F, T>, busy: () => CliError): Pro
       if (file.kind === "absent") continue;
       const account = file.kind === "found" ? file.value.account : undefined;
       if (account === undefined || accountFolder(account.key) !== name) return { kind: "damaged" };
-      const { expiresAt } = file.kind === "found" ? file.value : {};
-      accounts.push({ ...account, ...(expiresAt === undefined ? {} : { expiresAt }) });
+      const { expiresAt, refreshToken } = file.kind === "found" ? file.value : {};
+      accounts.push({
+        ...account,
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+        ...(refreshToken === undefined ? {} : { refreshToken }),
+      });
     }
     return { kind: "read", accounts: accounts.toSorted(byKey) };
   });

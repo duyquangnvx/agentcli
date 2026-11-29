@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
 import type { Account } from "./account.ts";
+import { isSignedIn } from "./auth.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
 import {
   checkGrant,
@@ -176,8 +177,11 @@ export function loginCommand<F, T>({
     );
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
-    const isSignedIn = async (): Promise<boolean> =>
-      identify === undefined && (await tokenStore.tokens()) !== null;
+    const storeSignedIn = async (): Promise<boolean> => {
+      if (identify !== undefined) return false;
+      const stored = await tokenStore.tokens();
+      return stored !== null && isSignedIn(stored, ctx.clock.now());
+    };
     const accountStore = (account: Account) =>
       openAccountStore(
         ctx.server.store,
@@ -198,7 +202,7 @@ export function loginCommand<F, T>({
       identify,
       expired,
       open,
-      isSignedIn,
+      isSignedIn: storeSignedIn,
       accountStore,
     };
   };

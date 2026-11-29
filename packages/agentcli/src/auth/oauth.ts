@@ -17,7 +17,7 @@ import {
   NAME_AN_ACCOUNT,
   signedInAs,
 } from "./account.ts";
-import { type Auth, storedAuth } from "./auth.ts";
+import { type Auth, isSignedIn, storedAuth } from "./auth.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
 import { type Grant, providerCall } from "./grant.ts";
@@ -78,7 +78,16 @@ const ExpiresAtField = z
   .describe("When the stored access token expires, as ISO 8601");
 
 const Status = z.discriminatedUnion("signedIn", [
-  z.object({ signedIn: z.literal(false), server: ServerField }),
+  z.object({
+    signedIn: z.literal(false),
+    server: ServerField,
+    expiredAt: z
+      .string()
+      .optional()
+      .describe(
+        "When the stored access token expired, as ISO 8601, for a sign-in that has no refresh token; absent when never signed in",
+      ),
+  }),
   z.object({
     signedIn: z.literal(true),
     server: ServerField,
@@ -90,7 +99,9 @@ const Status = z.discriminatedUnion("signedIn", [
 const AccountsStatus = z.discriminatedUnion("source", [
   z.object({ signedIn: z.literal(true), server: ServerField, source: z.literal("env") }),
   z.object({
-    signedIn: z.boolean().describe("Whether any Account is signed in"),
+    signedIn: z
+      .boolean()
+      .describe("Whether any Account is signed in, its access token unexpired or refreshable"),
     server: ServerField,
     source: z.literal("store"),
     accounts: z
@@ -99,9 +110,15 @@ const AccountsStatus = z.discriminatedUnion("source", [
           key: z.string().describe("What --account names it by"),
           label: z.string().describe("What the provider calls it, for a person to read"),
           expiresAt: ExpiresAtField,
+          expired: z
+            .literal(true)
+            .optional()
+            .describe(
+              "Set when the access token expired and no refresh token can renew it: sign in as this Account again",
+            ),
         }),
       )
-      .describe("Every Account signed in to the server, by key"),
+      .describe("Every Account with a stored sign-in on the server, by key"),
   }),
 ]);
 
@@ -345,21 +362,23 @@ export function oauth<E extends z.ZodObject, F, T>({
           if (ctx.envToken.kind === "used") {
             return { signedIn: true, server: origin, source: "env" };
           }
-          const signedIn: readonly StoredAccount[] = await readAccounts(store, {
+          const stored: readonly StoredAccount[] = await readAccounts(store, {
             unreadable: () =>
               ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
                 hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${store.dir} by hand.`,
               }),
             busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
           });
+          const now = ctx.clock.now();
           return {
-            signedIn: signedIn.length > 0,
+            signedIn: stored.some((account) => isSignedIn(account, now)),
             server: origin,
             source: "store",
-            accounts: signedIn.map(({ key, label, expiresAt }) => ({
-              key,
-              label,
-              ...isoOf(expiresAt),
+            accounts: stored.map((account) => ({
+              key: account.key,
+              label: account.label,
+              ...isoOf(account.expiresAt),
+              ...(isSignedIn(account, now) ? {} : { expired: true }),
             })),
           };
         },
@@ -386,7 +405,15 @@ export function oauth<E extends z.ZodObject, F, T>({
           });
           const stored = await store.tokens();
           if (stored === null) return { signedIn: false, server: origin };
-          return { signedIn: true, server: origin, source: "store", ...isoOf(stored.expiresAt) };
+          const { expiresAt } = stored;
+          if (!isSignedIn(stored, ctx.clock.now()) && expiresAt !== undefined) {
+            return {
+              signedIn: false,
+              server: origin,
+              expiredAt: new Date(expiresAt).toISOString(),
+            };
+          }
+          return { signedIn: true, server: origin, source: "store", ...isoOf(expiresAt) };
         },
       });
 

@@ -13,6 +13,17 @@ import {
 const REFRESH_MARGIN_S = 60;
 const MS_PER_S = 1000;
 
+interface Expiring {
+  readonly expiresAt?: number | undefined;
+  readonly refreshToken?: unknown;
+}
+
+const hasExpired = ({ expiresAt }: Expiring, now: number): boolean =>
+  expiresAt !== undefined && now >= expiresAt;
+
+export const isSignedIn = (set: Expiring, now: number): boolean =>
+  !hasExpired(set, now) || set.refreshToken !== undefined;
+
 // The kernel refuses a POST from plan before sending it: plan may only read (ADR 0001), so a refresh asked for there changes nothing.
 const refusedInPlan = (error: unknown): boolean =>
   error instanceof CliError && error.code === "UNSAFE_METHOD_IN_PLAN";
@@ -78,8 +89,6 @@ export async function storedAuth<F, T>({
   const nearExpiry = (set: Stored): boolean =>
     set.expiresAt !== undefined &&
     clock.now() >= set.expiresAt - marginOf({ ...set, expiresAt: set.expiresAt });
-  const expired = (set: Stored): boolean =>
-    set.expiresAt !== undefined && clock.now() >= set.expiresAt;
 
   /** Clears the set, so that the `login` the error names starts a new flow. */
   const signOut = async (writer: Writer): Promise<CliError> => {
@@ -134,7 +143,7 @@ export async function storedAuth<F, T>({
       const refreshing = await refreshingOf(stored);
       if (refreshing === null) throw await end(writer);
       if (refreshing !== undefined) return renewed(stored, refreshing, writer, end);
-      if (expired(stored)) throw await end(writer);
+      if (hasExpired(stored, clock.now())) throw await end(writer);
       return stored;
     });
 
