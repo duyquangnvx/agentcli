@@ -45,7 +45,7 @@ export interface SetupOptions {
   readonly links?: readonly string[] | undefined;
 }
 
-const READER = "globalSetup's commands";
+const READER = "globalSetup";
 
 interface InstallContext {
   readonly npm: NpmRun;
@@ -203,7 +203,7 @@ export function updateCommand({ links }: SetupOptions): Command {
       const running = parseVersion(pkg.version);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const prefix = await calls.globalPrefix();
-      const packageDir = runningDir(ctx.cli, READER);
+      const { packageDir } = pkg;
       if (!(await isGlobalInstall(packageDir, globalDirOf(prefix, pkg.name)))) {
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }

@@ -14,8 +14,7 @@ import { parseJson } from "../internal/json.ts";
 import { npxLatest, registryFlag } from "../internal/registry.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
-const Manifest = z.object({
-  name: z.string().min(1),
+const InstalledManifest = z.object({
   version: z.string().min(1),
   agentcli: AgentcliFields.optional(),
 });
@@ -51,9 +50,9 @@ const readManifest = (path: string): unknown => {
 
 export function readInstalled(dir: string): InstalledPackage {
   const path = join(dir, "package.json");
-  const parsed = Manifest.safeParse(readManifest(path));
+  const parsed = InstalledManifest.safeParse(readManifest(path));
   if (!parsed.success) {
-    throw new Error(`${path} needs a "name" and a "version": ${z.prettifyError(parsed.error)}`);
+    throw new Error(`${path} needs a "version": ${z.prettifyError(parsed.error)}`);
   }
   const { version, agentcli } = parsed.data;
   return {
@@ -81,14 +80,18 @@ export function runningDir({ name, packageDir }: CliInfo, reader: string): strin
   return packageDir;
 }
 
-export function runningPackage(cli: CliInfo, reader: string): Package {
+export interface RunningPackage extends Package {
+  readonly packageDir: string;
+}
+
+export function runningPackage(cli: CliInfo, reader: string): RunningPackage {
   const packageDir = runningDir(cli, reader);
   if (cli.packageName === null) {
     throw new Error(
       `${reader} installs the CLI by its package name, but ${join(packageDir, "package.json")} declares no "name".`,
     );
   }
-  return packageOf(cli.packageName, cli.version, cli.registry);
+  return { ...packageOf(cli.packageName, cli.version, cli.registry), packageDir };
 }
 
 export const setupLineFor = ({ name, registry }: Package): string =>
@@ -138,7 +141,7 @@ const packagePath = (packageDir: string, path: string): string =>
 /** The Skill Header for `cli`: the Skill asks the installed CLI for its docs folder each time it loads, and gives the Setup Line when the CLI is missing. */
 export function skillHeaderOf({ info }: Cli, options: SkillHeaderOptions = {}): SkillHeader {
   const pkg = runningPackage(info, "skillHeaderOf");
-  const packageDir = runningDir(info, "skillHeaderOf");
+  const { packageDir } = pkg;
   const path = join(packageDir, "package.json");
   const bin = info.name;
   const { name } = pkg;

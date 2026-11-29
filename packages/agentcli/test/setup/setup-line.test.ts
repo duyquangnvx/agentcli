@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, test } from "vitest";
 
 import { type Cli, createCli } from "../../src/index.ts";
@@ -57,4 +60,13 @@ test("the Setup Line installs from the registry createCli names over the one the
 test("a CLI created with a version instead of a package has no Setup Line", () => {
   const cli = createCli({ name: "tool", version: "1.0.0", commands: {} });
   expect(() => setupLineOf(cli)).toThrow(/create "tool" with createCli's packageDir option/);
+});
+
+test("a package that declares no name has no Setup Line, and the error names its package.json", async () => {
+  const packageDir = await scratch();
+  await writeFile(join(packageDir, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  const cli = createCli({ name: "tool", packageDir, commands: {} });
+  expect(() => setupLineOf(cli)).toThrow(
+    `setupLineOf installs the CLI by its package name, but ${join(packageDir, "package.json")} declares no "name".`,
+  );
 });
