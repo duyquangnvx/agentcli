@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.9.0 (2026-11-29)
+
 ### Changed
 
 - **Breaking:** `/auth`'s `--account`, on commands and on `auth logout`, matches an Account's label in any case and either Unicode normalization form, so `--account @NgonTinh` names the Account labelled `@ngontinh`; keys still match exactly. Labels that differ only in case fail `ACCOUNT_AMBIGUOUS`, whose hint is to use the key. A `--account` that names no Account while some are signed in fails the new `ACCOUNT_NOT_FOUND` (exit 2) instead of `AUTH_REQUIRED` (exit 5), with the hint to name one of them or to run `login`; with no Account signed in, it still fails `AUTH_REQUIRED`. `ACCOUNT_NOT_FOUND`, `ACCOUNT_REQUIRED` and `ACCOUNT_AMBIGUOUS` list the Accounts in `details.accounts` as `[{ key, label }]`. To upgrade, a caller that read `AUTH_REQUIRED` as a wrong `--account` reads `ACCOUNT_NOT_FOUND`. See [ADR 0032](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0032-an-account-label-matches-regardless-of-case.md).
