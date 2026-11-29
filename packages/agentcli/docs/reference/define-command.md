@@ -247,7 +247,7 @@ To fail, `throw ctx.fail(code, message, options)`. `code` is typed as one of the
 
 A `usage` failure that has no hint gets the command's usage line as its hint.
 
-To hand the caller the call that helps, put `ctx.commandLine(command, input)` in the hint or the details. `command` is a command of this CLI, named by its definition, and `input` is typed by its input together with the input of the Resources it uses, such as `--account`. It returns the Command Line, checked to parse back to `input`, with the CLI's name first and no global flag. A `destructive` command comes back as its dry run, so no call handed back is ready to delete. An input that does not survive its Command Line, or a command the CLI does not hold, fails the call as `OUTPUT_INVALID`.
+To hand the caller the call that helps, put `ctx.commandLine(command, input)` in the hint or the details. `command` is a command of this CLI, named by its definition, and `input` is typed by its input together with the input of the Resources it uses, such as `--account`. It returns the Command Line, quoted for POSIX sh as [the Contract](contract.md#the-command-line) states, checked to parse back to `input`, with the CLI's name first and no global flag. A `destructive` command comes back as its dry run, so no call handed back is ready to delete. An input that does not survive its Command Line, or a command the CLI does not hold, fails the call as `OUTPUT_INVALID`.
 
 ```ts
 // Illustrative: inside run, where `cities` is another command of this CLI.

@@ -30,6 +30,8 @@ export const OUTPUT_CONTRACT: string =
   "the call that continues the result, as the last line of stderr: the next page, with its cursor, a check on the job, which waits again, " +
   "or the same write, which the caller repeats to go on. " +
   'A --dry-run prints what would change and writes {"dryRun":{"command"}}, the call that makes the change, as the last line of stderr. ' +
+  "Every call handed back in next, dryRun or a hint is quoted for POSIX sh (sh, bash, zsh, Git Bash), not PowerShell or cmd.exe; " +
+  "from another shell, run it under sh or pass the values with --input @file.json. " +
   "A failure prints nothing on stdout; the last line of stderr is " +
   '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
   "That last line is written before the data, so under 2>&1 it comes first. " +

@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- Root `--help` and the [Contract reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/contract.md#the-command-line) state that every call handed back in `next`, `dryRun`, a hint or `ctx.commandLine` is quoted for POSIX sh (sh, bash, zsh, Git Bash), not PowerShell or cmd.exe; from another shell, run it under sh or pass the values with `--input @file.json`. The quoting itself is unchanged. See [ADR 0033](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0033-command-lines-are-posix-sh.md).
+
 ## v0.10.0 (2026-11-29)
 
 ### Added

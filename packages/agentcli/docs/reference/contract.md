@@ -64,6 +64,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 - There are no short flags. `-x` fails as `UNKNOWN_FLAG`. Put a value that starts with a dash after `--`.
 - An unknown command or flag fails with a "did you mean" hint when a close name exists.
 - Every input has exactly one shortest Command Line, and parsing it gives back that input. That is the form the framework uses whenever it hands back a call in `next`, `dryRun` or a hint.
+- A Command Line is POSIX sh words: a word that needs quoting goes in single quotes, and a `'` inside it becomes `'\''`. It runs as printed in sh, bash, zsh and Git Bash, but not in PowerShell or cmd.exe, which quote differently. From another shell, run it under sh, or pass the values with `--input @file.json`.
 
 ## Environment
 

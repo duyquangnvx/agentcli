@@ -296,6 +296,13 @@ test("root help lists the global flags and states the output contract and exit c
   expect(root).not.toMatch(/"ok"/);
 });
 
+test("root help says every call it hands back is quoted for POSIX sh", async () => {
+  const root = await stdoutOf([]);
+  expect(root).toMatch(
+    /Every call handed back in next, dryRun or a hint is quoted for POSIX sh \(sh, bash, zsh, Git Bash\), not PowerShell or cmd\.exe/,
+  );
+});
+
 test("command help lists the global flags the command takes, without --help", async () => {
   const help = await stdoutOf(["add", "--help"]);
   expect(help).toMatch(/Also:\n {2}--schema +Print commands/);
