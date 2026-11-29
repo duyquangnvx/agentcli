@@ -209,10 +209,10 @@ const sendTo = createCli({
       }),
       positionals: ["method", "url"],
       examples: [{ input: { method: "GET", url: "http://localhost/" } }],
-      async run({ idempotent, timeoutMs = DEADLINE_MS, ...input }, ctx) {
+      async run({ idempotent, timeoutMs, ...input }, ctx) {
         const response = await ctx.fetch(input.url, {
           method: input.method,
-          timeoutMs,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
           ...(idempotent === undefined ? {} : { idempotent }),
         });
         return {
@@ -239,7 +239,8 @@ test.each([
       response.writeHead(200, { "content-type": "text/plain" });
       response.write("partial");
     },
-    (origin) => sendTo.run(["send", "POST", `${origin}/stall`]),
+    (origin) =>
+      sendTo.run(["send", "POST", `${origin}/stall`, "--timeout-ms", String(DEADLINE_MS)]),
   );
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("UNANSWERED");
