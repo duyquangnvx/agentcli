@@ -131,7 +131,7 @@ const makeDir = async (dir: string, unavailable: DirFailures["unavailable"]): Pr
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
   } catch (error) {
     const code = errnoOf(error);
-    if (unavailable === undefined || code === undefined || TRANSIENT_ERRORS.has(code)) throw error;
+    if (unavailable === undefined || code === undefined) throw error;
     throw unavailable(code, error);
   }
 };
