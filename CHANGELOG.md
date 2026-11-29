@@ -4,6 +4,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- A Resource's `create` gets `ctx.envFrom(name)`, which says where one of the variables it declares in `env` comes from: `{ from: "environment", matchesFile }`, `matchesFile` true when the env file holds the same value, `{ from: "env-file", path }`, or `undefined` when it is not set. A name the Resource does not declare throws. The main entry exports the `EnvOrigin` type. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md).
+
+### Fixed
+
+- `/auth` no longer sends a `tokenEnv` token set only in the env file when the environment sets one of `oauth({ env })`'s variables to a value other than the env file's, since that token belongs to the env file's server. Commands using `auth` use the store instead, `status` reports on the store, and every `AUTH_REQUIRED` hint says the token was ignored and why. A token set in the environment is still always used. See [ADR 0031](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0031-the-env-file-token-follows-its-server.md).
+
 ## v0.7.1 (2026-11-28)
 
 ### Added
