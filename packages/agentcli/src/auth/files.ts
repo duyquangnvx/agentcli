@@ -120,13 +120,29 @@ export const isStoreDir = async (
   return folder === "folder";
 };
 
+/** The failures `ensureDir` raises: something in the folder's place, or a folder that cannot be made on this machine, for `errno`; without `unavailable`, the `mkdir` error itself. */
+export interface DirFailures {
+  readonly unreadable: () => CliError;
+  readonly unavailable?: ((errno: string, cause: unknown) => CliError) | undefined;
+}
+
+const makeDir = async (dir: string, unavailable: DirFailures["unavailable"]): Promise<void> => {
+  try {
+    await mkdir(dir, { recursive: true, mode: DIR_MODE });
+  } catch (error) {
+    const code = errnoOf(error);
+    if (unavailable === undefined || code === undefined || TRANSIENT_ERRORS.has(code)) throw error;
+    throw unavailable(code, error);
+  }
+};
+
 export const ensureDir = async (
   dir: string,
-  unreadable: () => CliError,
+  { unreadable, unavailable }: DirFailures,
   root?: string,
 ): Promise<void> => {
   if (!(await isStoreDir(dir, unreadable, root))) {
-    await mkdir(dir, { recursive: true, mode: DIR_MODE });
+    await makeDir(dir, unavailable);
     await isStoreDir(dir, unreadable, root);
   }
   await chmod(dir, DIR_MODE);

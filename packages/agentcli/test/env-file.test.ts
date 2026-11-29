@@ -60,6 +60,16 @@ test("a missing env file leaves the environment as it is", async () => {
   });
 });
 
+test("an env file below a regular file is no env file, as when it is missing", async () => {
+  const notAFolder = join(await scratch(), "config");
+  await writeFile(notAFolder, "");
+  const envFile = join(notAFolder, ".env");
+  expect((await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile })).data).toEqual({
+    TOKEN: "t",
+    REGION: "eu",
+  });
+});
+
 test("an unreadable env file fails exit 5 ENV_FILE_UNREADABLE naming its path", async () => {
   const envFile = await scratch();
   const r = await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile });

@@ -6,6 +6,7 @@ import {
   openStore,
   type StoreAt,
   type StoredSet,
+  type StoreUnavailable,
   type StoreWriter,
 } from "./store.ts";
 
@@ -49,7 +50,7 @@ interface AuthFailures {
   readonly rejected: () => CliError;
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
-  readonly unavailable: (reason: string, cause?: unknown) => CliError;
+  readonly unavailable: (problem: StoreUnavailable, cause?: unknown) => CliError;
 }
 
 export interface StoredAuthOptions<F, T> {
@@ -102,7 +103,8 @@ export async function storedAuth<F, T>({
   const refreshingOf = async (stored: Stored): Promise<Refresh<T> | undefined | null> => {
     if (!checkedGrant.refreshes || stored.refreshToken === undefined) return undefined;
     const completed = await store.complete(stored);
-    if (completed.kind === "unreachable") throw fail.unavailable(completed.reason);
+    if (completed.kind === "unreachable")
+      throw fail.unavailable({ in: "credential-store", reason: completed.reason });
     if (completed.kind === "missing") return null;
     return checkedGrant.refresher(completed.set);
   };

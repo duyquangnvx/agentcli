@@ -310,11 +310,11 @@ export function oauth<E extends z.ZodObject, F, T>({
         signal: ctx.signal,
         log: (message) => ctx.log(message),
         fail: {
-          unavailable: (reason, cause) =>
+          unavailable: (problem, cause) =>
             storeUnavailable(
               (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
               picked.store,
-              reason,
+              problem,
               cause,
             ),
           signedOut: () =>
