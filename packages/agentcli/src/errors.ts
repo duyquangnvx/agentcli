@@ -7,6 +7,7 @@ import {
   frameworkError,
 } from "./internal/errors.ts";
 import { messageOf } from "./internal/message.ts";
+import { registryFlag } from "./internal/registry.ts";
 import type { CliInfo } from "./package.ts";
 
 export {
@@ -20,17 +21,25 @@ export {
   frameworkError,
 } from "./internal/errors.ts";
 
+const npxLatest = (packageName: string, registry: string | null): string =>
+  [
+    "npx",
+    "-y",
+    ...(registry === null ? [] : [registryFlag(packageName, registry)]),
+    `${packageName}@latest`,
+  ].join(" ");
+
 /** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
 export function cliTooOld(
-  cli: Pick<CliInfo, "name" | "version" | "packageName">,
+  cli: Pick<CliInfo, "name" | "version" | "packageName" | "registry">,
   minimum: string,
 ): CliError {
-  const { name, version, packageName } = cli;
+  const { name, version, packageName, registry } = cli;
   const update = `\`${name} update\` where it was installed with setup`;
   const ways =
     packageName === null
       ? update
-      : `${update}, or \`npx -y ${packageName}@latest\` with the same arguments`;
+      : `${update}, or \`${npxLatest(packageName, registry)}\` with the same arguments`;
   return frameworkError(
     "CLI_TOO_OLD",
     `${name} ${version} is older than ${minimum}, the oldest version its server accepts.`,

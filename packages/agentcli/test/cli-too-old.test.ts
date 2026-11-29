@@ -54,11 +54,42 @@ test("CLI_TOO_OLD names the minimum and the running version in its message and d
   expect(r.error?.details).toEqual({ minimum: "2.0.0", current: "1.4.0" });
 });
 
-async function packageNamed(name: string): Promise<string> {
+async function packageNamed(name: string, registry?: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-too-old-"));
-  await writeFile(join(dir, "package.json"), JSON.stringify({ name, version: "1.4.0" }));
+  const publishConfig = registry === undefined ? {} : { publishConfig: { registry } };
+  await writeFile(
+    join(dir, "package.json"),
+    JSON.stringify({ name, version: "1.4.0", ...publishConfig }),
+  );
   return dir;
 }
+
+const ACME_REGISTRY = "https://npm.acme.dev/";
+
+test("CLI_TOO_OLD's hint passes a scoped package's publishConfig.registry for its scope", async () => {
+  const packageDir = await packageNamed("@acme/tool", ACME_REGISTRY);
+  const tool = createCli({ name: "tool", packageDir, commands: { me } });
+  const r = await tool.run(["me"], { fetch: refusing });
+  expect(r.error?.hint).toBe(
+    "Update tool to 2.0.0 or later, then re-run: `tool update` where it was installed with setup, or `npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest` with the same arguments.",
+  );
+});
+
+test("CLI_TOO_OLD's hint passes createCli's registry over publishConfig.registry", async () => {
+  const packageDir = await packageNamed("@acme/tool", "https://git.acme.dev/npm/");
+  const tool = createCli({ name: "tool", packageDir, registry: ACME_REGISTRY, commands: { me } });
+  const r = await tool.run(["me"], { fetch: refusing });
+  expect(r.error?.hint).toContain(
+    "`npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest`",
+  );
+});
+
+test("CLI_TOO_OLD's hint passes an unscoped package's registry as --registry", async () => {
+  const packageDir = await packageNamed("tool", ACME_REGISTRY);
+  const tool = createCli({ name: "tool", packageDir, commands: { me } });
+  const r = await tool.run(["me"], { fetch: refusing });
+  expect(r.error?.hint).toContain("`npx -y --registry=https://npm.acme.dev/ tool@latest`");
+});
 
 test("CLI_TOO_OLD's hint runs npx on the package the manifest names, not the CLI's name", async () => {
   const packageDir = await packageNamed("@acme/tool");
