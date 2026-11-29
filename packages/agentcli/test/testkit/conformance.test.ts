@@ -28,6 +28,7 @@ const distinctArgvs = (calls: readonly Logged[]): string[][] =>
 const KILL_DEADLINE_MS = 10_000;
 const KILL_GRACE_MS = 5_000;
 const SETTLE_SLACK_MS = 2_000;
+const FOLLOW_UP_CALL_MS = 500;
 
 // These spawn calls that only end at the deadline, so they run side by side.
 test.concurrent(
@@ -364,6 +365,27 @@ out("{}");`;
       ...ranges.map(([start]) => ranges.filter(([s, e]) => s <= start && start < e).length),
     );
     expect(overlap).toBeLessThanOrEqual(cap);
+  },
+  SPAWN_TEST_MS,
+);
+
+test(
+  "the calls that follow an example's own call run beside one another",
+  async ({ at }) => {
+    const spans = join(at.dir, "spans");
+    const body = `const start = Date.now();
+await new Promise((resolve) => setTimeout(resolve, ${FOLLOW_UP_CALL_MS}));
+appendFileSync(${JSON.stringify(spans)}, JSON.stringify([start, Date.now()]) + "\\n");
+out("{}");`;
+    const show = SCHEMA.commands.filter((c) => c.command === "show");
+    const { failures } = await check(at, body, { schema: { ...SCHEMA, commands: show } });
+    expect(failures).toEqual([]);
+    const [, , stdoutClosed, stderrClosed] = (await readFile(spans, "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => z.tuple([z.number(), z.number()]).parse(JSON.parse(line)))
+      .toSorted(([a], [b]) => a - b);
+    expect(stderrClosed?.[0]).toBeLessThan(stdoutClosed?.[1] ?? 0);
   },
   SPAWN_TEST_MS,
 );
