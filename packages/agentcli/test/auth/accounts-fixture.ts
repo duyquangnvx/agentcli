@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { type Account, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { type Cli, createCli, defineCommand } from "../../src/index.ts";
-import { authDir, fakeClock, PROD, scratch, TOKEN_ENV } from "./fixture.ts";
+import { authDir, fakeClock, PROD, SERVER_ENV, scratch, TOKEN_ENV } from "./fixture.ts";
 import { API_URL, accessTokenOf, fakeProvider, type ProviderOptions } from "./provider.ts";
 
 /** Who each access token signs in as, which `identify` reads; a token missing here fails it as the provider's answer it cannot use. */
@@ -15,14 +15,16 @@ export const identities = new Map<string, Account>();
 export const identified: string[] = [];
 
 const { login, logout, status, auth } = oauth({
-  env: z.object({}),
-  grant: () =>
+  env: z.object({
+    [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
+  }),
+  grant: (env) =>
     rfc8628({
       clientId: "acme-cli",
       metadata: {
-        tokenEndpoint: `${PROD}/token`,
-        deviceAuthorizationEndpoint: `${PROD}/device`,
-        revocationEndpoint: `${PROD}/revoke`,
+        tokenEndpoint: `${env[SERVER_ENV]}/token`,
+        deviceAuthorizationEndpoint: `${env[SERVER_ENV]}/device`,
+        revocationEndpoint: `${env[SERVER_ENV]}/revoke`,
       },
     }),
   tokenEnv: TOKEN_ENV,
@@ -89,9 +91,10 @@ export const setUpAccounts = async (options: ProviderOptions = {}) => {
   const home = await scratch();
   const time = fakeClock();
   const provider = fakeProvider(time.clock, options);
-  const run = (argv: readonly string[], env: Record<string, string> = {}) =>
+  const run = (argv: readonly string[], env: Record<string, string> = {}, envFile?: string) =>
     accountsCli.run(argv, {
       env: { XDG_CONFIG_HOME: home, ...env },
+      ...(envFile === undefined ? {} : { envFile }),
       fetch: provider.fetch,
       clock: time.clock,
     });

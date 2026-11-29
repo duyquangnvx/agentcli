@@ -14,7 +14,9 @@ import {
   accountNamed,
   ambiguous,
   type Identify,
+  accountsDetails,
   NAME_AN_ACCOUNT,
+  notFound,
   signedInAs,
 } from "./account.ts";
 import { type Auth, signInOf, storedAuth } from "./auth.ts";
@@ -219,7 +221,7 @@ export function oauth<E extends z.ZodObject, F, T>({
         : { kind: "used", token };
     },
   });
-  const signInFor = (found: EnvToken) =>
+  const signInFor = (found: EnvToken): typeof signIn & { readonly hint?: string } =>
     found.kind === "ignored"
       ? {
           ...signIn,
@@ -273,21 +275,23 @@ export function oauth<E extends z.ZodObject, F, T>({
           busy,
         });
         const listed = signedInAs(signedIn, picked.origin);
+        if (signedIn.length === 0) {
+          const as = named === undefined ? "" : ` as ${named}`;
+          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere);
+        }
         if (named !== undefined) {
           const found = accountNamed(signedIn, named);
           if (found.kind === "found") return found.account;
           if (found.kind === "ambiguous") {
-            const { message, hint } = ambiguous(named, picked.origin, found.candidates);
-            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, { hint });
+            const { message, ...options } = ambiguous(named, picked.origin, found.candidates);
+            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
           }
-          throw ctx.fail(
-            "AUTH_REQUIRED",
-            `Not signed in to ${picked.origin} as ${named}; ${listed}.`,
-            signInHere,
-          );
-        }
-        if (signedIn.length === 0) {
-          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}.`, signInHere);
+          const { message, hint, details } = notFound(named, picked.origin, signedIn);
+          throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
+            ...signInHere,
+            hint: signInHere.hint === undefined ? hint : `${hint} ${signInHere.hint}`,
+            details,
+          });
         }
         const [only] = signedIn;
         if (ctx.effect === "read" && only !== undefined && signedIn.length === 1) return only;
@@ -296,7 +300,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           ctx.effect === "read"
             ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
             : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
-          { hint: NAME_AN_ACCOUNT },
+          { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
         );
       };
       const account = await accountNow();

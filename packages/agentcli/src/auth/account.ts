@@ -52,14 +52,37 @@ export const signedInAs = (accounts: readonly Account[], server: string): string
     ? `no Account is signed in to ${server}`
     : `signed in to ${server} as ${listedAs(accounts)}`;
 
-/** The ACCOUNT_AMBIGUOUS message and hint for `--account <value>` naming each of `candidates` on `server`. */
+export const accountsDetails = (
+  accounts: readonly Account[],
+): { readonly accounts: readonly Account[] } => ({
+  accounts: accounts.map(({ key, label }) => ({ key, label })),
+});
+
+interface AccountFailure {
+  readonly message: string;
+  readonly hint: string;
+  readonly details: { readonly accounts: readonly Account[] };
+}
+
+/** The ACCOUNT_AMBIGUOUS message, hint and details for `--account <value>` naming each of `candidates` on `server`. */
 export const ambiguous = (
   value: string,
   server: string,
   candidates: readonly Account[],
-): { readonly message: string; readonly hint: string } => ({
+): AccountFailure => ({
   message: `--account ${value} names several Accounts signed in to ${server}: ${listedAs(candidates)}.`,
   hint: "Run it again with --account <key>, the key of one of them.",
+  details: accountsDetails(candidates),
+});
+
+export const notFound = (
+  value: string,
+  server: string,
+  signedIn: readonly Account[],
+): AccountFailure => ({
+  message: `--account ${value} names no Account ${signedInAs(signedIn, server)}.`,
+  hint: "Run it again with --account set to the key or label of one of them, or sign in another.",
+  details: accountsDetails(signedIn),
 });
 
 /** The hint of ACCOUNT_REQUIRED, whose message lists the Accounts signed in. */
@@ -71,10 +94,13 @@ export type AccountNamed =
   | { readonly kind: "ambiguous"; readonly candidates: readonly Account[] }
   | { readonly kind: "none" };
 
-/** The Account `--account <value>` names among `signedIn`: by its key or its label, matched exactly, an empty label never matching. */
+const folded = (text: string): string => text.normalize("NFC").toLowerCase();
+
+/** The Account `--account <value>` names among `signedIn`: by its key, matched exactly, or by its label, matched in any case and Unicode normalization form, an empty label never matching. */
 export const accountNamed = (signedIn: readonly Account[], value: string): AccountNamed => {
+  const wanted = folded(value);
   const candidates = signedIn.filter(
-    ({ key, label }) => key === value || (label !== "" && label === value),
+    ({ key, label }) => key === value || (label !== "" && folded(label) === wanted),
   );
   const [only] = candidates;
   if (only === undefined) return { kind: "none" };
