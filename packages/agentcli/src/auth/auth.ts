@@ -4,6 +4,7 @@ import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./gra
 import {
   openAccountStore,
   openStore,
+  type SignInExpiry,
   type StoreAt,
   type StoredSet,
   type StoreUnavailable,
@@ -14,16 +15,19 @@ import {
 const REFRESH_MARGIN_S = 60;
 const MS_PER_S = 1000;
 
-interface Expiring {
-  readonly expiresAt?: number | undefined;
-  readonly refreshToken?: unknown;
-}
+export type SignIn =
+  | { readonly kind: "signed-in" }
+  | { readonly kind: "expired"; readonly at: number };
 
-const hasExpired = ({ expiresAt }: Expiring, now: number): boolean =>
+const SIGNED_IN: SignIn = { kind: "signed-in" };
+
+const hasExpired = (expiresAt: number | undefined, now: number): boolean =>
   expiresAt !== undefined && now >= expiresAt;
 
-export const isSignedIn = (set: Expiring, now: number): boolean =>
-  !hasExpired(set, now) || set.refreshToken !== undefined;
+export const signInOf = ({ expiresAt, refreshable }: SignInExpiry, now: number): SignIn =>
+  expiresAt !== undefined && !refreshable && hasExpired(expiresAt, now)
+    ? { kind: "expired", at: expiresAt }
+    : SIGNED_IN;
 
 // The kernel refuses a POST from plan before sending it: plan may only read (ADR 0001), so a refresh asked for there changes nothing.
 const refusedInPlan = (error: unknown): boolean =>
@@ -145,7 +149,7 @@ export async function storedAuth<F, T>({
       const refreshing = await refreshingOf(stored);
       if (refreshing === null) throw await end(writer);
       if (refreshing !== undefined) return renewed(stored, refreshing, writer, end);
-      if (hasExpired(stored, clock.now())) throw await end(writer);
+      if (hasExpired(stored.expiresAt, clock.now())) throw await end(writer);
       return stored;
     });
 

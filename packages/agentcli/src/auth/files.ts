@@ -120,7 +120,6 @@ export const isStoreDir = async (
   return folder === "folder";
 };
 
-/** The failures `ensureDir` raises: something in the folder's place, or a folder that cannot be made on this machine, for `errno`; without `unavailable`, the `mkdir` error itself. */
 export interface DirFailures {
   readonly unreadable: () => CliError;
   readonly unavailable?: ((errno: string, cause: unknown) => CliError) | undefined;

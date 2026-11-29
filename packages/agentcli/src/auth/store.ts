@@ -235,12 +235,10 @@ export interface StoreFailures {
   readonly busy: () => CliError;
 }
 
-/** What of the token store cannot be used on this machine: the OS credential store, for `reason`, or the store folder `dir`, which could not be made, for `errno`. */
 export type StoreUnavailable =
   | { readonly in: "credential-store"; readonly reason: string }
   | { readonly in: "folder"; readonly dir: string; readonly errno: string };
 
-/** The failures an open store raises: also a token store that cannot be used on this machine, which a caller that writes nothing to a missing folder, such as `logout`, leaves out. */
 export interface WriterFailures extends StoreFailures {
   readonly unavailable?: ((problem: StoreUnavailable, cause: unknown) => CliError) | undefined;
 }
@@ -347,9 +345,16 @@ export const accountAt = <F, T>(at: StoreAt<F, T>, key: string): AccountAt<F, T>
   accountKey: key,
 });
 
-/** An Account with a stored sign-in on a server, with when its stored access token expires and where its refresh token is, if it has one. */
-export interface StoredAccount
-  extends Account, Pick<StoredSet<unknown>, "expiresAt" | "refreshToken"> {}
+export interface SignInExpiry extends Pick<StoredSet<unknown>, "expiresAt"> {
+  readonly refreshable: boolean;
+}
+
+export const expiryOf = <T>({ expiresAt, refreshToken }: StoredSet<T>): SignInExpiry => ({
+  ...(expiresAt === undefined ? {} : { expiresAt }),
+  refreshable: refreshToken !== undefined,
+});
+
+export interface StoredAccount extends Account, SignInExpiry {}
 
 const byKey = (a: Account, b: Account): number => {
   if (a.key === b.key) return 0;
@@ -383,14 +388,12 @@ export function listAccounts<F, T>(at: StoreAt<F, T>, busy: () => CliError): Pro
     for (const name of await folderNames(at.dir)) {
       const file = await inspectFile(join(at.dir, name), at.root, TOKENS_FILE, tokenSet);
       if (file.kind === "absent") continue;
-      const account = file.kind === "found" ? file.value.account : undefined;
-      if (account === undefined || accountFolder(account.key) !== name) return { kind: "damaged" };
-      const { expiresAt, refreshToken } = file.kind === "found" ? file.value : {};
-      accounts.push({
-        ...account,
-        ...(expiresAt === undefined ? {} : { expiresAt }),
-        ...(refreshToken === undefined ? {} : { refreshToken }),
-      });
+      const found = file.kind === "found" ? file.value : undefined;
+      const account = found?.account;
+      if (found === undefined || account === undefined || accountFolder(account.key) !== name) {
+        return { kind: "damaged" };
+      }
+      accounts.push({ ...account, ...expiryOf(found) });
     }
     return { kind: "read", accounts: accounts.toSorted(byKey) };
   });

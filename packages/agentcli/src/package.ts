@@ -195,7 +195,6 @@ function checkChangelog(
   return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
 }
 
-/** Reads `name`, `version`, `publishConfig.registry`, `agentcli.docs` and `agentcli.changelog` from the `package.json` in `givenDir`, and the docs folder's top-level files; a given `registry` wins over `publishConfig.registry`. */
 export function readPackage(
   name: string,
   givenDir: string,

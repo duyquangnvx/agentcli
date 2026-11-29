@@ -71,7 +71,6 @@ export const storeAt = <F, T>(
 export const STORE_UNREADABLE =
   "The token store cannot be read: its folder or a file in it is damaged, not readable, or not a plain folder and file.";
 
-/** `TOKEN_STORE_UNAVAILABLE` for the part of the store of `at` that `problem` names, failed with `cause`, made by the caller's `fail`. */
 export const storeUnavailable = <F, T>(
   fail: (message: string, options: { readonly hint: string; readonly cause?: unknown }) => CliError,
   { refreshTokens }: StoreAt<F, T>,

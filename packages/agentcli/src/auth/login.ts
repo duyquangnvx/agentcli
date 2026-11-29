@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
 import type { Account } from "./account.ts";
-import { isSignedIn } from "./auth.ts";
+import { signInOf } from "./auth.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
 import {
   checkGrant,
@@ -19,6 +19,7 @@ import type { ServerResource } from "./server.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
+  expiryOf,
   type ListeningFlow,
   openAccountStore,
   openStore,
@@ -181,7 +182,7 @@ export function loginCommand<F, T>({
     const storeSignedIn = async (): Promise<boolean> => {
       if (identify !== undefined) return false;
       const stored = await tokenStore.tokens();
-      return stored !== null && isSignedIn(stored, ctx.clock.now());
+      return stored !== null && signInOf(expiryOf(stored), ctx.clock.now()).kind === "signed-in";
     };
     const accountStore = (account: Account) =>
       openAccountStore(

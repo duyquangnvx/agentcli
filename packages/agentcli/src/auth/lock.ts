@@ -37,12 +37,10 @@ type HolderRecord = z.infer<typeof HolderRecord>;
 /** Where a test may stop a lock call to order it against another. */
 export type LockStep = "guard-judged" | "guarded" | "release-checked" | "acquired";
 
-export interface LockContext {
+export interface LockContext extends DirFailures {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly busy: () => CliError;
-  readonly unreadable: () => CliError;
-  readonly unavailable?: DirFailures["unavailable"];
   readonly pause?: ((step: LockStep) => Promise<void>) | undefined;
   readonly root?: string | undefined;
 }

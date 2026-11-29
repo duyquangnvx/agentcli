@@ -17,7 +17,7 @@ import {
   NAME_AN_ACCOUNT,
   signedInAs,
 } from "./account.ts";
-import { type Auth, isSignedIn, storedAuth } from "./auth.ts";
+import { type Auth, signInOf, storedAuth } from "./auth.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
 import { type Grant, providerCall } from "./grant.ts";
@@ -32,7 +32,7 @@ import {
   storeUnavailable,
   tokenStoreChoice,
 } from "./store-dir.ts";
-import { readAccounts, readStore, type StoredAccount } from "./store.ts";
+import { expiryOf, readAccounts, readStore, type StoredAccount } from "./store.ts";
 
 /**
  * `env` holds the variables that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server), and `grant` gives the Device Grant that signs in to that server, called with `env`'s values on each call.
@@ -122,8 +122,10 @@ const AccountsStatus = z.discriminatedUnion("source", [
   }),
 ]);
 
+const isoAt = (ms: number): string => new Date(ms).toISOString();
+
 const isoOf = (expiresAt: number | undefined): { expiresAt?: string } =>
-  expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt).toISOString() };
+  expiresAt === undefined ? {} : { expiresAt: isoAt(expiresAt) };
 
 interface Picked<V, F, T> extends PickedServer<F, T> {
   readonly env: V;
@@ -370,15 +372,16 @@ export function oauth<E extends z.ZodObject, F, T>({
             busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
           });
           const now = ctx.clock.now();
+          const accounts = stored.map((account) => ({ account, signIn: signInOf(account, now) }));
           return {
-            signedIn: stored.some((account) => isSignedIn(account, now)),
+            signedIn: accounts.some(({ signIn }) => signIn.kind === "signed-in"),
             server: origin,
             source: "store",
-            accounts: stored.map((account) => ({
+            accounts: accounts.map(({ account, signIn }) => ({
               key: account.key,
               label: account.label,
               ...isoOf(account.expiresAt),
-              ...(isSignedIn(account, now) ? {} : { expired: true }),
+              ...(signIn.kind === "expired" ? { expired: true } : {}),
             })),
           };
         },
@@ -405,15 +408,11 @@ export function oauth<E extends z.ZodObject, F, T>({
           });
           const stored = await store.tokens();
           if (stored === null) return { signedIn: false, server: origin };
-          const { expiresAt } = stored;
-          if (!isSignedIn(stored, ctx.clock.now()) && expiresAt !== undefined) {
-            return {
-              signedIn: false,
-              server: origin,
-              expiredAt: new Date(expiresAt).toISOString(),
-            };
+          const signIn = signInOf(expiryOf(stored), ctx.clock.now());
+          if (signIn.kind === "expired") {
+            return { signedIn: false, server: origin, expiredAt: isoAt(signIn.at) };
           }
-          return { signedIn: true, server: origin, source: "store", ...isoOf(expiresAt) };
+          return { signedIn: true, server: origin, source: "store", ...isoOf(stored.expiresAt) };
         },
       });
 
