@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.10.1 (2026-11-29)
+
 ### Changed
 
 - Root `--help` and the [Contract reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/contract.md#the-command-line) state that every Command Line a CLI prints is quoted for POSIX sh (sh, bash, zsh, Git Bash), not PowerShell or cmd.exe, and what to do from another shell. See [ADR 0033](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0033-command-lines-are-posix-sh.md).
