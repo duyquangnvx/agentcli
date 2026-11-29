@@ -125,9 +125,7 @@ if (failures.length > 0 || !ran.includes("stdout-json")) {
 
 const AUTH_ENTRY = "@duyquangnvx/agentcli/auth";
 
-const AUTH_CLI = `import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+const AUTH_CLI = `import { join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { oauth, rfc8628 } from "${AUTH_ENTRY}";
 import { z } from "zod";
@@ -151,7 +149,7 @@ const whoami = defineCommand({
   run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
 });
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { login, logout, status, whoami } });
-const env = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "acme-")) };
+const env = { XDG_CONFIG_HOME: join(import.meta.dirname, "config") };
 const signedOut = await cli.run(["status"], { env });
 if (JSON.stringify(signedOut.data) !== JSON.stringify({ signedIn: false, server: "https://id.example.com" })) {
   throw new Error(\`status signed out: \${signedOut.stdout}\${signedOut.stderr}\`);

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { AgentcliFields, DOCS_ENTRY, normalizePackagePath } from "../index.ts";
 import { parseJson } from "../internal/json.ts";
+import { registryFlag } from "../internal/registry.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
 const Manifest = z.object({
@@ -24,11 +25,6 @@ export interface Package {
 export interface ReadPackage extends Package {
   readonly changelog: string | null;
 }
-
-const registryFlag = (name: string, registry: string): string => {
-  const scope = name.startsWith("@") ? name.split("/")[0] : undefined;
-  return scope ? `--${scope}:registry=${registry}` : `--registry=${registry}`;
-};
 
 const readDenied = (path: string): string => {
   try {

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { createCli, replace } from "../../src/index.ts";
+import { globalSetup, npm } from "../../src/setup/index.ts";
 import {
   cliOf,
   isInstall,
@@ -75,6 +77,21 @@ test("update installs the latest version globally from the package's registry", 
   const r = await runOn(m, ["update"]);
   expect(r.error).toBeUndefined();
   expect(r.exitCode).toBe(0);
+  expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
+  expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
+});
+
+test("createCli's registry makes update install from that registry instead of publishConfig.registry", async () => {
+  const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
+  const cli = createCli({
+    name: "tool",
+    packageDir: m.packageDir,
+    registry: "https://npm.acme.dev/",
+    commands: { ...globalSetup() },
+  });
+  const r = await cli.run(["update"], { env: m.env, resources: [replace(npm, m.npm)] });
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({ registry: "https://npm.acme.dev/" });
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   expect(m.calls.every((args) => args.includes(REGISTRY_FLAG))).toBe(true);
 });

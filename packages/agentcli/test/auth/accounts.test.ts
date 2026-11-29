@@ -53,6 +53,47 @@ test("a second login as another Account keeps the first, and status lists both w
   expect(Date.parse(alice?.expiresAt ?? "")).toBeGreaterThan(EPOCH_MS + HOUR_MS - HOUR_MS / 2);
 });
 
+test("status lists an Account past its expiry without a refresh token as expired, and is signed in only while another Account is", async () => {
+  const s = await setUpAccounts({ refreshToken: false });
+  await s.signIn(ALICE);
+  s.time.pass(2 * HOUR_MS);
+  await s.signIn(BOB);
+  expect((await s.run(["auth", "status"])).data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    accounts: [
+      { key: ALICE.key, label: ALICE.label, expiresAt: expect.any(String), expired: true },
+      { key: BOB.key, label: BOB.label, expiresAt: expect.any(String) },
+    ],
+  });
+  s.time.pass(2 * HOUR_MS);
+  expect((await s.run(["auth", "status"])).data).toMatchObject({
+    signedIn: false,
+    accounts: [
+      { key: ALICE.key, expired: true },
+      { key: BOB.key, expired: true },
+    ],
+  });
+  const read = await s.run(["read", "--account", ALICE.key]);
+  expect([read.exitCode, read.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  expect((await s.run(["auth", "status"])).data).toMatchObject({
+    accounts: [{ key: BOB.key, expired: true }],
+  });
+});
+
+test("status reads an Account past its expiry that holds a refresh token as signed in", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  s.time.pass(2 * HOUR_MS);
+  expect((await s.run(["auth", "status"])).data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    accounts: [{ key: ALICE.key, label: ALICE.label, expiresAt: expect.any(String) }],
+  });
+});
+
 test("logging in again as a known Account replaces its Token Set and label", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);

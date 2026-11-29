@@ -7,7 +7,7 @@ import { TOKEN_STORE_ENV, TokenStoreKind } from "./credential-store.ts";
 import type { Grant } from "./grant.ts";
 import { credentialStore } from "./os-credentials.ts";
 import type { Server } from "./server.ts";
-import type { RefreshTokens, StoreAt } from "./store.ts";
+import type { RefreshTokens, StoreAt, StoreUnavailable } from "./store.ts";
 
 /** The variables `auth`, `login`, `logout` and `status` read besides `tokenEnv` and the CLI's own `env`. */
 export interface StoreEnv {
@@ -71,17 +71,27 @@ export const storeAt = <F, T>(
 export const STORE_UNREADABLE =
   "The token store cannot be read: its folder or a file in it is damaged, not readable, or not a plain folder and file.";
 
-/** `TOKEN_STORE_UNAVAILABLE` for the credential store of `at`, which failed for `reason` with `cause`, made by the caller's `fail`. */
 export const storeUnavailable = <F, T>(
   fail: (message: string, options: { readonly hint: string; readonly cause?: unknown }) => CliError,
   { refreshTokens }: StoreAt<F, T>,
-  reason: string,
+  problem: StoreUnavailable,
   cause?: unknown,
-): CliError =>
-  fail(`Could not use ${refreshTokens.credentials.name} for the refresh token: ${reason}.`, {
-    ...(cause === undefined ? {} : { cause }),
-    hint:
-      refreshTokens.kind === "credential-store"
-        ? `Set ${TOKEN_STORE_ENV}=file to keep refresh tokens in the config folder instead, then run login again.`
-        : "Run login again: it keeps the new refresh token in the config folder, without the credential store.",
-  });
+): CliError => {
+  const caused = cause === undefined ? {} : { cause };
+  if (problem.in === "folder") {
+    return fail(`Could not create the token store folder ${problem.dir}: ${problem.errno}.`, {
+      ...caused,
+      hint: `Remove or move any file that stands in the path of ${problem.dir} and let this user write there, or set XDG_CONFIG_HOME to a folder this user can write to, then run the call again.`,
+    });
+  }
+  return fail(
+    `Could not use ${refreshTokens.credentials.name} for the refresh token: ${problem.reason}.`,
+    {
+      ...caused,
+      hint:
+        refreshTokens.kind === "credential-store"
+          ? `Set ${TOKEN_STORE_ENV}=file to keep refresh tokens in the config folder instead, then run login again.`
+          : "Run login again: it keeps the new refresh token in the config folder, without the credential store.",
+    },
+  );
+};

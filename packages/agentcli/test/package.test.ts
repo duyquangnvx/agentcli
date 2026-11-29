@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand, isShipped } from "../src/index.ts";
 
 const about = defineCommand({
@@ -20,7 +20,8 @@ interface Layout {
 }
 
 async function packageWith({ manifest, files = {} }: Layout): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = join(await tempDir("agentcli-package-"), "acme");
+  await mkdir(dir);
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "acme", ...manifest }));
   for (const [file, content] of Object.entries(files)) {
     await mkdir(join(dir, file, ".."), { recursive: true });
@@ -43,6 +44,7 @@ test("ctx.cli names the CLI, its version and package name from package.json, its
     version: "2.3.4",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: join(dir, "docs"),
     changelog: null,
   });
@@ -74,6 +76,7 @@ test("ctx.cli of a CLI given a version has no package folder and no docs", async
     version: "1.0.0",
     packageName: null,
     packageDir: null,
+    registry: null,
     docs: null,
     changelog: null,
   });
@@ -90,6 +93,7 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
     version: "1.0.0",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: null,
     changelog: null,
   });
@@ -102,6 +106,31 @@ test("ctx.cli of a package whose manifest names no package has no package name",
   const { data } = await cli.run(["about"]);
 
   expect(data).toMatchObject({ packageName: null });
+});
+
+test("ctx.cli's registry is publishConfig.registry, unless createCli names one", async () => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", publishConfig: { registry: "https://npm.acme.dev/" } },
+  });
+  const read = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const given = createCli({
+    name: "acme",
+    packageDir: dir,
+    registry: "https://mirror.acme.dev/",
+    commands: { about },
+  });
+  const versioned = createCli({
+    name: "acme",
+    version: "1.0.0",
+    registry: "https://mirror.acme.dev/",
+    commands: { about },
+  });
+
+  expect((await read.run(["about"])).data).toMatchObject({ registry: "https://npm.acme.dev/" });
+  expect((await given.run(["about"])).data).toMatchObject({ registry: "https://mirror.acme.dev/" });
+  expect((await versioned.run(["about"])).data).toMatchObject({
+    registry: "https://mirror.acme.dev/",
+  });
 });
 
 test("--version prints the version package.json declares, with no docs or changelog when none is declared", async () => {
@@ -274,6 +303,7 @@ test.each([
     version: "1.0.0",
     packageName: "acme",
     packageDir: dir,
+    registry: null,
     docs: join(dir, "docs"),
     changelog: null,
   });
@@ -309,7 +339,7 @@ test("a package.json without a version fails createCli, naming the file and the 
 });
 
 test("a packageDir without package.json fails createCli, naming the file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = await tempDir("agentcli-package-");
 
   expect(createFrom(dir)).toThrow(
     invalidPackage(`${join(dir, "package.json")} cannot be read: it does not exist.`),
@@ -317,7 +347,7 @@ test("a packageDir without package.json fails createCli, naming the file", async
 });
 
 test("a package.json that is not JSON fails createCli, naming the file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = await tempDir("agentcli-package-");
   await writeFile(join(dir, "package.json"), "{ version: 1 ");
 
   expect(createFrom(dir)).toThrow(
@@ -338,7 +368,7 @@ test("a docs folder outside the package fails createCli, even when files covers 
 });
 
 test("a docs folder linked to a folder outside the package fails createCli", async () => {
-  const outside = await mkdtemp(join(tmpdir(), "agentcli-outside-"));
+  const outside = await tempDir("agentcli-outside-");
   await writeFile(join(outside, "README.md"), "");
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
@@ -356,7 +386,7 @@ test("a docs folder linked inside a linked package folder is accepted", async ()
     files: { "real-docs/README.md": "" },
   });
   await symlink(join(dir, "real-docs"), join(dir, "docs"));
-  const linked = join(await mkdtemp(join(tmpdir(), "agentcli-link-")), "pkg");
+  const linked = join(await tempDir("agentcli-link-"), "pkg");
   await symlink(dir, linked);
 
   expect(createFrom(linked)).not.toThrow();
@@ -407,7 +437,7 @@ test("a changelog outside the package fails createCli, even when files covers it
 });
 
 test("a changelog linked to a file outside the package fails createCli", async () => {
-  const outside = join(await mkdtemp(join(tmpdir(), "agentcli-outside-")), "CHANGELOG.md");
+  const outside = join(await tempDir("agentcli-outside-"), "CHANGELOG.md");
   await writeFile(outside, "");
   const dir = await packageWith({
     manifest: { version: "1.0.0", agentcli: { changelog: "CHANGELOG.md" } },

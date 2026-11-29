@@ -1,11 +1,11 @@
 import { getEventListeners } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import {
   type Clock,
   createCli,
@@ -259,7 +259,7 @@ test.each([
 ])(
   "the hook's config folder reads XDG_CONFIG_HOME as commands do, the env file under the environment %j",
   async (env, expected) => {
-    const dir = await mkdtemp(join(tmpdir(), "run-end-"));
+    const dir = await tempDir("run-end-");
     const envFile = join(dir, ".env");
     await writeFile(envFile, "XDG_CONFIG_HOME=/from-file\n");
     let seen: string | undefined;
@@ -267,7 +267,6 @@ test.each([
       seen = ctx.configDir;
     });
     await cli.run(["todo", "add", "--title", "milk"], { env, envFile });
-    await rm(dir, { recursive: true });
     expect(seen).toBe(expected);
   },
 );

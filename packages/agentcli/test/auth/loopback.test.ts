@@ -1,4 +1,4 @@
-import { access } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Cli } from "@duyquangnvx/agentcli";
@@ -303,6 +303,20 @@ describe("login with a Loopback Grant, signed in through signIn", () => {
       code: "AUTH_PROVIDER_INVALID",
       details: { error: "invalid_scope" },
     });
+  });
+
+  it("fails TOKEN_STORE_UNAVAILABLE naming the store folder when XDG_CONFIG_HOME is a regular file", async () => {
+    const notAFolder = join(await scratch(), "config");
+    await writeFile(notAFolder, "");
+    const provider = fakeCodeProvider();
+    const result = await signIn(loopbackCli, {
+      env: { XDG_CONFIG_HOME: notAFolder },
+      fetch: provider.fetch,
+      redirect: (url) => new URL(provider.consent(url.href)).searchParams,
+    });
+    expect([result.exitCode, result.error?.code]).toEqual([1, "TOKEN_STORE_UNAVAILABLE"]);
+    expect(result.error?.message).toContain(authDir(notAFolder));
+    expect(result.error?.hint).toContain("XDG_CONFIG_HOME");
   });
 
   it("fails as identify does, storing nothing", async () => {

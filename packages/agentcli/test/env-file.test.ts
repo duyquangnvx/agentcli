@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { configDir, createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const Env = z.object({
@@ -32,7 +33,7 @@ const cli = createCli({
   },
 });
 
-const scratch = () => mkdtemp(join(tmpdir(), "agentcli-env-"));
+const scratch = () => tempDir("agentcli-env-");
 
 const envFileWith = async (content: string): Promise<string> => {
   const path = join(await scratch(), ".env");
@@ -54,6 +55,16 @@ test("a non-empty process value wins over the file; an empty one falls through t
 
 test("a missing env file leaves the environment as it is", async () => {
   const envFile = join(await scratch(), ".env");
+  expect((await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile })).data).toEqual({
+    TOKEN: "t",
+    REGION: "eu",
+  });
+});
+
+test("an env file below a regular file is no env file, as when it is missing", async () => {
+  const notAFolder = join(await scratch(), "config");
+  await writeFile(notAFolder, "");
+  const envFile = join(notAFolder, ".env");
   expect((await cli.run(["whoami"], { env: { TOKEN: "t" }, envFile })).data).toEqual({
     TOKEN: "t",
     REGION: "eu",

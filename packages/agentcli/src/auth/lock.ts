@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { CliError, Clock } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
+  type DirFailures,
   ensureDir,
   errnoOf,
   isDamagedEntry,
@@ -36,11 +37,10 @@ type HolderRecord = z.infer<typeof HolderRecord>;
 /** Where a test may stop a lock call to order it against another. */
 export type LockStep = "guard-judged" | "guarded" | "release-checked" | "acquired";
 
-export interface LockContext {
+export interface LockContext extends DirFailures {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly busy: () => CliError;
-  readonly unreadable: () => CliError;
   readonly pause?: ((step: LockStep) => Promise<void>) | undefined;
   readonly root?: string | undefined;
 }
@@ -96,7 +96,10 @@ export async function repairLock(dir: string, unreadable: () => CliError): Promi
   return moved;
 }
 
-const lockIn = (dir: string, { clock, signal, busy, unreadable, pause, root }: LockContext) => {
+const lockIn = (
+  dir: string,
+  { clock, signal, busy, unreadable, unavailable, pause, root }: LockContext,
+) => {
   const stop = async (step: LockStep): Promise<void> => {
     await pause?.(step);
   };
@@ -215,7 +218,7 @@ const lockIn = (dir: string, { clock, signal, busy, unreadable, pause, root }: L
   const ended = (deadline: number): boolean => signal.aborted || clock.now() >= deadline;
 
   const take = async (): Promise<string> => {
-    await ensureDir(dir, unreadable, root);
+    await ensureDir(dir, { unreadable, unavailable }, root);
     const deadline = clock.now() + LOCK_WAIT_MS;
     for (;;) {
       if (ended(deadline)) throw busy();

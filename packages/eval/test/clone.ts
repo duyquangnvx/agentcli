@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
+
 const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
 
@@ -62,7 +64,7 @@ const realPnpm = execFileSync("/usr/bin/which", ["pnpm"], { encoding: "utf8" }).
 
 /** A `pnpm` first on PATH that runs `script` for the nth install, after writing `<dir>/install-<n>`; the others go to the real one. */
 export async function fakePnpm(nth: number, script: string): Promise<{ bin: string; dir: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "fake-pnpm-"));
+  const dir = await tempDir("fake-pnpm-");
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(

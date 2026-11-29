@@ -4,14 +4,30 @@ import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./gra
 import {
   openAccountStore,
   openStore,
+  type SignInExpiry,
   type StoreAt,
   type StoredSet,
+  type StoreUnavailable,
   type StoreWriter,
 } from "./store.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
 const REFRESH_MARGIN_S = 60;
 const MS_PER_S = 1000;
+
+export type SignIn =
+  | { readonly kind: "signed-in" }
+  | { readonly kind: "expired"; readonly at: number };
+
+const SIGNED_IN: SignIn = { kind: "signed-in" };
+
+const hasExpired = (expiresAt: number | undefined, now: number): boolean =>
+  expiresAt !== undefined && now >= expiresAt;
+
+export const signInOf = ({ expiresAt, refreshable }: SignInExpiry, now: number): SignIn =>
+  expiresAt !== undefined && !refreshable && hasExpired(expiresAt, now)
+    ? { kind: "expired", at: expiresAt }
+    : SIGNED_IN;
 
 // The kernel refuses a POST from plan before sending it: plan may only read (ADR 0001), so a refresh asked for there changes nothing.
 const refusedInPlan = (error: unknown): boolean =>
@@ -38,7 +54,7 @@ interface AuthFailures {
   readonly rejected: () => CliError;
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
-  readonly unavailable: (reason: string, cause?: unknown) => CliError;
+  readonly unavailable: (problem: StoreUnavailable, cause?: unknown) => CliError;
 }
 
 export interface StoredAuthOptions<F, T> {
@@ -78,8 +94,6 @@ export async function storedAuth<F, T>({
   const nearExpiry = (set: Stored): boolean =>
     set.expiresAt !== undefined &&
     clock.now() >= set.expiresAt - marginOf({ ...set, expiresAt: set.expiresAt });
-  const expired = (set: Stored): boolean =>
-    set.expiresAt !== undefined && clock.now() >= set.expiresAt;
 
   /** Clears the set, so that the `login` the error names starts a new flow. */
   const signOut = async (writer: Writer): Promise<CliError> => {
@@ -93,7 +107,8 @@ export async function storedAuth<F, T>({
   const refreshingOf = async (stored: Stored): Promise<Refresh<T> | undefined | null> => {
     if (!checkedGrant.refreshes || stored.refreshToken === undefined) return undefined;
     const completed = await store.complete(stored);
-    if (completed.kind === "unreachable") throw fail.unavailable(completed.reason);
+    if (completed.kind === "unreachable")
+      throw fail.unavailable({ in: "credential-store", reason: completed.reason });
     if (completed.kind === "missing") return null;
     return checkedGrant.refresher(completed.set);
   };
@@ -134,7 +149,7 @@ export async function storedAuth<F, T>({
       const refreshing = await refreshingOf(stored);
       if (refreshing === null) throw await end(writer);
       if (refreshing !== undefined) return renewed(stored, refreshing, writer, end);
-      if (expired(stored)) throw await end(writer);
+      if (hasExpired(stored.expiresAt, clock.now())) throw await end(writer);
       return stored;
     });
 

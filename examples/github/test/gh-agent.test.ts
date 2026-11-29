@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Clock } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../cli.ts";
 import { GITHUB_APP_CLIENT_ID } from "../github.ts";
 import {
@@ -47,7 +47,7 @@ const expectNoSecrets = (printed: string) => {
 
 /** A scratch config folder that also keeps the refresh token, so no run reaches the OS credential store, a fake clock and the fake GitHub, with `run` calling gh-agent against them and checking that it printed no secret. */
 const setUp = async () => {
-  const home = await mkdtemp(join(tmpdir(), "gh-agent-"));
+  const home = await tempDir("gh-agent-");
   const time = fakeClock();
   const github = fakeGitHub();
   const run = async (argv: readonly string[], env: Readonly<Record<string, string>> = {}) => {

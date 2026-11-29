@@ -59,9 +59,15 @@ test("setup --dry-run lists the install, the copy and every link, and touches no
   expect(await readdir(m.home)).toEqual([]);
 });
 
-test("a registry option makes npm install from that registry instead of publishConfig.registry", async () => {
+test("createCli's registry makes npm install from that registry instead of publishConfig.registry", async () => {
   const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
-  const r = await runOn(m, ["setup"], { registry: "https://npm.acme.dev/" });
+  const cli = createCli({
+    name: "tool",
+    packageDir: m.packageDir,
+    registry: "https://npm.acme.dev/",
+    commands: { ...globalSetup() },
+  });
+  const r = await cli.run(["setup"], { env: m.env, resources: [replace(npm, m.npm)] });
   expect(r.exitCode).toBe(0);
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
 });

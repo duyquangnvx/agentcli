@@ -14,6 +14,7 @@ import {
   type TokenStoreKind,
 } from "./credential-store.ts";
 import {
+  type DirFailures,
   ensureDir,
   errnoOf,
   isEntryAbsent,
@@ -234,9 +235,12 @@ export interface StoreFailures {
   readonly busy: () => CliError;
 }
 
-/** The failures an open store raises: also a credential store a Token Set's write could not reach, for `reason`, which a caller that writes no Token Set, such as `logout`, leaves out. */
+export type StoreUnavailable =
+  | { readonly in: "credential-store"; readonly reason: string }
+  | { readonly in: "folder"; readonly dir: string; readonly errno: string };
+
 export interface WriterFailures extends StoreFailures {
-  readonly unavailable?: ((reason: string, cause: unknown) => CliError) | undefined;
+  readonly unavailable?: ((problem: StoreUnavailable, cause: unknown) => CliError) | undefined;
 }
 
 /** The call a store's lock waits within, and where it logs a credential store item it could not remove. */
@@ -341,10 +345,16 @@ export const accountAt = <F, T>(at: StoreAt<F, T>, key: string): AccountAt<F, T>
   accountKey: key,
 });
 
-/** An Account signed in on a server, with when its stored access token expires. */
-export interface StoredAccount extends Account {
-  readonly expiresAt?: number | undefined;
+export interface SignInExpiry extends Pick<StoredSet<unknown>, "expiresAt"> {
+  readonly refreshable: boolean;
 }
+
+export const expiryOf = <T>({ expiresAt, refreshToken }: StoredSet<T>): SignInExpiry => ({
+  ...(expiresAt === undefined ? {} : { expiresAt }),
+  refreshable: refreshToken !== undefined,
+});
+
+export interface StoredAccount extends Account, SignInExpiry {}
 
 const byKey = (a: Account, b: Account): number => {
   if (a.key === b.key) return 0;
@@ -378,10 +388,12 @@ export function listAccounts<F, T>(at: StoreAt<F, T>, busy: () => CliError): Pro
     for (const name of await folderNames(at.dir)) {
       const file = await inspectFile(join(at.dir, name), at.root, TOKENS_FILE, tokenSet);
       if (file.kind === "absent") continue;
-      const account = file.kind === "found" ? file.value.account : undefined;
-      if (account === undefined || accountFolder(account.key) !== name) return { kind: "damaged" };
-      const { expiresAt } = file.kind === "found" ? file.value : {};
-      accounts.push({ ...account, ...(expiresAt === undefined ? {} : { expiresAt }) });
+      const found = file.kind === "found" ? file.value : undefined;
+      const account = found?.account;
+      if (found === undefined || account === undefined || accountFolder(account.key) !== name) {
+        return { kind: "damaged" };
+      }
+      accounts.push({ ...account, ...expiryOf(found) });
     }
     return { kind: "read", accounts: accounts.toSorted(byKey) };
   });
@@ -435,6 +447,11 @@ function storeAt<F, T>(
 ): TokenStore<F, T> {
   const { dir, root, origin, accountKey, refreshTokens } = at;
   const { credentials, item } = refreshTokens;
+  const dirFailures: DirFailures = {
+    unreadable,
+    unavailable:
+      unavailable && ((errno, cause) => unavailable({ in: "folder", dir, errno }, cause)),
+  };
   const tokenSet = tokenFile(origin, at.tokenData, accountOf(accountKey));
   let itemHoldsUnderThisLock: string | undefined;
   const keep = async (refreshToken: string): Promise<void> => {
@@ -443,7 +460,7 @@ function storeAt<F, T>(
       await credentials.write(item, refreshToken);
     } catch (error) {
       if (unavailable === undefined) throw error;
-      throw unavailable(reasonOrRethrow(error), error);
+      throw unavailable({ in: "credential-store", reason: reasonOrRethrow(error) }, error);
     }
     itemHoldsUnderThisLock = refreshToken;
   };
@@ -467,7 +484,7 @@ function storeAt<F, T>(
     name: string,
     value: TokensFile<T> | StoredFlow<F> | LoopbackFlow,
   ): Promise<void> => {
-    await ensureDir(dir, unreadable, root);
+    await ensureDir(dir, dirFailures, root);
     await replaceWith(dir, name, JSON.stringify({ server: origin, ...value }));
   };
   const clear = async (name: string): Promise<string | null> =>
@@ -515,7 +532,7 @@ function storeAt<F, T>(
     complete,
     locked: (work, lockSignal = signal) =>
       unlessBusy(busy, () =>
-        withLock(dir, { clock, signal: lockSignal, busy, unreadable, root }, async () => {
+        withLock(dir, { clock, signal: lockSignal, busy, ...dirFailures, root }, async () => {
           itemHoldsUnderThisLock = undefined;
           let released = false;
           try {

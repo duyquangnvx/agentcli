@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
 import type { Account } from "./account.ts";
+import { signInOf } from "./auth.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
 import {
   checkGrant,
@@ -18,10 +19,12 @@ import type { ServerResource } from "./server.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
+  expiryOf,
   type ListeningFlow,
   openAccountStore,
   openStore,
   type StoredFlow,
+  type StoreUnavailable,
   type StoreWriter,
 } from "./store.ts";
 
@@ -150,11 +153,11 @@ export function loginCommand<F, T>({
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
-    const unavailable = (reason: string, cause: unknown) =>
+    const unavailable = (problem: StoreUnavailable, cause: unknown) =>
       storeUnavailable(
         (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
         ctx.server.store,
-        reason,
+        problem,
         cause,
       );
     const tokenStore = openStore(
@@ -176,8 +179,11 @@ export function loginCommand<F, T>({
     );
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
-    const isSignedIn = async (): Promise<boolean> =>
-      identify === undefined && (await tokenStore.tokens()) !== null;
+    const storeSignedIn = async (): Promise<boolean> => {
+      if (identify !== undefined) return false;
+      const stored = await tokenStore.tokens();
+      return stored !== null && signInOf(expiryOf(stored), ctx.clock.now()).kind === "signed-in";
+    };
     const accountStore = (account: Account) =>
       openAccountStore(
         ctx.server.store,
@@ -198,7 +204,7 @@ export function loginCommand<F, T>({
       identify,
       expired,
       open,
-      isSignedIn,
+      isSignedIn: storeSignedIn,
       accountStore,
     };
   };

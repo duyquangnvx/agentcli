@@ -22,7 +22,7 @@ async function fileContent(path: string): Promise<string> {
     return await readFile(path, "utf8");
   } catch (error) {
     const code = errnoOf(error);
-    if (code === "ENOENT") return "";
+    if (code === "ENOENT" || code === "ENOTDIR") return "";
     throw frameworkError(
       "ENV_FILE_UNREADABLE",
       `Cannot read the env file ${path}${code ? ` (${code})` : ""}.`,

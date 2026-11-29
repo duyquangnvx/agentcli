@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { tempDir } from "../../../../scripts/temp-dir.ts";
 
 export interface Registry {
   readonly url: string;
@@ -102,7 +103,7 @@ export const tarballOf = async (
   version: string,
   scripts: Readonly<Record<string, string>> = {},
 ): Promise<Buffer> => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-tarball-"));
+  const dir = await tempDir("agentcli-tarball-");
   await mkdir(join(dir, "package"));
   await writeFile(join(dir, "package", "package.json"), JSON.stringify({ name, version, scripts }));
   execFileSync("tar", ["-czf", "tool.tgz", "package"], { cwd: dir });

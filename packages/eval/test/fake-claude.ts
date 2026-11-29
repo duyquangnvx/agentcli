@@ -1,8 +1,9 @@
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
+
+import { tempDir } from "../../../scripts/temp-dir.ts";
 
 /**
  * What one run of the fake does. `pass` and `fail` run `todo done` on the right or a wrong todo; `hang` starts a
@@ -377,7 +378,7 @@ if (behaviour === "hang") {
 `;
 
 export async function fakeClaude(options: FakeOptions): Promise<FakeClaude> {
-  const dir = await mkdtemp(join(tmpdir(), "fake-claude-"));
+  const dir = await tempDir("fake-claude-");
   const bin = join(dir, "bin");
   await Promise.all([mkdir(bin), mkdir(join(dir, "runs")), mkdir(join(dir, "started"))]);
   await writeFile(join(dir, "log.jsonl"), "");

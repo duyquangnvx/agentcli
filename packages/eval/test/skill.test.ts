@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { checkSkill, installSkill } from "../src/skill.ts";
 
 const TODO_SKILLS = ["skills/todo"];
@@ -16,7 +16,7 @@ interface Layout {
 
 /** A repo-like folder with an example at `examples/todo`, its Skill, its docs and an `outside.md` beside the example. */
 async function example({ docs = "docs", files = {}, links = {} }: Layout = {}): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "eval-skill-"));
+  const root = await tempDir("eval-skill-");
   const dir = join(root, "examples", "todo");
   const all: Record<string, string> = {
     "todo.ts": "",
@@ -44,7 +44,7 @@ test("a Skill and docs inside the example install with the docs as the Skill's d
   });
   const checked = await checkSkill(dirname(entry), TODO_SKILLS);
   if (checked.kind !== "ok") throw new Error(checked.reason);
-  const work = await mkdtemp(join(tmpdir(), "eval-work-"));
+  const work = await tempDir("eval-work-");
   await installSkill(checked.source, work);
   const installed = join(work, ".claude", "skills", "todo");
   expect(await readFile(join(installed, "docs", "store.md"), "utf8")).toBe("# Store\n");
@@ -112,7 +112,7 @@ test("a Skill folder that is a link inside the example installs under its declar
   await symlink("../alt", skillDir);
   const checked = await checkSkill(dirname(entry), TODO_SKILLS);
   if (checked.kind !== "ok") throw new Error(checked.reason);
-  const work = await mkdtemp(join(tmpdir(), "eval-work-"));
+  const work = await tempDir("eval-work-");
   await installSkill(checked.source, work);
   expect(await readFile(join(work, ".claude", "skills", "todo", "SKILL.md"), "utf8")).toBe(
     "---\nname: todo\n---\n",

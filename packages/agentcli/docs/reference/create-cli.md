@@ -41,9 +41,10 @@ await cli.main();
 - **`commands`**: the Command Tree, a nested object of commands from [`defineCommand`](define-command.md). Every key is a command or group name, and each must be one lowercase kebab-case word. `help <command>` works like `<command> --help` unless the tree has its own `help` command.
 - **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
 - **`onRunEnd`**: optional. Called once at the end of every run; see [Recording runs](#recording-runs).
+- **`registry`**: optional. The registry the CLI installs from, when it differs from `publishConfig.registry`, such as a mirror. Commands read it as `ctx.cli.registry`, which falls back to `publishConfig.registry`, then to `null` for the registry npm is configured with. [`setup` and `update`](setup.md) install from it, and the [`CLI_TOO_OLD`](define-command.md#ctxfetch) hint passes it to `npx`.
 - **`version`** or **`packageDir`**, exactly one of the two:
   - `version: "1.2.0"` sets the version directly.
-  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with the docs folder and changelog it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
+  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with `publishConfig.registry` and the docs folder and changelog it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
 
 `createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`.
 
@@ -175,6 +176,6 @@ export const where = defineCommand({
 
 ## The env file
 
-Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
+Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine, as is a regular file where the config folder should be. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
 
 The env file is where an Operator puts settings and secrets once, so that an agent does not have to pass them on every call. A Target never comes from it.

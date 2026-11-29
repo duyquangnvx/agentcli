@@ -43,6 +43,7 @@ export type CliConfig = {
   readonly name: string;
   /** One line on what the CLI is for, after its name and version in root help and in `--schema`. */
   readonly description?: string;
+  readonly registry?: string;
   readonly commands: CommandTree;
   readonly onRunEnd?: OnRunEnd;
 } & (
@@ -125,12 +126,13 @@ function knownPackage(config: CliConfig): CliPackage {
       version: config.version,
       packageName: null,
       packageDir: null,
+      registry: config.registry ?? null,
       docs: null,
       changelog: null,
     };
     return { kind: "read", info, docs: null };
   }
-  return readPackage(config.name, config.packageDir);
+  return readPackage(config.name, config.packageDir, config.registry);
 }
 
 const issueSection = (title: string, issues: readonly string[]): string[] =>

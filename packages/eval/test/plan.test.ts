@@ -1,10 +1,10 @@
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { beforeEach, expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../src/cli.ts";
 import { shellWord } from "../src/preflight.ts";
 
@@ -17,7 +17,7 @@ const TOKEN = "sk-ant-oat-secret-token";
 let env: Readonly<Record<string, string>> = {};
 
 beforeEach(async () => {
-  const results = await mkdtemp(join(tmpdir(), "eval-results-"));
+  const results = await tempDir("eval-results-");
   env = { CLAUDE_CODE_OAUTH_TOKEN: TOKEN, EVAL_RESULTS_DIR: results, PATH: "" };
 });
 
@@ -192,7 +192,7 @@ testWhereEvalRuns(
 
 test("a run folder under a CLAUDE.md, CLAUDE.local.md or .claude/ fails RUN_FOLDER_UNSAFE before any run", async () => {
   for (const marker of ["CLAUDE.md", "CLAUDE.local.md", ".claude"]) {
-    const checkout = await mkdtemp(join(tmpdir(), "eval-checkout-"));
+    const checkout = await tempDir("eval-checkout-");
     if (marker === ".claude") await mkdir(join(checkout, marker));
     else await writeFile(join(checkout, marker), "");
     const base = join(checkout, "tmp", "deeper");
@@ -249,7 +249,7 @@ test("--suite plans another CLI's own tasks, all of them by default, and the dry
 });
 
 test("a --suite that is no suite fails SUITE_INVALID, exit 2, naming the problem", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  const dir = await tempDir("eval-suite-");
   const missing = join(dir, "missing.ts");
   const empty = join(dir, "empty.ts");
   await writeFile(empty, "export const tasks = [];\n");
@@ -269,7 +269,7 @@ test("--task naming no task of the suite fails UNKNOWN_TASK, listing the suite's
 });
 
 test("--ref with a suite whose CLI lies outside this repo fails REF_UNSUPPORTED", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  const dir = await tempDir("eval-suite-");
   await writeFile(join(dir, "package.json"), JSON.stringify({ bin: { far: "./far.ts" } }));
   await writeFile(join(dir, "far.ts"), "");
   const suite = join(dir, "eval.ts");
@@ -291,7 +291,7 @@ interface PackageShape {
 
 /** A suite module in a scratch folder whose CLI package has the given `package.json` and files. */
 async function scratchSuite(shape: PackageShape): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "eval-suite-"));
+  const root = await tempDir("eval-suite-");
   const dir = join(root, "cli");
   await mkdir(dir);
   for (const folder of shape.folders ?? []) await mkdir(join(dir, folder), { recursive: true });

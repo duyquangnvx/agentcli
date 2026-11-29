@@ -1,18 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { fakePnpm, pathWith, realGit, withClone, WORKTREE_PREFIX, worktreeOf } from "./clone.ts";
 import { batch, eventually, TEST_TIMEOUT_MS, whenHanging } from "./eval-batch.ts";
 
 const SLOW_REMOVE_S = 5;
 
 async function slowRemoveGit(): Promise<string> {
-  const bin = await mkdtemp(join(tmpdir(), "slow-git-"));
+  const bin = await tempDir("slow-git-");
   await writeFile(
     join(bin, "git"),
     `#!/bin/sh
@@ -135,7 +135,7 @@ test(
 );
 
 async function gitLostAfterAdd(): Promise<string> {
-  const bin = await mkdtemp(join(tmpdir(), "lost-git-"));
+  const bin = await tempDir("lost-git-");
   await writeFile(
     join(bin, "git"),
     `#!/bin/sh
@@ -244,7 +244,7 @@ test(
 );
 
 async function failingPruneGit(): Promise<string> {
-  const bin = await mkdtemp(join(tmpdir(), "prune-git-"));
+  const bin = await tempDir("prune-git-");
   await writeFile(
     join(bin, "git"),
     `#!/bin/sh
@@ -316,7 +316,7 @@ test(
 const CANCEL_ANSWER_MS = 1_500;
 
 async function slowPruneGit(): Promise<{ bin: string; pruning: string }> {
-  const bin = await mkdtemp(join(tmpdir(), "slow-prune-git-"));
+  const bin = await tempDir("slow-prune-git-");
   const pruning = join(bin, "pruning");
   await writeFile(
     join(bin, "git"),

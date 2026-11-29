@@ -1,11 +1,11 @@
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 import { testDenyingByMode } from "./platform.ts";
 
@@ -35,7 +35,7 @@ const upload = defineCommand({
 
 const cli = createCli({ name: "fb", version: "1.0.0", commands: { upload } });
 
-const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-upload-"));
+const scratch = (): Promise<string> => tempDir("agentcli-upload-");
 
 async function fileNamed(name: string, bytes: number): Promise<string> {
   const path = join(await scratch(), name);
