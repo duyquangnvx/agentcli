@@ -4,10 +4,6 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
-### Changed
-
-- `/testkit`'s `checkConformance` runs the calls that follow an example's own call, the `pipe-closed`, `framework-line-first` and `sigterm-grace` ones, beside one another rather than one after another, still at most as many at once as the machine has cores, so a CLI with a slow command is checked in about half the time.
-
 ## v0.8.0 (2026-11-29)
 
 ### Added
@@ -19,6 +15,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - **Breaking:** `/setup`'s `setupLineOf(cli)` and `skillHeaderOf(cli, { start? })` take the `Cli` that `createCli` returns, where they took a package folder, so the Setup Line installs from the registry `createCli` resolved, as `setup` does. Neither takes `registry` any more, and `skillHeaderOf` no longer takes `bin`: the header calls the bin named after the CLI, which `package.json` `bin` must declare. Both throw on a CLI created with `version`. The `SetupLineOptions` type is gone. To upgrade, replace `setupLineOf(packageDir, { registry })` with `createCli({ registry, ... })` and `setupLineOf(cli)`, and `skillHeaderOf(packageDir, { bin, registry, start })` with `skillHeaderOf(cli, { start })` on the `Cli` whose `name` is that bin. See the [setup reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/setup.md#other-exports).
 - **Breaking:** the registry a CLI installs from moves from `globalSetup({ registry })` to `createCli({ registry })`, and `ctx.cli.registry` holds it, else `publishConfig.registry`, else `null`. `setup`, `update` and `cliTooOld()` all read it there, so `CLI_TOO_OLD`'s hint now installs a package published to its own registry, such as `npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest` for a scoped package, or with `--registry=<url>` for an unscoped one. `cliTooOld()` takes `registry` with the rest of `ctx.cli`. To upgrade, move `registry` from `globalSetup({ registry })` to `createCli({ registry })`; a CLI that passes `cliTooOld()` an object of its own adds `registry`. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#config).
+- `/testkit`'s `checkConformance` runs the calls that follow an example's own call, the `pipe-closed`, `framework-line-first` and `sigterm-grace` ones, beside one another rather than one after another, still at most as many at once as the machine has cores, so a CLI with a slow command is checked in about half the time.
 
 ### Fixed
 
