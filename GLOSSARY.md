@@ -96,6 +96,10 @@ _Avoid_: flag, experiment, arm
 What signing in leaves on the machine for one CLI, one server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
 _Avoid_: credentials, session, auth state
 
+**Signed In**:
+The state of a Token Set that can still reach the API without signing in again: its access token has not expired, or it holds a refresh token. A Token Set past its expiry with no refresh token is signed out, though it is still on the machine.
+_Avoid_: logged in, authenticated, has a token
+
 **Grant**:
 How one provider's sign-in is spoken on the wire: a Device Grant or a Loopback Grant.
 _Avoid_: provider, adapter, strategy, flow
