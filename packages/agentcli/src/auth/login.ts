@@ -22,6 +22,7 @@ import {
   openAccountStore,
   openStore,
   type StoredFlow,
+  type StoreUnavailable,
   type StoreWriter,
 } from "./store.ts";
 
@@ -150,11 +151,11 @@ export function loginCommand<F, T>({
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
-    const unavailable = (reason: string, cause: unknown) =>
+    const unavailable = (problem: StoreUnavailable, cause: unknown) =>
       storeUnavailable(
         (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
         ctx.server.store,
-        reason,
+        problem,
         cause,
       );
     const tokenStore = openStore(

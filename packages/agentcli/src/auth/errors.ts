@@ -22,7 +22,7 @@ export const AUTH_ERRORS = {
   TOKEN_STORE_UNAVAILABLE: {
     exit: "failure",
     description:
-      "The OS credential store that keeps the refresh token could not be reached, or refused it, such as a locked keychain or no Secret Service; the message names it, and the hint names AGENTCLI_TOKEN_STORE=file.",
+      "The token store cannot be used on this machine: the OS credential store that keeps the refresh token could not be reached or refused it, such as a locked keychain or no Secret Service, or the store folder could not be created, such as when XDG_CONFIG_HOME is a file; the message names which, with the reason, and the hint names AGENTCLI_TOKEN_STORE=file for the credential store, or the folder and XDG_CONFIG_HOME.",
   },
   AUTH_PROVIDER_INVALID: {
     exit: "failure",

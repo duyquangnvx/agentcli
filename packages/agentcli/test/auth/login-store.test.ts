@@ -107,6 +107,18 @@ test("a lock held by a live call fails login TOKEN_STORE_BUSY after LOCK_WAIT_MS
   expect(sleeps).toBe(1);
 });
 
+test("login fails TOKEN_STORE_UNAVAILABLE naming the store folder and XDG_CONFIG_HOME when XDG_CONFIG_HOME is a regular file", async () => {
+  const { home, provider, run } = await setUp();
+  const notAFolder = join(home, "config");
+  await writeFile(notAFolder, "");
+  const r = await run({ env: { XDG_CONFIG_HOME: notAFolder } });
+  expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNAVAILABLE"]);
+  expect(r.error?.message).toContain(authDir(notAFolder));
+  expect(r.error?.hint).toContain("XDG_CONFIG_HOME");
+  expect(r.error?.hint).not.toContain("AGENTCLI_TOKEN_STORE");
+  expect(provider.requests).toEqual([]);
+});
+
 test("a device.json whose verificationUri is not an https URL is a damaged store", async () => {
   const { home, run } = await setUp();
   await mkdir(authDir(home), { recursive: true });
