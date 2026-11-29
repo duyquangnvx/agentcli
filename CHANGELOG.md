@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.10.0 (2026-11-29)
+
 ### Added
 
 - `ctx.commandLine(command, input)`, on a command's Context and a Resource's `create` context, returns the Command Line that calls a command of the CLI, for a hint or for `details`: `ctx.commandLine(thumbnailSet, { id, image, account })` gives `yt video thumbnail set v1 --image a.jpg --account UCx`. `input` is typed by the command's input and the input of every Resource it uses, so `--account` can be named; a field left `undefined` is left out. The line is checked to parse back to `input`, a positional that starts with `-` is written as its flag, and a `destructive` command comes back as its dry run. An input that does not survive its Command Line, or a command the CLI does not hold, fails the call as `OUTPUT_INVALID`. The main entry exports the `CommandLineInput` and `InputOf` types. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#errors).
