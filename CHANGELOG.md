@@ -10,6 +10,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- `/auth`'s `status` and `login` read a stored sign-in whose access token expired with no refresh token as signed out, where they read it as signed in until a command cleared it. `status` prints `{"signedIn":false,"server","expiredAt"}`, `expiredAt` saying when it expired, and `login` starts a new flow, replacing the old sign-in once the Operator approves; neither removes it. With `identify`, `status` keeps such an Account in `accounts` with `expired: true`, and `signedIn` is true only while some Account is signed in. A sign-in with a refresh token still reads as signed in after its access token expires. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#status-and-logout).
 - `/auth` no longer sends a `tokenEnv` token set only in the env file when the environment sets one of `oauth({ env })`'s variables to a value other than the env file's, since that token belongs to the env file's server. Commands using `auth` use the store instead, `status` reports on the store, and every `AUTH_REQUIRED` hint says the token was ignored and why. A token set in the environment is still always used. See [ADR 0031](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0031-the-env-file-token-follows-its-server.md).
 
 ## v0.7.1 (2026-11-28)

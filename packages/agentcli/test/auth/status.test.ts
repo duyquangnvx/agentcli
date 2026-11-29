@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -44,7 +45,7 @@ test("status and logout read a config folder under a file as signed out", async 
   expect(status.data).toEqual({ signedIn: false, server: PROD });
 });
 
-test("status reads source: store with expiresAt for a stored Token Set, also once it is past expiresAt", async () => {
+test("status reads source: store with expiresAt for a stored Token Set with a refresh token, also once it is past expiresAt", async () => {
   const home = await scratch();
   await storeTokens(home, {
     accessToken: ACCESS,
@@ -64,6 +65,35 @@ test("status reads source: store with expiresAt for a stored Token Set, also onc
       expiresAt: "2027-01-15T08:00:00.000Z",
     });
   }
+});
+
+test("status reads signedIn: false with expiredAt from expiresAt on for a Token Set without a refresh token, and leaves it stored", async () => {
+  const home = await scratch();
+  const path = await storeTokens(home, {
+    accessToken: ACCESS,
+    expiresAt: EXPIRES_AT,
+    id: "set-1",
+    afterRejection: false,
+  });
+  const run = (now: number) =>
+    cli.run(["auth", "status"], {
+      env: { XDG_CONFIG_HOME: home },
+      clock: fakeClock(now).clock,
+    });
+  expect((await run(EXPIRES_AT - 1)).data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    expiresAt: "2027-01-15T08:00:00.000Z",
+  });
+  for (const now of [EXPIRES_AT, EXPIRES_AT + 3_600_000]) {
+    expect((await run(now)).data).toEqual({
+      signedIn: false,
+      server: PROD,
+      expiredAt: "2027-01-15T08:00:00.000Z",
+    });
+  }
+  expect(existsSync(path)).toBe(true);
 });
 
 test("status reads source: store without expiresAt for a Token Set that has none", async () => {

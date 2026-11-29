@@ -301,6 +301,44 @@ test("with a Token Set stored, login and login --dry-run return signed-in and se
   expect(requests).toEqual([]);
 });
 
+test("with a Token Set past its expiry and no refresh token, login starts a flow, keeps that set until signed in, then replaces it", async () => {
+  const { home, time, provider, run } = await setUp();
+  const path = await storeTokens(home, {
+    accessToken: "secret-expired",
+    expiresAt: time.clock.now(),
+    id: "set-0",
+    afterRejection: false,
+  });
+  const env = { XDG_CONFIG_HOME: home };
+  const dry = await cli.run([...LOGIN, "--dry-run"], {
+    env,
+    fetch: provider.fetch,
+    clock: time.clock,
+  });
+  expect(dry.data).toEqual({ step: "start" });
+  expect((await run()).data).toMatchObject({ state: "pending" });
+  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ accessToken: "secret-expired" });
+  provider.approve();
+  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ accessToken: accessTokenOf(1) });
+});
+
+test("with a Token Set past its expiry that holds a refresh token, login returns signed-in and sends no request", async () => {
+  const home = await scratch();
+  const { clock } = fakeClock();
+  await storeTokens(home, {
+    accessToken: "secret-expired",
+    refreshToken: "secret-refresh",
+    expiresAt: clock.now() - 1,
+    id: "set-1",
+    afterRejection: false,
+  });
+  const { fetch, requests } = noServer();
+  const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock });
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect(requests).toEqual([]);
+});
+
 test("with tokenEnv set, login still signs in to the store", async () => {
   const { home, provider, run } = await setUp();
   const env = { [TOKEN_ENV]: "pat-1" };
