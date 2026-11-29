@@ -1,8 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import * as fc from "fast-check";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../src/index.ts";
+import { createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const RUNS = 300;
 const MIN_TOKEN_LENGTH = 40;
@@ -64,5 +68,83 @@ test("no value of a declared variable reaches stdout or stderr, whether the vari
       }
     }),
     { numRuns: RUNS },
+  );
+});
+
+const NAMES = ["A", "B"] as const;
+const VALUE = fc.constantFrom("", "x", "y");
+const ORIGIN_RUNS = 100;
+
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
+
+const expectedOrigin = (
+  fromProcess: string | undefined,
+  fromFile: string | undefined,
+  envFile: string,
+) => {
+  if (isSet(fromProcess)) {
+    return {
+      origin: { from: "environment", matchesFile: fromFile === fromProcess },
+      value: fromProcess,
+    };
+  }
+  if (isSet(fromFile)) return { origin: { from: "env-file", path: envFile }, value: fromFile };
+  return { origin: null, value: null };
+};
+
+const originCli = createCli({
+  name: "x",
+  version: "1.0.0",
+  commands: {
+    origins: defineCommand({
+      description: "Say where each variable comes from and what it holds.",
+      input: z.object({}),
+      uses: {
+        origins: defineResource({
+          env: z.object({
+            A: z.string().optional().describe("A"),
+            B: z.string().optional().describe("B"),
+          }),
+          create: (ctx) =>
+            Object.fromEntries(
+              NAMES.map((name) => [
+                name,
+                { origin: ctx.envFrom(name) ?? null, value: ctx.env[name] ?? null },
+              ]),
+            ),
+        }),
+      },
+      examples: [{ input: {} }],
+      run: (_input, ctx) => ctx.origins,
+    }),
+  },
+});
+
+test("envFrom names the environment when it holds a non-empty value, else the env file when that does, and the value read is that source's", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentcli-origin-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const envFile = join(dir, "env");
+  const layer = fc.record({ A: VALUE, B: VALUE }, { requiredKeys: [] });
+  await fc.assert(
+    fc.asyncProperty(layer, fc.option(layer, { nil: undefined }), async (processEnv, file) => {
+      if (file !== undefined) {
+        await writeFile(
+          envFile,
+          Object.entries(file)
+            .map(([k, v]) => `${k}=${v}\n`)
+            .join(""),
+        );
+      }
+      const r = await originCli.run(["origins"], {
+        env: processEnv,
+        ...(file === undefined ? {} : { envFile }),
+      });
+      for (const name of NAMES) {
+        expect(r.data).toMatchObject({
+          [name]: expectedOrigin(processEnv[name], file?.[name], envFile),
+        });
+      }
+    }),
+    { numRuns: ORIGIN_RUNS },
   );
 });

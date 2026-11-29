@@ -34,14 +34,43 @@ async function fileContent(path: string): Promise<string> {
   }
 }
 
+/** Where a set variable's value comes from: the process environment, which wins, or the env file at `path`. `matchesFile` is true when the env file holds the same value. */
+export type EnvOrigin =
+  | { readonly from: "environment"; readonly matchesFile: boolean }
+  | { readonly from: "env-file"; readonly path: string };
+
+interface Layers {
+  readonly processEnv: EnvSource;
+  readonly file: EnvSource;
+  readonly envFile: string | undefined;
+}
+
+async function layersOf(processEnv: EnvSource, envFile: string | undefined): Promise<Layers> {
+  const file = envFile === undefined ? {} : parseEnv(await fileContent(envFile));
+  return { processEnv, file, envFile };
+}
+
+const mergedOf = ({ processEnv, file, envFile }: Layers): EnvSource =>
+  envFile === undefined
+    ? processEnv
+    : { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) };
+
+const originIn =
+  ({ processEnv, file, envFile }: Layers) =>
+  (name: string): EnvOrigin | undefined => {
+    const fromProcess = processEnv[name];
+    const fromFile = file[name];
+    if (isSet(fromProcess)) return { from: "environment", matchesFile: fromFile === fromProcess };
+    if (envFile !== undefined && isSet(fromFile)) return { from: "env-file", path: envFile };
+    return undefined;
+  };
+
 /** The env file's variables under the process environment, which wins; an empty process value falls through to the file. */
 export async function envSource(
   processEnv: EnvSource,
   envFile: string | undefined,
 ): Promise<EnvSource> {
-  if (envFile === undefined) return processEnv;
-  const file = parseEnv(await fileContent(envFile));
-  return { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) };
+  return mergedOf(await layersOf(processEnv, envFile));
 }
 
 interface Checked {
@@ -81,19 +110,30 @@ function check(schema: z.ZodObject, source: EnvSource): Checked {
   };
 }
 
-/** Each declaration's variables, parsed; one failure names every missing or invalid one but never shows a value. */
+export interface ReadEnv {
+  readonly values: ReadonlyMap<z.ZodObject, EnvValues>;
+  readonly from: (name: string) => EnvOrigin | undefined;
+}
+
+const NO_ENV: ReadEnv = { values: new Map(), from: () => undefined };
+
+/** Each declaration's variables, parsed, and where each came from; one failure names every missing or invalid one but never shows a value. */
 export async function readEnv(
   env: CompiledEnv,
   processEnv: EnvSource,
   envFile: string | undefined,
-): Promise<ReadonlyMap<z.ZodObject, EnvValues>> {
-  if (!env.variables.length) return new Map();
-  const source = await envSource(processEnv, envFile);
+): Promise<ReadEnv> {
+  if (!env.variables.length) return NO_ENV;
+  const layers = await layersOf(processEnv, envFile);
+  const source = mergedOf(layers);
   const checked = env.schemas.map((schema) => check(schema, source));
   const missing = [...new Set(checked.flatMap((c) => c.missing))];
   const invalid = [...new Set(checked.flatMap((c) => c.invalid))];
   if (!missing.length && !invalid.length) {
-    return new Map(env.schemas.map((schema, i) => [schema, checked[i]?.values ?? {}]));
+    return {
+      values: new Map(env.schemas.map((schema, i) => [schema, checked[i]?.values ?? {}])),
+      from: originIn(layers),
+    };
   }
 
   const described = (list: readonly string[]) =>

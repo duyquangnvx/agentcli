@@ -457,7 +457,8 @@ async function invoke(
     {
       resources,
       replaced: runtime.replaced,
-      env,
+      env: env.values,
+      envFrom: env.from,
       input: resourceInput,
       effect: command.effect,
       surroundings: runtime.surroundings,

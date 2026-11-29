@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import { configDir, createCli, defineCommand } from "../src/index.ts";
+import { configDir, createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const Env = z.object({
   TOKEN: z.string().describe("API token"),
@@ -110,6 +110,61 @@ test("configDir falls back to $HOME/.config/<name> when HOME is set and XDG_CONF
   expect(configDir({ name: "x" }, { HOME: "" })).toBe(join(homedir(), ".config", "x"));
 });
 
+const Origins = z.object({
+  SERVER: z.string().optional().describe("Server"),
+  TOKEN: z.string().optional().describe("Token"),
+  REGION: z.string().optional().describe("Region"),
+  UNSET: z.string().optional().describe("Never set"),
+});
+
+const origins = defineResource({
+  env: Origins,
+  create: (ctx) => ({
+    SERVER: ctx.envFrom("SERVER") ?? null,
+    TOKEN: ctx.envFrom("TOKEN") ?? null,
+    REGION: ctx.envFrom("REGION") ?? null,
+    UNSET: ctx.envFrom("UNSET") ?? null,
+  }),
+});
+
+const originsCli = createCli({
+  name: "x",
+  version: "1.0.0",
+  commands: {
+    origins: defineCommand({
+      description: "Say where each variable comes from.",
+      input: z.object({}),
+      uses: { origins },
+      examples: [{ input: {} }],
+      run: (_input, ctx) => ctx.origins,
+    }),
+  },
+});
+
+test("a resource's envFrom says whether each variable comes from the environment or the env file, and whether the file holds the same value", async () => {
+  const envFile = await envFileWith("SERVER=https://a\nTOKEN=from-file\nREGION=us\n");
+  const r = await originsCli.run(["origins"], {
+    env: { SERVER: "https://a", TOKEN: "", REGION: "eu" },
+    envFile,
+  });
+  expect(r.data).toEqual({
+    SERVER: { from: "environment", matchesFile: true },
+    TOKEN: { from: "env-file", path: envFile },
+    REGION: { from: "environment", matchesFile: false },
+    UNSET: null,
+  });
+});
+
+test("without an env file, envFrom reports every set variable as from the environment, matching no file", async () => {
+  const r = await originsCli.run(["origins"], { env: { SERVER: "https://a", TOKEN: "" } });
+  expect(r.data).toEqual({
+    SERVER: { from: "environment", matchesFile: false },
+    TOKEN: null,
+    REGION: null,
+    UNSET: null,
+  });
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -134,4 +189,26 @@ test("main reads the env file at $XDG_CONFIG_HOME/<name>/.env", async () => {
   await cli.main(["whoami", "--json"]);
   expect(exit).toHaveBeenCalledWith(0);
   expect(JSON.parse(out.join(""))).toMatchObject({ TOKEN: "from-config-folder" });
+});
+
+test("envFrom throws on a variable the resource does not declare", async () => {
+  const peeking = defineResource({
+    env: z.object({ TOKEN: z.string().optional().describe("Token") }),
+    create: (ctx) => ctx.envFrom("SERVER"),
+  });
+  const peekingCli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      peek: defineCommand({
+        description: "Peek at an undeclared variable.",
+        input: z.object({}),
+        uses: { peeking },
+        examples: [{ input: {} }],
+        run: () => null,
+      }),
+    },
+  });
+  const r = await peekingCli.run(["peek"], { env: { SERVER: "s" } });
+  expect(r.error?.code).toBe("INTERNAL");
 });

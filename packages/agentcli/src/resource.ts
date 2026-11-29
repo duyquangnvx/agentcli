@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import type { FailOptions } from "./command.ts";
+import type { EnvOrigin } from "./env.ts";
 import type { CliError, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
@@ -49,6 +50,7 @@ export interface ResourceContext<
 > {
   /** The variables the resource declares in `env`, parsed. */
   readonly env: V;
+  envFrom(name: string): EnvOrigin | undefined;
   readonly input: N;
   readonly effect: Effect;
   /** Progress and diagnostics. Goes to stderr, never into the result. */
