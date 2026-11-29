@@ -64,13 +64,13 @@ test("the declared Skills have no issues", () => {
 });
 
 test("the README holds the Setup Line", async () => {
-  const line = setupLineOf(packageDir);
+  const line = setupLineOf(cli);
   expect(line).toBe("npx -y todo@latest setup");
   expect(await readFile(join(packageDir, "README.md"), "utf8")).toContain(line);
 });
 
 test("the Skill holds the Skill Header", async () => {
-  const { frontmatter, body } = skillHeaderOf(packageDir);
+  const { frontmatter, body } = skillHeaderOf(cli);
   const skill = await readFile(join(packageDir, "skills/todo/SKILL.md"), "utf8");
   expect(skill).toContain(`\n${frontmatter}\n---\n`);
   expect(skill).toContain(body);

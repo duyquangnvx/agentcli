@@ -91,6 +91,7 @@ export interface Cli {
   main(argv?: readonly string[]): Promise<void>;
   /** What root `--schema` prints. */
   schema(): CliDescription;
+  readonly info: CliInfo;
 }
 
 interface Io {
@@ -285,6 +286,7 @@ export function createCli(config: CliConfig): Cli {
   }
 
   return {
+    info: cli,
     schema: () => describeGroup(groupMeta([]), commands),
 
     async run(argv, options = {}) {

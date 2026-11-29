@@ -14,7 +14,7 @@ import {
 } from "./errors.ts";
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { once } from "./once.ts";
-import { type Package, packageOf, readPackage, setupLineFor } from "./package.ts";
+import { packageOf, readInstalled, runningDir, runningPackage, setupLineFor } from "./package.ts";
 import { installedSkills, skillIssues } from "./skill-issues.ts";
 import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
@@ -45,17 +45,7 @@ export interface SetupOptions {
   readonly links?: readonly string[] | undefined;
 }
 
-const runningDir = (cli: CliInfo): string => {
-  if (cli.packageDir === null) {
-    throw new Error(
-      `globalSetup's commands read the installed package: create "${cli.name}" with createCli's packageDir option.`,
-    );
-  }
-  return cli.packageDir;
-};
-
-const runningPackage = (cli: CliInfo): Package =>
-  readPackage(runningDir(cli), cli.registry ?? undefined);
+const READER = "globalSetup's commands";
 
 interface InstallContext {
   readonly npm: NpmRun;
@@ -72,7 +62,7 @@ const registrySkills = async (calls: PackageNpm, name: string, version: string) 
 };
 
 const assertRunningSkills = (cli: CliInfo): void => {
-  const packageDir = runningDir(cli);
+  const packageDir = runningDir(cli, READER);
   const issues = skillIssues(packageDir);
   if (issues.length > 0) throw skillInvalid(issues, `This CLI's ${packageDir}`);
 };
@@ -123,7 +113,7 @@ export function setupCommand({ links }: SetupOptions): Command {
     errors: SETUP_ERRORS,
     uses: { npm },
     plan: async (_input, ctx) => {
-      const pkg = runningPackage(ctx.cli);
+      const pkg = runningPackage(ctx.cli, READER);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const target = once(async () => ({
         latest: await calls.latestVersion(),
@@ -209,11 +199,11 @@ export function updateCommand({ links }: SetupOptions): Command {
     errors: { ...SETUP_ERRORS, ...UPDATE_ONLY_ERRORS },
     uses: { npm },
     plan: async (_input, ctx) => {
-      const pkg = runningPackage(ctx.cli);
+      const pkg = runningPackage(ctx.cli, READER);
       const running = parseVersion(pkg.version);
       const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
       const prefix = await calls.globalPrefix();
-      const packageDir = runningDir(ctx.cli);
+      const packageDir = runningDir(ctx.cli, READER);
       if (!(await isGlobalInstall(packageDir, globalDirOf(prefix, pkg.name)))) {
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }
@@ -235,14 +225,14 @@ export function updateCommand({ links }: SetupOptions): Command {
     apply: async (plan, ctx) => {
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const skills = await skillSync(ctx.cli, ctx.env, links, versionChanged(plan)).run({
-        declared: runningOrRegistrySkills(plan, runningDir(ctx.cli), plannedNpm(plan, ctx)),
+        declared: runningOrRegistrySkills(plan, runningDir(ctx.cli, READER), plannedNpm(plan, ctx)),
         install: async () => {
           if (!plan.upToDate) await installPlanned(plan, ctx);
           return installedDir;
         },
         log: ctx.log,
       });
-      return { ...plan, skills, changelog: readPackage(installedDir).changelog };
+      return { ...plan, skills, changelog: readInstalled(installedDir).changelog };
     },
   });
 }

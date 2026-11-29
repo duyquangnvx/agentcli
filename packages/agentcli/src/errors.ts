@@ -7,7 +7,7 @@ import {
   frameworkError,
 } from "./internal/errors.ts";
 import { messageOf } from "./internal/message.ts";
-import { registryFlag } from "./internal/registry.ts";
+import { npxLatest } from "./internal/registry.ts";
 import type { CliInfo } from "./package.ts";
 
 export {
@@ -20,14 +20,6 @@ export {
   type FrameworkCode,
   frameworkError,
 } from "./internal/errors.ts";
-
-const npxLatest = (packageName: string, registry: string | null): string =>
-  [
-    "npx",
-    "-y",
-    ...(registry === null ? [] : [registryFlag(packageName, registry)]),
-    `${packageName}@latest`,
-  ].join(" ");
 
 /** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
 export function cliTooOld(

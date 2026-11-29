@@ -9,7 +9,7 @@ related: [define-command, contract, test-a-cli]
 
 # createCli
 
-`createCli(config)` checks every command definition and returns a `Cli`. Use `cli.main()` as the bin's entry point, `cli.run(argv, options)` to call the CLI in-process from tests, and `cli.schema()` to get what `--schema` prints. This page assumes the [setup](../index.md#install).
+`createCli(config)` checks every command definition and returns a `Cli`. Use `cli.main()` as the bin's entry point, `cli.run(argv, options)` to call the CLI in-process from tests, `cli.schema()` to get what `--schema` prints, and `cli.info` for what every command gets as [`ctx.cli`](define-command.md#the-ctx), which [`setupLineOf` and `skillHeaderOf`](setup.md#other-exports) read. This page assumes the [setup](../index.md#install).
 
 ```ts
 // cli.ts

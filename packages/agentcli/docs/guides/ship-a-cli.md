@@ -100,10 +100,10 @@ The docs folder holds what an agent needs beyond `--help`: the workflows, the ru
 
 ## Write the Skill
 
-A Skill tells an agent when to use the CLI and points it at the docs of the version installed. It holds the description, which you write, and the Skill Header, which [`skillHeaderOf`](../reference/setup.md#skillheaderof) returns. Print it once from the package root:
+A Skill tells an agent when to use the CLI and points it at the docs of the version installed. It holds the description, which you write, and the Skill Header, which [`skillHeaderOf`](../reference/setup.md#skillheaderof) returns. Print it once from the package root, on a Node that runs TypeScript files (22.18, or 23.6 and later):
 
 ```sh
-node --input-type=module -e 'import { skillHeaderOf } from "@duyquangnvx/agentcli/setup"; const h = skillHeaderOf("."); console.log(h.frontmatter + "\n\n" + h.body)'
+node --input-type=module -e 'import { skillHeaderOf } from "@duyquangnvx/agentcli/setup"; import { cli } from "./src/cli.ts"; const h = skillHeaderOf(cli); console.log(h.frontmatter + "\n\n" + h.body)'
 ```
 
 Put `frontmatter` in the Skill's frontmatter and `body` below its title:
@@ -151,6 +151,8 @@ import { fileURLToPath } from "node:url";
 import { setupLineOf, skillHeaderOf, skillIssues } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 
+import { cli } from "../src/cli.ts";
+
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 
 test("the declared Skill can be installed", () => {
@@ -158,13 +160,13 @@ test("the declared Skill can be installed", () => {
 });
 
 test("the README gives the Setup Line", async () => {
-  const line = setupLineOf(packageDir);
+  const line = setupLineOf(cli);
   expect(line).toBe("npx -y notes@latest setup");
   expect(await readFile(new URL("../README.md", import.meta.url), "utf8")).toContain(line);
 });
 
 test("the Skill holds the Skill Header of this agentcli", async () => {
-  const { frontmatter, body } = skillHeaderOf(packageDir);
+  const { frontmatter, body } = skillHeaderOf(cli);
   const skill = await readFile(new URL("../skills/notes/SKILL.md", import.meta.url), "utf8");
   expect(skill).toContain(`\n${frontmatter}\n---\n`);
   expect(skill).toContain(body);
