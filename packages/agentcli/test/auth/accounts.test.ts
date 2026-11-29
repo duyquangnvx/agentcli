@@ -14,7 +14,16 @@ import {
   identified,
   setUpAccounts,
 } from "./accounts-fixture.ts";
-import { authDir, cli, EPOCH_MS, fakeClock, PROD, scratch, TOKEN_ENV } from "./fixture.ts";
+import {
+  authDir,
+  cli,
+  EPOCH_MS,
+  fakeClock,
+  PROD,
+  SERVER_ENV,
+  scratch,
+  TOKEN_ENV,
+} from "./fixture.ts";
 import { accessTokenOf, FEW_POLLS_INTERVAL_S, refreshedAccessOf } from "./provider.ts";
 
 const HOUR_MS = 3_600_000;
@@ -270,6 +279,22 @@ test("--account naming no Account signed in fails ACCOUNT_NOT_FOUND, a Usage Err
   expect(r.error?.hint).toContain("--account");
   expect(r.error?.hint).toContain("acme auth login");
   expect(r.stderr).not.toContain('"next"');
+});
+
+test("with the env file's token ignored for the environment's server, ACCOUNT_NOT_FOUND's hint says why too", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const envFile = join(s.home, "env");
+  await writeFile(
+    envFile,
+    `${TOKEN_ENV}=pat-file
+`,
+  );
+  const r = await s.run(["read", "--account", "UCnobody"], { [SERVER_ENV]: PROD }, envFile);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_NOT_FOUND"]);
+  expect(r.error?.hint).toBe(
+    `Run it again with --account set to the key or label of one of them, or sign in another. ${TOKEN_ENV} in ${envFile} was ignored because ${SERVER_ENV} is set in the environment; set ${TOKEN_ENV} in the environment too, or sign in. Run: acme auth login`,
+  );
 });
 
 test("a key matches exactly: one typed in another case names no Account", async () => {
