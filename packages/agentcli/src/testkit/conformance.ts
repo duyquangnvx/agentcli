@@ -61,6 +61,10 @@ interface Judged {
   readonly failures: readonly Failure[];
 }
 
+type Item = Judged | Task;
+type Task = () => Promise<readonly Item[]>;
+type Settled = { readonly judged: readonly Judged[] } | { readonly error: unknown };
+
 const MAX_PARALLEL_CALLS = availableParallelism();
 const STACK_FRAME = /^\s+at \S/m;
 const SUCCEEDED: readonly PureCheck[] = ["stdout-json", "no-ansi"];
@@ -99,18 +103,22 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     const skip = new Set(options.skip);
     if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
     if (schema === undefined) {
-      const [helpCall, ...usageCalls] = await settleAll(
-        [["--help"], ...usageArgvs()].map((argv) => () => call(spawner, argv)),
+      const judged = await runAll(
+        [
+          async () => [judgeOwn("help", await call(spawner, ["--help"]), help)],
+          ...usageArgvs().map((argv) => async () => [
+            judgeOwn("usage-exit", await call(spawner, argv), usageExit),
+          ]),
+        ],
         MAX_PARALLEL_CALLS,
       );
       return summarize([
         ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall)]),
-        ...(helpCall ? [judgeOwn("help", helpCall, help)] : []),
-        ...usageCalls.map((c) => judgeOwn("usage-exit", c, usageExit)),
+        ...judged,
       ]);
     }
     const { usage, examples, problems } = plan(schema, skip);
-    const judged = await settleAll(
+    const judged = await runAll(
       [
         async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
         ...usage.map(
@@ -120,7 +128,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
           const c = await call(spawner, example.argv, { deadlineMs: example.deadline.ms });
           return [
             judgeExample(c, example),
-            ...(c.kind === "exited" ? await afterExample(spawner, example, c) : []),
+            ...(c.kind === "exited" ? afterExample(spawner, example, c) : []),
           ];
         }),
         ...examples.flatMap(({ published, limited, deadline }) =>
@@ -136,7 +144,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
                       (e) => judge("list-limit", e, published),
                       deadline,
                     ),
-                    ...(c.kind === "exited" ? await frameworkLineFirst(spawner, c, deadline) : []),
+                    ...(c.kind === "exited" ? frameworkLineFirst(spawner, c, deadline) : []),
                   ];
                 },
               ],
@@ -169,7 +177,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     return summarize([
       judgeLimits(schemaCall),
       { ran: ["schema", ...problems.map((p) => p.check)], failures: problems },
-      ...judged.flat(),
+      ...judged,
     ]);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -179,7 +187,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
 const help = (c: Exited): Finding[] => judge("help", c);
 const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
 
-async function afterExample(spawner: Spawner, example: Example, c: Exited): Promise<Judged[]> {
+function afterExample(spawner: Spawner, example: Example, c: Exited): Item[] {
   const { published, deadline } = example;
   return [
     ...(published.command.effect === "destructive"
@@ -188,9 +196,9 @@ async function afterExample(spawner: Spawner, example: Example, c: Exited): Prom
     ...(published.command.job === undefined
       ? []
       : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published))]),
-    ...(await frameworkLineFirst(spawner, c, deadline)),
-    ...(example.read ? await pipesClosed(spawner, c, deadline) : []),
-    ...(outlivesSigterm(c) ? [await sigtermGrace(spawner, c)] : []),
+    ...frameworkLineFirst(spawner, c, deadline),
+    ...(example.read ? pipesClosed(spawner, c, deadline) : []),
+    ...(outlivesSigterm(c) ? [async () => [await sigtermGrace(spawner, c)]] : []),
   ];
 }
 
@@ -228,21 +236,49 @@ function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undef
   }
 }
 
-async function settleAll<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]> {
-  const results: PromiseSettledResult<T>[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (let index = next++; index < tasks.length; index = next++) {
-      const task = tasks[index];
-      if (task) {
-        [results[index]] = await Promise.allSettled([task()]);
-      }
+async function runAll(tasks: readonly Task[], limit: number): Promise<Judged[]> {
+  const queue: (() => Promise<void>)[] = [];
+  let active = 0;
+  const pump = (): void => {
+    while (active < limit) {
+      const job = queue.shift();
+      if (job === undefined) return;
+      active += 1;
+      void job().then(() => {
+        active -= 1;
+        pump();
+      });
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
-  const rejected = results.find((result) => result.status === "rejected");
-  if (rejected) throw rejected.reason;
-  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const schedule = (task: Task): Promise<Settled> =>
+    new Promise((resolve) => {
+      queue.push(() =>
+        task().then(
+          (items) => {
+            resolve(
+              Promise.all(
+                items.map((item) =>
+                  typeof item === "function" ? schedule(item) : Promise.resolve({ judged: [item] }),
+                ),
+              ).then(merge),
+            );
+          },
+          (error: unknown) => {
+            resolve({ error });
+          },
+        ),
+      );
+    });
+  const roots = tasks.map(schedule);
+  pump();
+  const settled = merge(await Promise.all(roots));
+  if ("error" in settled) throw settled.error;
+  return [...settled.judged];
+}
+
+function merge(settled: readonly Settled[]): Settled {
+  const failed = settled.find((s) => "error" in s);
+  return failed ?? { judged: settled.flatMap((s) => ("judged" in s ? s.judged : [])) };
 }
 
 function judgeWithLimits(
@@ -349,17 +385,15 @@ function judgeStdinClosed(c: Call, deadline: Deadline): Judged {
   }
 }
 
-async function pipesClosed(spawner: Spawner, open: Exited, deadline: Deadline): Promise<Judged[]> {
-  const judged: Judged[] = [];
-  for (const stream of ["stdout", "stderr"] as const) {
-    const c = await call(spawner, open.argv, {
-      condition: `${stream}-closed`,
-      deadlineMs: deadline.ms,
-    });
-    judged.push(judgePipeClosed(c, stream, open, deadline));
-  }
-  return judged;
-}
+const pipesClosed = (spawner: Spawner, open: Exited, deadline: Deadline): Task[] =>
+  (["stdout", "stderr"] as const).map((stream) => async () => [
+    judgePipeClosed(
+      await call(spawner, open.argv, { condition: `${stream}-closed`, deadlineMs: deadline.ms }),
+      stream,
+      open,
+      deadline,
+    ),
+  ]);
 
 function judgePipeClosed(c: Call, stream: Stream, open: Exited, deadline: Deadline): Judged {
   if (c.kind !== "exited") return judgeLimits(c, deadline);
@@ -380,17 +414,20 @@ function judgePipeClosed(c: Call, stream: Stream, open: Exited, deadline: Deadli
   };
 }
 
-async function frameworkLineFirst(
-  spawner: Spawner,
-  open: Exited,
-  deadline: Deadline,
-): Promise<Judged[]> {
+function frameworkLineFirst(spawner: Spawner, open: Exited, deadline: Deadline): Task[] {
   if (open.exitCode !== 0) return [];
   const last = lastJson(open.stderr);
   const key = LINES_BEFORE_DATA.find((k) => hasKey(last, k));
   if (key === undefined) return [];
-  const merged = await call(spawner, open.argv, { condition: "merged", deadlineMs: deadline.ms });
-  return judgeWithLimits("framework-line-first", merged, lineBeforeData(key), deadline);
+  return [
+    async () =>
+      judgeWithLimits(
+        "framework-line-first",
+        await call(spawner, open.argv, { condition: "merged", deadlineMs: deadline.ms }),
+        lineBeforeData(key),
+        deadline,
+      ),
+  ];
 }
 
 const lineBeforeData =

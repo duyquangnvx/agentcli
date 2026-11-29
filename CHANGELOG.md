@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- `/testkit`'s `checkConformance` runs the calls that follow an example's own call, the `pipe-closed`, `framework-line-first` and `sigterm-grace` ones, beside one another rather than one after another, still at most as many at once as the machine has cores, so a CLI with a slow command is checked in about half the time.
+
 ## v0.8.0 (2026-11-29)
 
 ### Added
