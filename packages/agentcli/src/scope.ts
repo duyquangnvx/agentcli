@@ -44,7 +44,7 @@ export const activeEnv = (command: Compiled, resources: readonly CompiledResourc
 /** The Context fields a command and its resources share. */
 type Shared = Pick<
   ResourceContext<ErrorCodes, EnvValues>,
-  "log" | "fetch" | "signal" | "clock" | "cli" | "fail"
+  "log" | "fetch" | "signal" | "clock" | "cli" | "fail" | "commandLine"
 >;
 
 export interface ScopeOptions {

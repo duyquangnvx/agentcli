@@ -244,15 +244,15 @@ To fail, `throw ctx.fail(code, message, options)`. `code` is typed as one of the
 - **`hint`**: what the caller should do next.
 - **`details`**: any JSON, such as `{ retryAt }`. Details that throw while serialised, such as a BigInt or a throwing `toJSON`, are left out of the Error Line, with a stderr line before it saying why; the code and message stay.
 - **`cause`**: the original error.
-- **`run: { command, input }`**: a command of this CLI with its typed input. It adds `Run: <command line>` to the hint.
 
 A `usage` failure that has no hint gets the command's usage line as its hint.
+
+To hand the caller the call that helps, put `ctx.commandLine(command, input)` in the hint or the details. `command` is a command of this CLI, named by its definition, and `input` is typed by its input together with the input of the Resources it uses, such as `--account`. It returns the Command Line, checked to parse back to `input`, with the CLI's name first and no global flag. A `destructive` command comes back as its dry run, so no call handed back is ready to delete. An input that does not survive its Command Line, or a command the CLI does not hold, fails the call as `OUTPUT_INVALID`.
 
 ```ts
 // Illustrative: inside run, where `cities` is another command of this CLI.
 throw ctx.fail("CITY_NOT_FOUND", `No city named "${city}".`, {
-  hint: "Check the spelling, or list the known cities.",
-  run: { command: cities, input: { query: city } },
+  hint: `Check the spelling, or list the known cities. Run: ${ctx.commandLine(cities, { query: city })}`,
 });
 ```
 
@@ -273,6 +273,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `cli` | `{ name, version, packageName, packageDir, registry, docs, changelog }`. `packageName` is the npm package's `name` from `package.json`. `registry` is the one the CLI installs from: [`createCli`'s `registry`](create-cli.md#config), else `publishConfig.registry`, else `null` for the one npm is configured with. `packageName` and the paths are `null` when `createCli` got `version` instead of `packageDir`, and the paths are absolute otherwise; `packageName` is also `null` when `package.json` names no package, and `docs` and `changelog` are `null` when `package.json` declares none. |
 | `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
 | `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
+| `commandLine(command, input)` | The Command Line that calls another command of this CLI. See [Errors](#errors). |
 | `page(items, cursor)` | List Commands only. |
 | `again(data)` | Only in `apply` of a `write` command that is not a job. |
 | `resume(input)` | Only in `apply` of a write job. |

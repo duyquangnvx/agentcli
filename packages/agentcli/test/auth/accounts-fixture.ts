@@ -14,7 +14,7 @@ export const identities = new Map<string, Account>();
 /** The tokens `identify` was given, in order. */
 export const identified: string[] = [];
 
-const { login, logout, status, auth } = oauth({
+export const acmeAuth = oauth({
   env: z.object({
     [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
   }),
@@ -37,6 +37,8 @@ const { login, logout, status, auth } = oauth({
   },
 });
 
+const { login, logout, status, auth } = acmeAuth;
+
 const UNAUTHORIZED = 401;
 
 const read = defineCommand({
@@ -52,7 +54,7 @@ const read = defineCommand({
   },
 });
 
-const write = defineCommand({
+export const write = defineCommand({
   description: "Change something as an Account.",
   input: z.object({}),
   output: z.object({ account: z.string().optional() }),

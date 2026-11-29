@@ -3,16 +3,20 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
 
+import { createCli, defineCommand } from "../../src/index.ts";
 import {
   ALICE,
   ALICE_FOLDER,
+  acmeAuth,
   accountsCli,
   BOB,
   BOB_FOLDER,
   identities,
   identified,
   setUpAccounts,
+  write,
 } from "./accounts-fixture.ts";
 import {
   authDir,
@@ -27,6 +31,40 @@ import {
 import { accessTokenOf, FEW_POLLS_INTERVAL_S, refreshedAccessOf } from "./provider.ts";
 
 const HOUR_MS = 3_600_000;
+
+const handingBack = createCli({
+  name: "acme",
+  version: "1.0.0",
+  commands: {
+    auth: { login: acmeAuth.login, logout: acmeAuth.logout, status: acmeAuth.status },
+    write,
+    finish: defineCommand({
+      description: "Hand back the write call as the Account this call acts as.",
+      input: z.object({}),
+      output: z.object({ finish: z.string() }),
+      uses: { auth: acmeAuth.auth },
+      run: (_input, ctx) => ({
+        finish: ctx.commandLine(write, { account: ctx.auth.account?.key }),
+      }),
+    }),
+  },
+});
+
+test("ctx.commandLine names the Account auth acts as with --account, and leaves it out under the token env", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  const surroundings = { fetch: s.provider.fetch, clock: s.time.clock };
+  const signedIn = await handingBack.run(["finish"], {
+    env: { XDG_CONFIG_HOME: s.home },
+    ...surroundings,
+  });
+  expect(signedIn.data).toEqual({ finish: `acme write --account ${ALICE.key}` });
+  const fromEnv = await handingBack.run(["finish"], {
+    env: { XDG_CONFIG_HOME: s.home, [TOKEN_ENV]: "env-token" },
+    ...surroundings,
+  });
+  expect(fromEnv.data).toEqual({ finish: "acme write" });
+});
 
 test("login runs identify on the new token and stores the Token Set in that Account's folder, naming it", async () => {
   const s = await setUpAccounts();

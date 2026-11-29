@@ -623,7 +623,7 @@ test("a POST from create still goes out on a dry run, as a token refresh does", 
   expect(sent).toEqual([`POST ${API}/token`]);
 });
 
-test("a resource's fail with run puts Run: and that command's real path in the hint", async () => {
+test("a resource's ctx.commandLine renders that command by its real path", async () => {
   const login = defineCommand({
     description: "Sign in.",
     input: z.object({ scope: z.string().optional().describe("What to ask for") }),
@@ -637,8 +637,7 @@ test("a resource's fail with run puts Run: and that command's real path in the h
     errors: { AUTH_REQUIRED: { exit: "permission", description: "Sign in first." } },
     create: (ctx) => {
       throw ctx.fail("AUTH_REQUIRED", "Not signed in.", {
-        hint: "Sign in first.",
-        run: { command: login, input: { scope: "repo read" } },
+        hint: `Sign in first. Run: ${ctx.commandLine(login, { scope: "repo read" })}`,
       });
     },
   });
@@ -659,7 +658,7 @@ test("a resource's fail with run puts Run: and that command's real path in the h
   expect(r.error?.hint).toBe("Sign in first. Run: x account login --scope 'repo read'");
 });
 
-test("a resource's fail with run naming a command outside the CLI fails as OUTPUT_INVALID, naming a fail's run", async () => {
+test("a resource's ctx.commandLine naming a command outside the CLI fails as OUTPUT_INVALID", async () => {
   const login = defineCommand({
     description: "Sign in.",
     input: z.object({}),
@@ -669,7 +668,9 @@ test("a resource's fail with run naming a command outside the CLI fails as OUTPU
   const auth = defineResource({
     errors: { AUTH_REQUIRED: { exit: "permission", description: "Sign in first." } },
     create: (ctx) => {
-      throw ctx.fail("AUTH_REQUIRED", "Not signed in.", { run: { command: login, input: {} } });
+      throw ctx.fail("AUTH_REQUIRED", "Not signed in.", {
+        hint: `Run: ${ctx.commandLine(login, {})}`,
+      });
     },
   });
   const show = defineCommand({
@@ -682,8 +683,7 @@ test("a resource's fail with run naming a command outside the CLI fails as OUTPU
   const r = await createCli({ name: "x", version: "1.0.0", commands: { show } }).run(["show"]);
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("OUTPUT_INVALID");
-  expect(r.error?.message).toMatch(/A fail's run names a command that is not in this CLI/);
-  expect(r.error?.message).not.toMatch(/ctx\.fail/);
+  expect(r.error?.message).toMatch(/ctx\.commandLine names a command that is not in this CLI/);
 });
 
 test("a resource's create gets ctx.cli, the CLI's name and version, as a command does", async () => {

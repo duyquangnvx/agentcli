@@ -82,7 +82,7 @@ export interface Catalog {
   readonly cli: CliInfo;
   readonly commands: CommandTree;
   readonly compiledAt: (path: readonly string[]) => Compiled | undefined;
-  /** The Compiled command of a definition in this CLI, as `ctx.fail({ run })` names it. */
+  /** The Compiled command of a definition in this CLI, as `ctx.commandLine` names it. */
   readonly compiledOf: (definition: Command) => Compiled | undefined;
   readonly groupReply: (
     path: readonly string[],
@@ -428,30 +428,29 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
     runtime.signal,
   );
-  const fail: Context<ErrorCodes, EnvValues>["fail"] = (
-    code,
-    message,
-    { run, ...failOptions } = {},
-  ) => {
-    if (!run) return new CliError(code, message, failOptions);
-    const named = runtime.compiledOf(run.command);
+  const fail: Context<ErrorCodes, EnvValues>["fail"] = (code, message, options) =>
+    new CliError(code, message, options);
+  const commandLine = (definition: Command, called: Readonly<Record<string, unknown>>): string => {
+    const named = runtime.compiledOf(definition);
     if (!named) {
-      return frameworkError(
+      throw frameworkError(
         "OUTPUT_INVALID",
-        "A fail's run names a command that is not in this CLI.",
-        {
-          hint: BUG_HINT,
-        },
+        "ctx.commandLine names a command that is not in this CLI.",
+        { hint: BUG_HINT },
       );
     }
-    const carried = { cliName: runtime.cli.name, fields: undefined, json: false };
-    const handed = handBack(named, run.input, { kind: "failRun" }, carried);
-    if ("failure" in handed) return handed.failure;
-    const line = `Run: ${handed.line}`;
-    return new CliError(code, message, {
-      ...failOptions,
-      hint: failOptions.hint ? `${failOptions.hint} ${line}` : line,
-    });
+    const handed = handBack(
+      named,
+      called,
+      { kind: "commandLine" },
+      {
+        cliName: runtime.cli.name,
+        fields: undefined,
+        json: false,
+      },
+    );
+    if ("failure" in handed) throw handed.failure;
+    return handed.line;
   };
   return inScope(
     {
@@ -469,6 +468,7 @@ async function invoke(
         clock: runtime.clock,
         cli: runtime.cli,
         fail,
+        commandLine,
       },
       deadline: runtime.deadline,
     },

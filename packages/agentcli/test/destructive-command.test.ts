@@ -255,7 +255,7 @@ test("without --confirm, --input - is not read: stdin that is not JSON still fai
   expect(saved).toEqual([1, 2, 3]);
 });
 
-test("a ctx.fail run naming a destructive command hands back its dry run, never a confirmed call", async () => {
+test("ctx.commandLine naming a destructive command hands back its dry run, never a confirmed call", async () => {
   const { remove } = notes();
   const cli = createCli({
     name: "x",
@@ -269,7 +269,9 @@ test("a ctx.fail run naming a destructive command hands back its dry run, never 
         errors: { TOO_BIG: { exit: "failure", description: "Too big to archive." } },
         examples: [{ input: { id: 3 } }],
         run: ({ id }, ctx) => {
-          throw ctx.fail("TOO_BIG", "Too big.", { run: { command: remove, input: { id } } });
+          throw ctx.fail("TOO_BIG", "Too big.", {
+            hint: `Run: ${ctx.commandLine(remove, { id })}`,
+          });
         },
       }),
     },
