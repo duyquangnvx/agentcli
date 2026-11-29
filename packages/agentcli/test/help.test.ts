@@ -229,6 +229,19 @@ test("an example's line, split by a shell, is its argv, and runs to its input", 
   expect(ran.data).toEqual({ ...quoted, priority: "medium" });
 });
 
+test("an example's word that starts with = is quoted, so zsh does not expand it to a command's path", async () => {
+  const equals = createCli({
+    name: "todo",
+    version: "1.2.3",
+    commands: { add: defineCommand({ ...add, examples: [{ input: { title: "=ls" } }] }) },
+  });
+  const [example] = z
+    .array(z.object({ line: z.string(), argv: z.array(z.string()) }))
+    .parse((await schemaOf(["add"], equals)).examples);
+  expect(example?.line).toBe("todo add '=ls'");
+  expect(shellWords(example?.line ?? "")).toEqual(example?.argv);
+});
+
 test("root --schema lists the commands in definition order and the framework's Error Codes once", async () => {
   const root = await schemaOf([]);
   expect(root).toMatchObject({
@@ -294,6 +307,13 @@ test("root help lists the global flags and states the output contract and exit c
   );
   expect(root).toMatch(/0 ok, 1 failure, 2 usage, 3 not found, 4 retryable, 5 permission/);
   expect(root).not.toMatch(/"ok"/);
+});
+
+test("root help says every Command Line it prints is quoted for POSIX sh", async () => {
+  const root = await stdoutOf([]);
+  expect(root).toMatch(
+    /Every Command Line it prints is quoted for POSIX sh \(sh, bash, zsh, Git Bash\), not PowerShell or cmd\.exe/,
+  );
 });
 
 test("command help lists the global flags the command takes, without --help", async () => {

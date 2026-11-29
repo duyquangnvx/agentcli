@@ -537,7 +537,7 @@ const argvOf = (command: Compiled, input: Readonly<Record<string, unknown>>): st
 ];
 
 const shellQuote = (word: string): string =>
-  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+  /^[\w@%+:,./-][\w@%+=:,./-]*$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 
 /** What a handed-back call keeps of the call it continues: the CLI's name and the global flags, so it reads like that call. */
 export interface Carried {

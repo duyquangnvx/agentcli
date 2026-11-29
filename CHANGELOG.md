@@ -4,6 +4,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- Root `--help` and the [Contract reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/contract.md#the-command-line) state that every Command Line a CLI prints is quoted for POSIX sh (sh, bash, zsh, Git Bash), not PowerShell or cmd.exe, and what to do from another shell. See [ADR 0033](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0033-command-lines-are-posix-sh.md).
+
+### Fixed
+
+- A word of a Command Line that starts with `=`, such as `--title =ls`'s value, is quoted (`'=ls'`), so zsh no longer expands it to a command's path.
+
 ## v0.10.0 (2026-11-29)
 
 ### Added

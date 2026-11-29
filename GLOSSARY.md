@@ -13,7 +13,7 @@ The nested naming of all commands in a CLI; its path is what the caller types.
 _Avoid_: router, registry
 
 **Command Line**:
-What the caller types for one call: the command's path, then its flags and positionals. Every input has exactly one shortest Command Line, and parsing it gives back that input.
+What the caller types for one call, as POSIX sh words: the command's path, then its flags and positionals. Every input has exactly one shortest Command Line, and parsing it gives back that input.
 _Avoid_: argv, invocation, flags string
 
 **Effect**:
