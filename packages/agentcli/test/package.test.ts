@@ -50,6 +50,24 @@ test("ctx.cli names the CLI, its version and package name from package.json, its
   });
 });
 
+test("cli.info is what every command gets as ctx.cli", async () => {
+  const dir = await packageWith({
+    manifest: { version: "2.3.4", publishConfig: { registry: "https://npm.acme.dev/" } },
+  });
+  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+
+  expect(cli.info).toEqual({
+    name: "acme",
+    version: "2.3.4",
+    packageName: "acme",
+    packageDir: dir,
+    registry: "https://npm.acme.dev/",
+    docs: null,
+    changelog: null,
+  });
+  expect((await cli.run(["about"])).data).toEqual(cli.info);
+});
+
 test("ctx.cli holds absolute paths for a relative packageDir", async () => {
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },

@@ -85,7 +85,12 @@ for (const command of ["setup", "update"]) {
     throw new Error(\`\${command} --help failed: \${help.stdout}\${help.stderr}\`);
   }
 }
-const header = skillHeaderOf(join(import.meta.dirname, "header"));
+const headerCli = createCli({
+  name: "header",
+  packageDir: join(import.meta.dirname, "header"),
+  commands: {},
+});
+const header = skillHeaderOf(headerCli);
 if (!header.body.includes("!\`header --version")) {
   throw new Error(\`skillHeaderOf did not call the bin: \${header.body}\`);
 }
@@ -252,8 +257,9 @@ const testPack = (packages: readonly Publishable[]): void => {
       writeFileSync(join(work, "setup-cli.ts"), SETUP_CLI);
       mkdirSync(join(work, "tool"));
       writeFileSync(join(work, "tool", "package.json"), JSON.stringify(TOOL_MANIFEST));
-      mkdirSync(join(work, "header"));
+      mkdirSync(join(work, "header", "docs"), { recursive: true });
       writeFileSync(join(work, "header", "package.json"), JSON.stringify(HEADER_MANIFEST));
+      writeFileSync(join(work, "header", "docs", "README.md"), "# Header\n");
     }
     if (entries.has(TESTKIT_ENTRY)) {
       writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);

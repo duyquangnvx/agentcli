@@ -1,17 +1,21 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { z } from "zod";
 
-import { AgentcliFields, DOCS_ENTRY, normalizePackagePath } from "../index.ts";
+import {
+  AgentcliFields,
+  type Cli,
+  type CliInfo,
+  DOCS_ENTRY,
+  normalizePackagePath,
+} from "../index.ts";
 import { parseJson } from "../internal/json.ts";
-import { registryFlag } from "../internal/registry.ts";
+import { npxLatest, registryFlag } from "../internal/registry.ts";
 import { isDenied, writeDenied } from "./errors.ts";
 
-const Manifest = z.object({
-  name: z.string().min(1),
+const InstalledManifest = z.object({
   version: z.string().min(1),
-  publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
   agentcli: AgentcliFields.optional(),
 });
 
@@ -22,7 +26,8 @@ export interface Package {
   readonly registryFlags: readonly string[];
 }
 
-export interface ReadPackage extends Package {
+export interface InstalledPackage {
+  readonly version: string;
   readonly changelog: string | null;
 }
 
@@ -43,15 +48,15 @@ const readManifest = (path: string): unknown => {
   return parsed.value;
 };
 
-export function readPackage(dir: string, installRegistry?: string): ReadPackage {
+export function readInstalled(dir: string): InstalledPackage {
   const path = join(dir, "package.json");
-  const parsed = Manifest.safeParse(readManifest(path));
+  const parsed = InstalledManifest.safeParse(readManifest(path));
   if (!parsed.success) {
-    throw new Error(`${path} needs a "name" and a "version": ${z.prettifyError(parsed.error)}`);
+    throw new Error(`${path} needs a "version": ${z.prettifyError(parsed.error)}`);
   }
-  const { name, version, publishConfig, agentcli } = parsed.data;
+  const { version, agentcli } = parsed.data;
   return {
-    ...packageOf(name, version, installRegistry ?? publishConfig?.registry ?? null),
+    version,
     changelog:
       agentcli?.changelog === undefined
         ? null
@@ -66,25 +71,42 @@ export const packageOf = (name: string, version: string, registry: string | null
   registryFlags: registry === null ? [] : [registryFlag(name, registry)],
 });
 
-export const setupLineFor = ({ name, registryFlags }: Package): string =>
-  ["npx", "-y", ...registryFlags, `${name}@latest`, "setup"].join(" ");
-
-export interface SetupLineOptions {
-  /** The registry `setup` installs from, when it differs from `publishConfig.registry`. */
-  readonly registry?: string;
+export function runningDir({ name, packageDir }: CliInfo, reader: string): string {
+  if (packageDir === null) {
+    throw new Error(
+      `${reader} reads the CLI's package: create "${name}" with createCli's packageDir option.`,
+    );
+  }
+  return packageDir;
 }
 
-/** The command that installs the CLI at `packageDir` and its Skills on a machine with nothing installed. */
-export const setupLineOf = (packageDir: string, { registry }: SetupLineOptions = {}): string =>
-  setupLineFor(readPackage(packageDir, registry));
+export interface RunningPackage extends Package {
+  readonly packageDir: string;
+}
 
-const HeaderManifest = Manifest.extend({
+export function runningPackage(cli: CliInfo, reader: string): RunningPackage {
+  const packageDir = runningDir(cli, reader);
+  if (cli.packageName === null) {
+    throw new Error(
+      `${reader} installs the CLI by its package name, but ${join(packageDir, "package.json")} declares no "name".`,
+    );
+  }
+  return { ...packageOf(cli.packageName, cli.version, cli.registry), packageDir };
+}
+
+export const setupLineFor = ({ name, registry }: Package): string =>
+  `${npxLatest(name, registry)} setup`;
+
+/** The command that installs `cli` and its Skills on a machine with nothing installed. */
+export const setupLineOf = ({ info }: Cli): string =>
+  setupLineFor(runningPackage(info, "setupLineOf"));
+
+const BinManifest = z.object({
+  name: z.string().min(1),
   bin: z.union([z.string().min(1), z.record(z.string(), z.string())]).optional(),
 });
 
-export interface SkillHeaderOptions extends SetupLineOptions {
-  /** The bin the header calls; required when `package.json` `bin` names several. */
-  readonly bin?: string;
+export interface SkillHeaderOptions {
   /** The file in the docs folder the agent reads first. */
   readonly start?: string;
 }
@@ -98,48 +120,39 @@ export interface SkillHeader {
 
 const unscoped = (name: string): string => name.replace(/^@[^/]+\//, "");
 
-function binOf(
-  path: string,
-  name: string,
-  declared: string | Readonly<Record<string, string>> | undefined,
-  chosen: string | undefined,
-): string {
-  const bins = typeof declared === "string" ? [unscoped(name)] : Object.keys(declared ?? {});
-  const [only, ...others] = bins;
-  if (only === undefined) {
-    throw new Error(`${path} declares no "bin", so a Skill has no command to call.`);
-  }
-  if (chosen !== undefined) {
-    if (bins.includes(chosen)) return chosen;
-    throw new Error(`${path} declares no bin "${chosen}"; its bins are ${bins.join(", ")}.`);
-  }
-  if (others.length > 0) {
-    throw new Error(
-      `${path} declares several bins (${bins.join(", ")}); name the one the Skill calls with the bin option.`,
-    );
-  }
-  return only;
-}
-
-/** The Skill Header for the CLI at `packageDir`: the Skill asks the installed CLI for its docs folder each time it loads, and gives the Setup Line when the CLI is missing. */
-export function skillHeaderOf(packageDir: string, options: SkillHeaderOptions = {}): SkillHeader {
-  const path = join(packageDir, "package.json");
-  const parsed = HeaderManifest.safeParse(readManifest(path));
+function assertBin(path: string, bin: string): void {
+  const parsed = BinManifest.safeParse(readManifest(path));
   if (!parsed.success) {
     throw new Error(`${path} cannot give a Skill Header: ${z.prettifyError(parsed.error)}`);
   }
-  const { name, version, publishConfig, agentcli } = parsed.data;
-  const bin = binOf(path, name, parsed.data.bin, options.bin);
-  if (agentcli?.docs === undefined) {
+  const { name, bin: declared } = parsed.data;
+  const bins = typeof declared === "string" ? [unscoped(name)] : Object.keys(declared ?? {});
+  if (bins.length === 0) {
+    throw new Error(`${path} declares no "bin", so a Skill has no command to call.`);
+  }
+  if (!bins.includes(bin)) {
+    throw new Error(`${path} declares no bin "${bin}"; its bins are ${bins.join(", ")}.`);
+  }
+}
+
+const packagePath = (packageDir: string, path: string): string =>
+  relative(packageDir, path).split(sep).join("/");
+
+/** The Skill Header for `cli`: the Skill asks the installed CLI for its docs folder each time it loads, and gives the Setup Line when the CLI is missing. */
+export function skillHeaderOf({ info }: Cli, options: SkillHeaderOptions = {}): SkillHeader {
+  const pkg = runningPackage(info, "skillHeaderOf");
+  const { packageDir } = pkg;
+  const path = join(packageDir, "package.json");
+  const bin = info.name;
+  const { name } = pkg;
+  assertBin(path, bin);
+  if (info.docs === null) {
     throw new Error(`${path} declares no "agentcli.docs", so a Skill has no docs to point at.`);
   }
-  const docs = normalizePackagePath(agentcli.docs);
-  const changelog =
-    agentcli.changelog === undefined ? null : normalizePackagePath(agentcli.changelog);
+  const docs = packagePath(packageDir, info.docs);
+  const changelog = info.changelog === null ? null : packagePath(packageDir, info.changelog);
   const start = options.start ?? DOCS_ENTRY;
-  const setupLine = setupLineFor(
-    packageOf(name, version, options.registry ?? publishConfig?.registry ?? null),
-  );
+  const setupLine = setupLineFor(pkg);
   return {
     frontmatter: [
       `allowed-tools: Bash(${bin} --version)`,

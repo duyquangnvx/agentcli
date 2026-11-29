@@ -16,7 +16,7 @@ import {
 import { skillNameOf } from "./declared.ts";
 import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
 import { once } from "./once.ts";
-import { readPackage } from "./package.ts";
+import { readInstalled } from "./package.ts";
 import {
   EMPTY_RECORD,
   readRecord,
@@ -652,7 +652,7 @@ export function skillSync(
         packageDir: installedDir,
         skills: installedSkills(installedDir),
       }));
-      const versionOf = () => readPackage(installedDir).version;
+      const versionOf = () => readInstalled(installedDir).version;
       const after: SyncWhen =
         when.kind === "always" ? when : { kind: "versionChanged", version: versionOf() };
       if (!(await syncs(after, record, installedPackage))) {

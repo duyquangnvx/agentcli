@@ -98,25 +98,25 @@ A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>
 
 ## Other exports
 
-- **`setupLineOf(packageDir, { registry? })`** returns the Setup Line for the package at `packageDir`, such as `npx -y notes@latest setup`. Test that your README shows it.
-- **`skillHeaderOf(packageDir, { bin?, start?, registry? })`** returns the [Skill Header](#skillheaderof) as `{ frontmatter, body }`.
+- **`setupLineOf(cli)`** returns the Setup Line for the `Cli` that `createCli` returned, such as `npx -y notes@latest setup`, with the registry `cli.info.registry` names. Test that your README shows it.
+- **`skillHeaderOf(cli, { start? })`** returns the [Skill Header](#skillheaderof) as `{ frontmatter, body }`.
 - **`skillIssues(packageDir)`** returns what is wrong with the Skills the package declares, as one sentence each. It is empty when nothing is wrong, and `setup` refuses to run otherwise. Assert it is empty in a test.
 - **`declaredSkillIssues(paths)`** and **`skillFileProblem(skill, kind)`** are the parts of `skillIssues` that need no filesystem, for tools that read a git tree.
 - **`npm`** is the Resource that runs npm. In tests, `replace(npm, fakeRun)`, where `fakeRun(args)` resolves to `{ code, stdout, stderr }`.
 
 ## skillHeaderOf
 
-`skillHeaderOf(packageDir, options)` returns the Skill Header for the package at `packageDir`: the part of a Skill that asks the installed CLI for its docs folder each time the Skill loads.
+`skillHeaderOf(cli, options)` returns the Skill Header for the `Cli` that `createCli` returned: the part of a Skill that asks the installed CLI for its docs folder each time the Skill loads.
 
 - **`frontmatter`** is the `allowed-tools` line for the Skill's frontmatter. It lets Claude Code run `<bin> --version` and read the docs under any `node_modules/<name>/` without a prompt, and the changelog too when the package declares one.
 - **`body`** goes below the Skill's title. It opens with `` !`<bin> --version 2>&1 || echo "<bin>: not installed"` ``, which Claude Code replaces with its output when the Skill loads. It then tells the agent to read the `docs` folder that output names, starting at `start`, before any other command; to run `<bin> --version` itself when the line shows unrun; and, when the CLI is missing, to run the Setup Line, to ask the user to type it with `!` when a sandbox refuses it, and under nvm to ask which Node their terminal runs. When the package declares a changelog, it ends by telling the agent to read the file the `changelog` field names when asked what is new, or after `update`.
 
 Options:
 
-- **`bin`**: the bin the header calls. Required when `package.json` `bin` names several, and otherwise it must name one of them. A `bin` given as a path is named after the package, without its scope.
 - **`start`**: the file in the docs folder the agent reads first, `README.md` by default.
-- **`registry`**: as in `setupLineOf`.
 
-It throws on a package with no `bin`, an unknown `bin` name, or no `agentcli.docs`. `setup` installs a Skill whether or not it holds the header, so paste it into `SKILL.md` and assert it in a test, as [Ship a CLI](../guides/ship-a-cli.md#test-it-before-publishing) shows.
+The header calls the bin named after the CLI, `createCli`'s `name`, which `package.json` `bin` must declare; a `bin` given as a path is named after the package, without its scope. A package with several bins has one `createCli` per bin, and one header each. The Setup Line installs from the registry `cli.info.registry` names, as `setup` does.
+
+It throws on a CLI created with `version` instead of `packageDir`, a package with no `bin` or none named after the CLI, or no `agentcli.docs`. `setup` installs a Skill whether or not it holds the header, so paste it into `SKILL.md` and assert it in a test, as [Ship a CLI](../guides/ship-a-cli.md#test-it-before-publishing) shows.
 
 The Error Codes of `setup` and `update` are in the [Contract](contract.md#error-codes).
