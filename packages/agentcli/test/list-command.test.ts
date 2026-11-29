@@ -395,7 +395,7 @@ test("ctx.page takes items of the output's type", () => {
   });
 });
 
-test("ctx.fail's run may name a List Command", async () => {
+test("ctx.commandLine may name a List Command", async () => {
   const failing = createCli({
     name: "x",
     version: "1.0.0",
@@ -407,7 +407,7 @@ test("ctx.fail's run may name a List Command", async () => {
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
         run: (_input, ctx) => {
-          throw ctx.fail("GONE", "Gone.", { run: { command: items, input: { tag: "a" } } });
+          throw ctx.fail("GONE", "Gone.", { hint: `Run: ${ctx.commandLine(items, { tag: "a" })}` });
         },
       }),
     },
@@ -480,7 +480,7 @@ test("an example holding a NUL character is a createCli issue", () => {
   );
 });
 
-test("a run hint holding a NUL character fails the call as OUTPUT_INVALID instead of printing it", async () => {
+test("ctx.commandLine of an input holding a NUL character fails the call as OUTPUT_INVALID", async () => {
   const failing = createCli({
     name: "x",
     version: "1.0.0",
@@ -492,7 +492,7 @@ test("a run hint holding a NUL character fails the call as OUTPUT_INVALID instea
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
         run: (_input, ctx) => {
-          throw ctx.fail("GONE", "Gone.", { run: { command: items, input: { tag: "a\u0000" } } });
+          throw ctx.fail("GONE", "Gone.", { details: ctx.commandLine(items, { tag: "a\u0000" }) });
         },
       }),
     },
@@ -535,7 +535,7 @@ test("an example holding a lone surrogate is a createCli issue", () => {
   );
 });
 
-test("a run hint holding a lone surrogate fails the call as OUTPUT_INVALID", async () => {
+test("ctx.commandLine of an input holding a lone surrogate fails the call as OUTPUT_INVALID", async () => {
   const failing = createCli({
     name: "x",
     version: "1.0.0",
@@ -547,7 +547,7 @@ test("a run hint holding a lone surrogate fails the call as OUTPUT_INVALID", asy
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
         run: (_input, ctx) => {
-          throw ctx.fail("GONE", "Gone.", { run: { command: items, input: { tag: "\udc00" } } });
+          throw ctx.fail("GONE", "Gone.", { details: ctx.commandLine(items, { tag: "\udc00" }) });
         },
       }),
     },

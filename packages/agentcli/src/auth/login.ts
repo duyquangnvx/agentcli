@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-import { type CliError, type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
+import {
+  type CliError,
+  type CliErrorOptions,
+  type Command,
+  DEFAULT_WAIT_S,
+  defineCommand,
+} from "../index.ts";
 import type { Account } from "./account.ts";
 import { signInOf } from "./auth.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
@@ -148,11 +154,13 @@ export function loginCommand<F, T>({
   type Ctx = LoopbackContext<F, T>;
   type Flow = StoredFlow<F>;
   type Writer = StoreWriter<F, T>;
-  const signOut = { run: { command: logout, input: {} } };
 
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
     const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
+    const signOut = (key?: string): CliErrorOptions => ({
+      hint: `Run: ${ctx.commandLine(logout, key === undefined ? {} : { account: key })}`,
+    });
     const unavailable = (problem: StoreUnavailable, cause: unknown) =>
       storeUnavailable(
         (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
@@ -165,7 +173,7 @@ export function loginCommand<F, T>({
       {
         unreadable: (): CliError =>
           identify === undefined
-            ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut)
+            ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut())
             : ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
                 hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
               }),
@@ -190,9 +198,7 @@ export function loginCommand<F, T>({
         account,
         {
           unreadable: (): CliError =>
-            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-              run: { command: logout, input: { account: account.key } },
-            }),
+            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(account.key)),
           busy,
           unavailable,
         },

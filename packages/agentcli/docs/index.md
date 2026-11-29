@@ -110,7 +110,7 @@ Pick the page for the task. Each one assumes the setup above.
 
 | Page | Read it to |
 |---|---|
-| [defineCommand](reference/define-command.md) | Define a command: input and flags, `read`, `write` and `destructive` effects, `--dry-run` and `--confirm`, List Commands with cursors, Job Commands that wait on a server, `env`, `errors` and `ctx.fail`, `ctx.fetch`, and everything else on `ctx`. |
+| [defineCommand](reference/define-command.md) | Define a command: input and flags, `read`, `write` and `destructive` effects, `--dry-run` and `--confirm`, List Commands with cursors, Job Commands that wait on a server, `env`, `errors`, `ctx.fail` and `ctx.commandLine`, `ctx.fetch`, and everything else on `ctx`. |
 | [createCli](reference/create-cli.md) | Assemble commands into a CLI, read the version and docs folder from `package.json`, run calls in-process with `cli.run`, record every run with `onRunEnd`, and use the env file and `configDir`. |
 | [defineResource](reference/define-resource.md) | Share a client, connection or lock between commands, created once per call and always disposed, and swap it for a fake in tests. |
 | [Contract](reference/contract.md) | Know what a caller sees: stdout and stderr, the last JSON line, exit codes, global flags, how a command line parses, and every Error Code the framework and the subpaths use. |

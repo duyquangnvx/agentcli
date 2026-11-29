@@ -674,11 +674,11 @@ export function commandLineIssue(
   return broken ? `does not survive its command line: ${broken}` : undefined;
 }
 
-/** Why a Command Line is handed back. The author's code made the input of `next`, `resume` and `failRun`; the caller gave that of `dryRun`, `wait` and `again`. */
+/** Why a Command Line is handed back. The author's code made the input of `next`, `resume` and `commandLine`; the caller gave that of `dryRun`, `wait` and `again`. */
 export type Purpose =
   | { readonly kind: "next" }
   | { readonly kind: "resume"; readonly by: string }
-  | { readonly kind: "failRun" }
+  | { readonly kind: "commandLine" }
   | { readonly kind: "dryRun" }
   | { readonly kind: "wait" }
   | { readonly kind: "again" };
@@ -696,8 +696,8 @@ function failureOf(purpose: Purpose, label: string, issue: string): CliError {
       return authorBug(
         `"${purpose.by}" started a job, but the status call it resumes with ${issue}`,
       );
-    case "failRun":
-      return authorBug(`A fail's run input for "${label}" ${issue}`);
+    case "commandLine":
+      return authorBug(`ctx.commandLine's input for "${label}" ${issue}`);
     case "dryRun":
       return frameworkError(
         "INVALID_INPUT",
@@ -723,7 +723,7 @@ function lineFor(
   carried: Carried,
 ): string {
   switch (purpose.kind) {
-    case "failRun":
+    case "commandLine":
       return offeredLine(carried.cliName, command, argvOf(command, input));
     case "dryRun":
       return shellLine([carried.cliName, ...command.path, ...renderConfirmed(command, input)]);

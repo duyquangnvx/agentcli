@@ -54,7 +54,7 @@ export const count = defineCommand({
 3. The command runs.
 4. Once the call ends, however it ends (success, failure, a throw or a signal), the framework disposes its Resources within one shared 2 s grace, in reverse order: a resource another uses is disposed once its user's `dispose` ends, and the others at the same time. A Resource whose `create` was still running joins once it finishes; the wait for a `create` never goes past the 2 s, and one of a Resource with no `dispose` is not waited for unless a Resource it uses has a `dispose`. When the 2 s run out, a `dispose` still running has its `signal` aborted, one not started yet is skipped, and each is logged to stderr. The one exception is a Resource whose `create` finishes after the 2 s: it is still disposed then, after the call has ended and its logs are dropped, while the Resources it uses stay logged as not disposed. A `dispose` that throws is logged too, and neither changes the call's outcome.
 
-A Resource that throws in `create` fails the call. Resources created before it are still disposed. To fail with a declared code, `throw ctx.fail(code, message)`.
+A Resource that throws in `create` fails the call. Resources created before it are still disposed. To fail with a declared code, `throw ctx.fail(code, message)`; `ctx.commandLine(command, input)` renders a call for its hint as on a command's ctx.
 
 ## What a Resource declares
 

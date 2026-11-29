@@ -1,8 +1,8 @@
 import type { z } from "zod";
 
-import type { FailOptions } from "./command.ts";
+import type { CommandLineInput, Command } from "./command.ts";
 import type { EnvOrigin } from "./env.ts";
-import type { CliError, ErrorCodes } from "./errors.ts";
+import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Clock } from "./job.ts";
@@ -17,6 +17,11 @@ export type EnvOf<E extends z.ZodObject> = {
   readonly [K in keyof z.output<E> as string extends K ? never : K]: z.output<E>[K];
 };
 
+/** The input of a schema as a caller writes it, without the index signature an empty `z.object({})` has. */
+export type InputOf<N extends z.ZodObject> = {
+  [K in keyof z.input<N> as string extends K ? never : K]: z.input<N>[K];
+};
+
 /** Names a `uses` key cannot take, since the Context already has a field by that name. */
 export const RESERVED_KEYS = [
   "env",
@@ -25,6 +30,7 @@ export const RESERVED_KEYS = [
   "openFile",
   "signal",
   "fail",
+  "commandLine",
   "cli",
   "page",
   "resume",
@@ -63,12 +69,9 @@ export interface ResourceContext<
   readonly clock: Clock;
   /** The CLI's name, version, package folder and docs folder, as on a command's Context. */
   readonly cli: CliInfo;
-  /** The error to throw for a failure the resource declares in `errors`; `run` renders a command into the hint as `ctx.fail` does. */
-  fail<I extends z.ZodObject>(
-    code: keyof R & string,
-    message: string,
-    options?: FailOptions<I>,
-  ): CliError;
+  /** The error to throw for a failure the resource declares in `errors`. */
+  fail(code: keyof R & string, message: string, options?: CliErrorOptions): CliError;
+  commandLine<C extends Command>(command: C, input: CommandLineInput<C>): string;
   readonly [SURROUNDINGS]: CallSurroundings;
 }
 
@@ -78,11 +81,16 @@ export interface DisposeContext {
   readonly signal: AbortSignal;
 }
 
-// Only a type: it carries a resource's value, joined env and joined errors, and is never set.
+// Only a type: it carries a resource's value, joined env, joined errors and joined input, and is never set.
 declare const carried: unique symbol;
 
 /** A value commands share and must close, such as a client; see `defineResource`. */
-export interface Resource<T = unknown, V = unknown, R extends ErrorCodes = ErrorCodes> {
+export interface Resource<
+  T = unknown,
+  V = unknown,
+  R extends ErrorCodes = ErrorCodes,
+  P = unknown,
+> {
   readonly kind: "resource";
   readonly env?: z.ZodObject | undefined;
   readonly input?: z.ZodObject | undefined;
@@ -96,7 +104,12 @@ export interface Resource<T = unknown, V = unknown, R extends ErrorCodes = Error
     >,
   ): unknown;
   dispose?(value: T, ctx: DisposeContext): unknown;
-  readonly [carried]?: { readonly value: T; readonly env: V; readonly errors: R };
+  readonly [carried]?: {
+    readonly value: T;
+    readonly env: V;
+    readonly errors: R;
+    readonly input: P;
+  };
 }
 
 /** The resources a command or resource lists, by the field each takes on its Context. */
@@ -130,6 +143,11 @@ export type ErrorsOfUses<U extends Uses> = Intersection<
   { [K in keyof U]: Carried<U[K]>["errors"] }[keyof U]
 >;
 
+/** The input fields the used resources add to a command, transitively, as a caller writes them. */
+export type InputOfUses<U extends Uses> = Intersection<
+  { [K in keyof U]: Carried<U[K]>["input"] }[keyof U]
+>;
+
 export interface ResourceDef<
   T,
   R extends ErrorCodes,
@@ -156,7 +174,9 @@ export function defineResource<
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
   N extends z.ZodObject = NoEnv,
->(def: ResourceDef<T, R, E, U, N>): Resource<T, EnvOf<E> & EnvOfUses<U>, R & ErrorsOfUses<U>>;
+>(
+  def: ResourceDef<T, R, E, U, N>,
+): Resource<T, EnvOf<E> & EnvOfUses<U>, R & ErrorsOfUses<U>, InputOf<N> & InputOfUses<U>>;
 export function defineResource(
   def: ResourceDef<unknown, ErrorCodes, z.ZodObject, Uses, z.ZodObject>,
 ): Resource {

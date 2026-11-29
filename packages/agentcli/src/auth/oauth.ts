@@ -2,12 +2,14 @@ import { z } from "zod";
 
 import {
   type CliError,
+  type CliErrorOptions,
   type Command,
   ConfigDirEnv,
   defineCommand,
   defineResource,
   type EnvOf,
   type Resource,
+  type ResourceContext,
 } from "../index.ts";
 import {
   type Account,
@@ -56,7 +58,7 @@ export interface OAuth<V = unknown> {
   readonly login: Command;
   readonly logout: Command;
   readonly status: Command;
-  readonly auth: Resource<Auth<V>, StoreEnv & V, AuthErrors>;
+  readonly auth: Resource<Auth<V>, StoreEnv & V, AuthErrors, { account?: string | undefined }>;
 }
 
 const variableIn = (env: object, name: string): string | undefined => {
@@ -192,15 +194,17 @@ export function oauth<E extends z.ZodObject, F, T>({
     },
   });
   const logout = logoutCommand({ server, accounts });
-  const signOut = (key: string | undefined) => ({
-    run: { command: logout, input: key === undefined ? {} : { account: key } },
+  const signOut = (
+    ctx: Pick<ResourceContext, "commandLine">,
+    key: string | undefined,
+  ): CliErrorOptions => ({
+    hint: `Run: ${ctx.commandLine(logout, key === undefined ? {} : { account: key })}`,
   });
   const login = loginCommand({
     server,
     serverVariables: Object.keys(env.shape),
     logout,
   });
-  const signIn = { run: { command: login, input: {} } };
   const Env = z.object({
     [tokenEnv]: z
       .string()
@@ -221,13 +225,20 @@ export function oauth<E extends z.ZodObject, F, T>({
         : { kind: "used", token };
     },
   });
-  const signInFor = (found: EnvToken): typeof signIn & { readonly hint?: string } =>
-    found.kind === "ignored"
-      ? {
-          ...signIn,
-          hint: `${tokenEnv} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${found.by.length === 1 ? "is" : "are"} set in the environment; set ${tokenEnv} in the environment too, or sign in.`,
-        }
-      : signIn;
+  const signInHint = (
+    ctx: Pick<ResourceContext, "commandLine">,
+    found: EnvToken,
+    before?: string,
+  ): string =>
+    [
+      before,
+      found.kind === "ignored"
+        ? `${tokenEnv} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${found.by.length === 1 ? "is" : "are"} set in the environment; set ${tokenEnv} in the environment too, or sign in.`
+        : undefined,
+      `Run: ${ctx.commandLine(login, {})}`,
+    ]
+      .filter((part) => part !== undefined)
+      .join(" ");
 
   const authErrors: AuthErrors & Partial<typeof ACCOUNT_ERRORS> = accounts
     ? { ...AUTH_ERRORS, ...ACCOUNT_ERRORS }
@@ -240,7 +251,7 @@ export function oauth<E extends z.ZodObject, F, T>({
     create: async (ctx): Promise<Auth<EnvOf<E>>> => {
       const picked = ctx.server;
       const tokenInEnv = ctx.envToken;
-      const signInHere = signInFor(tokenInEnv);
+      const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, tokenInEnv) });
       const named = variableIn(ctx.input, "account");
       if (tokenInEnv.kind === "used") {
         const fromEnv = tokenInEnv.token;
@@ -277,7 +288,7 @@ export function oauth<E extends z.ZodObject, F, T>({
         const listed = signedInAs(signedIn, picked.origin);
         if (signedIn.length === 0) {
           const as = named === undefined ? "" : ` as ${named}`;
-          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere);
+          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere());
         }
         if (named !== undefined) {
           const found = accountNamed(signedIn, named);
@@ -288,8 +299,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           }
           const { message, hint, details } = notFound(named, picked.origin, signedIn);
           throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
-            ...signInHere,
-            hint: signInHere.hint === undefined ? hint : `${hint} ${signInHere.hint}`,
+            hint: signInHint(ctx, tokenInEnv, hint),
             details,
           });
         }
@@ -324,12 +334,12 @@ export function oauth<E extends z.ZodObject, F, T>({
               cause,
             ),
           signedOut: () =>
-            ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere),
+            ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere()),
           signInAgain: () =>
             ctx.fail(
               "AUTH_REQUIRED",
               `The stored sign-in to ${picked.origin}${as} can no longer be used.`,
-              signInHere,
+              signInHere(),
             ),
           rejected: () =>
             ctx.fail(
@@ -340,7 +350,7 @@ export function oauth<E extends z.ZodObject, F, T>({
               },
             ),
           unreadable: (): CliError =>
-            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(account?.key)),
+            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
           busy,
         },
       });
@@ -407,7 +417,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           }
           const store = readStore(ctx.server.store, {
             unreadable: () =>
-              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(undefined)),
+              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, undefined)),
             busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
           });
           const stored = await store.tokens();

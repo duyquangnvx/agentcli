@@ -8,6 +8,8 @@ import type {
   EnvOf,
   EnvOfUses,
   ErrorsOfUses,
+  InputOf,
+  InputOfUses,
   NoEnv,
   NoErrors,
   NotReserved,
@@ -16,10 +18,9 @@ import type {
   Uses,
 } from "./resource.ts";
 
-export interface FailOptions<I extends z.ZodObject> extends CliErrorOptions {
-  /** A call that helps, rendered into the hint as `Run: <command line>`. */
-  readonly run?: { readonly command: Command<I>; readonly input: NoInfer<z.input<I>> };
-}
+/** The input a caller writes to call `C`: its own fields and those of every resource it uses. */
+export type CommandLineInput<C extends Command> = InputOf<C["input"]> &
+  (C extends { readonly uses?: infer U extends Uses } ? InputOfUses<U> : unknown);
 
 export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   /** The variables the command declares in `env`, parsed. */
@@ -37,11 +38,12 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   /** What to read the time and sleep with: the clock `cli.run` was given, else the system clock. */
   readonly clock: Clock;
   /** The error to throw for a failure the command declares in `errors`; its Exit Class comes from there. */
-  fail<I extends z.ZodObject>(
-    code: keyof R & string,
-    message: string,
-    options?: FailOptions<I>,
-  ): CliError;
+  fail(code: keyof R & string, message: string, options?: CliErrorOptions): CliError;
+  /**
+   * The Command Line that calls `command`, a command of this CLI, with `input`, checked to parse back to it; a destructive one is offered as its dry run.
+   * An input that does not survive its Command Line, or a command outside the CLI, throws `OUTPUT_INVALID`.
+   */
+  commandLine<C extends Command>(command: C, input: CommandLineInput<C>): string;
 }
 
 export interface Example<I extends z.ZodObject> {
