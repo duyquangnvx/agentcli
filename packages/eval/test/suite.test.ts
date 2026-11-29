@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { batch, TEST_TIMEOUT_MS } from "./eval-batch.ts";
 
 const NOTES_SUITE = fileURLToPath(new URL("./fixtures/notes/eval.ts", import.meta.url));
@@ -67,7 +67,7 @@ export default {
 test(
   "a suite callback that throws or returns the wrong shape makes its run an error with a fixed reason, and the batch goes on",
   async () => {
-    const dir = await mkdtemp(join(tmpdir(), "eval-misbehaving-"));
+    const dir = await tempDir("eval-misbehaving-");
     const suite = join(dir, "eval.mjs");
     await writeFile(suite, MISBEHAVING);
     const { result, report } = await batch(
@@ -115,7 +115,7 @@ export default {
 test(
   "a callback result whose getter throws, or env a process cannot take, makes only its run an error with a fixed reason",
   async () => {
-    const dir = await mkdtemp(join(tmpdir(), "eval-hostile-"));
+    const dir = await tempDir("eval-hostile-");
     const suite = join(dir, "eval.mjs");
     await writeFile(suite, HOSTILE);
     const { result, report } = await batch(

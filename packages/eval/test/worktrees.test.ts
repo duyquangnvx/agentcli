@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import {
   type Builder,
   buildRefs,
@@ -30,7 +30,7 @@ const gitIn = (repo: string, ...args: string[]): string =>
   }).trim();
 
 async function tempRepo(files: (repo: string) => Promise<void>): Promise<string> {
-  const repo = await realpath(await mkdtemp(join(tmpdir(), "eval-repo-")));
+  const repo = await realpath(await tempDir("eval-repo-"));
   gitIn(repo, "init", "-q");
   await files(repo);
   gitIn(repo, "add", "-A");
@@ -53,7 +53,7 @@ async function fakePnpm(
   script = "",
   kernel = "packages/agentcli",
 ): Promise<{ bin: string; dir: string }> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "fake-pnpm-")));
+  const dir = await realpath(await tempDir("fake-pnpm-"));
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(
@@ -101,7 +101,7 @@ async function setup(repo: string, pnpmBin: string, refs = ["HEAD"]): Promise<Se
   if (resolved.kind !== "ok") throw new Error(`refs not resolved: ${resolved.kind}`);
   const builder = await findBuilder(env, repo, resolved.variants);
   if (builder.kind === "missing") throw new Error(`missing ${builder.tool}`);
-  const tempBase = await realpath(await mkdtemp(join(tmpdir(), "eval-base-")));
+  const tempBase = await realpath(await tempDir("eval-base-"));
   return { builder, variants: resolved.variants, tempBase };
 }
 
@@ -123,7 +123,7 @@ test(
   "removing the batch's worktrees leaves the repo's other worktrees registered, even one whose folder is gone",
   async () => {
     const repo = await tempRepo(withExample);
-    const outside = join(await realpath(await mkdtemp(join(tmpdir(), "outside-"))), "tree");
+    const outside = join(await realpath(await tempDir("outside-")), "tree");
     gitIn(repo, "worktree", "add", "-q", "--detach", outside, "HEAD");
     await rm(outside, { recursive: true });
     const pnpm = await fakePnpm();
@@ -142,7 +142,7 @@ test(
   "a batch worktree whose folder is already gone is unregistered by its own entry alone",
   async () => {
     const repo = await tempRepo(withExample);
-    const outside = join(await realpath(await mkdtemp(join(tmpdir(), "outside-"))), "tree");
+    const outside = join(await realpath(await tempDir("outside-")), "tree");
     gitIn(repo, "worktree", "add", "-q", "--detach", outside, "HEAD");
     await rm(outside, { recursive: true });
     const pnpm = await fakePnpm();
@@ -241,7 +241,7 @@ test(
   "a built ref whose kernel resolves outside its worktree fails the build before any run",
   async () => {
     const repo = await tempRepo(withExample);
-    const elsewhere = await realpath(await mkdtemp(join(tmpdir(), "kernel-")));
+    const elsewhere = await realpath(await tempDir("kernel-"));
     const pnpm = await fakePnpm("", elsewhere);
     const s = await setup(repo, pnpm.bin);
     const { built, kept } = await build(s);

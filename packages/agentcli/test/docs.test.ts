@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const ping = defineCommand({
@@ -22,7 +22,7 @@ const status = defineCommand({
 });
 
 async function packageWith(files: Readonly<Record<string, string>>): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-docs-"));
+  const dir = await tempDir("agentcli-docs-");
   const manifest = {
     name: "acme",
     version: "1.0.0",

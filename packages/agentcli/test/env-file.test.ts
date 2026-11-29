@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { configDir, createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const Env = z.object({
@@ -32,7 +33,7 @@ const cli = createCli({
   },
 });
 
-const scratch = () => mkdtemp(join(tmpdir(), "agentcli-env-"));
+const scratch = () => tempDir("agentcli-env-");
 
 const envFileWith = async (content: string): Promise<string> => {
   const path = join(await scratch(), ".env");

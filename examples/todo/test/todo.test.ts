@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { beforeEach, expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli as todo } from "../cli.ts";
 
 const todos = [
@@ -15,7 +15,7 @@ const todos = [
 let env: Readonly<Record<string, string>> = {};
 
 beforeEach(async () => {
-  const file = join(await mkdtemp(join(tmpdir(), "todo-")), "todos.json");
+  const file = join(await tempDir("todo-"), "todos.json");
   await writeFile(file, JSON.stringify(todos));
   env = { TODO_FILE: file };
 });
@@ -76,7 +76,7 @@ test("TODO_FILE is a declared variable: help lists it, and the env file can set 
   expect((await cli.run(["list", "--help"])).stdout).toMatch(
     /Environment:\n {2}TODO_FILE {2}Path to the JSON store \(default: "\.todos\.json"\)/,
   );
-  const envFile = join(await mkdtemp(join(tmpdir(), "todo-")), ".env");
+  const envFile = join(await tempDir("todo-"), ".env");
   await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);
   expect((await todo.run(["show", "1"], { env: {}, envFile })).data).toEqual(todos[0]);
 });

@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const Note = z.object({ id: z.number(), title: z.string() });
@@ -62,7 +62,7 @@ test("on a TTY a dry run shows the changes as JSON, says nothing changed and nam
 
 test("the dry run's command is the call without --dry-run, --fields and --json, with --input as flags, and running it applies", async () => {
   const { cli, saved } = notes();
-  const dir = await mkdtemp(join(tmpdir(), "write-"));
+  const dir = await tempDir("write-");
   const file = join(dir, "input.json");
   await writeFile(file, JSON.stringify({ title: "From file", pinned: true }));
   const r = await cli.run([

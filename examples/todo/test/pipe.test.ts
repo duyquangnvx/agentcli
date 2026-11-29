@@ -1,18 +1,19 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
+
 const todo = fileURLToPath(new URL("../todo.ts", import.meta.url));
 const MORE_THAN_THE_DEFAULT_LIMIT = 60;
 const HEAD_BYTES = 200;
 
 test("todo list 2>&1 | head -c 200 keeps the next line", async () => {
-  const file = join(await mkdtemp(join(tmpdir(), "todo-")), "todos.json");
+  const file = join(await tempDir("todo-"), "todos.json");
   const todos = Array.from({ length: MORE_THAN_THE_DEFAULT_LIMIT }, (_, i) => ({
     id: i + 1,
     title: `Todo ${i + 1}`,
