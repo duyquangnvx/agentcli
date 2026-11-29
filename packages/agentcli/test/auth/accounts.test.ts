@@ -208,6 +208,22 @@ test("--account naming several Accounts, by their labels or as one's key and ano
   }
 });
 
+test("labels that differ only in case fail ACCOUNT_AMBIGUOUS, an exact match counting no more than one in another case", async () => {
+  const s = await setUpAccounts();
+  const lower = { key: "UClower", label: "@handle" };
+  const upper = { key: "UCupper", label: "@HANDLE" };
+  await s.signIn(lower);
+  await s.signIn(upper);
+  for (const value of ["@handle", "@Handle"]) {
+    const r = await s.run(["read", "--account", value]);
+    expect([value, r.exitCode, r.error?.code]).toEqual([value, 2, "ACCOUNT_AMBIGUOUS"]);
+    expect(r.error?.details).toEqual({ accounts: [lower, upper] });
+  }
+  expect((await s.run(["read", "--account", upper.key])).data).toMatchObject({
+    account: upper.key,
+  });
+});
+
 test("a label matches in any case and either Unicode normalization form, with no @ added or spaces trimmed", async () => {
   const s = await setUpAccounts();
   await s.signIn({ key: "UChandle", label: "@ngôntình" });

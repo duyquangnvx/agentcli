@@ -52,31 +52,37 @@ export const signedInAs = (accounts: readonly Account[], server: string): string
     ? `no Account is signed in to ${server}`
     : `signed in to ${server} as ${listedAs(accounts)}`;
 
-/** The ACCOUNT_AMBIGUOUS message and hint for `--account <value>` naming each of `candidates` on `server`. */
-export const ambiguous = (
-  value: string,
-  server: string,
-  candidates: readonly Account[],
-): { readonly message: string; readonly hint: string } => ({
-  message: `--account ${value} names several Accounts signed in to ${server}: ${listedAs(candidates)}.`,
-  hint: "Run it again with --account <key>, the key of one of them.",
-});
-
-/** The `details` of an error that lists `accounts`, as `{ accounts: [{ key, label }] }`. */
-export const listedIn = (
+export const accountsDetails = (
   accounts: readonly Account[],
 ): { readonly accounts: readonly Account[] } => ({
   accounts: accounts.map(({ key, label }) => ({ key, label })),
 });
 
-/** The ACCOUNT_NOT_FOUND message and hint for `--account <value>` naming none of `signedIn` on `server`. */
+interface AccountFailure {
+  readonly message: string;
+  readonly hint: string;
+  readonly details: { readonly accounts: readonly Account[] };
+}
+
+/** The ACCOUNT_AMBIGUOUS message, hint and details for `--account <value>` naming each of `candidates` on `server`. */
+export const ambiguous = (
+  value: string,
+  server: string,
+  candidates: readonly Account[],
+): AccountFailure => ({
+  message: `--account ${value} names several Accounts signed in to ${server}: ${listedAs(candidates)}.`,
+  hint: "Run it again with --account <key>, the key of one of them.",
+  details: accountsDetails(candidates),
+});
+
 export const notFound = (
   value: string,
   server: string,
   signedIn: readonly Account[],
-): { readonly message: string; readonly hint: string } => ({
+): AccountFailure => ({
   message: `--account ${value} names no Account ${signedInAs(signedIn, server)}.`,
   hint: "Run it again with --account set to the key or label of one of them, or sign in another.",
+  details: accountsDetails(signedIn),
 });
 
 /** The hint of ACCOUNT_REQUIRED, whose message lists the Accounts signed in. */

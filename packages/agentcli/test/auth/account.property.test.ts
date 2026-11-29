@@ -9,8 +9,8 @@ const MAX_LABEL_MATCHES = 3;
 
 const value = fc.string({ maxLength: 4 }).map((rest) => `v${rest}`);
 
-const sameIgnoringCase = (a: string, b: string): boolean =>
-  a.localeCompare(b, "und", { sensitivity: "accent" }) === 0;
+const folded = (text: string): string => text.normalize("NFC").toLowerCase();
+const sameIgnoringCase = (a: string, b: string): boolean => folded(a) === folded(b);
 
 const others = (named: string): fc.Arbitrary<Account[]> =>
   fc.uniqueArray(

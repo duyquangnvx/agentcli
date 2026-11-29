@@ -14,7 +14,7 @@ import {
   accountNamed,
   ambiguous,
   type Identify,
-  listedIn,
+  accountsDetails,
   NAME_AN_ACCOUNT,
   notFound,
   signedInAs,
@@ -283,17 +283,14 @@ export function oauth<E extends z.ZodObject, F, T>({
           const found = accountNamed(signedIn, named);
           if (found.kind === "found") return found.account;
           if (found.kind === "ambiguous") {
-            const { message, hint } = ambiguous(named, picked.origin, found.candidates);
-            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, {
-              hint,
-              details: listedIn(found.candidates),
-            });
+            const { message, ...options } = ambiguous(named, picked.origin, found.candidates);
+            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
           }
-          const { message, hint } = notFound(named, picked.origin, signedIn);
+          const { message, hint, details } = notFound(named, picked.origin, signedIn);
           throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
             ...signInHere,
             hint: signInHere.hint === undefined ? hint : `${hint} ${signInHere.hint}`,
-            details: listedIn(signedIn),
+            details,
           });
         }
         const [only] = signedIn;
@@ -303,7 +300,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           ctx.effect === "read"
             ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
             : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
-          { hint: NAME_AN_ACCOUNT, details: listedIn(signedIn) },
+          { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
         );
       };
       const account = await accountNow();
