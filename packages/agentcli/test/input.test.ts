@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const add = defineCommand({
@@ -22,7 +22,7 @@ const add = defineCommand({
 const cli = createCli({ name: "todo", version: "1.0.0", commands: { add } });
 
 const scratchFile = async (name: string, content: string): Promise<string> => {
-  const path = join(await mkdtemp(join(tmpdir(), "agentcli-input-")), name);
+  const path = join(await tempDir("agentcli-input-"), name);
   await writeFile(path, content);
   return path;
 };
@@ -65,7 +65,7 @@ test("--input @file that does not exist fails exit 2 INVALID_INPUT saying not fo
 });
 
 test("--input @directory fails exit 2 naming EISDIR, not not found", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-input-"));
+  const dir = await tempDir("agentcli-input-");
   const r = await cli.run(["add", "--input", `@${dir}`]);
   expect(r.exitCode).toBe(2);
   expect(r.error?.code).toBe("INVALID_INPUT");

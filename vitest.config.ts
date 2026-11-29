@@ -34,7 +34,7 @@ export default defineConfig({
   ssr: { resolve: { conditions: [SOURCE_CONDITION] } },
   test: {
     exclude: EXCLUDED,
-    globalSetup: ["scripts/require-posix-sh.ts"],
+    globalSetup: ["scripts/require-posix-sh.ts", "scripts/run-temp-dir.ts"],
     projects: [
       {
         extends: true,

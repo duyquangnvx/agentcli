@@ -1,5 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +12,7 @@ import {
 } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../cli.ts";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
@@ -31,7 +31,7 @@ const fakeNpm = (prefix: string): NpmRun => {
 };
 
 test("setup --dry-run plans the global install of gh-agent and its Skill, beside the auth commands", async () => {
-  const home = await mkdtemp(join(tmpdir(), "gh-agent-home-"));
+  const home = await tempDir("gh-agent-home-");
   const prefix = join(home, "prefix");
   const r = await cli.run(["setup", "--dry-run"], {
     env: { HOME: home },

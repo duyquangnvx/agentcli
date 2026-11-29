@@ -1,16 +1,16 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, it } from "vitest";
 
+import { fileTempDir } from "../../scripts/temp-dir.ts";
 import rule from "./no-comments.js";
 
 RuleTester.describe = describe;
 RuleTester.it = it;
 
-const allowlist = join(mkdtempSync(join(tmpdir(), "no-comments-")), "allowed-comments.json");
+const allowlist = join(fileTempDir("no-comments-"), "allowed-comments.json");
 writeFileSync(
   allowlist,
   JSON.stringify([

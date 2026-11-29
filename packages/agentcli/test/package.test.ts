@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand, isShipped } from "../src/index.ts";
 
 const about = defineCommand({
@@ -20,7 +20,8 @@ interface Layout {
 }
 
 async function packageWith({ manifest, files = {} }: Layout): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = join(await tempDir("agentcli-package-"), "acme");
+  await mkdir(dir);
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "acme", ...manifest }));
   for (const [file, content] of Object.entries(files)) {
     await mkdir(join(dir, file, ".."), { recursive: true });
@@ -338,7 +339,7 @@ test("a package.json without a version fails createCli, naming the file and the 
 });
 
 test("a packageDir without package.json fails createCli, naming the file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = await tempDir("agentcli-package-");
 
   expect(createFrom(dir)).toThrow(
     invalidPackage(`${join(dir, "package.json")} cannot be read: it does not exist.`),
@@ -346,7 +347,7 @@ test("a packageDir without package.json fails createCli, naming the file", async
 });
 
 test("a package.json that is not JSON fails createCli, naming the file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-package-"));
+  const dir = await tempDir("agentcli-package-");
   await writeFile(join(dir, "package.json"), "{ version: 1 ");
 
   expect(createFrom(dir)).toThrow(
@@ -367,7 +368,7 @@ test("a docs folder outside the package fails createCli, even when files covers 
 });
 
 test("a docs folder linked to a folder outside the package fails createCli", async () => {
-  const outside = await mkdtemp(join(tmpdir(), "agentcli-outside-"));
+  const outside = await tempDir("agentcli-outside-");
   await writeFile(join(outside, "README.md"), "");
   const dir = await packageWith({
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
@@ -385,7 +386,7 @@ test("a docs folder linked inside a linked package folder is accepted", async ()
     files: { "real-docs/README.md": "" },
   });
   await symlink(join(dir, "real-docs"), join(dir, "docs"));
-  const linked = join(await mkdtemp(join(tmpdir(), "agentcli-link-")), "pkg");
+  const linked = join(await tempDir("agentcli-link-"), "pkg");
   await symlink(dir, linked);
 
   expect(createFrom(linked)).not.toThrow();
@@ -436,7 +437,7 @@ test("a changelog outside the package fails createCli, even when files covers it
 });
 
 test("a changelog linked to a file outside the package fails createCli", async () => {
-  const outside = join(await mkdtemp(join(tmpdir(), "agentcli-outside-")), "CHANGELOG.md");
+  const outside = join(await tempDir("agentcli-outside-"), "CHANGELOG.md");
   await writeFile(outside, "");
   const dir = await packageWith({
     manifest: { version: "1.0.0", agentcli: { changelog: "CHANGELOG.md" } },

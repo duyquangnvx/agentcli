@@ -1,9 +1,9 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { expect } from "vitest";
 
+import { tempDir } from "../../../../scripts/temp-dir.ts";
 import { type Cli, createCli, type RunResult, replace } from "../../src/index.ts";
 import {
   type GlobalSetupOptions,
@@ -21,7 +21,7 @@ export interface Manifest {
   readonly docs?: string | undefined;
 }
 
-export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-setup-"));
+export const scratch = (): Promise<string> => tempDir("agentcli-setup-");
 
 export const writePackage = async (
   dir: string,

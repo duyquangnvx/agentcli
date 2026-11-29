@@ -1,11 +1,11 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const RUNS = 100;
@@ -39,7 +39,7 @@ const anyCase = (text: string): fc.Arbitrary<string> =>
     .map((upper) => Array.from(text, (char, i) => (upper[i] ? char.toUpperCase() : char)).join(""));
 
 test("an opened file's type comes from its extension in any letter case", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "agentcli-upload-property-"));
+  const folder = await tempDir("agentcli-upload-property-");
   await fc.assert(
     fc.asyncProperty(
       fc

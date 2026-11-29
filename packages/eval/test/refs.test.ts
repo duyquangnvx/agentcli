@@ -1,21 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vitest";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../src/cli.ts";
 import { fakePnpm, pathWith, withClone, worktreeOf } from "./clone.ts";
 import { batch, FIXTURE, PROMPT, TEST_TIMEOUT_MS, TOKEN } from "./eval-batch.ts";
@@ -38,7 +29,7 @@ async function withoutSkill(tree: string): Promise<void> {
 
 /** A folder holding only a link to `git`, so a PATH of it has git and no pnpm or claude. */
 async function gitOnly(): Promise<string> {
-  const bin = await mkdtemp(join(tmpdir(), "git-only-"));
+  const bin = await tempDir("git-only-");
   await symlink(
     execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(),
     join(bin, "git"),
@@ -48,7 +39,7 @@ async function gitOnly(): Promise<string> {
 
 const toolsEnv = async (path: string) => ({
   CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
-  EVAL_RESULTS_DIR: await mkdtemp(join(tmpdir(), "eval-results-")),
+  EVAL_RESULTS_DIR: await tempDir("eval-results-"),
   PATH: path,
   HOME: process.env.HOME ?? "",
 });

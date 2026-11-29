@@ -1,9 +1,8 @@
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 
 import type { Clock } from "@duyquangnvx/agentcli";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../src/cli.ts";
 import { type Behaviour, type FakeClaude, fakeClaude } from "./fake-claude.ts";
 
@@ -50,7 +49,7 @@ export async function evalCall(
     versionHoldMs: options.versionHoldMs,
     barrier: options.barrier,
   });
-  const results = await mkdtemp(join(tmpdir(), "eval-results-"));
+  const results = await tempDir("eval-results-");
   const env = {
     CLAUDE_CODE_OAUTH_TOKEN: TOKEN,
     EVAL_RESULTS_DIR: results,

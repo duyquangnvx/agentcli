@@ -73,5 +73,15 @@
     "file": "packages/agentcli/src/auth/os-credentials.ts",
     "comment": "By absolute path, so PATH cannot put another powershell.exe first; -EncodedCommand is not subject to the ExecutionPolicy, as -File is.",
     "reason": "Platform: Windows resolves powershell.exe through PATH, and the ExecutionPolicy blocks -File scripts."
+  },
+  {
+    "file": "scripts/run-temp-dir.ts",
+    "comment": "os.tmpdir() reads TMPDIR on POSIX and TEMP, then TMP, on Windows; workers and the processes they spawn inherit all three.",
+    "reason": "Platform: Node picks the temp folder from a different variable per platform."
+  },
+  {
+    "file": "scripts/run-temp-dir.ts",
+    "comment": "npm enables Node's compile cache, which defaults to os.tmpdir()/node-compile-cache: a cache npm owns, not a test's leftover.",
+    "reason": "Dependency: npm puts its compile cache in the temp folder, outside any test's control."
   }
 ]

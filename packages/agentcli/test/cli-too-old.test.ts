@@ -1,10 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cliTooOld, createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const URL_BASE = "https://api.example.com";
@@ -55,7 +55,7 @@ test("CLI_TOO_OLD names the minimum and the running version in its message and d
 });
 
 async function packageNamed(name: string, registry?: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-too-old-"));
+  const dir = await tempDir("agentcli-too-old-");
   const publishConfig = registry === undefined ? {} : { publishConfig: { registry } };
   await writeFile(
     join(dir, "package.json"),

@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
 
+import { tempDir } from "../../../../scripts/temp-dir.ts";
 import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
@@ -17,7 +17,7 @@ export const TOKEN_ENV = "ACME_TOKEN";
 export const CLI_NAME = "acme";
 export const EPOCH_MS = 1_800_000_000_000;
 
-export const scratch = (): Promise<string> => mkdtemp(join(tmpdir(), "agentcli-auth-"));
+export const scratch = (): Promise<string> => tempDir("agentcli-auth-");
 
 export const SERVER_ENV = "ACME_SERVER";
 export const PROD = "https://id.example.com";
