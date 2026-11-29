@@ -173,12 +173,13 @@ export const { login, logout, status, auth } = oauth({
 
 `login` runs `identify` right after the provider issues the token. `ctx` holds `fetch`, the `invalid()` and `unavailable()` errors a [Device Grant](#writing-a-device-grant) throws, and `env`'s values. If `identify` fails, `login` fails with its error, stores nothing, and the next `login` starts a new flow. Otherwise `login` prints `{"state":"signed-in","account":{"key":"...","label":"..."}}`. `login` takes no `--account`, since the provider says who signed in. It always starts a new flow, even when Accounts are signed in, and logging in again as a known Account replaces its sign-in and label.
 
-Every command that uses `auth` takes `--account`, naming an Account by its key or its label, and `ctx.auth.account` holds the key and label of the Account it acts as. A label matches exactly, with no case folding, `@` added or dropped, or trimming, and an empty label never matches; whether labels are unique is the CLI's concern.
+Every command that uses `auth` takes `--account`, naming an Account by its key or its label, and `ctx.auth.account` holds the key and label of the Account it acts as. A key matches exactly. A label matches in any case and either Unicode normalization form, as `@NgonTinh` names the Account labelled `@ngontinh`, with no `@` added or dropped or trimming, and an empty label never matches; whether labels are unique is the CLI's concern. The errors below that list Accounts also put them in `details.accounts` as `[{ "key", "label" }]`.
 
 - A `write` or `destructive` command must name its Account, even when only one is signed in, since the Account is its Target. Without `--account` it fails `ACCOUNT_REQUIRED` (exit 2), and the message lists the Accounts signed in.
 - A read may leave it out when exactly one Account is signed in. With several signed in, it fails `ACCOUNT_REQUIRED` the same way.
-- A `--account` that names several Accounts signed in, by their labels or as one's key and another's label, fails `ACCOUNT_AMBIGUOUS` (exit 2), listing them as `key (label)`, with the hint to name the Account by its key. agentcli never picks one.
-- A `--account` that names no Account signed in fails `AUTH_REQUIRED`, naming those that are, with the hint to run `login`. So does any call when no Account is signed in.
+- A `--account` that names several Accounts signed in, by their labels, by labels that differ only in case, or as one's key and another's label, fails `ACCOUNT_AMBIGUOUS` (exit 2), listing them as `key (label)`, with the hint to name the Account by its key. agentcli never picks one, and an exact match counts no more than one in another case.
+- A `--account` that names no Account signed in fails `ACCOUNT_NOT_FOUND` (exit 2), listing those that are, with the hint to name one of them or to run `login` to sign in another.
+- Any call when no Account is signed in fails `AUTH_REQUIRED`, with `--account` or without, with the hint to run `login`.
 - With `tokenEnv` set, the token decides the Account, so `--account` fails `ACCOUNT_WITH_TOKEN` (exit 2), and `ctx.auth.account` is unset.
 
 Each Account refreshes, locks and handles a rejected token on its own. `status` and `logout` change as described [below](#status-and-logout).
@@ -212,7 +213,7 @@ Put `uses: { auth }` on each command that calls the API. Then `ctx.auth.env` hol
 - **`token()`** returns an access token to send. A stored token is refreshed with its refresh token, under the store's lock, when it is within 60 s of expiry. A token that lives for less than 2 minutes is refreshed halfway through its life instead. During `plan`, which may only read, `token()` returns the stored token as it is.
 - **`rejected(token)`** returns the error to throw when the API answered 401 to that token. If a refresh then stores a fresh token, the error is `TOKEN_REJECTED` (exit 4, retryable), and re-running the same call works. Otherwise it is `AUTH_REQUIRED` (exit 5), with the hint to run `login`. A token from `tokenEnv` always gives `AUTH_REQUIRED`, with a hint to fix the variable.
 
-Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
+Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS`, `ACCOUNT_NOT_FOUND` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
 
 ## `status` and `logout`
 

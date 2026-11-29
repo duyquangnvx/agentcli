@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { CliError, type Command, type Context, defineCommand } from "../index.ts";
-import { accountNamed, ambiguous, NAME_AN_ACCOUNT, signedInAs } from "./account.ts";
+import { accountNamed, ambiguous, listedIn, NAME_AN_ACCOUNT, signedInAs } from "./account.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server.ts";
@@ -103,7 +103,7 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
       throw ctx.fail(
         "ACCOUNT_REQUIRED",
         `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
-        { hint: NAME_AN_ACCOUNT },
+        { hint: NAME_AN_ACCOUNT, details: listedIn(signedIn) },
       );
     }
     const read = await listAccounts(at, failures(ctx, at).busy);
@@ -114,7 +114,10 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
         return named.account.key;
       case "ambiguous": {
         const { message, hint } = ambiguous(value, ctx.server.origin, named.candidates);
-        throw ctx.fail("ACCOUNT_AMBIGUOUS", message, { hint });
+        throw ctx.fail("ACCOUNT_AMBIGUOUS", message, {
+          hint,
+          details: listedIn(named.candidates),
+        });
       }
       case "none":
         return value;

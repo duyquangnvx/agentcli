@@ -62,6 +62,23 @@ export const ambiguous = (
   hint: "Run it again with --account <key>, the key of one of them.",
 });
 
+/** The `details` of an error that lists `accounts`, as `{ accounts: [{ key, label }] }`. */
+export const listedIn = (
+  accounts: readonly Account[],
+): { readonly accounts: readonly Account[] } => ({
+  accounts: accounts.map(({ key, label }) => ({ key, label })),
+});
+
+/** The ACCOUNT_NOT_FOUND message and hint for `--account <value>` naming none of `signedIn` on `server`. */
+export const notFound = (
+  value: string,
+  server: string,
+  signedIn: readonly Account[],
+): { readonly message: string; readonly hint: string } => ({
+  message: `--account ${value} names no Account ${signedInAs(signedIn, server)}.`,
+  hint: "Run it again with --account set to the key or label of one of them, or sign in another.",
+});
+
 /** The hint of ACCOUNT_REQUIRED, whose message lists the Accounts signed in. */
 export const NAME_AN_ACCOUNT =
   "Run it again with --account <key>, one of the keys above, or its label.";
@@ -71,10 +88,13 @@ export type AccountNamed =
   | { readonly kind: "ambiguous"; readonly candidates: readonly Account[] }
   | { readonly kind: "none" };
 
-/** The Account `--account <value>` names among `signedIn`: by its key or its label, matched exactly, an empty label never matching. */
+const folded = (text: string): string => text.normalize("NFC").toLowerCase();
+
+/** The Account `--account <value>` names among `signedIn`: by its key, matched exactly, or by its label, matched in any case and Unicode normalization form, an empty label never matching. */
 export const accountNamed = (signedIn: readonly Account[], value: string): AccountNamed => {
+  const wanted = folded(value);
   const candidates = signedIn.filter(
-    ({ key, label }) => key === value || (label !== "" && label === value),
+    ({ key, label }) => key === value || (label !== "" && folded(label) === wanted),
   );
   const [only] = candidates;
   if (only === undefined) return { kind: "none" };

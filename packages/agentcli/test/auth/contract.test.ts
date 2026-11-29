@@ -8,6 +8,7 @@ import { codesOf, contractCodes } from "../contract-codes.ts";
 const ONLY_WITH_IDENTIFY: ReadonlySet<string> = new Set([
   "ACCOUNT_REQUIRED",
   "ACCOUNT_AMBIGUOUS",
+  "ACCOUNT_NOT_FOUND",
   "ACCOUNT_WITH_TOKEN",
 ]);
 

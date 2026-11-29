@@ -171,6 +171,7 @@ test("a read with several Accounts stored and no --account is a Usage Error nami
   expect(r.error?.message).toContain(`${ALICE.key} (${ALICE.label})`);
   expect(r.error?.message).toContain(`${BOB.key} (${BOB.label})`);
   expect(r.error?.hint).toContain("--account");
+  expect(r.error?.details).toEqual({ accounts: [ALICE, BOB] });
   expect((await s.run(["read", "--account", BOB.key])).data).toEqual({
     token: accessTokenOf(2),
     account: BOB.key,
@@ -202,20 +203,22 @@ test("--account naming several Accounts, by their labels or as one's key and ano
     for (const { key, label } of candidates)
       expect(r.error?.message).toContain(`${key} (${label})`);
     expect(r.error?.message).not.toContain(`${other.key} (`);
+    expect(r.error?.details).toEqual({ accounts: candidates });
     expect(r.error?.hint).toContain("key");
   }
 });
 
-test("a label matches exactly, with no case folding, @ added or spaces trimmed", async () => {
+test("a label matches in any case and either Unicode normalization form, with no @ added or spaces trimmed", async () => {
   const s = await setUpAccounts();
-  await s.signIn({ key: "UChandle", label: "@handle" });
-  for (const value of ["handle", "@Handle", " @handle", "@handle "]) {
+  await s.signIn({ key: "UChandle", label: "@ngôntình" });
+  for (const value of ["@ngôntình", "@NgônTình", "@NGÔNTÌNH", "@ngôntình".normalize("NFD")]) {
     const r = await s.run(["read", "--account", value]);
-    expect([value, r.error?.code]).toEqual([value, "AUTH_REQUIRED"]);
+    expect([value, r.data]).toEqual([value, expect.objectContaining({ account: "UChandle" })]);
   }
-  expect((await s.run(["read", "--account", "@handle"])).data).toMatchObject({
-    account: "UChandle",
-  });
+  for (const value of ["ngôntình", " @ngôntình", "@ngôntình "]) {
+    const r = await s.run(["read", "--account", value]);
+    expect([value, r.error?.code]).toEqual([value, "ACCOUNT_NOT_FOUND"]);
+  }
 });
 
 test("a write command requires --account even with one Account stored, since the Account is its Target", async () => {
@@ -239,19 +242,30 @@ test("a destructive command requires --account even with one Account stored, whi
   expect(done.data).toEqual({ account: ALICE.key, removed: "v1" });
 });
 
-test("--account naming an Account not signed in fails AUTH_REQUIRED naming those that are, with the hint to log in", async () => {
+test("--account naming no Account signed in fails ACCOUNT_NOT_FOUND, a Usage Error listing those that are, with the hint to name one or log in", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
-  const r = await s.run(["read", "--account", "UCnobody"]);
-  expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+  await s.signIn(BOB);
+  const r = await s.run(["write", "--account", "UCnobody"]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_NOT_FOUND"]);
   expect(r.error?.message).toContain("UCnobody");
-  expect(r.error?.message).toContain(ALICE.key);
-  expect(r.error?.hint).toContain("Run: acme auth login");
+  expect(r.error?.message).toContain(`${ALICE.key} (${ALICE.label})`);
+  expect(r.error?.details).toEqual({ accounts: [ALICE, BOB] });
+  expect(r.error?.hint).toContain("--account");
+  expect(r.error?.hint).toContain("acme auth login");
+  expect(r.stderr).not.toContain('"next"');
 });
 
-test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hint to log in", async () => {
+test("a key matches exactly: one typed in another case names no Account", async () => {
   const s = await setUpAccounts();
-  for (const argv of [["read"], ["write"]]) {
+  await s.signIn(ALICE);
+  const r = await s.run(["read", "--account", ALICE.key.toUpperCase()]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_NOT_FOUND"]);
+});
+
+test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hint to log in, with --account or without", async () => {
+  const s = await setUpAccounts();
+  for (const argv of [["read"], ["write"], ["write", "--account", ALICE.key]]) {
     const r = await s.run(argv);
     expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
     expect(r.error?.hint).toContain("Run: acme auth login");
@@ -281,6 +295,7 @@ test("logout requires --account and signs out only that Account, revoking its to
   const bare = await s.run(["auth", "logout"]);
   expect([bare.exitCode, bare.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
   expect(bare.error?.message).toContain(BOB.key);
+  expect(bare.error?.details).toEqual({ accounts: [ALICE, BOB] });
   const out = await s.run(["auth", "logout", "--account", ALICE.key]);
   expect(out.data).toEqual({ revoked: true, cleared: true });
   expect(s.provider.revocations().map((r) => r.body.token)).toEqual(["secret-refresh-1"]);
@@ -290,13 +305,14 @@ test("logout requires --account and signs out only that Account, revoking its to
   expect(again.data).toEqual({ revoked: false, cleared: false });
 });
 
-test("logout --account takes an Account's label too, and a value no Account has is taken as a key", async () => {
+test("logout --account takes an Account's label in any case too, and a value no Account has is taken as a key", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
   await s.signIn(BOB);
-  const plan = await s.run(["auth", "logout", "--account", ALICE.label, "--dry-run"]);
+  const shouted = ALICE.label.toUpperCase();
+  const plan = await s.run(["auth", "logout", "--account", shouted, "--dry-run"]);
   expect(plan.data).toMatchObject({ account: ALICE.key });
-  const out = await s.run(["auth", "logout", "--account", ALICE.label]);
+  const out = await s.run(["auth", "logout", "--account", shouted]);
   expect(out.data).toEqual({ revoked: true, cleared: true });
   expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [BOB] });
   const unknown = await s.run(["auth", "logout", "--account", ALICE.label]);
@@ -311,6 +327,7 @@ test("logout --account naming several Accounts fails ACCOUNT_AMBIGUOUS and signs
   const r = await s.run(["auth", "logout", "--account", ALICE.label]);
   expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_AMBIGUOUS"]);
   expect(r.error?.message).toContain(`${twin.key} (${twin.label})`);
+  expect(r.error?.details).toEqual({ accounts: [ALICE, twin] });
   expect((await s.run(["auth", "status"])).data).toMatchObject({ accounts: [ALICE, twin] });
 });
 
