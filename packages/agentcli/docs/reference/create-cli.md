@@ -175,6 +175,6 @@ export const where = defineCommand({
 
 ## The env file
 
-Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
+Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine, as is a regular file where the config folder should be. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
 
 The env file is where an Operator puts settings and secrets once, so that an agent does not have to pass them on every call. A Target never comes from it.
