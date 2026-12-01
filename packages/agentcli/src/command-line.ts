@@ -162,7 +162,6 @@ const parsedJsonArray = (raw: string): unknown[] | undefined => {
   return Array.isArray(parsed) ? parsed : undefined;
 };
 
-/** The value `raw` gives `field`, added to what earlier words gave it. An array's value splits on commas, from a flag or a positional alike (ADR 0008, ADR 0036). */
 function assigned(field: FieldSpec, raw: string, earlier: unknown): unknown {
   if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
   const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];

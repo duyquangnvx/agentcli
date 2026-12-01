@@ -198,6 +198,24 @@ test("an array positional whose value is a JSON array keeps commas inside items"
   expect(await data(["tagged", '["a,b"]', "c"])).toEqual({ words: ["a,b", "c"] });
 });
 
+test("an array positional of objects keeps the commas of its JSON", async () => {
+  const items = echo(
+    z.object({
+      items: z.array(z.object({ id: z.number(), tag: z.string() })).describe("Items"),
+    }),
+    ["items"],
+    { items: [{ id: 1, tag: "a" }] },
+  );
+  const objects = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await objects.run(["items", '{"id":1,"tag":"a,b"}', '{"id":2,"tag":"c"}']);
+  expect(r.data).toEqual({
+    items: [
+      { id: 1, tag: "a,b" },
+      { id: 2, tag: "c" },
+    ],
+  });
+});
+
 test("a scalar positional keeps its commas", async () => {
   expect(await data(["add", "milk, eggs"])).toMatchObject({ title: "milk, eggs" });
 });
