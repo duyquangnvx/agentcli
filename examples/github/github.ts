@@ -1,9 +1,15 @@
 import { defineResource } from "@duyquangnvx/agentcli";
 import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
-import { bearer, HTTP_ERRORS, httpApi, pathOn } from "@duyquangnvx/agentcli/http";
+import {
+  bearer,
+  HTTP_ERRORS,
+  httpApi,
+  type HttpApiOptions,
+  pathOn,
+} from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
-import { githubRest, type Quirk } from "./http-api.ts";
+import { githubRest } from "./http-api.ts";
 
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";
@@ -55,7 +61,7 @@ export const github = defineResource({
   },
   create: (ctx) => {
     // GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.
-    const rateLimit: Quirk = (response) => {
+    const rateLimit: HttpApiOptions["refine"] = async (response) => {
       if (response.status !== FORBIDDEN) return undefined;
       if (response.headers.get("x-ratelimit-remaining") !== "0") return undefined;
       const retryAt = resetOf(response);
@@ -72,7 +78,7 @@ export const github = defineResource({
       headers: { accept: "application/vnd.github+json", "x-github-api-version": API_VERSION },
       fetch: ctx.fetch,
       fail: ctx.fail,
-      quirk: rateLimit,
+      refine: rateLimit,
     };
     const { request } = httpApi({ ...api, credentials: bearer(ctx.auth) });
     const { send, list } = githubRest({ ...api, tokens: ctx.auth });

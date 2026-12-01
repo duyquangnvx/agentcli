@@ -197,6 +197,18 @@ test.each([
   },
 );
 
+test("a write GitHub refuses for a spent rate limit fails RATE_LIMITED, exit 4, as a GET does", async () => {
+  const { github, run } = setUp();
+  github.answerApi({ status: 403, headers: { "x-ratelimit-remaining": "0" } }, { status: 403 });
+  const spent = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
+  const forbidden = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
+  expect([spent.exitCode, spent.error?.code, forbidden.error?.code]).toEqual([
+    4,
+    "RATE_LIMITED",
+    "FORBIDDEN",
+  ]);
+});
+
 test("a status the client does not map fails INVALID, saying it expected a 2xx", async () => {
   const { github, run } = setUp();
   github.answerApi({ status: 302, headers: { location: "https://api.github.com/x" } });

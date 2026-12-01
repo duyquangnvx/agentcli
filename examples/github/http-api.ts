@@ -1,6 +1,6 @@
 import type { CliError, CliErrorOptions, CtxFetch } from "@duyquangnvx/agentcli";
 import type { Auth } from "@duyquangnvx/agentcli/auth";
-import type { HttpCode } from "@duyquangnvx/agentcli/http";
+import type { HttpApiOptions, HttpCode } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
 type Json = z.output<z.ZodJSONSchema>;
@@ -33,9 +33,6 @@ export interface GitHubRest {
   list<S extends z.ZodArray>(request: ListRequest<S>): Promise<Listed<z.output<S>>>;
 }
 
-/** The failure an API's own quirk makes of an answer, or nothing when the shared table applies. */
-export type Quirk = (response: Response) => CliError | undefined;
-
 export interface GitHubRestOptions {
   readonly apiName: string;
   readonly baseUrl: string;
@@ -43,7 +40,7 @@ export interface GitHubRestOptions {
   readonly fetch: CtxFetch;
   readonly tokens: Pick<Auth, "token" | "rejected">;
   readonly fail: (code: HttpCode, message: string, options?: CliErrorOptions) => CliError;
-  readonly quirk?: Quirk;
+  readonly refine?: HttpApiOptions["refine"];
 }
 
 const BAD_REQUEST = 400;
@@ -74,6 +71,17 @@ const readJson = async (
     return { ok: true, value: JSON.parse(text) };
   } catch (error) {
     return notJson(error);
+  }
+};
+
+const errorBodyOf = async (response: Response): Promise<unknown> => {
+  const text = await response.text();
+  if (text === "") return undefined;
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 };
 
@@ -133,7 +141,7 @@ const nextLink = (header: string): NextLink => {
 };
 
 export function githubRest(options: GitHubRestOptions): GitHubRest {
-  const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
+  const { apiName, baseUrl, headers, fetch, tokens, fail, refine } = options;
 
   const sendTo = async (
     method: Method | "GET",
@@ -152,8 +160,10 @@ export function githubRest(options: GitHubRestOptions): GitHubRest {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (response.status === UNAUTHORIZED) throw await tokens.rejected(token);
-    const quirky = quirk?.(response);
-    if (quirky) throw quirky;
+    if (!response.ok && refine) {
+      const refined = await refine(response, await errorBodyOf(response));
+      if (refined) throw refined;
+    }
     const answered = `${apiName} answered ${sent} with ${response.status}`;
     const code = BY_STATUS[response.status];
     if (code) throw fail(code, `${answered}.`);

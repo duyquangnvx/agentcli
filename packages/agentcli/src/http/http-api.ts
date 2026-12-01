@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { CliError, CliErrorOptions, CtxFetch, ErrorCodeDef } from "../index.ts";
-import { type Parsed, parseJson } from "../internal/json.ts";
+import { jsonOrUndefined, type Parsed, parseJson } from "../internal/json.ts";
 import { apiUrlOf, baseOf, resolvedOn } from "./path.ts";
 
 export type HttpCode =
@@ -68,7 +68,8 @@ export interface Credentials {
 
 /**
  * An API Client's options: `baseUrl` may end in a path, such as `https://h/api/v1`, which every path is sent under.
- * `fail` is the wrapping Resource's `ctx.fail`, and `quirk` may turn an answer into the API's own failure before the status table applies.
+ * `fail` is the wrapping Resource's `ctx.fail`. `refine` gets an answer outside 2xx and its body parsed as JSON, `undefined` when empty or not JSON,
+ * and may return the API's own failure in place of the status table's; a 401 goes to `credentials.rejected` first when there is one.
  */
 export interface HttpApiOptions {
   readonly apiName: string;
@@ -77,7 +78,7 @@ export interface HttpApiOptions {
   readonly fetch: CtxFetch;
   readonly credentials?: Credentials;
   readonly fail: (code: HttpCode, message: string, options?: CliErrorOptions) => CliError;
-  readonly quirk?: (response: Response) => CliError | undefined;
+  readonly refine?: (response: Response, body: unknown) => Promise<CliError | undefined>;
 }
 
 export interface ApiRequest<S extends z.ZodType> {
@@ -120,7 +121,7 @@ const bodyOf = (text: string): Parsed =>
 
 /** The API Client for the JSON API at `baseUrl`, sending through `fetch`, the wrapping Resource's `ctx.fetch`; see docs/reference/http.md. */
 export function httpApi(options: HttpApiOptions): HttpApi {
-  const { apiName, baseUrl, headers = {}, fetch, credentials, fail, quirk } = options;
+  const { apiName, baseUrl, headers = {}, fetch, credentials, fail, refine } = options;
 
   const base = baseOf(baseUrl);
 
@@ -142,8 +143,10 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     if (response.status === UNAUTHORIZED && credentials?.rejected) {
       throw await credentials.rejected(signed);
     }
-    const quirky = quirk?.(response);
-    if (quirky) throw quirky;
+    if (!response.ok && refine) {
+      const refined = await refine(response, jsonOrUndefined(await response.text()));
+      if (refined) throw refined;
+    }
     const answered = `${apiName} answered ${sent} with ${response.status}`;
     const code = BY_STATUS[response.status];
     if (code) throw fail(code, `${answered}.`);
