@@ -11,6 +11,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 ### Fixed
 
 - A JSON Schema embedded in `--schema` or `<command> --schema` (a command's `input`, `output` or `env`) that holds a `$ref`, such as a recursive `z.json()` output or a schema with `.meta({ id })`, carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words>:<input|output|env>`, so its `"#"` and `"#/$defs/..."` references resolve within it rather than against the whole document. A command's `env` keeps its `$defs`. See [ADR 0034](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
+- A schema that zod writes through a `$ref`, such as one with `.meta({ id })`, is read through it: `createCli` accepts an env variable that admits a string and still refuses one that rejects every string; an input field keeps its description in `--help` and its kind, so `z.number().meta({ id })` parses `--n 3` as `3`; and `--fields` checks paths against an output written through one. Where a `$ref` comes back to one already followed, as in a recursive `Tree { name, children: Tree[] }` output, `--fields` takes any path below it. A `$ref` other than `"#"` or `"#/$defs/<name>"` in the same schema makes `createCli` throw, naming the `$ref`.
 
 ## v0.10.1 (2026-11-29)
 
