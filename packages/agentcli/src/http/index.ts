@@ -4,6 +4,8 @@ export type {
   HttpApi,
   HttpApiOptions,
   HttpCode,
+  Json,
+  Method,
   Query,
   QueryValue,
 } from "./http-api.ts";

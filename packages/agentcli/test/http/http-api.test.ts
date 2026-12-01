@@ -128,3 +128,74 @@ test("quirk's error is thrown in place of the status table's, and undefined leav
 
   expect([spent.error?.code, forbidden.error?.code]).toEqual(["TOKEN_REJECTED", "FORBIDDEN"]);
 });
+
+test("a POST with a body sends it as JSON with content-type: application/json, after the API's headers", async () => {
+  const api = fakeApi();
+  const cli = cliOn(
+    { headers: { accept: "application/json" } },
+    { method: "POST", body: { title: "x", labels: ["bug"], draft: false } },
+  );
+
+  const r = await cli.run(["get", "/issues"], { fetch: api.fetch });
+
+  expect(r.exitCode).toBe(0);
+  const [sent] = api.sent;
+  expect([sent?.method, sent?.text, sent?.headers.get("content-type")]).toEqual([
+    "POST",
+    '{"title":"x","labels":["bug"],"draft":false}',
+    "application/json",
+  ]);
+  expect(sent?.headers.get("accept")).toBe("application/json");
+});
+
+const BAD_GATEWAY = 502;
+
+test.each([
+  { method: "POST", idempotent: undefined, exitCode: 1, code: "UNANSWERED" },
+  { method: "POST", idempotent: true, exitCode: 4, code: "UNAVAILABLE" },
+  { method: "PATCH", idempotent: undefined, exitCode: 1, code: "UNANSWERED" },
+  { method: "PUT", idempotent: undefined, exitCode: 4, code: "UNAVAILABLE" },
+  { method: "PUT", idempotent: false, exitCode: 1, code: "UNANSWERED" },
+  { method: "DELETE", idempotent: undefined, exitCode: 4, code: "UNAVAILABLE" },
+] as const)(
+  "a $method with idempotent $idempotent whose answer is lost to a 502 fails exit $exitCode, $code",
+  async ({ method, idempotent, exitCode, code }) => {
+    const api = fakeApi();
+    api.answer({ status: BAD_GATEWAY }, { status: BAD_GATEWAY }, { status: BAD_GATEWAY });
+    const cli = cliOn({}, { method, ...(idempotent === undefined ? {} : { idempotent }) });
+
+    const r = await cli.run(["get", "/issues"], { fetch: api.fetch });
+
+    expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
+  },
+);
+
+test("a DELETE without a body sends no body and no content-type", async () => {
+  const api = fakeApi();
+  const cli = cliOn({}, { method: "DELETE" });
+
+  const r = await cli.run(["get", "/issues/7"], { fetch: api.fetch });
+
+  expect(r.exitCode).toBe(0);
+  const [sent] = api.sent;
+  expect([sent?.method, sent?.text, sent?.headers.get("content-type")]).toEqual([
+    "DELETE",
+    undefined,
+    null,
+  ]);
+});
+
+test("a write's failure names its method, and a 204's empty body is null", async () => {
+  const api = fakeApi();
+  api.answer({ status: 422 }, { status: 204 });
+  const cli = cliOn({}, { method: "PATCH", body: { state: "closed" } });
+
+  const rejected = await cli.run(["get", "/issues/7"], { fetch: api.fetch });
+  const done = await cli.run(["get", "/issues/7"], { fetch: api.fetch });
+
+  expect([rejected.exitCode, rejected.error?.message]).toEqual([
+    2,
+    "Acme answered PATCH /issues/7 with 422.",
+  ]);
+  expect([done.exitCode, done.data]).toEqual([0, null]);
+});

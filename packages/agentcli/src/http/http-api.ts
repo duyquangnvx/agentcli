@@ -80,13 +80,23 @@ export interface HttpApiOptions {
   readonly quirk?: (response: Response) => CliError | undefined;
 }
 
-export interface ApiRequest<S extends z.ZodType> {
+export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
+export type Json = z.output<z.ZodJSONSchema>;
+
+type Sending =
+  | { readonly method?: "GET"; readonly body?: never }
+  | { readonly method: Exclude<Method, "GET">; readonly body?: Json };
+
+/** `body` is sent as JSON; `idempotent` tells `ctx.fetch` whether a lost answer may be re-sent, by default true for every method but POST and PATCH. */
+export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly path: `/${string}`;
   readonly query?: Query;
+  readonly idempotent?: boolean;
   readonly output: S;
-}
+};
 
-/** An API Client: `request` GETs `path`, with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`. */
+/** An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`. */
 export interface HttpApi {
   request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
 }
@@ -105,6 +115,10 @@ const BY_STATUS: Readonly<Record<number, HttpCode>> = {
   [CONFLICT]: "CONFLICT",
   [UNPROCESSABLE_CONTENT]: "REJECTED",
 };
+
+type Outgoing = Pick<ApiRequest<z.ZodType>, "method" | "body" | "idempotent">;
+
+const JSON_CONTENT = { "content-type": "application/json" };
 
 const withQuery = (url: URL, query: Query): URL => {
   const sent = new URL(url);
@@ -136,9 +150,15 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return url;
   };
 
-  const send = async (url: URL, sent: string): Promise<Response> => {
+  const send = async (url: URL, init: Outgoing, sent: string): Promise<Response> => {
+    const { method = "GET", body, idempotent } = init;
     const signed = (await credentials?.headers()) ?? {};
-    const response = await fetch(url, { method: "GET", headers: { ...headers, ...signed } });
+    const response = await fetch(url, {
+      method,
+      headers: { ...headers, ...(body === undefined ? {} : JSON_CONTENT), ...signed },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(idempotent === undefined ? {} : { idempotent }),
+    });
     if (response.status === UNAUTHORIZED && credentials?.rejected) {
       throw await credentials.rejected(signed);
     }
@@ -176,9 +196,9 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   };
 
   return {
-    async request({ path, query = {}, output }) {
-      const sent = `GET ${path}`;
-      const response = await send(withQuery(urlOf(path), query), sent);
+    async request({ path, query = {}, output, ...init }) {
+      const sent = `${init.method ?? "GET"} ${path}`;
+      const response = await send(withQuery(urlOf(path), query), init, sent);
       return parse(response, output, sent);
     },
   };

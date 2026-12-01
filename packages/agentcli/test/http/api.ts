@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { HTTP_ERRORS, httpApi, type HttpApiOptions, type Query } from "../../src/http/index.ts";
+import {
+  type ApiRequest,
+  HTTP_ERRORS,
+  httpApi,
+  type HttpApiOptions,
+} from "../../src/http/index.ts";
 import {
   type CliError,
   createCli,
@@ -20,9 +25,11 @@ interface Sent {
   readonly url: string;
   readonly method: string;
   readonly headers: Headers;
+  readonly text: string | undefined;
 }
 
 const OK = 200;
+const NO_CONTENT = 204;
 
 /** A server that records each request and answers the scripted answers in order, then 200 with `{}`. */
 export const fakeApi = () => {
@@ -33,9 +40,13 @@ export const fakeApi = () => {
       url: urlOf(input),
       method: init?.method ?? "GET",
       headers: new Headers(init?.headers),
+      text: typeof init?.body === "string" ? init.body : undefined,
     });
     const { status, headers, body = "{}" } = answers.shift() ?? { status: OK };
-    return new Response(body, { status, ...(headers ? { headers } : {}) });
+    return new Response(status === NO_CONTENT ? null : body, {
+      status,
+      ...(headers ? { headers } : {}),
+    });
   };
   return { fetch, sent, answer: (...next: Answer[]) => answers.push(...next) };
 };
@@ -52,12 +63,13 @@ type Fail = (code: keyof typeof API_ERRORS, message: string) => CliError;
 
 type ClientOptions = Partial<Omit<HttpApiOptions, "fetch" | "fail">>;
 
-interface Call {
-  readonly query?: Query;
-  readonly output?: z.ZodType;
-}
+type CallOf<R> = R extends unknown
+  ? Omit<R, "path" | "output"> & { readonly output?: z.ZodType }
+  : never;
 
-/** A CLI whose `get` command GETs its path with `call`'s query and output through an API Client built from `options`. */
+type Call = CallOf<ApiRequest<z.ZodType>>;
+
+/** A CLI whose `get` command sends `call` to its path through an API Client built from `options`. */
 export const cliOn = (
   options: ClientOptions | ((fail: Fail) => ClientOptions) = {},
   call: Call = {},
@@ -79,12 +91,7 @@ export const cliOn = (
     positionals: ["path"],
     output: z.unknown(),
     uses: { api },
-    run: ({ path }, ctx) =>
-      ctx.api.request({
-        path,
-        ...(call.query ? { query: call.query } : {}),
-        output: call.output ?? z.unknown(),
-      }),
+    run: ({ path }, ctx) => ctx.api.request({ output: z.unknown(), ...call, path }),
   });
   return createCli({ name: "acme", version: "1.0.0", commands: { get } });
 };
