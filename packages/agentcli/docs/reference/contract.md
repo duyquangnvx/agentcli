@@ -55,7 +55,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 - A call is the CLI's name, the command path (`acme deploy status`), then the command's flags and positionals, in any order, except that a positional does not come right after an array flag's value.
 - The global flags are `--help`, `--schema`, `--json`, `--input`, `--fields`, `--dry-run` and `--version`.
 - `--help` on the root, a group or a command prints help. `help <command>` reads as `<command> --help`.
-- `--schema` prints JSON Schema for the input and output of the CLI or of one command, along with env, Error Codes, effect, Target, examples and the docs folder.
+- `--schema` prints JSON Schema for the input and output of the CLI or of one command, along with env, Error Codes, effect, Target, examples and the docs folder. A schema there that holds a `$ref` carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words joined by :>:<input|output|env>` with each part percent-encoded, so its `#` references resolve within it; see [ADR 0034](../../../../docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
 - `--input <json|@file|->` gives the whole input as JSON, and flags override its fields. `--input -` reads piped stdin and fails as `STDIN_IS_TTY` on a terminal.
 - `--fields a,b.c` keeps only those dot-paths of the result. Arrays are projected item by item. A path the output schema rules out fails as `UNKNOWN_FIELD` before the command runs.
 - `--dry-run` runs only `plan` on a write or destructive command. On a read command it fails as `DRY_RUN_UNSUPPORTED`.
