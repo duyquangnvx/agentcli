@@ -183,13 +183,17 @@ test("a write without --data sends no body, as a PUT GitHub takes bare does", as
   expect(preview.data).toEqual({ method: "PUT", path: "/user/starred/octocat/hello" });
 });
 
-test.each([400, 409, 422])(
-  "GitHub refusing a write with %i fails REJECTED, so the caller changes the request",
-  async (status) => {
+test.each([
+  [400, 2, "REJECTED"],
+  [422, 2, "REJECTED"],
+  [409, 1, "CONFLICT"],
+])(
+  "GitHub refusing a write with %i fails exit %i, %s, as a GET does",
+  async (status, exitCode, code) => {
     const { github, run } = setUp();
     github.answerApi({ status, body: '{"message":"Problems parsing JSON"}' });
     const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
-    expect([r.exitCode, r.error?.code]).toEqual([1, "REJECTED"]);
+    expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
   },
 );
 

@@ -165,6 +165,51 @@ if (required.error?.code !== "AUTH_REQUIRED" || !required.error.hint?.includes("
 }
 `;
 
+const HTTP_ENTRY = "@duyquangnvx/agentcli/http";
+
+const HTTP_CLI = `import { createCli, defineCommand, defineResource } from "@duyquangnvx/agentcli";
+import { bearer, HTTP_ERRORS, httpApi, pathOn } from "${HTTP_ENTRY}";
+import { z } from "zod";
+
+const BASE_URL = "https://api.example.com/v1";
+const api = defineResource({
+  errors: HTTP_ERRORS,
+  create: (ctx) =>
+    httpApi({
+      apiName: "Acme",
+      baseUrl: BASE_URL,
+      fetch: ctx.fetch,
+      fail: ctx.fail,
+      credentials: bearer({
+        token: async () => "t",
+        rejected: async () => ctx.fail("UNAUTHORIZED", "refused"),
+      }),
+    }),
+});
+const get = defineCommand({
+  description: "GET a path.",
+  input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
+  positionals: ["path"],
+  uses: { api },
+  run: ({ path }, ctx) => ctx.api.request({ path, output: z.object({ id: z.number() }) }),
+});
+const cli = createCli({ name: "acme", version: "1.0.0", commands: { get } });
+const sent: string[] = [];
+const fetch = async (input: string | URL | Request) => {
+  sent.push(String(input));
+  return Response.json({ id: 7 });
+};
+const ok = await cli.run(["get", "/things/7"], { fetch });
+if (JSON.stringify(ok.data) !== JSON.stringify({ id: 7 }) || sent[0] !== \`\${BASE_URL}/things/7\`) {
+  throw new Error(\`http GET: \${ok.stdout}\${ok.stderr} sent to \${sent.join(", ")}\`);
+}
+const off = await cli.run(["get", "/../x"], { fetch });
+if (off.exitCode !== 2 || off.error?.code !== "OFF_ORIGIN" || sent.length !== 1) {
+  throw new Error(\`http off-origin: \${off.stderr}\`);
+}
+if (pathOn(BASE_URL).safeParse("/../x").success) throw new Error("pathOn took /../x");
+`;
+
 const TOOL_MANIFEST = { name: "NOT A VALID NAME", version: "1.0.0" };
 
 const HEADER_MANIFEST = {
@@ -266,6 +311,7 @@ const testPack = (packages: readonly Publishable[]): void => {
       writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
     }
     if (entries.has(AUTH_ENTRY)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
+    if (entries.has(HTTP_ENTRY)) writeFileSync(join(work, "http-cli.ts"), HTTP_CLI);
     writeFileSync(join(work, "tsconfig.json"), JSON.stringify(TSCONFIG));
     const peers = packages
       .flatMap(({ manifest }) => Object.entries(manifest.peerDependencies ?? {}))
@@ -285,6 +331,7 @@ const testPack = (packages: readonly Publishable[]): void => {
     if (entries.has(TESTKIT_ENTRY) && process.platform !== "win32")
       run(process.execPath, ["testkit-check.ts"], work);
     if (entries.has(AUTH_ENTRY)) run(process.execPath, ["auth-cli.ts"], work);
+    if (entries.has(HTTP_ENTRY)) run(process.execPath, ["http-cli.ts"], work);
     console.log(`The packed ${[...entries].join(", ")} install, type-check and run.`);
   } finally {
     rmSync(work, { recursive: true, force: true });

@@ -5,6 +5,7 @@ export default defineConfig({
     index: "src/index.ts",
     setup: "src/setup/index.ts",
     auth: "src/auth/index.ts",
+    http: "src/http/index.ts",
     testkit: "src/testkit/index.ts",
   },
   format: "esm",

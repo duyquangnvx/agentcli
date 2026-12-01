@@ -28,6 +28,5 @@ export const apiGet = defineCommand({
   positionals: ["path"],
   output: z.unknown(),
   uses: { github },
-  run: ({ path, query }, ctx) =>
-    ctx.github.request({ method: "GET", path, query, output: z.unknown() }),
+  run: ({ path, query }, ctx) => ctx.github.request({ path, query, output: z.unknown() }),
 });

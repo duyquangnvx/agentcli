@@ -245,12 +245,15 @@ test("a 404 fails NOT_FOUND, exit 3, naming the request", async () => {
   ]);
 });
 
-test.each([409, 422])("a %i fails REJECTED, exit 1", async (status) => {
+test.each([
+  [422, 2, "REJECTED"],
+  [409, 1, "CONFLICT"],
+])("a %i fails exit %i, %s", async (status, exitCode, code) => {
   const setup = await setUp();
   await signIn(setup);
   setup.github.answerUser({ status, headers: {} });
   const r = await setup.run(["whoami"]);
-  expect([r.exitCode, r.error?.code]).toEqual([1, "REJECTED"]);
+  expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
 });
 
 test("a 500 to a GET fails UNAVAILABLE, retryable, exit 4", async () => {
@@ -292,7 +295,7 @@ test("whoami's schema publishes the GitHub API's Error Codes with their exit cod
     .object({ errors: z.record(z.string(), z.object({ exitCode: z.number() })) })
     .parse(r.data);
   const exitCodes = Object.fromEntries(
-    ["FORBIDDEN", "NOT_FOUND", "REJECTED", "RATE_LIMITED", "INVALID"].map((code) => [
+    ["FORBIDDEN", "NOT_FOUND", "REJECTED", "CONFLICT", "RATE_LIMITED", "INVALID"].map((code) => [
       code,
       errors[code]?.exitCode,
     ]),
@@ -300,7 +303,8 @@ test("whoami's schema publishes the GitHub API's Error Codes with their exit cod
   expect(exitCodes).toEqual({
     FORBIDDEN: 5,
     NOT_FOUND: 3,
-    REJECTED: 1,
+    REJECTED: 2,
+    CONFLICT: 1,
     RATE_LIMITED: 4,
     INVALID: 1,
   });

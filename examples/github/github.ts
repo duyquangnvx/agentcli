@@ -1,8 +1,9 @@
 import { defineResource } from "@duyquangnvx/agentcli";
 import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
+import { bearer, HTTP_ERRORS, httpApi, pathOn } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
-import { HTTP_API_ERRORS, httpApi, pathOn, type Quirk } from "./http-api.ts";
+import { githubWrites, type Quirk } from "./http-api.ts";
 
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";
@@ -45,7 +46,7 @@ const resetOf = (response: Response): string | undefined => {
 export const github = defineResource({
   uses: { auth: signIn.auth },
   errors: {
-    ...HTTP_API_ERRORS,
+    ...HTTP_ERRORS,
     RATE_LIMITED: {
       exit: "retryable",
       description:
@@ -65,14 +66,16 @@ export const github = defineResource({
         ...(retryAt ? { details: { retryAt } } : {}),
       });
     };
-    return httpApi({
+    const api = {
       apiName: "GitHub",
       baseUrl: API_URL,
       headers: { accept: "application/vnd.github+json", "x-github-api-version": API_VERSION },
       fetch: ctx.fetch,
-      tokens: ctx.auth,
       fail: ctx.fail,
       quirk: rateLimit,
-    });
+    };
+    const { request } = httpApi({ ...api, credentials: bearer(ctx.auth) });
+    const { send, list } = githubWrites({ ...api, tokens: ctx.auth });
+    return { request, send, list };
   },
 });

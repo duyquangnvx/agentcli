@@ -113,6 +113,7 @@
       "files": [
         "packages/agentcli/src/setup/**",
         "packages/agentcli/src/auth/**",
+        "packages/agentcli/src/http/**",
         "packages/agentcli/src/testkit/**"
       ],
       "rules": {

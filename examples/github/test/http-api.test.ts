@@ -17,7 +17,7 @@ const comment = defineCommand({
   uses: { github },
   plan: () => ({ summary: "Comment on octocat/hello#1." }),
   apply: (_input, ctx) =>
-    ctx.github.request({
+    ctx.github.send({
       method: "POST",
       path: "/repos/octocat/hello/issues/1/comments",
       query: { per_page: "5", note: "a b&c" },
@@ -32,7 +32,7 @@ const show = defineCommand({
   output: z.unknown(),
   positionals: ["path"],
   uses: { github },
-  run: ({ path }, ctx) => ctx.github.request({ method: "GET", path, output: z.unknown() }),
+  run: ({ path }, ctx) => ctx.github.request({ path, output: z.unknown() }),
 });
 
 const cli = createCli({

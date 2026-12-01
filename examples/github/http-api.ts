@@ -1,10 +1,11 @@
-import type { CliError, CliErrorOptions, CtxFetch, ErrorCodes } from "@duyquangnvx/agentcli";
+import type { CliError, CliErrorOptions, CtxFetch } from "@duyquangnvx/agentcli";
 import type { Auth } from "@duyquangnvx/agentcli/auth";
+import type { HttpCode } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
 type Json = z.output<z.ZodJSONSchema>;
 
-export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export type Method = "POST" | "PATCH" | "PUT" | "DELETE";
 
 interface ApiRequest<S extends z.ZodType> {
   readonly method: Method;
@@ -24,42 +25,13 @@ interface Listed<T> {
 }
 
 /**
- * An HTTP API's client: sends a request with the signed-in token and returns the parsed body, or throws one of `HTTP_API_ERRORS`.
+ * The part of GitHub's client that `@duyquangnvx/agentcli/http` does not cover yet: `send` writes with a JSON body, and
  * `list` GETs one page, at `cursor` when continuing, and returns the RFC 8288 `Link` header's `rel="next"` URL as `cursor`.
  */
 export interface HttpApi {
-  request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+  send<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
   list<S extends z.ZodArray>(request: ListRequest<S>): Promise<Listed<z.output<S>>>;
 }
-
-/** The Error Codes the client fails with, for a refused status, an off-origin path or Cursor, or an answer it cannot use; [docs/README.md](docs/README.md) maps each. */
-export const HTTP_API_ERRORS = {
-  FORBIDDEN: {
-    exit: "permission",
-    description: "The API refused the call (403), such as for a permission the account lacks.",
-  },
-  NOT_FOUND: {
-    exit: "notFound",
-    description: "The API has nothing at that path (404), or hides it from this account.",
-  },
-  REJECTED: {
-    exit: "failure",
-    description:
-      "The API refused the request as it stands (400, 409 or 422): it is malformed, conflicts with the current state or fails the API's validation.",
-  },
-  OFF_ORIGIN: {
-    exit: "usage",
-    description:
-      "The path does not start with / or resolves to another host than the API's, or the cursor is not a URL on the API's origin, so nothing was sent.",
-  },
-  INVALID: {
-    exit: "failure",
-    description:
-      "The API answered with a status or body the CLI cannot use, such as a body that is not JSON.",
-  },
-} as const satisfies ErrorCodes;
-
-type HttpApiCode = keyof typeof HTTP_API_ERRORS;
 
 /** The failure an API's own quirk makes of an answer, or nothing when the shared table applies. */
 export type Quirk = (response: Response) => CliError | undefined;
@@ -70,7 +42,7 @@ export interface HttpApiOptions {
   readonly headers: Readonly<Record<string, string>>;
   readonly fetch: CtxFetch;
   readonly tokens: Pick<Auth, "token" | "rejected">;
-  readonly fail: (code: HttpApiCode, message: string, options?: CliErrorOptions) => CliError;
+  readonly fail: (code: HttpCode, message: string, options?: CliErrorOptions) => CliError;
   readonly quirk?: Quirk;
 }
 
@@ -80,11 +52,11 @@ const FORBIDDEN = 403;
 const NOT_FOUND = 404;
 const CONFLICT = 409;
 const UNPROCESSABLE_CONTENT = 422;
-const BY_STATUS: Readonly<Record<number, HttpApiCode>> = {
+const BY_STATUS: Readonly<Record<number, HttpCode>> = {
   [BAD_REQUEST]: "REJECTED",
   [FORBIDDEN]: "FORBIDDEN",
   [NOT_FOUND]: "NOT_FOUND",
-  [CONFLICT]: "REJECTED",
+  [CONFLICT]: "CONFLICT",
   [UNPROCESSABLE_CONTENT]: "REJECTED",
 };
 
@@ -110,14 +82,6 @@ const onOrigin = (url: URL | null, baseUrl: string): URL | undefined =>
 
 const resolvedOn = (path: string, baseUrl: string): URL | undefined =>
   path.startsWith("/") ? onOrigin(URL.parse(path, baseUrl), baseUrl) : undefined;
-
-/** A path on the API at `baseUrl`, checked by the rule the client sends by. */
-export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> => {
-  const expected = `must be a path on ${new URL(baseUrl).origin}, starting with a single /`;
-  return z
-    .templateLiteral(["/", z.string()], { error: expected })
-    .refine((path) => resolvedOn(path, baseUrl) !== undefined, { error: expected });
-};
 
 const splitOutside = (text: string, separator: string): readonly string[] => {
   const parts: string[] = [];
@@ -168,11 +132,11 @@ const nextLink = (header: string): NextLink => {
   return next === undefined ? { ok: true } : { ok: true, next: next.slice(1, -1) };
 };
 
-export function httpApi(options: HttpApiOptions): HttpApi {
+export function githubWrites(options: HttpApiOptions): HttpApi {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
 
-  const send = async (
-    method: Method,
+  const sendTo = async (
+    method: Method | "GET",
     url: URL,
     body: Json | undefined,
     sent: string,
@@ -267,15 +231,15 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   };
 
   return {
-    async request({ method, path, query, body, output }) {
+    async send({ method, path, query, body, output }) {
       const sent = `${method} ${path}`;
-      const response = await send(method, withQuery(pathUrl(path), query), body, sent);
+      const response = await sendTo(method, withQuery(pathUrl(path), query), body, sent);
       return parse(response, output, sent);
     },
     async list({ path, query, cursor, output }) {
       const url = withQuery(cursor === undefined ? pathUrl(path) : cursorUrl(cursor), query);
       const sent = `GET ${url.pathname}`;
-      const response = await send("GET", url, undefined, sent);
+      const response = await sendTo("GET", url, undefined, sent);
       const next = nextOf(response, url, sent);
       const items = await parse(response, output, sent);
       return next === undefined ? { items } : { items, cursor: next };
