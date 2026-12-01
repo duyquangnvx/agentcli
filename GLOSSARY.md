@@ -76,6 +76,10 @@ _Avoid_: paginated command, collection command
 An opaque string a List Command returns when more items remain, and takes back as `--cursor` to continue where it stopped.
 _Avoid_: page token, offset, truncation
 
+**Passthrough Command**:
+A command that sends a request the caller writes, a method, a path on the API the CLI wraps, a query and a JSON body, and returns the response body, for an operation the CLI has no command for. Its Effect follows the method, one command per method.
+_Avoid_: raw command, escape hatch, api command
+
 **Unanswered Request**:
 A request that is not idempotent, such as a POST or PATCH not marked `idempotent`, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
 _Avoid_: failed request, lost request
