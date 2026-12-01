@@ -96,10 +96,16 @@ export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly output: S;
 };
 
-/** An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`. */
+/**
+ * An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`.
+ * `find` sends the same request and returns `undefined` for a 404, where `request` fails `NOT_FOUND`.
+ */
 export interface HttpApi {
   request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+  find<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S> | undefined>;
 }
+
+type OnNotFound = "fail" | "absent";
 
 const BAD_REQUEST = 400;
 const UNAUTHORIZED = 401;
@@ -157,7 +163,12 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return url;
   };
 
-  const send = async (url: URL, init: Outgoing, sent: string): Promise<Response> => {
+  const send = async (
+    url: URL,
+    init: Outgoing,
+    sent: string,
+    onNotFound: OnNotFound,
+  ): Promise<Response | undefined> => {
     const { method, body, idempotent } = init;
     const signed = (await credentials?.headers()) ?? {};
     const response = await fetch(url, {
@@ -171,6 +182,10 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     }
     const quirky = quirk?.(response);
     if (quirky) throw quirky;
+    if (response.status === NOT_FOUND && onNotFound === "absent") {
+      await response.body?.cancel();
+      return undefined;
+    }
     const answered = `${apiName} answered ${sent} with ${response.status}`;
     const code = BY_STATUS[response.status];
     if (code) throw fail(code, `${answered}.`);
@@ -202,12 +217,31 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return parsed.data;
   };
 
+  function call<S extends z.ZodType>(
+    request: ApiRequest<S>,
+    onNotFound: "fail",
+  ): Promise<z.output<S>>;
+  function call<S extends z.ZodType>(
+    request: ApiRequest<S>,
+    onNotFound: "absent",
+  ): Promise<z.output<S> | undefined>;
+  async function call<S extends z.ZodType>(
+    { path, query = {}, output, ...init }: ApiRequest<S>,
+    onNotFound: OnNotFound,
+  ): Promise<z.output<S> | undefined> {
+    const method = init.method ?? "GET";
+    const sent = `${method} ${path}`;
+    const response = await send(
+      withQuery(urlOf(path), query),
+      { ...init, method },
+      sent,
+      onNotFound,
+    );
+    return response === undefined ? undefined : parse(response, output, sent);
+  }
+
   return {
-    async request({ path, query = {}, output, ...init }) {
-      const method = init.method ?? "GET";
-      const sent = `${method} ${path}`;
-      const response = await send(withQuery(urlOf(path), query), { ...init, method }, sent);
-      return parse(response, output, sent);
-    },
+    request: (request) => call(request, "fail"),
+    find: (request) => call(request, "absent"),
   };
 }

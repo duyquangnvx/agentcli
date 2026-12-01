@@ -69,7 +69,10 @@ type CallOf<R> = R extends unknown
 
 type Call = CallOf<ApiRequest<z.ZodType>>;
 
-/** A CLI whose `get` command sends `call` to its path through an API Client built from `options`. */
+/**
+ * A CLI whose `get` command sends `call` to its path through an API Client built from `options`,
+ * and whose `find` command sends it through `find`, returning `{ found: false }` for a 404.
+ */
 export const cliOn = (
   options: ClientOptions | ((fail: Fail) => ClientOptions) = {},
   call: Call = {},
@@ -93,5 +96,16 @@ export const cliOn = (
     uses: { api },
     run: ({ path }, ctx) => ctx.api.request({ output: z.unknown(), ...call, path }),
   });
-  return createCli({ name: "acme", version: "1.0.0", commands: { get } });
+  const find = defineCommand({
+    description: "GET a path on Acme's API that may not exist.",
+    input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
+    positionals: ["path"],
+    output: z.object({ found: z.boolean(), body: z.unknown().optional() }),
+    uses: { api },
+    run: async ({ path }, ctx) => {
+      const body: unknown = await ctx.api.find({ output: z.unknown(), ...call, path });
+      return body === undefined ? { found: false } : { found: true, body };
+    },
+  });
+  return createCli({ name: "acme", version: "1.0.0", commands: { get, find } });
 };
