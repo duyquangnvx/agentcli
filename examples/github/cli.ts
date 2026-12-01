@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
 
+import { apiGet } from "./commands/api-get.ts";
 import { patch, post, put, remove } from "./commands/api-send.ts";
 import { whoami } from "./commands/whoami.ts";
 import { login, logout, status } from "./github.ts";
@@ -14,7 +15,7 @@ export const cli = createCli({
   packageDir: fileURLToPath(new URL(".", import.meta.url)),
   commands: {
     auth: { login, logout, status },
-    api: { post, patch, put, delete: remove },
+    api: { get: apiGet, post, patch, put, delete: remove },
     whoami,
     setup,
     update,
