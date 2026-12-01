@@ -295,6 +295,25 @@ test("a write command requires --account even with one Account stored, since the
   expect(dryRun.stderr).toContain(`"command":"acme write --account ${ALICE.key}"`);
 });
 
+test("a Dry Run without --account fails ACCOUNT_REQUIRED as the call would, so it never hands back a call missing it", async () => {
+  const s = await setUpAccounts();
+  await s.signIn(ALICE);
+  await s.signIn(BOB);
+  for (const argv of [
+    ["write", "--dry-run"],
+    ["remove", "--video", "v1", "--dry-run"],
+  ]) {
+    const r = await s.run(argv);
+    expect([argv, r.exitCode, r.error?.code, r.dryRun]).toEqual([
+      argv,
+      2,
+      "ACCOUNT_REQUIRED",
+      undefined,
+    ]);
+    expect(r.stderr).not.toContain('"command"');
+  }
+});
+
 test("a destructive command requires --account even with one Account stored, while --confirm names its own Target", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
@@ -342,11 +361,22 @@ test("a key matches exactly: one typed in another case names no Account", async 
   expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_NOT_FOUND"]);
 });
 
-test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hint to log in, with --account or without", async () => {
+test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hint to log in, with --account or without, in a Dry Run too", async () => {
   const s = await setUpAccounts();
-  for (const argv of [["read"], ["write"], ["write", "--account", ALICE.key]]) {
+  for (const argv of [
+    ["read"],
+    ["write"],
+    ["write", "--account", ALICE.key],
+    ["write", "--account", ALICE.key, "--dry-run"],
+    ["remove", "--video", "v1", "--account", ALICE.key, "--dry-run"],
+  ]) {
     const r = await s.run(argv);
-    expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
+    expect([argv, r.exitCode, r.error?.code, r.dryRun]).toEqual([
+      argv,
+      5,
+      "AUTH_REQUIRED",
+      undefined,
+    ]);
     expect(r.error?.hint).toContain("Run: acme auth login");
   }
 });

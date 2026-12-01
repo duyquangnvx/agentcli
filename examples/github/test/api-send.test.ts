@@ -108,6 +108,28 @@ test("--dry-run on each command reports the method, path and body and sends noth
   expect(github.requests).toEqual([]);
 });
 
+test("signed out, a Dry Run fails AUTH_REQUIRED as the call would, hands back no call and sends nothing", async () => {
+  const github = fakeGitHub();
+  const home = await tempDir("gh-agent-signed-out-");
+  const path = "/repos/octocat/hello/issues";
+  for (const argv of [
+    ["api", "post", path, "--data", '{"title":"x"}', "--dry-run"],
+    ["api", "delete", "/repos/octocat/hello", "--dry-run"],
+  ]) {
+    const r = await cli.run(argv, {
+      env: { XDG_CONFIG_HOME: home, AGENTCLI_TOKEN_STORE: "file" },
+      fetch: github.fetch,
+    });
+    expect([r.exitCode, r.error?.code, r.error?.hint, r.dryRun]).toEqual([
+      5,
+      "AUTH_REQUIRED",
+      "Run: gh-agent auth login",
+      undefined,
+    ]);
+  }
+  expect(github.requests).toEqual([]);
+});
+
 test("api delete runs only when --confirm repeats its path; the Dry Run hands back that call", async () => {
   const { github, run } = setUp();
   const path = "/repos/octocat/hello/labels/bug";
