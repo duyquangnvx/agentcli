@@ -1,8 +1,10 @@
 ---
-status: accepted, amended by ADR 0030
+status: accepted, amended by ADR 0030 and ADR 0035
 ---
 
 Amended by [ADR 0030](0030-a-resource-declares-input.md): a Resource may declare `input`, whose fields join each command that uses it as flags, as its `env` does, and `create` sees the command's `effect`.
+
+Amended by [ADR 0035](0035-a-command-states-a-requirement-on-a-resource.md): a command may state a Requirement on a Resource it uses, which `create` reads.
 
 # Resources are declared by the commands that use them
 

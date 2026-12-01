@@ -64,6 +64,10 @@ _Avoid_: scope, destination, context
 A value commands share and must release, such as a database connection, an API client or a lock. A command names the Resources it uses; each is made once per call before the command runs and released after it.
 _Avoid_: context, service, dependency
 
+**Requirement**:
+What a command asks of a Resource it uses, directly or through another Resource, beyond the Resource being made, such as the OAuth scope `auth` must hold. It is published in help and `--schema`, and the Resource checks it before the command runs.
+_Avoid_: option, precondition, permission
+
 **Context**:
 What a command receives for one call besides its input: its environment, the logger, the cancellation signal, `fetch`, the way to fail with a declared Error Code, and the Resources it uses.
 _Avoid_: app context, ctx object

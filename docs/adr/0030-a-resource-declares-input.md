@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0035
 ---
+
+Amended by [ADR 0035](0035-a-command-states-a-requirement-on-a-resource.md): a command may also state a Requirement on a Resource, which `create` reads in `ctx.requires`.
 
 # A Resource declares input, and create sees the command's effect
 
