@@ -10,6 +10,7 @@ const RUNS = 300;
 const fields = z.object({
   title: z.string().optional().describe("Title"),
   count: z.number().default(1).describe("Count"),
+  step: z.int().optional().describe("Step"),
   urgent: z.boolean().default(false).describe("Urgent"),
   notify: z.boolean().default(true).describe("Notify"),
   meta: z.unknown().optional().describe("Anything"),
@@ -43,6 +44,7 @@ const input = fc.record(
   {
     title: text,
     count: fc.double({ noNaN: true, noDefaultInfinity: true }),
+    step: fc.maxSafeInteger(),
     urgent: fc.boolean(),
     notify: fc.boolean(),
     meta: fc.jsonValue(),

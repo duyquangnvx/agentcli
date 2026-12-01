@@ -38,10 +38,14 @@ test("a destructive command runs when --confirm repeats its Target", async () =>
   expect(saved).toEqual([1, 2]);
 });
 
-test("--confirm is parsed through the Target's schema, so 03 confirms 3", async () => {
+test("--confirm 03 does not confirm 3, since an integer is written in decimal digits", async () => {
   const { cli, saved } = notes();
-  expect((await cli.run(["remove", "3", "--confirm", "03"])).exitCode).toBe(0);
-  expect(saved).toEqual([1, 2]);
+  const r = await cli.run(["remove", "3", "--confirm", "03"]);
+  expect(r.error).toMatchObject({
+    code: "CONFIRMATION_MISMATCH",
+    details: { target: "id", value: 3, confirm: "03" },
+  });
+  expect(saved).toEqual([1, 2, 3]);
 });
 
 test("without --confirm a destructive command fails as CONFIRMATION_REQUIRED before its input is checked", async () => {
@@ -88,7 +92,7 @@ test("invalid input fails as INVALID_INPUT before --confirm is compared", async 
 
 test("a dry run needs no --confirm, changes nothing, and hands back the call with --confirm naming the Target", async () => {
   const { cli, saved } = notes();
-  const r = await cli.run(["remove", "03", "--dry-run"]);
+  const r = await cli.run(["remove", "3", "--dry-run"]);
   expect(r.exitCode).toBe(0);
   expect(r.stdout).toBe('{"remove":3}');
   expect(r.stderr).toBe('{"dryRun":{"command":"x remove 3 --confirm 3"}}');

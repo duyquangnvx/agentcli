@@ -48,11 +48,18 @@ const dated = echo(
   }),
 );
 const done = echo(z.object({ id: z.number().describe("Id") }), ["id"], { id: 1 });
+const pick = echo(
+  z.object({
+    id: z.int().optional().describe("Id"),
+    ids: z.array(z.int()).optional().describe("Ids"),
+  }),
+  ["id"],
+);
 
 const cli = createCli({
   name: "todo",
   version: "1.0.0",
-  commands: { add, list, tagged, dated, done, issue: { create: list } },
+  commands: { add, list, tagged, dated, done, pick, issue: { create: list } },
 });
 const data = async (argv: string[]) => {
   const r = await cli.run(argv);
@@ -121,6 +128,102 @@ test("a short flag is an unknown flag, and the hint says a dashed value goes aft
 
 test("a negative number is a positional value", async () => {
   expect(await data(["done", "-3"])).toEqual({ id: -3 });
+});
+
+test.each(["0x1", "1e0", " 1", "+1", "01", "1.0", ""])(
+  "an integer flag refuses %j, naming the flag and the decimal form it expects",
+  async (word) => {
+    const r = await cli.run(["pick", "--id", word]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "INVALID_INPUT",
+      details: {
+        issues: [
+          {
+            flag: "--id",
+            path: "id",
+            message: `expects a whole number in decimal digits, got ${JSON.stringify(word)}`,
+          },
+        ],
+      },
+    });
+  },
+);
+
+test.each([
+  ["-0.5", -0.5],
+  ["1.5e3", 1500],
+  ["1e+21", 1e21],
+  ["0", 0],
+  ["-0", -0],
+])("a number flag reads %j as a JSON number", async (word, value) => {
+  expect(await data(["add", "A", "--count", word])).toMatchObject({ count: value });
+});
+
+test.each(["0x2", " 2", "+2", ".5", "2.", "02", "Infinity", "NaN"])(
+  "a number flag refuses %j, naming the JSON form it expects",
+  async (word) => {
+    const r = await cli.run(["add", "A", "--count", word]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "INVALID_INPUT",
+      message: `Invalid input: --count: expects a number written as JSON, got ${JSON.stringify(word)}.`,
+    });
+  },
+);
+
+test("an integer is a negative positional, and each item of an integer array is checked", async () => {
+  expect(await data(["pick", "-7", "--ids", "1,2"])).toEqual({ id: -7, ids: [1, 2] });
+  const r = await cli.run(["pick", "--ids", "1,0x2"]);
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    details: {
+      issues: [
+        {
+          flag: "--ids",
+          path: "ids.1",
+          message: 'expects a whole number in decimal digits, got "0x2"',
+        },
+      ],
+    },
+  });
+});
+
+test("a word outside the grammar is refused even when the schema would catch it", async () => {
+  const caught = echo(z.object({ n: z.int().catch(0).describe("N") }), [], { n: 1 });
+  const app = createCli({ name: "x", version: "1.0.0", commands: { caught } });
+  const r = await app.run(["caught", "--n", "0x5"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.message).toBe(
+    'Invalid input: --n: expects a whole number in decimal digits, got "0x5".',
+  );
+});
+
+test("a string inside a JSON array flag keeps the schema's message, since the caller wrote JSON", async () => {
+  const r = await cli.run(["pick", "--ids", '["0x1"]']);
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    details: { issues: [{ path: "ids.0", message: expect.stringContaining("expected number") }] },
+  });
+});
+
+test("a string from --input in a number field keeps the schema's message", async () => {
+  const r = await cli.run(["pick", "--input", '{"id":"0x1"}']);
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    details: {
+      issues: [{ flag: "--id", path: "id", message: expect.stringContaining("expected number") }],
+    },
+  });
+});
+
+test("a union of an integer and a number reads as a number", async () => {
+  const either = echo(z.object({ n: z.union([z.int(), z.number()]).describe("N") }), [], { n: 1 });
+  const app = createCli({ name: "x", version: "1.0.0", commands: { either } });
+  expect((await app.run(["either", "--n", "1.5"])).data).toEqual({ n: 1.5 });
+  expect((await app.run(["either", "--n", "0x2"])).error?.message).toBe(
+    'Invalid input: --n: expects a number written as JSON, got "0x2".',
+  );
 });
 
 test("a value after -- is a positional, even when it looks like a flag or a switch value", async () => {

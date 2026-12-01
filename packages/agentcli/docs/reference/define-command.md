@@ -62,7 +62,8 @@ The framework reads each field's kind from its JSON Schema. It does not coerce t
 | Field schema | Command Line | Notes |
 |---|---|---|
 | `z.string()` | `--name Ada`, `--name=Ada` | |
-| `z.number()`, `z.int()` | `--count 3` | The string is turned into a number before validation. Do not use `z.coerce`. A negative number such as `-3` works as a positional. |
+| `z.number()` | `--ratio 1.5`, `--ratio 2e3` | Read as a JSON number before validation; `0x2`, `+2`, `.5` or ` 2` fails `INVALID_INPUT`. Do not use `z.coerce`. A negative number such as `-3` works as a positional. |
+| `z.int()` | `--count 3` | Read as decimal digits, `-?(0\|[1-9][0-9]*)`, before validation; `1e1`, `1.0` or `03` fails `INVALID_INPUT`. Its range is the schema's, such as `.positive()`. A negative integer such as `-3` works as a positional. |
 | `z.boolean()` | `--loud`, `--no-loud` | A switch. Give it `.default(false)` so that leaving it out is valid. |
 | `z.enum([...])` | `--state open` | |
 | `z.array(z.string())` | `--tag a,b` or `--tag a --tag b` | A flag splits on commas, and so does a positional: `cmd a,b c` gives three items. `'["a,b"]'` passes a JSON array whole. |

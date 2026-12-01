@@ -6,6 +6,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
+- **Breaking:** A number flag or positional reads its word as a JSON number, and an integer one (`z.int()`, `.int()`) as decimal digits, so `0x2`, ` 2`, `+2`, `.5` and `Infinity`, and `1e1` or `1.0` for an integer, fail `INVALID_INPUT` naming the flag and the form it expects, where they used to be read through `Number()`. A caller writes `2`, `-3`, `1.5` or `2e3`. `--confirm 03` no longer confirms the Target `3`; it fails `CONFIRMATION_MISMATCH`. Help names an integer flag `<integer>`. See [ADR 0038](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0038-number-flags-read-json-numbers.md).
 - **Breaking:** An array positional splits on commas and trims each item, as an array flag does, so `cmd a,b` gives two items, `["a","b"]`, where it gave one, `["a,b"]`, and a dry run hands it back as `cmd a b`. A command that split such a value itself can drop that split; a caller passes an item holding a comma as a JSON array, `cmd '["a,b"]'`. A scalar positional and an array of objects or JSON are not split. See [ADR 0036](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0036-commas-split-array-positionals.md).
 
 ### Added

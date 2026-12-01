@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 import { BUG_HINT, frameworkError } from "./errors.ts";
+import { isNumberKind } from "./number-word.ts";
 
-export type Kind = "string" | "number" | "boolean" | "array" | "object" | "json";
+export type Kind = "string" | "integer" | "number" | "boolean" | "array" | "object" | "json";
 
 export interface FieldSpec {
   readonly key: string;
@@ -83,12 +84,15 @@ export function dereferenced(node: JsonSchema, scope: RefScope): Dereferenced {
   );
 }
 
-const SCALAR_KINDS: ReadonlySet<Kind> = new Set(["string", "number", "boolean"]);
+const SCALAR_KINDS: ReadonlySet<Kind> = new Set(["string", "integer", "number", "boolean"]);
 
-const sameScalarKind = ([first, ...rest]: Kind[]): Kind =>
-  first !== undefined && SCALAR_KINDS.has(first) && rest.every((kind) => kind === first)
-    ? first
-    : "json";
+function unionKind(kinds: readonly Kind[]): Kind {
+  const [first, ...rest] = kinds;
+  if (first !== undefined && SCALAR_KINDS.has(first) && rest.every((kind) => kind === first)) {
+    return first;
+  }
+  return kinds.every(isNumberKind) ? "number" : "json";
+}
 
 type Deref = (node: JsonSchema) => JsonSchema;
 
@@ -108,16 +112,16 @@ function kindOf(schema: JsonSchema | undefined, deref: Deref): Kind {
   if (!schema) return "json";
   const variants = nonNullVariants(schema, deref);
   if (variants?.length === 1) return kindOf(variants[0], deref);
-  if (variants?.length) return sameScalarKind(variants.map((variant) => kindOf(variant, deref)));
+  if (variants?.length) return unionKind(variants.map((variant) => kindOf(variant, deref)));
   switch (schema.type) {
     case "string":
     case "boolean":
     case "array":
     case "object":
       return schema.type;
-    case "number":
     case "integer":
-      return "number";
+    case "number":
+      return schema.type;
     default:
       return Array.isArray(schema.enum) && schema.enum.every((v) => typeof v === "string")
         ? "string"

@@ -15,6 +15,7 @@ import {
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { jsonOrUndefined, parseJson } from "./internal/json.ts";
+import { numberOf } from "./number-word.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -130,14 +131,19 @@ export function resolve(tree: CommandTree, argv: readonly string[], cliName: str
   return resolved;
 }
 
+function booleanOf(raw: string): boolean | string {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return raw;
+}
+
 function coerce(kind: Kind, raw: string, flag: string): unknown {
   switch (kind) {
+    case "integer":
     case "number":
-      return raw.trim() !== "" && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
+      return numberOf(kind, raw);
     case "boolean":
-      if (raw === "true") return true;
-      if (raw === "false") return false;
-      return raw;
+      return booleanOf(raw);
     case "object":
     case "json": {
       const parsed = parseJson(raw);
@@ -244,7 +250,7 @@ function longFlag(
   const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
   const globalName = camel(name);
   if (field && isSwitch(field)) {
-    const value = inline === undefined ? true : coerce("boolean", inline, word);
+    const value = inline === undefined ? true : booleanOf(inline);
     return switched({ type: "flag", field, value }, field.flag);
   }
   if (field) return valued((raw) => ({ type: "field", field, raw }));

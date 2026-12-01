@@ -7,6 +7,7 @@ import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
 import { parseJson } from "./internal/json.ts";
+import { asWritten, NotANumber } from "./number-word.ts";
 import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -61,6 +62,32 @@ async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<str
   return { ...parsed };
 }
 
+interface Issue {
+  readonly flag: string;
+  readonly path: string;
+  readonly message: string;
+}
+
+function invalidInput(issues: readonly Issue[]): never {
+  const listed = issues
+    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
+    .join("; ");
+  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+}
+
+function refuseNotANumbers(command: Compiled, values: Readonly<Record<string, unknown>>): void {
+  const issues = command.fields.flatMap(({ key, flag }): Issue[] => {
+    const value = values[key];
+    const items = Array.isArray(value)
+      ? value.map((item, i) => [`${key}.${i}`, item] as const)
+      : [];
+    return [[key, value] as const, ...items].flatMap(([path, item]) =>
+      item instanceof NotANumber ? [{ flag, path, message: item.message }] : [],
+    );
+  });
+  if (issues.length) invalidInput(issues);
+}
+
 /** Checks the values against the input schema, naming every bad flag at once. */
 function checked(
   command: Compiled,
@@ -90,10 +117,7 @@ function checked(
       message: missing ? "required" : issue.message,
     };
   });
-  const listed = issues
-    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
-    .join("; ");
-  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+  return invalidInput(issues);
 }
 
 export interface Input {
@@ -149,8 +173,9 @@ export async function inputOf(
   const { confirm } = command;
   if (confirm) requireConfirm(confirm, call, label);
   const { [CONFIRM]: restated, ...flags } = call.values;
+  refuseNotANumbers(command, flags);
   const input = await merged(command, confirm ? flags : call.values, call.options.input, readStdin);
-  if (confirm) checkConfirm(command, confirm, restated, input);
+  if (confirm) checkConfirm(command, confirm, asWritten(restated), input);
   return input;
 }
 
