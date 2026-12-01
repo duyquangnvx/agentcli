@@ -1,0 +1,124 @@
+---
+title: http
+description: Call a JSON HTTP API from commands through an API Client that sends the CLI's credentials and fails with declared Error Codes.
+type: reference
+version: 0.3.x
+prerequisites: [index]
+related: [define-resource, auth, contract]
+---
+
+# http
+
+`httpApi(options)` from `@duyquangnvx/agentcli/http` makes an **API Client**: what a CLI calls the JSON API it wraps through. `request` sends a GET to a path on the API with the CLI's credentials and returns the body parsed by an output schema, or fails with an Error Code from `HTTP_ERRORS`. It is a factory, not a Resource: wrap it in your own `defineResource`, which owns `uses`, any codes of your own and where the base URL comes from. This page assumes the [setup](../index.md#install).
+
+```ts
+// acme.ts
+import { defineResource } from "@duyquangnvx/agentcli";
+import { bearer, HTTP_ERRORS, httpApi, pathOn } from "@duyquangnvx/agentcli/http";
+
+import { auth } from "./sign-in.ts";
+
+const API_URL = "https://api.acme.example/v1";
+
+export const acmePath = pathOn(API_URL).describe("A path on Acme's API, such as /projects/7");
+
+export const acme = defineResource({
+  uses: { auth },
+  errors: HTTP_ERRORS,
+  create: (ctx) =>
+    httpApi({
+      apiName: "Acme",
+      baseUrl: API_URL,
+      headers: { accept: "application/json" },
+      fetch: ctx.fetch,
+      credentials: bearer(ctx.auth),
+      fail: ctx.fail,
+    }),
+});
+```
+
+```ts
+// project-show.ts
+import { defineCommand } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+import { acme } from "./acme.ts";
+
+const Project = z.object({ id: z.number(), name: z.string() });
+
+export const projectShow = defineCommand({
+  description: "Show a project.",
+  input: z.object({ id: z.number().describe("The project's id") }),
+  output: Project,
+  uses: { acme },
+  run: ({ id }, ctx) => ctx.acme.request({ path: `/projects/${id}`, output: Project }),
+});
+```
+
+## Options
+
+| Option | |
+|---|---|
+| `apiName` | The API's name in error messages, such as `Acme answered GET /projects/7 with 404.` |
+| `baseUrl` | The API's URL. It may end in a path, such as `https://h/api/v1`, which every request is sent under. |
+| `headers` | Headers sent with every request, such as `accept` or an API version. |
+| `fetch` | The wrapping Resource's `ctx.fetch`, so timeouts, retry classes and the proxy apply. |
+| `credentials` | How a request is signed: `{ headers(), rejected?(sent) }`. Optional, for a public API. |
+| `fail` | The wrapping Resource's `ctx.fail`; its `errors` must hold `HTTP_ERRORS`. |
+| `quirk` | `(response) => CliError \| undefined`, run before the status table, for an API that signals a failure its own way, such as a 403 that means a spent rate limit. |
+
+## Credentials
+
+`credentials.headers()` is called once per request, and its headers are sent after `headers`. When the API answers 401, `rejected(sent)` gets the headers that request sent and returns the error to throw; without `rejected`, a 401 fails `UNAUTHORIZED`.
+
+- `bearer(auth)` sends the token of the [`auth`](auth.md) Resource as `Authorization: Bearer <token>`, and fails a 401 with `auth.rejected(token)`: `TOKEN_REJECTED` once a fresh token is stored, else `AUTH_REQUIRED`.
+- A static key passes its own: `credentials: { headers: async () => ({ "x-api-key": ctx.env.ACME_KEY }) }`.
+
+## A request
+
+`request({ path, query?, output })` sends a GET and returns the body parsed by `output`, or `null` when the body is empty.
+
+- **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent, so the credentials never reach another host or another API on the same one.
+- **`query`** values are `string`, `number`, `boolean`, an array of strings and numbers, or `undefined`. An array repeats its key (`{ tag: ["a", "b"] }` sends `tag=a&tag=b`, OpenAPI's `form` style with `explode: true`), and `undefined` leaves the key out. They are appended after any query the path holds.
+- **`output`** is a zod schema. Parse an envelope such as `{ data, meta }` with it, and take what the command returns from the result.
+
+`pathOn(baseUrl)` is a zod schema for a path given as input, such as a [Passthrough Command](#a-passthrough-command)'s: it takes exactly the paths the client would send, and its message says what a path must be, so a bad path fails `INVALID_INPUT` before anything runs.
+
+## Error Codes
+
+Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as follows:
+
+| Answer | Code | Exit |
+|---|---|---|
+| 401 | `credentials.rejected(sent)`, else `UNAUTHORIZED` | 5 permission |
+| 403 | `FORBIDDEN` | 5 permission |
+| 404 | `NOT_FOUND` | 3 notFound |
+| 400, 422 | `REJECTED` | 2 usage |
+| 409 | `CONFLICT` | 1 failure |
+| A path off the origin or out of the base path | `OFF_ORIGIN` | 2 usage |
+| Another status outside 2xx, a body that is not JSON, or JSON `output` rejects | `INVALID` | 1 failure |
+
+429, 503 and other 5xx never reach the table: `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`, as the [Contract](contract.md#error-codes) says. An `INVALID` for a body that does not match `output` names the first place it differs, such as `at user.login`.
+
+A command that needs another code for one of these catches the `CliError` by its `code` and throws its own.
+
+## Pagination
+
+The client sends one request. APIs page in different ways, by an RFC 8288 `Link` header, by `page` and `totalPages` in the body, or by `offset` and `total`, so a [List Command](define-command.md) pages on top of it: it passes the page in `query` and returns `ctx.page(items, cursor)` when more remain.
+
+## A Passthrough Command
+
+A Passthrough Command sends a request the caller writes and returns the body, for an operation the CLI has no command for. It is a few lines on the client, not something the package makes:
+
+```ts
+export const apiGet = defineCommand({
+  description: "Send a GET to a path on Acme's API and return the response body.",
+  input: z.object({ path: acmePath }),
+  positionals: ["path"],
+  output: z.unknown(),
+  uses: { acme },
+  run: ({ path }, ctx) => ctx.acme.request({ path, output: z.unknown() }),
+});
+```
+
+`examples/github` in the repository shows one, `gh-agent api get`, with a `--query` flag.

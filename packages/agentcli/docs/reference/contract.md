@@ -124,4 +124,4 @@ These are the codes the framework raises for every command, and the codes the su
 | `SKILL_INVALID` | 1 | `setup`, `update` | The running package, the registry or the installed package declares Skills or a docs folder that cannot be installed; details.issues lists them. |
 | `NOT_GLOBAL_INSTALL` | 2 | `update` | update was run from something other than an npm global install; the hint is the command that installs one. |
 
-`auth` is the Resource from [`oauth()`](auth.md). Its codes join every command that uses it. `login`, `logout` and `status` are the commands from `oauth()`, and `setup` and `update` come from [`globalSetup()`](setup.md).
+A Resource that wraps an [API Client](http.md#error-codes) declares its codes, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `REJECTED`, `CONFLICT`, `OFF_ORIGIN` and `INVALID`, as the CLI's own. `auth` is the Resource from [`oauth()`](auth.md). Its codes join every command that uses it. `login`, `logout` and `status` are the commands from `oauth()`, and `setup` and `update` come from [`globalSetup()`](setup.md).
