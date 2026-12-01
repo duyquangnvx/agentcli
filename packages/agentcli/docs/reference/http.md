@@ -76,7 +76,7 @@ export const projectShow = defineCommand({
 
 ## A request
 
-`request({ method?, path, query?, body?, idempotent?, output })` sends `method` and returns the body parsed by `output`, or `null` when the body is empty, as for a 204.
+`request({ method?, path, query?, body?, idempotent?, output, withHeaders? })` sends `method` and returns the body parsed by `output`, or `null` when the body is empty, as for a 204.
 
 - **`method`** is `GET`, the default, `POST`, `PATCH`, `PUT` or `DELETE`.
 - **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent, so the credentials never reach another host or another API on the same one.
@@ -84,6 +84,7 @@ export const projectShow = defineCommand({
 - **`body`** is any JSON value, sent as JSON with `content-type: application/json`, which replaces a `content-type` in `headers` in any case. A GET takes none, and without `body` nothing is sent and no `content-type` either, as for a `PUT` an API takes bare.
 - **`idempotent`** says whether the request may be re-sent when its answer is lost, such as to a dropped connection or a 502. It defaults by method: `POST` and `PATCH` are not, the others are. A request that is not fails `UNANSWERED` (exit 1), whose hint says to check before re-running, and one that is fails `UNAVAILABLE` (exit 4, retryable), as `ctx.fetch` does ([ADR 0004](../../../../docs/adr/0004-the-rerun-is-the-retry.md)). Mark a `POST` the API makes idempotent, such as one with an idempotency key, `idempotent: true`.
 - **`output`** is a zod schema. Parse an envelope such as `{ data, meta }` with it, and take what the command returns from the result.
+- **`withHeaders: true`** returns `{ data, headers }` instead: `data` is the parsed body and `headers` the answer's `Headers`, for a command that reads a header, such as a [List Command](#pagination) that pages by `Link`. Without it, `request` returns the data alone.
 
 `pathOn(baseUrl)` is a zod schema for a path given as input, such as a [Passthrough Command](#a-passthrough-command)'s: it takes exactly the paths the client would send, and its message says what a path must be, so a bad path fails `INVALID_INPUT` before anything runs.
 
@@ -107,7 +108,23 @@ A command that needs another code for one of these catches the `CliError` by its
 
 ## Pagination
 
-The client sends one request. APIs page in different ways, by an RFC 8288 `Link` header, by `page` and `totalPages` in the body, or by `offset` and `total`, so a [List Command](define-command.md) pages on top of it: it passes the page in `query` and returns `ctx.page(items, cursor)` when more remain.
+The client sends one request. APIs page in different ways, by an RFC 8288 `Link` header, by `page` and `totalPages` in the body, or by `offset` and `total`, so a [List Command](define-command.md) pages on top of it: it passes the page in `query` and returns `ctx.page(items, cursor)` when more remain. One that pages by a header sends `withHeaders: true` and reads its Cursor from `headers`.
+
+A Cursor that is a URL, such as an RFC 8288 `Link` header's next URL, goes back to `request` as a path under the base URL and a query, never as a URL, so it is sent by the same rule as any path and the credentials stay on the API. Check it is on the API, take the path after the base URL's own with `pathOn`, and pass its query in `query`; a key the command sends itself, such as a page size, replaces the Cursor's:
+
+```ts
+const API = new URL(`${API_URL}/`);
+
+const pageOf = (cursor: string) => {
+  const url = URL.parse(cursor);
+  if (url?.origin !== API.origin || !url.pathname.startsWith(API.pathname)) return undefined;
+  const path = acmePath.safeParse(url.pathname.slice(API.pathname.length - 1));
+  if (!path.success) return undefined;
+  return { path: path.data, query: Object.fromEntries(url.searchParams) };
+};
+```
+
+`gh-agent issue list` in `examples/github` pages this way, with the `Link` parser in its `link.ts`.
 
 ## A Passthrough Command
 
