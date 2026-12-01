@@ -25,10 +25,10 @@ interface Listed<T> {
 }
 
 /**
- * The part of GitHub's client that `@duyquangnvx/agentcli/http` does not cover yet: `send` writes with a JSON body, and
+ * GitHub's writes and pages: `send` sends a method with a JSON body, and
  * `list` GETs one page, at `cursor` when continuing, and returns the RFC 8288 `Link` header's `rel="next"` URL as `cursor`.
  */
-export interface HttpApi {
+export interface GitHubRest {
   send<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
   list<S extends z.ZodArray>(request: ListRequest<S>): Promise<Listed<z.output<S>>>;
 }
@@ -36,7 +36,7 @@ export interface HttpApi {
 /** The failure an API's own quirk makes of an answer, or nothing when the shared table applies. */
 export type Quirk = (response: Response) => CliError | undefined;
 
-export interface HttpApiOptions {
+export interface GitHubRestOptions {
   readonly apiName: string;
   readonly baseUrl: string;
   readonly headers: Readonly<Record<string, string>>;
@@ -132,7 +132,7 @@ const nextLink = (header: string): NextLink => {
   return next === undefined ? { ok: true } : { ok: true, next: next.slice(1, -1) };
 };
 
-export function githubWrites(options: HttpApiOptions): HttpApi {
+export function githubRest(options: GitHubRestOptions): GitHubRest {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
 
   const sendTo = async (

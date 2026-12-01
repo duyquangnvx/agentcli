@@ -102,13 +102,29 @@ test("an array query value repeats its key, a number or boolean is sent as JSON 
   const api = fakeApi();
   const cli = cliOn(
     {},
-    { query: { tag: ["a", 2], page: 2, draft: false, skip: undefined, q: "a b&c" } },
+    { query: { tag: ["a", 2, true], page: 2, draft: false, skip: undefined, q: "a b&c" } },
   );
 
   const r = await cli.run(["get", "/issues?state=open"], { fetch: api.fetch });
 
   expect(r.exitCode).toBe(0);
   expect(api.sent.map(({ url }) => url)).toEqual([
-    "https://api.example.com/issues?state=open&tag=a&tag=2&page=2&draft=false&q=a+b%26c",
+    "https://api.example.com/issues?state=open&tag=a&tag=2&tag=true&page=2&draft=false&q=a+b%26c",
   ]);
+});
+
+test("quirk's error is thrown in place of the status table's, and undefined leaves the table to decide", async () => {
+  const api = fakeApi();
+  api.answer({ status: 403, headers: { "x-quota": "0" } }, { status: 403 });
+  const cli = cliOn((fail) => ({
+    quirk: (response) =>
+      response.headers.get("x-quota") === "0"
+        ? fail("TOKEN_REJECTED", "Acme's quota is spent.")
+        : undefined,
+  }));
+
+  const spent = await cli.run(["get", "/user"], { fetch: api.fetch });
+  const forbidden = await cli.run(["get", "/user"], { fetch: api.fetch });
+
+  expect([spent.error?.code, forbidden.error?.code]).toEqual(["TOKEN_REJECTED", "FORBIDDEN"]);
 });

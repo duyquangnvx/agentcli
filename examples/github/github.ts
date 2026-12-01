@@ -3,7 +3,7 @@ import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
 import { bearer, HTTP_ERRORS, httpApi, pathOn } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
-import { githubWrites, type Quirk } from "./http-api.ts";
+import { githubRest, type Quirk } from "./http-api.ts";
 
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";
@@ -75,7 +75,7 @@ export const github = defineResource({
       quirk: rateLimit,
     };
     const { request } = httpApi({ ...api, credentials: bearer(ctx.auth) });
-    const { send, list } = githubWrites({ ...api, tokens: ctx.auth });
+    const { send, list } = githubRest({ ...api, tokens: ctx.auth });
     return { request, send, list };
   },
 });

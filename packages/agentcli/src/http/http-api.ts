@@ -51,7 +51,12 @@ export const HTTP_ERRORS: Readonly<Record<HttpCode, ErrorCodeDef>> = {
 };
 
 /** A query value: an array repeats its key, as OpenAPI's `form` style with `explode: true`, and `undefined` leaves the key out. */
-export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
+export type QueryValue =
+  | string
+  | number
+  | boolean
+  | readonly (string | number | boolean)[]
+  | undefined;
 
 export type Query = Readonly<Record<string, QueryValue>>;
 

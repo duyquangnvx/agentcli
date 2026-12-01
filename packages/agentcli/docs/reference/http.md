@@ -79,7 +79,7 @@ export const projectShow = defineCommand({
 `request({ path, query?, output })` sends a GET and returns the body parsed by `output`, or `null` when the body is empty.
 
 - **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent, so the credentials never reach another host or another API on the same one.
-- **`query`** values are `string`, `number`, `boolean`, an array of strings and numbers, or `undefined`. An array repeats its key (`{ tag: ["a", "b"] }` sends `tag=a&tag=b`, OpenAPI's `form` style with `explode: true`), and `undefined` leaves the key out. They are appended after any query the path holds.
+- **`query`** values are `string`, `number`, `boolean`, an array of those, or `undefined`. An array repeats its key (`{ tag: ["a", "b"] }` sends `tag=a&tag=b`, OpenAPI's `form` style with `explode: true`), and `undefined` leaves the key out. They are appended after any query the path holds.
 - **`output`** is a zod schema. Parse an envelope such as `{ data, meta }` with it, and take what the command returns from the result.
 
 `pathOn(baseUrl)` is a zod schema for a path given as input, such as a [Passthrough Command](#a-passthrough-command)'s: it takes exactly the paths the client would send, and its message says what a path must be, so a bad path fails `INVALID_INPUT` before anything runs.
