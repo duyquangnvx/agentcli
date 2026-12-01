@@ -86,9 +86,18 @@ export interface ApiRequest<S extends z.ZodType> {
   readonly output: S;
 }
 
-/** An API Client: `request` GETs `path`, with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`. */
+/**
+ * An API Client: `request` GETs `path`, with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`.
+ * `find` sends the same request and returns `undefined` for a 404, where `request` fails `NOT_FOUND`.
+ */
 export interface HttpApi {
   request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+  find<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S> | undefined>;
+}
+
+interface Answer {
+  readonly response: Response;
+  readonly sent: string;
 }
 
 const BAD_REQUEST = 400;
@@ -136,7 +145,9 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return url;
   };
 
-  const send = async (url: URL, sent: string): Promise<Response> => {
+  const send = async ({ path, query = {} }: ApiRequest<z.ZodType>): Promise<Answer> => {
+    const url = withQuery(urlOf(path), query);
+    const sent = `GET ${path}`;
     const signed = (await credentials?.headers()) ?? {};
     const response = await fetch(url, { method: "GET", headers: { ...headers, ...signed } });
     if (response.status === UNAUTHORIZED && credentials?.rejected) {
@@ -144,19 +155,17 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     }
     const quirky = quirk?.(response);
     if (quirky) throw quirky;
+    return { response, sent };
+  };
+
+  const parse = async <S extends z.ZodType>(
+    { response, sent }: Answer,
+    output: S,
+  ): Promise<z.output<S>> => {
     const answered = `${apiName} answered ${sent} with ${response.status}`;
     const code = BY_STATUS[response.status];
     if (code) throw fail(code, `${answered}.`);
     if (!response.ok) throw fail("INVALID", `${answered}; expected a 2xx status.`);
-    return response;
-  };
-
-  const parse = async <S extends z.ZodType>(
-    response: Response,
-    output: S,
-    sent: string,
-  ): Promise<z.output<S>> => {
-    const answered = `${apiName} answered ${sent} with ${response.status}`;
     const json = bodyOf(await response.text());
     if (json.kind === "not-json") {
       throw fail(
@@ -176,10 +185,14 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   };
 
   return {
-    async request({ path, query = {}, output }) {
-      const sent = `GET ${path}`;
-      const response = await send(withQuery(urlOf(path), query), sent);
-      return parse(response, output, sent);
+    async request(request) {
+      return parse(await send(request), request.output);
+    },
+    async find(request) {
+      const answer = await send(request);
+      if (answer.response.status !== NOT_FOUND) return parse(answer, request.output);
+      await answer.response.body?.cancel();
+      return undefined;
     },
   };
 }

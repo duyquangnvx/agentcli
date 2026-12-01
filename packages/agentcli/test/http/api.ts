@@ -57,7 +57,10 @@ interface Call {
   readonly output?: z.ZodType;
 }
 
-/** A CLI whose `get` command GETs its path with `call`'s query and output through an API Client built from `options`. */
+/**
+ * A CLI whose `get` command GETs its path with `call`'s query and output through an API Client built from `options`,
+ * and whose `find` command does by `find`, returning `{ found: false }` for nothing.
+ */
 export const cliOn = (
   options: ClientOptions | ((fail: Fail) => ClientOptions) = {},
   call: Call = {},
@@ -86,5 +89,16 @@ export const cliOn = (
         output: call.output ?? z.unknown(),
       }),
   });
-  return createCli({ name: "acme", version: "1.0.0", commands: { get } });
+  const find = defineCommand({
+    description: "GET a path on Acme's API that may not exist.",
+    input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
+    positionals: ["path"],
+    output: z.object({ found: z.boolean(), body: z.unknown().optional() }),
+    uses: { api },
+    run: async ({ path }, ctx) => {
+      const body: unknown = await ctx.api.find({ path, output: call.output ?? z.unknown() });
+      return body === undefined ? { found: false } : { found: true, body };
+    },
+  });
+  return createCli({ name: "acme", version: "1.0.0", commands: { get, find } });
 };
