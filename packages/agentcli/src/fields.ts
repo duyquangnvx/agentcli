@@ -36,7 +36,7 @@ export const selectableOf = (schema: JsonSchema): Selectable =>
 
 function selectableAt(node: JsonSchema, outer: RefScope): Selectable {
   const at = dereferenced(node, outer);
-  if (!at) return ANY_FIELD;
+  if (at.kind === "cycle") return ANY_FIELD;
   const { schema, scope } = at;
   if (schema.type === "array") {
     const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems.filter(isSchema) : [];

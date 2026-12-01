@@ -48,11 +48,11 @@ function coerces(schema: z.core.$ZodType): boolean {
   return "options" in def && Array.isArray(def.options) && def.options.filter(isZod).some(coerces);
 }
 
-const ANNOTATIONS: readonly string[] = ["description", "default", "$defs"];
+const UNCONSTRAINING_KEYWORDS: readonly string[] = ["description", "default", "$defs"];
 
 function admitsString(node: JsonSchema, scope: RefScope): boolean {
   const at = dereferenced(node, scope);
-  if (!at) return false;
+  if (at.kind === "cycle") return false;
   const { schema } = at;
   const variants = schema.anyOf ?? schema.oneOf;
   if (Array.isArray(variants)) {
@@ -60,7 +60,7 @@ function admitsString(node: JsonSchema, scope: RefScope): boolean {
   }
   if (schema.type === "string" || typeof schema.const === "string") return true;
   if (Array.isArray(schema.enum)) return schema.enum.some((value) => typeof value === "string");
-  return Object.keys(schema).every((key) => ANNOTATIONS.includes(key));
+  return Object.keys(schema).every((key) => UNCONSTRAINING_KEYWORDS.includes(key));
 }
 
 // Read from the input JSON Schema rather than by parsing a sample, so author transforms and refinements never run in createCli.

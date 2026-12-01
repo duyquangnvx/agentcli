@@ -57,17 +57,18 @@ function definitionNamed(ref: string, root: JsonSchema): JsonSchema | undefined 
   return isSchema(definition) ? definition : undefined;
 }
 
+export type Dereferenced =
+  | { readonly kind: "schema"; readonly schema: JsonSchema; readonly scope: RefScope }
+  | { readonly kind: "cycle" };
+
 /**
  * `node` with its chain of local `$ref`s followed, each target merged with the keywords beside its `$ref`, which win, and the scope to read inside it.
- * Undefined when the chain meets a `$ref` already on `scope.path`; throws for a `$ref` other than `#` or `#/$defs/<name>` naming a definition in `scope.root`.
+ * Throws for a `$ref` other than `#` or `#/$defs/<name>` naming a definition in `scope.root`.
  */
-export function dereferenced(
-  node: JsonSchema,
-  scope: RefScope,
-): { readonly schema: JsonSchema; readonly scope: RefScope } | undefined {
+export function dereferenced(node: JsonSchema, scope: RefScope): Dereferenced {
   const { $ref: ref, ...siblings } = node;
-  if (typeof ref !== "string") return { schema: node, scope };
-  if (scope.path.has(ref)) return undefined;
+  if (typeof ref !== "string") return { kind: "schema", schema: node, scope };
+  if (scope.path.has(ref)) return { kind: "cycle" };
   const target = definitionNamed(ref, scope.root);
   if (!target) {
     throw frameworkError(
@@ -135,9 +136,13 @@ function unwrapNullable(schema: JsonSchema, deref: Deref): JsonSchema {
 export const kebab = (s: string): string => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
 export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
-  const schema = toJsonSchema(input, "input");
-  const scope = refScope(schema, "Reading the flags or variables of a command");
-  const deref: Deref = (node) => dereferenced(node, scope)?.schema ?? {};
+  const root = toJsonSchema(input, "input");
+  const scope = refScope(root, "Reading the flags or variables of a command");
+  const deref: Deref = (node) => {
+    const at = dereferenced(node, scope);
+    return at.kind === "schema" ? at.schema : {};
+  };
+  const schema = deref(root);
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
   const properties = isSchema(schema.properties) ? schema.properties : {};
   return Object.entries(properties).map(([key, value]) => {

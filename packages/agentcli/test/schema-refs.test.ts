@@ -212,14 +212,28 @@ test.each([
   },
 );
 
-test("createCli throws naming a $ref that does not resolve within its schema", () => {
-  const fetch = defineCommand({
-    description: "Fetch a page.",
-    input: z.object({ url: z.string().meta({ $ref: "other.json#/Url", description: "A URL" }) }),
-    examples: [{ input: { url: "https://example.com" } }],
-    run: ({ url }) => url,
+const elsewhere = z.string().meta({ $ref: "other.json#/Url", description: "A URL" });
+
+test.each([
+  ["input", { input: z.object({ url: elsewhere }) }, "Reading the flags or variables of a command"],
+  [
+    "output",
+    { input: z.object({}), output: z.object({ url: elsewhere }) },
+    "Reading the paths --fields can select",
+  ],
+  [
+    "env",
+    { input: z.object({}), env: z.object({ URL: elsewhere }) },
+    "Reading the flags or variables of a command",
+  ],
+])("createCli throws naming a $ref in an %s that does not resolve", (_, schemas, reader) => {
+  const page = defineCommand({
+    description: "Load a page.",
+    ...schemas,
+    examples: [{ input: {} }],
+    run: () => ({ url: "https://example.com" }),
   });
-  expect(() => createCli({ name: "x", version: "1.2.3", commands: { fetch } })).toThrow(
-    'Reading the flags or variables of a command: the $ref "other.json#/Url" does not resolve',
+  expect(() => createCli({ name: "x", version: "1.2.3", commands: { page } })).toThrow(
+    `${reader}: the $ref "other.json#/Url" does not resolve`,
   );
 });
