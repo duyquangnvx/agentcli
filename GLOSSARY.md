@@ -53,7 +53,7 @@ A failure caused by how the command was called; the same call with corrected arg
 _Avoid_: validation error, bad request
 
 **Dry Run**:
-A call of a `write` or `destructive` command that reports what would change without changing it.
+A call of a `write` or `destructive` command that reports what would change without changing it. It makes every check the call makes before its first change, such as the sign-in and its scope, so it fails where the call would.
 _Avoid_: preview, simulation, plan mode
 
 **Target**:
