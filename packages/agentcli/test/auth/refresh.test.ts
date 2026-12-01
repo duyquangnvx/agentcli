@@ -321,3 +321,48 @@ test("a cancel while the refresh request is pending keeps the old set and releas
   expect([next.exitCode, next.data]).toEqual([0, { ok: true }]);
   expect(provider.refreshes()).toHaveLength(1);
 });
+
+test("a refresh answer's scope replaces the stored one, and one without scope keeps it", async () => {
+  const setUpWithScope = async () => {
+    const each = await setUp(30_000);
+    await storeTokens(each.home, { ...each.stored, scope: "read write" });
+    return each;
+  };
+  const status = async ({ home, time }: Awaited<ReturnType<typeof setUp>>) =>
+    (await cli.run(["auth", "status"], { env: { XDG_CONFIG_HOME: home }, clock: time.clock })).data;
+  const narrowed = await setUpWithScope();
+  narrowed.provider.answerRefreshes({
+    status: 200,
+    body: JSON.stringify({ access_token: "secret-access-r1", token_type: "Bearer", scope: "read" }),
+  });
+  expect((await narrowed.run(["api"])).exitCode).toBe(0);
+  expect(await status(narrowed)).toMatchObject({ scope: "read" });
+
+  const kept = await setUpWithScope();
+  expect((await kept.run(["api"])).exitCode).toBe(0);
+  expect(kept.provider.refreshes()).toHaveLength(1);
+  expect(await status(kept)).toMatchObject({ scope: "read write" });
+
+  const keptOnEmpty = await setUpWithScope();
+  keptOnEmpty.provider.answerRefreshes({
+    status: 200,
+    body: JSON.stringify({ access_token: "secret-access-r1", token_type: "Bearer", scope: "" }),
+  });
+  expect((await keptOnEmpty.run(["api"])).exitCode).toBe(0);
+  expect(await status(keptOnEmpty)).toMatchObject({ scope: "read write" });
+});
+
+test("a refresh answer whose scope breaks RFC 6749's grammar fails AUTH_PROVIDER_INVALID and keeps the stored set", async () => {
+  const s = await setUp(30_000);
+  s.provider.answerRefreshes({
+    status: 200,
+    body: JSON.stringify({
+      access_token: "secret-access-r1",
+      token_type: "Bearer",
+      scope: 'a "b"',
+    }),
+  });
+  const r = await s.run(["api"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(await s.tokens()).toMatchObject({ accessToken: "secret-access-old" });
+});

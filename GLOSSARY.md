@@ -101,7 +101,7 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Token Set**:
-What signing in leaves on the machine for one CLI, one server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry and the refresh token that gets a new one without signing in again.
+What signing in leaves on the machine for one CLI, one server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry, the scope it was granted, and the refresh token that gets a new one without signing in again. Its scope is the OAuth scope the provider granted, not a Target.
 _Avoid_: credentials, session, auth state
 
 **Signed In**:

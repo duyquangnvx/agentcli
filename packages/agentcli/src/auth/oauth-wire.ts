@@ -37,6 +37,7 @@ const TokenAnswer = z.object({
   token_type: z.string(),
   expires_in: z.number().optional(),
   refresh_token: z.string().optional(),
+  scope: z.string().optional(),
 });
 
 const ErrorAnswer = z.object({ error: z.string() });
@@ -102,6 +103,7 @@ export const tokensOf = <T>(call: ProviderCall, body: unknown, data: T): IssuedT
     accessToken: answer.access_token,
     ...(answer.expires_in === undefined ? {} : { expiresIn: answer.expires_in }),
     ...(answer.refresh_token === undefined ? {} : { refreshToken: answer.refresh_token }),
+    ...(answer.scope === undefined ? {} : { scope: answer.scope }),
     data,
   };
 };

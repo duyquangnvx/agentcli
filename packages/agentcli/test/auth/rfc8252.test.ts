@@ -66,6 +66,20 @@ describe("rfc8252", () => {
     });
   });
 
+  it("returns the scope an exchange's token answer granted, as it was sent", async () => {
+    const { call } = callAnswering(200, {
+      access_token: "a",
+      token_type: "Bearer",
+      scope: "openid https://www.googleapis.com/auth/youtube.readonly",
+    });
+    const issued = await grant.exchange(call, {
+      code: "c",
+      codeVerifier: "v",
+      redirectUri: "http://127.0.0.1:1",
+    });
+    expect(issued.scope).toBe("openid https://www.googleapis.com/auth/youtube.readonly");
+  });
+
   it("revokes the refresh token at the recorded revocation endpoint", async () => {
     const { call, sent } = callAnswering(200, {});
     const revoke = grant.revocation?.({
