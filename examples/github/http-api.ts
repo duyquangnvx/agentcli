@@ -1,10 +1,10 @@
 import type { CliError, CliErrorOptions, CtxFetch, ErrorCodes } from "@duyquangnvx/agentcli";
 import type { Auth } from "@duyquangnvx/agentcli/auth";
-import type { z } from "zod";
+import { z } from "zod";
 
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 interface ApiRequest<S extends z.ZodType> {
   readonly method: Method;
@@ -33,6 +33,11 @@ export const HTTP_API_ERRORS = {
     exit: "failure",
     description:
       "The API refused the request as it stands (409 or 422): it conflicts with the current state or fails the API's validation.",
+  },
+  OFF_ORIGIN: {
+    exit: "usage",
+    description:
+      "The path does not start with / or resolves to another host than the API's, so nothing was sent.",
   },
   INVALID: {
     exit: "failure",
@@ -71,17 +76,37 @@ const notJson = (error: unknown): { readonly ok: false } => {
 
 const readJson = async (
   response: Response,
-): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> =>
-  response
-    .json()
-    .then((value: unknown) => ({ ok: true as const, value }))
-    .catch(notJson);
+): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> => {
+  const text = await response.text();
+  if (text === "") return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    return notJson(error);
+  }
+};
+
+const resolvedOn = (path: string, baseUrl: string): URL | undefined => {
+  const url = URL.parse(path, baseUrl);
+  return path.startsWith("/") && url?.origin === new URL(baseUrl).origin ? url : undefined;
+};
+
+/** A path on the API at `baseUrl`: it starts with `/` and resolves to the API's own origin, so the token goes nowhere else. */
+export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> =>
+  z.templateLiteral(["/", z.string()]).refine((path) => resolvedOn(path, baseUrl) !== undefined, {
+    message: `must be a path on ${new URL(baseUrl).origin}, starting with a single /`,
+  });
 
 export function httpApi(options: HttpApiOptions): HttpApi {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
   return {
     async request({ method, path, query, body, output }) {
-      const url = new URL(path, baseUrl);
+      const url = resolvedOn(path, baseUrl);
+      if (!url) {
+        throw fail("OFF_ORIGIN", `${JSON.stringify(path)} is not a path on ${apiName}'s API.`, {
+          hint: "Pass a path that starts with a single /, such as /user.",
+        });
+      }
       for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
       const sent = `${method} ${path}`;
       const token = await tokens.token();

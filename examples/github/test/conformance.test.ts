@@ -30,6 +30,7 @@ testWithTestkit(
       "usage-exit",
       "stdin-closed",
       "pipe-closed",
+      "destructive-guard",
       "framework-line-first",
     ]);
   },
