@@ -28,7 +28,7 @@ const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
 const EVAL_RUNS_GROUP = 2;
 const EVAL_RUNS_ARE_SUPPORTED = process.platform !== "win32";
-const EXCLUDED = [...configDefaults.exclude, "externals/**", "lint/canary/**"];
+const EXCLUDED = [...configDefaults.exclude, "externals/**", "lint/canary/**", ".claude/**"];
 
 export default defineConfig({
   ssr: { resolve: { conditions: [SOURCE_CONDITION] } },

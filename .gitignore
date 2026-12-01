@@ -3,3 +3,4 @@ dist
 .todos.json
 externals
 *.tgz
+.claude/worktrees/
