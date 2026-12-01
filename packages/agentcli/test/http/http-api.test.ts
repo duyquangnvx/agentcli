@@ -236,6 +236,8 @@ test("withHeaders: true returns the parsed body as data beside the answer's head
         output: Items,
         withHeaders: true,
       });
+      expectTypeOf(data).toEqualTypeOf<number[]>();
+      expectTypeOf(headers).toEqualTypeOf<Headers>();
       const second = await ctx.acme.request({ path: "/items", output: Items });
       expectTypeOf(second).toEqualTypeOf<number[]>();
       return { first: data, link: headers.get("link"), second };

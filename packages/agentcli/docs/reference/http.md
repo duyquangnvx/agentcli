@@ -113,14 +113,17 @@ The client sends one request. APIs page in different ways, by an RFC 8288 `Link`
 A Cursor that is a URL, such as an RFC 8288 `Link` header's next URL, goes back to `request` as a path under the base URL and a query, never as a URL, so it is sent by the same rule as any path and the credentials stay on the API. Check it is on the API, take the path after the base URL's own with `pathOn`, and pass its query in `query`; a key the command sends itself, such as a page size, replaces the Cursor's:
 
 ```ts
-const API = new URL(`${API_URL}/`);
+const API = new URL(API_URL);
+const API_PREFIX = API.pathname.replace(/\/$/, "");
 
 const pageOf = (cursor: string) => {
   const url = URL.parse(cursor);
-  if (url?.origin !== API.origin || !url.pathname.startsWith(API.pathname)) return undefined;
-  const path = acmePath.safeParse(url.pathname.slice(API.pathname.length - 1));
+  if (url?.origin !== API.origin || !url.pathname.startsWith(`${API_PREFIX}/`)) return undefined;
+  const path = acmePath.safeParse(url.pathname.slice(API_PREFIX.length));
   if (!path.success) return undefined;
-  return { path: path.data, query: Object.fromEntries(url.searchParams) };
+  const query: Record<string, string[]> = {};
+  for (const [key, value] of url.searchParams) query[key] = [...(query[key] ?? []), value];
+  return { path: path.data, query };
 };
 ```
 

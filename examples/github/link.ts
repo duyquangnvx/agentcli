@@ -35,7 +35,6 @@ const relationsOf = (params: readonly string[]): readonly string[] => {
     .split(/\s+/);
 };
 
-/** The target of the RFC 8288 `Link` header's `rel="next"` link, as written; `ok: false` when the header is not a list of `<target>; params` links. */
 export const nextLink = (header: string): NextLink => {
   if (header.trim() === "") return { ok: true };
   const values = splitOutside(header, ",")

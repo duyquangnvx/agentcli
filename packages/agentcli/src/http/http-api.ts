@@ -96,7 +96,7 @@ export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly output: S;
 };
 
-/** An answer's parsed body beside its headers, for a List Command that pages by a header such as RFC 8288 `Link`. */
+/** An answer's body, parsed by `output`, beside the answer's headers. */
 export interface WithHeaders<T> {
   readonly data: T;
   readonly headers: Headers;
