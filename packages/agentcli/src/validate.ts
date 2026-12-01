@@ -5,7 +5,15 @@ import { z } from "zod";
 import { commandLineIssue } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
-import { type FieldSpec, isSchema, type JsonSchema, toJsonSchema } from "./schema.ts";
+import {
+  dereferenced,
+  type FieldSpec,
+  isSchema,
+  type JsonSchema,
+  type RefScope,
+  refScope,
+  toJsonSchema,
+} from "./schema.ts";
 import { fieldEntries } from "./shape.ts";
 
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/;
@@ -40,19 +48,27 @@ function coerces(schema: z.core.$ZodType): boolean {
   return "options" in def && Array.isArray(def.options) && def.options.filter(isZod).some(coerces);
 }
 
-const ANNOTATIONS: readonly string[] = ["description", "default"];
+const UNCONSTRAINING_KEYWORDS: readonly string[] = ["description", "default", "$defs"];
 
-function admitsString(schema: JsonSchema): boolean {
+function admitsString(node: JsonSchema, scope: RefScope): boolean {
+  const at = dereferenced(node, scope);
+  if (at.kind === "cycle") return false;
+  const { schema } = at;
   const variants = schema.anyOf ?? schema.oneOf;
-  if (Array.isArray(variants)) return variants.filter(isSchema).some(admitsString);
+  if (Array.isArray(variants)) {
+    return variants.filter(isSchema).some((variant) => admitsString(variant, at.scope));
+  }
   if (schema.type === "string" || typeof schema.const === "string") return true;
   if (Array.isArray(schema.enum)) return schema.enum.some((value) => typeof value === "string");
-  return Object.keys(schema).every((key) => ANNOTATIONS.includes(key));
+  return Object.keys(schema).every((key) => UNCONSTRAINING_KEYWORDS.includes(key));
 }
 
 // Read from the input JSON Schema rather than by parsing a sample, so author transforms and refinements never run in createCli.
-const acceptsStrings = (schema: z.ZodType): boolean =>
-  coerces(schema) || admitsString(toJsonSchema(schema, "input"));
+function acceptsStrings(schema: z.ZodType): boolean {
+  if (coerces(schema)) return true;
+  const root = toJsonSchema(schema, "input");
+  return admitsString(root, refScope(root, "The env check that a variable takes strings"));
+}
 
 /** Why a command is not callable or not self-explanatory to an agent reading only its help, one line each. */
 export function commandIssues(commands: readonly Compiled[]): string[] {
