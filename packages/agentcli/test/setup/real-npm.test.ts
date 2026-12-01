@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { createCli, defineCommand, type RunResult } from "../../src/index.ts";
@@ -12,7 +12,15 @@ import { type Registry, startRegistry, tarballOf } from "./registry.ts";
 
 const REAL_NPM_TIMEOUT_MS = 60_000;
 
+const NPM_CONFIG_VARIABLE = /^npm_config_/i;
+
 let registry: Registry | undefined;
+
+beforeEach(() => {
+  for (const name of Object.keys(process.env).filter((key) => NPM_CONFIG_VARIABLE.test(key))) {
+    vi.stubEnv(name, undefined);
+  }
+});
 
 afterEach(async () => {
   vi.unstubAllEnvs();
