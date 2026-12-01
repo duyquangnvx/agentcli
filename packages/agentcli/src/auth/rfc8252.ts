@@ -3,7 +3,15 @@ import { z } from "zod";
 import type { CliError } from "../index.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import type { LoopbackGrant, ProviderCall } from "./grant.ts";
-import { form, post, read, registeredOnly, revocationAt, tokensOf } from "./oauth-wire.ts";
+import {
+  assertNotOwn,
+  form,
+  post,
+  read,
+  registeredOnly,
+  revocationAt,
+  tokensOf,
+} from "./oauth-wire.ts";
 import { assertServerUrl } from "./server.ts";
 
 /** The provider's endpoints for a browser sign-in, by their RFC 8414 metadata names in camelCase. */
@@ -69,12 +77,7 @@ export function rfc8252({
   for (const [field, url] of Object.entries(endpoints)) {
     assertServerUrl(`rfc8252: metadata's ${field}`, url);
   }
-  const taken = Object.keys(authorizationParameters).filter((name) => OWN_PARAMETERS.has(name));
-  if (taken.length > 0) {
-    throw new Error(
-      `rfc8252: authorizationParameters names ${taken.join(", ")}, which the grant sends itself; remove ${taken.length === 1 ? "it" : "them"}.`,
-    );
-  }
+  assertNotOwn("rfc8252: authorizationParameters", authorizationParameters, OWN_PARAMETERS);
   const server = new URL(endpoints.tokenEndpoint).origin;
   const onServer = ({ tokenEndpoint }: Rfc8252Endpoints): boolean =>
     URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === server;
