@@ -3,21 +3,12 @@ import type { Auth } from "@duyquangnvx/agentcli/auth";
 import type { HttpCode } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
-type Json = z.output<z.ZodJSONSchema>;
-
-export type Method = "POST" | "PATCH" | "PUT" | "DELETE";
-
-interface ApiRequest<S extends z.ZodType> {
-  readonly method: Method;
+interface ListRequest<S extends z.ZodArray> {
   readonly path: `/${string}`;
   readonly query?: Readonly<Record<string, string>>;
-  readonly body?: Json;
   readonly output: S;
-}
-
-type ListRequest<S extends z.ZodArray> = Pick<ApiRequest<S>, "path" | "query" | "output"> & {
   readonly cursor?: string | undefined;
-};
+}
 
 interface Listed<T> {
   readonly items: T;
@@ -25,11 +16,9 @@ interface Listed<T> {
 }
 
 /**
- * GitHub's writes and pages: `send` sends a method with a JSON body, and
- * `list` GETs one page, at `cursor` when continuing, and returns the RFC 8288 `Link` header's `rel="next"` URL as `cursor`.
+ * GitHub's pages: `list` GETs one page, at `cursor` when continuing, and returns the RFC 8288 `Link` header's `rel="next"` URL as `cursor`.
  */
 export interface GitHubRest {
-  send<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
   list<S extends z.ZodArray>(request: ListRequest<S>): Promise<Listed<z.output<S>>>;
 }
 
@@ -135,21 +124,11 @@ const nextLink = (header: string): NextLink => {
 export function githubRest(options: GitHubRestOptions): GitHubRest {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
 
-  const sendTo = async (
-    method: Method | "GET",
-    url: URL,
-    body: Json | undefined,
-    sent: string,
-  ): Promise<Response> => {
+  const get = async (url: URL, sent: string): Promise<Response> => {
     const token = await tokens.token();
     const response = await fetch(url, {
-      method,
-      headers: {
-        ...headers,
-        authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      method: "GET",
+      headers: { ...headers, authorization: `Bearer ${token}` },
     });
     if (response.status === UNAUTHORIZED) throw await tokens.rejected(token);
     const quirky = quirk?.(response);
@@ -231,15 +210,10 @@ export function githubRest(options: GitHubRestOptions): GitHubRest {
   };
 
   return {
-    async send({ method, path, query, body, output }) {
-      const sent = `${method} ${path}`;
-      const response = await sendTo(method, withQuery(pathUrl(path), query), body, sent);
-      return parse(response, output, sent);
-    },
     async list({ path, query, cursor, output }) {
       const url = withQuery(cursor === undefined ? pathUrl(path) : cursorUrl(cursor), query);
       const sent = `GET ${url.pathname}`;
-      const response = await sendTo("GET", url, undefined, sent);
+      const response = await get(url, sent);
       const next = nextOf(response, url, sent);
       const items = await parse(response, output, sent);
       return next === undefined ? { items } : { items, cursor: next };

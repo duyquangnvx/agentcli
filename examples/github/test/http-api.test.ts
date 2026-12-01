@@ -17,7 +17,7 @@ const comment = defineCommand({
   uses: { github },
   plan: () => ({ summary: "Comment on octocat/hello#1." }),
   apply: (_input, ctx) =>
-    ctx.github.send({
+    ctx.github.request({
       method: "POST",
       path: "/repos/octocat/hello/issues/1/comments",
       query: { per_page: "5", note: "a b&c" },

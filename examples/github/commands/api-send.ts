@@ -1,8 +1,8 @@
 import { defineCommand } from "@duyquangnvx/agentcli";
+import type { Method } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
 import { github, githubPath } from "../github.ts";
-import type { Method } from "../http-api.ts";
 
 const Data = z
   .union([z.record(z.string(), z.json()), z.array(z.json())], {
@@ -15,7 +15,7 @@ const Data = z
 
 const Answer = z.unknown().describe("GitHub's response body, or null when it is empty");
 
-const send = (method: Exclude<Method, "DELETE">) =>
+const send = (method: Exclude<Method, "GET" | "DELETE">) =>
   defineCommand({
     description: `Send a ${method}, with a JSON body when given, to a path on GitHub's REST API and return the response body.`,
     effect: "write",
@@ -25,7 +25,7 @@ const send = (method: Exclude<Method, "DELETE">) =>
     positionals: ["path"],
     uses: { github },
     plan: ({ path, data }) => ({ method, path, ...(data === undefined ? {} : { body: data }) }),
-    apply: (call, ctx) => ctx.github.send({ ...call, output: Answer }),
+    apply: (call, ctx) => ctx.github.request({ ...call, output: Answer }),
   });
 
 export const post = send("POST");
@@ -41,5 +41,5 @@ export const remove = defineCommand({
   positionals: ["path"],
   uses: { github },
   plan: ({ path }) => ({ method: "DELETE" as const, path }),
-  apply: (call, ctx) => ctx.github.send({ ...call, output: Answer }),
+  apply: (call, ctx) => ctx.github.request({ ...call, output: Answer }),
 });

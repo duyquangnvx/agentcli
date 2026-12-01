@@ -75,7 +75,7 @@ export const github = defineResource({
       quirk: rateLimit,
     };
     const { request } = httpApi({ ...api, credentials: bearer(ctx.auth) });
-    const { send, list } = githubRest({ ...api, tokens: ctx.auth });
-    return { request, send, list };
+    const { list } = githubRest({ ...api, tokens: ctx.auth });
+    return { request, list };
   },
 });
