@@ -155,7 +155,7 @@ const { login, logout, status, auth } = oauth({
   tokenStore: "file",
 });
 
-const MS_PER_S = 1000;
+export const MS_PER_S = 1000;
 const waitS = z.number().default(0).describe("Fake-clock seconds to wait first");
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });

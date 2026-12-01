@@ -14,6 +14,7 @@ import {
   EPOCH_MS,
   fakeClock,
   lockWaitClock,
+  MS_PER_S,
   noServer,
   PROD,
   PROD_ENDPOINTS,
@@ -502,16 +503,14 @@ test("on a TTY, a pending login shows the code and URL and ends with waiting: <c
   expect(r.stderr.trimEnd().split("\n").at(-1)).toBe("waiting: acme auth login");
 });
 
-const MS_PER_S = 1000;
-
-const pollingOnce = (clock: Clock): Clock => {
-  let polled = false;
+const waitEndingAfterFirstInterval = (clock: Clock): Clock => {
+  let slept = false;
   return {
     now: clock.now,
     sleep: (ms, signal) => {
       if (ms === LOCK_POLL_MS) return clock.sleep(ms, signal);
-      const passes = polled ? DEFAULT_WAIT_S * MS_PER_S : ms;
-      polled = true;
+      const passes = slept ? DEFAULT_WAIT_S * MS_PER_S : ms;
+      slept = true;
       return clock.sleep(passes, signal);
     },
   };
@@ -538,7 +537,7 @@ test("two pollers that both get slow_down store both increases", async () => {
       cli.run(LOGIN, {
         env: { XDG_CONFIG_HOME: home },
         fetch,
-        clock: pollingOnce(lockWaitClock(authDir(home), time.clock.now())),
+        clock: waitEndingAfterFirstInterval(lockWaitClock(authDir(home), time.clock.now())),
       }),
     ),
   );
