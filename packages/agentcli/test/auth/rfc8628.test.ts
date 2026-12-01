@@ -1,30 +1,12 @@
-import { CliError } from "@duyquangnvx/agentcli";
-import { type ProviderCall, rfc8628 } from "@duyquangnvx/agentcli/auth";
+import { rfc8628 } from "@duyquangnvx/agentcli/auth";
 import { describe, expect, it } from "vitest";
 
-import { formOf, urlOf } from "../fetch-input.ts";
+import { callAnswering } from "./answering-call.ts";
 
 const metadata = {
   deviceAuthorizationEndpoint: "https://id.example.com/device",
   tokenEndpoint: "https://id.example.com/token",
-};
-
-interface Sent {
-  readonly url: string;
-  readonly body: Readonly<Record<string, string>>;
-}
-
-const callAnswering = (status: number, body: unknown) => {
-  const sent: Sent[] = [];
-  const call: ProviderCall = {
-    fetch: async (input, init) => {
-      sent.push({ url: urlOf(input), body: Object.fromEntries(formOf(init?.body)) });
-      return new Response(JSON.stringify(body), { status });
-    },
-    invalid: () => new CliError("AUTH_PROVIDER_INVALID", "invalid"),
-    unavailable: () => new CliError("UNAVAILABLE", "unavailable"),
-  };
-  return { call, sent };
+  revocationEndpoint: "https://id.example.com/revoke",
 };
 
 const grant = rfc8628({
@@ -86,6 +68,26 @@ describe("rfc8628 deviceAuthorizationParameters", () => {
     });
     expect(sent.map(({ body }) => body)).toEqual([
       { grant_type: "refresh_token", refresh_token: "r", client_id: "device" },
+    ]);
+  });
+
+  it("are not sent when revoking", async () => {
+    const { call, sent } = callAnswering(200, {});
+    await grant.revocation?.({
+      id: "1",
+      accessToken: "a",
+      refreshToken: "r",
+      afterRejection: false,
+      data: {
+        tokenEndpoint: metadata.tokenEndpoint,
+        revocationEndpoint: metadata.revocationEndpoint,
+      },
+    })?.(call);
+    expect(sent).toEqual([
+      {
+        url: metadata.revocationEndpoint,
+        body: { token: "r", token_type_hint: "refresh_token", client_id: "device" },
+      },
     ]);
   });
 

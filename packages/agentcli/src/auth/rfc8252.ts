@@ -4,7 +4,7 @@ import type { CliError } from "../index.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import type { LoopbackGrant, ProviderCall } from "./grant.ts";
 import {
-  assertNotOwn,
+  assertNoOwnParameters,
   form,
   post,
   read,
@@ -77,7 +77,11 @@ export function rfc8252({
   for (const [field, url] of Object.entries(endpoints)) {
     assertServerUrl(`rfc8252: metadata's ${field}`, url);
   }
-  assertNotOwn("rfc8252: authorizationParameters", authorizationParameters, OWN_PARAMETERS);
+  assertNoOwnParameters(
+    "rfc8252: authorizationParameters",
+    authorizationParameters,
+    OWN_PARAMETERS,
+  );
   const server = new URL(endpoints.tokenEndpoint).origin;
   const onServer = ({ tokenEndpoint }: Rfc8252Endpoints): boolean =>
     URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === server;

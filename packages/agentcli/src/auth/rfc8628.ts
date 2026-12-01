@@ -4,7 +4,7 @@ import type { CliError } from "../index.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import type { DeviceGrant, ProviderCall } from "./grant.ts";
 import {
-  assertNotOwn,
+  assertNoOwnParameters,
   form,
   post,
   read,
@@ -97,7 +97,7 @@ export function rfc8628({
   for (const [field, url] of Object.entries(endpoints)) {
     assertServerUrl(`rfc8628: metadata's ${field}`, url);
   }
-  assertNotOwn(
+  assertNoOwnParameters(
     "rfc8628: deviceAuthorizationParameters",
     deviceAuthorizationParameters,
     OWN_DEVICE_AUTHORIZATION_PARAMETERS,

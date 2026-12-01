@@ -43,7 +43,7 @@ const ErrorAnswer = z.object({ error: z.string() });
 // GitHub answers its OAuth errors with 200 where RFC 6749 §5.2 says 400; a token answer never lacks `access_token`.
 const ErrorAnswerWith200 = z.object({ error: z.string(), access_token: z.never().optional() });
 
-export const assertNotOwn = (
+export const assertNoOwnParameters = (
   option: string,
   extra: Readonly<Record<string, string>>,
   own: ReadonlySet<string>,
