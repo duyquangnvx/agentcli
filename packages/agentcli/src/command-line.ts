@@ -15,6 +15,7 @@ import {
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { jsonOrUndefined, parseJson } from "./internal/json.ts";
+import { numberOf } from "./number-word.ts";
 import { type FieldSpec, type Kind, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -130,20 +131,25 @@ export function resolve(tree: CommandTree, argv: readonly string[], cliName: str
   return resolved;
 }
 
-function coerce(kind: Kind, raw: string, flag: string): unknown {
+function booleanOf(raw: string): boolean | string {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return raw;
+}
+
+function coerce(kind: Kind, raw: string, field: FieldSpec): unknown {
   switch (kind) {
+    case "integer":
     case "number":
-      return raw.trim() !== "" && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
+      return numberOf(kind, raw);
     case "boolean":
-      if (raw === "true") return true;
-      if (raw === "false") return false;
-      return raw;
+      return booleanOf(raw);
     case "object":
     case "json": {
       const parsed = parseJson(raw);
       if (parsed.kind === "json") return parsed.value;
       if (kind === "json") return raw;
-      throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
+      throw frameworkError("INVALID_JSON", `${field.flag} expects a JSON object, got: ${raw}`, {
         cause: parsed.error,
       });
     }
@@ -163,12 +169,12 @@ const parsedJsonArray = (raw: string): unknown[] | undefined => {
 };
 
 function assigned(field: FieldSpec, raw: string, earlier: unknown): unknown {
-  if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
+  if (field.kind !== "array") return coerce(field.kind, raw, field);
   const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];
   const whole = parsedJsonArray(raw);
   if (whole) return [...list, ...whole];
   const items = splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
-  return [...list, ...items.map((item) => coerce(field.itemKind, item, field.flag))];
+  return [...list, ...items.map((item) => coerce(field.itemKind, item, field))];
 }
 
 type Token =
@@ -244,7 +250,7 @@ function longFlag(
   const negated = name.startsWith("no-") ? byKey.get(camel(name.slice(3))) : undefined;
   const globalName = camel(name);
   if (field && isSwitch(field)) {
-    const value = inline === undefined ? true : coerce("boolean", inline, word);
+    const value = inline === undefined ? true : booleanOf(inline);
     return switched({ type: "flag", field, value }, field.flag);
   }
   if (field) return valued((raw) => ({ type: "field", field, raw }));

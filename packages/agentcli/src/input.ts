@@ -7,6 +7,7 @@ import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
 import { parseJson } from "./internal/json.ts";
+import { isNumberKind, notANumber } from "./number-word.ts";
 import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -61,10 +62,30 @@ async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<str
   return { ...parsed };
 }
 
+const wordAt = (value: unknown, index: PropertyKey | undefined): unknown => {
+  if (index === undefined) return value;
+  return Array.isArray(value) && typeof index === "number" ? value[index] : undefined;
+};
+
+function notANumberWord(
+  command: Compiled,
+  values: Readonly<Record<string, unknown>>,
+  fromLine: ReadonlySet<string>,
+  path: readonly PropertyKey[],
+): string | undefined {
+  const [key, index, ...deeper] = path;
+  if (typeof key !== "string" || !fromLine.has(key) || deeper.length) return undefined;
+  const field = command.fields.find((each) => each.key === key);
+  const kind = index === undefined ? field?.kind : field?.itemKind;
+  const word = wordAt(values[key], index);
+  return isNumberKind(kind) && typeof word === "string" ? notANumber(kind, word) : undefined;
+}
+
 /** Checks the values against the input schema, naming every bad flag at once. */
 function checked(
   command: Compiled,
   values: Readonly<Record<string, unknown>>,
+  fromLine: ReadonlySet<string>,
 ): z.output<z.ZodObject> {
   const known = command.fields.map((field) => field.key);
   const unknown = Object.keys(values).filter((key) => !known.includes(key));
@@ -87,7 +108,9 @@ function checked(
     return {
       flag: flagOf(key),
       path: issue.path.join("."),
-      message: missing ? "required" : issue.message,
+      message: missing
+        ? "required"
+        : (notANumberWord(command, values, fromLine, issue.path) ?? issue.message),
     };
   });
   const listed = issues
@@ -170,5 +193,5 @@ async function merged(
     );
   }
   const given = { ...fromInput, ...values };
-  return { given, parsed: checked(command, given) };
+  return { given, parsed: checked(command, given, new Set(Object.keys(values))) };
 }

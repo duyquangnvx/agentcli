@@ -282,7 +282,7 @@ test("an example with limit 0 is a createCli issue", () => {
 test("help shows --limit with its default and --cursor, each described", async () => {
   const help = (await cli.run(["items", "--help"])).stdout;
   expect(help).toMatch(
-    /\n {2}--limit <number> +The maximum number of items to return \(default: 5\)\n/,
+    /\n {2}--limit <integer> +The maximum number of items to return \(default: 5\)\n/,
   );
   expect(help).toMatch(
     /\n {2}--cursor <string> +Where to continue, taken from a previous call's next\.cursor \(optional\)\n/,

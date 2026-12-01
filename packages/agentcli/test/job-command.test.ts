@@ -154,7 +154,7 @@ test("help lists --wait with its default, and a write job's help and --schema li
   const { cli } = deploys();
   const help = (await cli.run(["deploy", "create", "--help"])).stdout;
   expect(help).toContain(
-    "--wait <number>  Seconds to wait for the job to finish before handing back next; 0 checks once (default: 600)",
+    "--wait <integer>  Seconds to wait for the job to finish before handing back next; 0 checks once (default: 600)",
   );
   expect(help).toContain("DEPLOY_FAILED");
   expect(help).toContain("DEPLOY_TOKEN");
