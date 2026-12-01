@@ -162,19 +162,13 @@ const parsedJsonArray = (raw: string): unknown[] | undefined => {
   return Array.isArray(parsed) ? parsed : undefined;
 };
 
-/** The value `raw` gives `field`, added to what earlier words gave it. A flag's value splits on commas; a positional's does not (ADR 0008). */
-function assigned(
-  field: FieldSpec,
-  raw: string,
-  earlier: unknown,
-  from: "flag" | "positional",
-): unknown {
+/** The value `raw` gives `field`, added to what earlier words gave it. An array's value splits on commas, from a flag or a positional alike (ADR 0008, ADR 0036). */
+function assigned(field: FieldSpec, raw: string, earlier: unknown): unknown {
   if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
   const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];
   const whole = parsedJsonArray(raw);
   if (whole) return [...list, ...whole];
-  const items =
-    from === "flag" && splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
+  const items = splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
   return [...list, ...items.map((item) => coerce(field.itemKind, item, field.flag))];
 }
 
@@ -373,12 +367,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           values[token.field.key] = token.value;
           break;
         case "field":
-          values[token.field.key] = assigned(
-            token.field,
-            token.raw,
-            values[token.field.key],
-            "flag",
-          );
+          values[token.field.key] = assigned(token.field, token.raw, values[token.field.key]);
           break;
         case "global":
           if (token.on) switches.add(token.name);
@@ -417,7 +406,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       if (!field || (index >= positionals.length && field.kind !== "array")) {
         throw unexpected(raw, positionals, label);
       }
-      values[field.key] = assigned(field, raw, values[field.key], "positional");
+      values[field.key] = assigned(field, raw, values[field.key]);
     }
 
     return { ok: true, parsed: { values, switches, options } };
@@ -449,7 +438,7 @@ const text = (kind: Kind, value: unknown): string =>
 function spell(field: FieldSpec, value: unknown): string[] {
   if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
-  // Parsing spreads a value that reads as a JSON array, splits a flag on commas and trims its items, and an empty array would leave no word, so these are passed whole.
+  // Parsing spreads a value that reads as a JSON array, splits an array on commas and trims its items, and an empty array would leave no word, so these are passed whole.
   const survivesSplit = (item: string) =>
     !splitsOnCommas(field) || (!item.includes(",") && item === item.trim());
   const whole =
