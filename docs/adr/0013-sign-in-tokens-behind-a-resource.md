@@ -1,5 +1,5 @@
 ---
-status: accepted, amended by ADR 0023, ADR 0028 and ADR 0029
+status: accepted, amended by ADR 0023, ADR 0028, ADR 0029 and ADR 0037
 ---
 
 Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per server.
@@ -7,6 +7,8 @@ Amended by [ADR 0023](0023-one-token-store-per-server.md): one token store per s
 Amended by [ADR 0028](0028-refresh-tokens-in-the-os-credential-store.md): refresh tokens live in the OS credential store, reached through the OS's own tools.
 
 Amended by [ADR 0029](0029-a-grant-is-a-device-grant-or-a-loopback-grant.md): a browser sign-in is no longer deferred: a Loopback Grant does it.
+
+Amended by [ADR 0037](0037-a-dry-run-checks-what-the-call-would.md): a Dry Run needs the sign-in its call needs, and its refresh checks the refresh token before the apply.
 
 # Sign-in tokens live in a file the CLI owns, read through a Resource
 

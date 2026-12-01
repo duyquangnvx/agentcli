@@ -81,7 +81,7 @@ A command that changes state splits its work in two:
 - **`plan(input, ctx)`** reads the current state and returns everything `apply` will do. It must not change anything. Requests that `ctx.fetch` sends during `plan` may only use `GET`, `HEAD`, `OPTIONS` or `TRACE`. Any other method fails as `UNSAFE_METHOD_IN_PLAN` before it is sent.
 - **`apply(changes, ctx)`** receives exactly what `plan` returned, makes the change, and returns the data, which is checked against `output`.
 
-`--dry-run` calls only `plan`. It prints `plan`'s return value on stdout and writes `{"dryRun":{"command":"<the call that makes the change>"}}` as the last line of stderr. Callers read that value, so return something meant for them, not internal state such as file handles.
+`--dry-run` calls only `plan`, after creating the Resources the command uses, so a Dry Run fails where the call would, such as when nobody is signed in. It prints `plan`'s return value on stdout and writes `{"dryRun":{"command":"<the call that makes the change>"}}` as the last line of stderr. Callers read that value, so return something meant for them, not internal state such as file handles.
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises";
