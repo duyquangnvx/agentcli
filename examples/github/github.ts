@@ -9,7 +9,7 @@ import {
 } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
-import { githubRest } from "./http-api.ts";
+type Refine = NonNullable<HttpApiOptions["refine"]>;
 
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";
@@ -32,7 +32,7 @@ const signIn = oauth({
 
 export const { login, logout, status, auth } = signIn;
 
-const API_URL = "https://api.github.com";
+export const API_URL = "https://api.github.com";
 export const githubPath = pathOn(API_URL).describe(
   "A path on GitHub's REST API, starting with /, such as /repos/octocat/hello/issues",
 );
@@ -61,7 +61,7 @@ export const github = defineResource({
   },
   create: (ctx) => {
     // GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.
-    const rateLimit: NonNullable<HttpApiOptions["refine"]> = async (response) => {
+    const rateLimit: Refine = async (response) => {
       if (response.status !== FORBIDDEN) return undefined;
       if (response.headers.get("x-ratelimit-remaining") !== "0") return undefined;
       const retryAt = resetOf(response);
@@ -72,16 +72,14 @@ export const github = defineResource({
         ...(retryAt ? { details: { retryAt } } : {}),
       });
     };
-    const api = {
+    return httpApi({
       apiName: "GitHub",
       baseUrl: API_URL,
       headers: { accept: "application/vnd.github+json", "x-github-api-version": API_VERSION },
       fetch: ctx.fetch,
+      credentials: bearer(ctx.auth),
       fail: ctx.fail,
       refine: rateLimit,
-    };
-    const { request, find } = httpApi({ ...api, credentials: bearer(ctx.auth) });
-    const { list } = githubRest({ ...api, tokens: ctx.auth });
-    return { request, find, list };
+    });
   },
 });

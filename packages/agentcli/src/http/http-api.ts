@@ -96,12 +96,24 @@ export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly output: S;
 };
 
+/** An answer's body, parsed by `output`, beside the answer's headers. */
+export interface WithHeaders<T> {
+  readonly data: T;
+  readonly headers: Headers;
+}
+
 /**
  * An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`.
+ * With `withHeaders: true` it returns `{ data, headers }` instead.
  * `find` sends the same request and returns `undefined` for a 404, where `request` fails `NOT_FOUND`.
  */
 export interface HttpApi {
-  request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+  request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders?: false },
+  ): Promise<z.output<S>>;
+  request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders: true },
+  ): Promise<WithHeaders<z.output<S>>>;
   find<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S> | undefined>;
 }
 
@@ -219,18 +231,18 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return parsed.data;
   };
 
-  function call<S extends z.ZodType>(
+  function answer<S extends z.ZodType>(
     request: ApiRequest<S>,
     onNotFound: "fail",
-  ): Promise<z.output<S>>;
-  function call<S extends z.ZodType>(
+  ): Promise<WithHeaders<z.output<S>>>;
+  function answer<S extends z.ZodType>(
     request: ApiRequest<S>,
     onNotFound: "absent",
-  ): Promise<z.output<S> | undefined>;
-  async function call<S extends z.ZodType>(
+  ): Promise<WithHeaders<z.output<S>> | undefined>;
+  async function answer<S extends z.ZodType>(
     { path, query = {}, output, ...init }: ApiRequest<S>,
     onNotFound: OnNotFound,
-  ): Promise<z.output<S> | undefined> {
+  ): Promise<WithHeaders<z.output<S>> | undefined> {
     const method = init.method ?? "GET";
     const sent = `${method} ${path}`;
     const response = await send(
@@ -239,11 +251,26 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       sent,
       onNotFound,
     );
-    return response === undefined ? undefined : parse(response, output, sent);
+    return response === undefined
+      ? undefined
+      : { data: await parse(response, output, sent), headers: response.headers };
+  }
+
+  async function request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders?: false },
+  ): Promise<z.output<S>>;
+  async function request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders: true },
+  ): Promise<WithHeaders<z.output<S>>>;
+  async function request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders?: boolean },
+  ): Promise<z.output<S> | WithHeaders<z.output<S>>> {
+    const answered = await answer(request, "fail");
+    return request.withHeaders ? answered : answered.data;
   }
 
   return {
-    request: (request) => call(request, "fail"),
-    find: (request) => call(request, "absent"),
+    request,
+    find: async (request) => (await answer(request, "absent"))?.data,
   };
 }
