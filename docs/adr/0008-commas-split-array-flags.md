@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0036
 ---
+
+Amended by [ADR 0036](0036-commas-split-array-positionals.md): an array positional splits on commas too; a scalar positional does not.
 
 # Commas split an array flag
 
