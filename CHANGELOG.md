@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.11.0 (2026-12-01)
+
 ### Changed
 
 - **Breaking:** `rfc8628()` and `rfc8252()` read `scope` from a token answer, so a provider that sends it as anything but a string, such as a JSON array or `null`, now fails sign-in and refresh with `AUTH_PROVIDER_INVALID` where it used to be ignored. Write a Device Grant or Loopback Grant of your own for such a provider and return `tokens.scope` as a string, or leave it out. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#writing-a-device-grant).
