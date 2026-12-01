@@ -96,9 +96,23 @@ export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly output: S;
 };
 
-/** An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`. */
+/** An answer's parsed body beside its headers, for a List Command that pages by a header such as RFC 8288 `Link`. */
+export interface WithHeaders<T> {
+  readonly data: T;
+  readonly headers: Headers;
+}
+
+/**
+ * An API Client: `request` sends `method`, GET by default, to `path` with `query` appended, and returns the body parsed by `output`, `null` for an empty one, or throws an Error Code of `HTTP_ERRORS`.
+ * With `withHeaders: true` it returns `{ data, headers }` instead.
+ */
 export interface HttpApi {
-  request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+  request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders?: false },
+  ): Promise<z.output<S>>;
+  request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders: true },
+  ): Promise<WithHeaders<z.output<S>>>;
 }
 
 const BAD_REQUEST = 400;
@@ -202,12 +216,27 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return parsed.data;
   };
 
-  return {
-    async request({ path, query = {}, output, ...init }) {
-      const method = init.method ?? "GET";
-      const sent = `${method} ${path}`;
-      const response = await send(withQuery(urlOf(path), query), { ...init, method }, sent);
-      return parse(response, output, sent);
-    },
-  };
+  async function request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders?: false },
+  ): Promise<z.output<S>>;
+  async function request<S extends z.ZodType>(
+    request: ApiRequest<S> & { readonly withHeaders: true },
+  ): Promise<WithHeaders<z.output<S>>>;
+  async function request<S extends z.ZodType>({
+    path,
+    query = {},
+    output,
+    withHeaders = false,
+    ...init
+  }: ApiRequest<S> & { readonly withHeaders?: boolean }): Promise<
+    z.output<S> | WithHeaders<z.output<S>>
+  > {
+    const method = init.method ?? "GET";
+    const sent = `${method} ${path}`;
+    const response = await send(withQuery(urlOf(path), query), { ...init, method }, sent);
+    const data = await parse(response, output, sent);
+    return withHeaders ? { data, headers: response.headers } : data;
+  }
+
+  return { request };
 }

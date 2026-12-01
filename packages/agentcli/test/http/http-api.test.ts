@@ -1,7 +1,8 @@
-import { expect, test } from "vitest";
+import { expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
 
-import { cliOn, fakeApi } from "./api.ts";
+import { createCli, defineCommand } from "../../src/index.ts";
+import { apiOn, cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
 
@@ -210,4 +211,42 @@ test("a write's failure names its method, and a 204's empty body is null", async
     "Acme answered PATCH /issues/7 with 422.",
   ]);
   expect([done.exitCode, done.data]).toEqual([0, null]);
+});
+
+test("withHeaders: true returns the parsed body as data beside the answer's headers, and without it the data alone", async () => {
+  const api = fakeApi();
+  const Items = z.array(z.number());
+  api.answer(
+    {
+      status: OK,
+      headers: { link: '<https://api.example.com/items?page=2>; rel="next"' },
+      body: "[1,2]",
+    },
+    { status: OK, body: "[3]" },
+  );
+  const acme = apiOn();
+  const pages = defineCommand({
+    description: "GET /items twice, with and without its headers.",
+    input: z.object({}),
+    output: z.object({ first: Items, link: z.string().nullable(), second: Items }),
+    uses: { acme },
+    async run(_input, ctx) {
+      const { data, headers } = await ctx.acme.request({
+        path: "/items",
+        output: Items,
+        withHeaders: true,
+      });
+      const second = await ctx.acme.request({ path: "/items", output: Items });
+      expectTypeOf(second).toEqualTypeOf<number[]>();
+      return { first: data, link: headers.get("link"), second };
+    },
+  });
+  const cli = createCli({ name: "acme", version: "1.0.0", commands: { pages } });
+
+  const r = await cli.run(["pages"], { fetch: api.fetch });
+
+  expect([r.exitCode, r.data]).toEqual([
+    0,
+    { first: [1, 2], link: '<https://api.example.com/items?page=2>; rel="next"', second: [3] },
+  ]);
 });

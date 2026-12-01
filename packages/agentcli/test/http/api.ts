@@ -69,12 +69,9 @@ type CallOf<R> = R extends unknown
 
 type Call = CallOf<ApiRequest<z.ZodType>>;
 
-/** A CLI whose `get` command sends `call` to its path through an API Client built from `options`. */
-export const cliOn = (
-  options: ClientOptions | ((fail: Fail) => ClientOptions) = {},
-  call: Call = {},
-) => {
-  const api = defineResource({
+/** A Resource holding an API Client for `https://api.example.com`, built from `options`. */
+export const apiOn = (options: ClientOptions | ((fail: Fail) => ClientOptions) = {}) =>
+  defineResource({
     errors: API_ERRORS,
     create: (ctx) =>
       httpApi({
@@ -85,6 +82,13 @@ export const cliOn = (
         fail: ctx.fail,
       }),
   });
+
+/** A CLI whose `get` command sends `call` to its path through an API Client built from `options`. */
+export const cliOn = (
+  options: ClientOptions | ((fail: Fail) => ClientOptions) = {},
+  call: Call = {},
+) => {
+  const api = apiOn(options);
   const get = defineCommand({
     description: "GET a path on Acme's API.",
     input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
