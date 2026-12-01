@@ -129,7 +129,7 @@ test("quirk's error is thrown in place of the status table's, and undefined leav
   expect([spent.error?.code, forbidden.error?.code]).toEqual(["TOKEN_REJECTED", "FORBIDDEN"]);
 });
 
-test("a POST with a body sends it as JSON with content-type: application/json, after the API's headers", async () => {
+test("a POST with a body sends it as JSON with content-type: application/json, keeping the API's headers", async () => {
   const api = fakeApi();
   const cli = cliOn(
     { headers: { accept: "application/json" } },
@@ -146,6 +146,18 @@ test("a POST with a body sends it as JSON with content-type: application/json, a
     "application/json",
   ]);
   expect(sent?.headers.get("accept")).toBe("application/json");
+});
+
+test("a body is sent as application/json whatever case the API's headers name Content-Type in", async () => {
+  const api = fakeApi();
+  const cli = cliOn(
+    { headers: { "Content-Type": "text/plain" } },
+    { method: "POST", body: { title: "x" } },
+  );
+
+  await cli.run(["get", "/issues"], { fetch: api.fetch });
+
+  expect(api.sent[0]?.headers.get("content-type")).toBe("application/json");
 });
 
 const BAD_GATEWAY = 502;

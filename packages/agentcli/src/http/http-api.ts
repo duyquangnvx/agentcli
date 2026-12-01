@@ -88,7 +88,7 @@ type Sending =
   | { readonly method?: "GET"; readonly body?: never }
   | { readonly method: Exclude<Method, "GET">; readonly body?: Json };
 
-/** `body` is sent as JSON; `idempotent` tells `ctx.fetch` whether a lost answer may be re-sent, by default true for every method but POST and PATCH. */
+/** `body` is sent as JSON; `idempotent` tells `ctx.fetch` whether a lost answer may be re-sent, by default as `ctx.fetch` decides by method. */
 export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly path: `/${string}`;
   readonly query?: Query;
@@ -116,9 +116,16 @@ const BY_STATUS: Readonly<Record<number, HttpCode>> = {
   [UNPROCESSABLE_CONTENT]: "REJECTED",
 };
 
-type Outgoing = Pick<ApiRequest<z.ZodType>, "method" | "body" | "idempotent">;
+type Outgoing = Pick<ApiRequest<z.ZodType>, "body" | "idempotent"> & { readonly method: Method };
 
 const JSON_CONTENT = { "content-type": "application/json" };
+
+const mergedHeaders = (...layers: readonly Readonly<Record<string, string>>[]): Headers => {
+  const merged = new Headers();
+  for (const layer of layers)
+    for (const [name, value] of Object.entries(layer)) merged.set(name, value);
+  return merged;
+};
 
 const withQuery = (url: URL, query: Query): URL => {
   const sent = new URL(url);
@@ -151,11 +158,11 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   };
 
   const send = async (url: URL, init: Outgoing, sent: string): Promise<Response> => {
-    const { method = "GET", body, idempotent } = init;
+    const { method, body, idempotent } = init;
     const signed = (await credentials?.headers()) ?? {};
     const response = await fetch(url, {
       method,
-      headers: { ...headers, ...(body === undefined ? {} : JSON_CONTENT), ...signed },
+      headers: mergedHeaders(headers, body === undefined ? {} : JSON_CONTENT, signed),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(idempotent === undefined ? {} : { idempotent }),
     });
@@ -197,8 +204,9 @@ export function httpApi(options: HttpApiOptions): HttpApi {
 
   return {
     async request({ path, query = {}, output, ...init }) {
-      const sent = `${init.method ?? "GET"} ${path}`;
-      const response = await send(withQuery(urlOf(path), query), init, sent);
+      const method = init.method ?? "GET";
+      const sent = `${method} ${path}`;
+      const response = await send(withQuery(urlOf(path), query), { ...init, method }, sent);
       return parse(response, output, sent);
     },
   };
