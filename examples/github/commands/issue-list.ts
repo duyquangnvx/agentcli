@@ -5,7 +5,7 @@ import { z } from "zod";
 import { API_URL, github, githubPath } from "../github.ts";
 import { nextLink } from "../link.ts";
 
-const API_ORIGIN = new URL(API_URL).origin;
+const API = new URL(`${API_URL}/`);
 
 interface Page {
   readonly path: `/${string}`;
@@ -14,8 +14,9 @@ interface Page {
 
 const pageOf = (cursor: string): Page | undefined => {
   const url = URL.parse(cursor);
-  const path = githubPath.safeParse(url?.pathname);
-  if (url?.origin !== API_ORIGIN || !path.success) return undefined;
+  if (url?.origin !== API.origin || !url.pathname.startsWith(API.pathname)) return undefined;
+  const path = githubPath.safeParse(url.pathname.slice(API.pathname.length - 1));
+  if (!path.success) return undefined;
   const query: Record<string, string[]> = {};
   for (const [key, value] of url.searchParams) query[key] = [...(query[key] ?? []), value];
   return { path: path.data, query };
@@ -99,10 +100,10 @@ export const issueList = defineCommand({
     }
     if (link.next === undefined) return data;
     const next = URL.parse(link.next, `${API_URL}${path}`);
-    if (next?.origin !== API_ORIGIN) {
+    if (!next || !pageOf(next.href)) {
       throw ctx.fail(
         "INVALID",
-        `GitHub answered ${sent} with a next page off its API's origin; expected a next URL on ${API_ORIGIN}.`,
+        `GitHub answered ${sent} with a next page off its API; expected a next URL on ${API_URL}.`,
       );
     }
     return ctx.page(data, next.href);

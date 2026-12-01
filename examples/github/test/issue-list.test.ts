@@ -131,8 +131,19 @@ test("issue list fails INVALID when GitHub's next URL is off its API's origin, s
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    "GitHub answered GET /repos/octocat/hello/issues with a next page off its API's origin; expected a next URL on https://api.github.com.",
+    "GitHub answered GET /repos/octocat/hello/issues with a next page off its API; expected a next URL on https://api.github.com.",
   ]);
+});
+
+test("issue list fails INVALID on a next URL on GitHub's origin that --cursor would refuse, rather than returning a Cursor that cannot continue", async () => {
+  const { github, run } = setUp();
+  github.answerApi({
+    status: OK,
+    headers: { link: '<https://api.github.com//evil.example/issues?page=2>; rel="next"' },
+    body: JSON.stringify([issueOf(1)]),
+  });
+  const r = await run(["issue", "list", "--repo", "octocat/hello"]);
+  expect([r.exitCode, r.error?.code, r.next]).toEqual([1, "INVALID", undefined]);
 });
 
 test.each([
