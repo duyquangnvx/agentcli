@@ -11,6 +11,7 @@ import { assertServerUrl } from "./server.ts";
 const MS_PER_S = 1000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
+export const SCOPE_TOKEN: RegExp = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 export const SCOPE: RegExp = /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/;
 const SLOW_DOWN_S = 5;
 

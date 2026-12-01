@@ -23,7 +23,7 @@ const signIn = oauth({
   tokenEnv: GITHUB_TOKEN_ENV,
 });
 
-export const { login, logout, status } = signIn;
+export const { login, logout, status, auth } = signIn;
 
 const API_URL = "https://api.github.com";
 export const githubPath = pathOn(API_URL).describe(

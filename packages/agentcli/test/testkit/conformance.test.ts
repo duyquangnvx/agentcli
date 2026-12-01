@@ -478,3 +478,29 @@ test("on a platform other than POSIX, checkConformance rejects before any call",
   }
   expect(await at.calls()).toEqual([]);
 });
+
+test(
+  "a command's requires passes when its fields are strings or lists of strings, and fails schema otherwise",
+  async ({ at }) => {
+    const withRequires = (requires: unknown) => ({
+      ...SCHEMA,
+      commands: SCHEMA.commands.map((command) =>
+        command.command === "show" ? { ...command, requires } : command,
+      ),
+    });
+    const passing = await check(at, 'out("{}")', {
+      schema: withRequires({ scope: ["read", "write"], mode: "write" }),
+    });
+    expect(passing.failures).toEqual([]);
+    const failing = await check(at, 'out("{}")', { schema: withRequires({ scope: [1] }) });
+    expect(failing.failures).toEqual([
+      {
+        check: "schema",
+        argv: ["--schema"],
+        expected: "show's requires as an object whose fields are strings or lists of strings",
+        actual: '{"scope":[1]}',
+      },
+    ]);
+  },
+  SPAWN_TEST_MS,
+);

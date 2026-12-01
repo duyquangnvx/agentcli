@@ -18,6 +18,7 @@ import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
+import { requiredOf } from "./requirement.ts";
 import {
   type DisposeContext,
   type Effect,
@@ -154,6 +155,9 @@ export interface Confirm {
 /** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
 export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
 
+/** A Requirement's fields as help and `--schema` show them. */
+export type Shown = Readonly<Record<string, string | readonly string[]>>;
+
 /** A resource's field on a Context, and the resource that fills it. */
 export type Used = readonly [key: string, resource: Resource];
 
@@ -166,7 +170,8 @@ export interface CompiledResource {
   readonly env: z.ZodObject | undefined;
   readonly input: z.ZodObject | undefined;
   readonly uses: readonly Used[];
-  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues, EnvValues>) => unknown;
+  readonly requires: Shown | undefined;
+  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues, EnvValues, unknown>) => unknown;
   readonly dispose: ((value: unknown, ctx: DisposeContext) => unknown) | undefined;
 }
 
@@ -197,6 +202,7 @@ export interface Compiled {
   readonly reaches: readonly Used[];
   /** Every resource it uses, transitively, once each, in the order they are created. */
   readonly resources: readonly CompiledResource[];
+  readonly requires: Shown;
   readonly examples?: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
@@ -526,6 +532,7 @@ function joinResources(used: readonly Used[]): Joined {
         env: resource.env,
         input: resource.input,
         uses: own.used,
+        requires: undefined,
         create: (ctx) => resource.create(ctx),
         dispose: resource.dispose && ((value, ctx) => resource.dispose?.(value, ctx)),
       });
@@ -604,11 +611,13 @@ function compile(
       declaredBy(resource.errors, `resource "${name}"`),
     ),
   ]);
+  const required = requiredOf(definition.requires, joined.resources);
   const issues = [
     ...definitionIssues(definition, job, statusOf),
     ...direct.issues,
     ...joined.issues,
     ...errorIssues,
+    ...required.issues,
   ];
   if (issues.length) return { ok: false, issues };
   const { shape, input: ownInput } = shapeOf(definition, job, status);
@@ -638,7 +647,8 @@ function compile(
       ownEnv,
       uses: direct.used,
       reaches,
-      resources: joined.resources,
+      resources: required.resources,
+      requires: required.requires,
       examples: definition.examples,
       output,
       selectable: output ? selectableOf(toJsonSchema(output, "output")) : ANY_FIELD,

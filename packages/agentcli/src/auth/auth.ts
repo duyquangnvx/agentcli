@@ -33,16 +33,12 @@ export const signInOf = ({ expiresAt, refreshable }: SignInExpiry, now: number):
 const refusedInPlan = (error: unknown): boolean =>
   error instanceof CliError && error.code === "UNSAFE_METHOD_IN_PLAN";
 
-/** How a command gets the token to send and the error for one the API rejected. */
-export interface Tokens {
+/** What `ctx.auth` holds on a command that uses `auth`: its tokens, the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too, and the Account the stored token signs in as on a CLI that signs in as several. */
+export interface Auth<V = unknown> {
   /** A fresh access token to send, refreshed once within `REFRESH_MARGIN_S` of expiry; inside `plan`, which may only read, the token as it is. */
   token(): Promise<string>;
   /** The error to throw when the API answered 401 to `token`, the one `token()` returned for that request: `TOKEN_REJECTED` once a fresh set is stored, else `AUTH_REQUIRED`. */
   rejected(token: string): Promise<CliError>;
-}
-
-/** What `ctx.auth` holds on a command that uses `auth`: its tokens, the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too, and the Account the stored token signs in as on a CLI that signs in as several. */
-export interface Auth<V = unknown> extends Tokens {
   readonly env: V;
   readonly account?: Account | undefined;
 }
@@ -55,6 +51,12 @@ interface AuthFailures {
   readonly unreadable: () => CliError;
   readonly busy: () => CliError;
   readonly unavailable: (problem: StoreUnavailable, cause?: unknown) => CliError;
+}
+
+/** The stored Token Set's tokens, and the scope it was granted as `create` left it, refreshed when due; undefined when the provider sent none. */
+export interface StoredAuth {
+  readonly tokens: Pick<Auth, "token" | "rejected">;
+  readonly scope: string | undefined;
 }
 
 export interface StoredAuthOptions<F, T> {
@@ -78,7 +80,7 @@ export async function storedAuth<F, T>({
   signal,
   log,
   fail,
-}: StoredAuthOptions<F, T>): Promise<Tokens> {
+}: StoredAuthOptions<F, T>): Promise<StoredAuth> {
   const checkedGrant = checkRefresh(grant, call, clock);
   const store =
     account === undefined
@@ -158,7 +160,7 @@ export async function storedAuth<F, T>({
   let current = nearExpiry(first) ? await fresh(signOut) : first;
   // The set each token this call handed out came from, so a rejection is judged against that set, not whichever is current.
   const setOf = new Map<string, string>();
-  return {
+  const tokens: StoredAuth["tokens"] = {
     token: async () => {
       if (nearExpiry(current)) current = await fresh(keepStore);
       setOf.set(current.accessToken, current.id);
@@ -184,4 +186,5 @@ export async function storedAuth<F, T>({
       });
     },
   };
+  return { tokens, scope: current.scope };
 }

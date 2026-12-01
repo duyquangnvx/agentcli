@@ -60,7 +60,7 @@ const NOT_FOUND = 404;
  * A fake of GitHub's device flow and `GET /user`, as GitHub documents them: every OAuth error comes with 200,
  * user tokens expire after 8 hours, and each refresh rotates both tokens. Tokens are numbered from 1 in the order issued.
  */
-export function fakeGitHub() {
+export function fakeGitHub({ scope = "" }: { readonly scope?: string } = {}) {
   const requests: SentRequest[] = [];
   const script: PollError[] = [];
   const valid = new Set<string>([PERSONAL_ACCESS_TOKEN]);
@@ -86,7 +86,7 @@ export function fakeGitHub() {
       refresh_token: refreshTokenOf(issued),
       refresh_token_expires_in: REFRESH_TOKEN_EXPIRES_S,
       token_type: "bearer",
-      scope: "",
+      scope,
     });
   };
 

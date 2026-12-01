@@ -4,6 +4,11 @@ export const AUTH_ERRORS = {
     description:
       "No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in.",
   },
+  SCOPE_NOT_GRANTED: {
+    exit: "permission",
+    description:
+      "The stored sign-in was not granted a scope the command needs, so the call was not sent; details.needed lists what the command needs, details.missing what the sign-in lacks and details.granted what it holds, and the hint is how to sign in with them.",
+  },
   TOKEN_REJECTED: {
     exit: "retryable",
     description:

@@ -194,6 +194,7 @@ const api = defineCommand({
   input: z.object({ waitS }),
   output: z.object({ ok: z.boolean() }),
   uses: { auth },
+  requires: [auth.requiring({ scope: ["read"] })],
   run: async ({ waitS }, ctx) => {
     await wait(waitS, ctx);
     return { ok: await send(ctx) };

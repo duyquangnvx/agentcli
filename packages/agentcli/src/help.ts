@@ -9,6 +9,7 @@ import {
   type Effect,
   GLOBAL_FLAGS,
   type GlobalName,
+  type Shown,
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
@@ -170,9 +171,14 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const target = command.confirm?.target;
   return [
     `Usage: ${usage(cli.name, command)}`,
-    target
-      ? `${command.description}\nDestructive: requires ${confirmForm(target)}.`
-      : command.description,
+    [
+      command.description,
+      ...(target ? [`Destructive: requires ${confirmForm(target)}.`] : []),
+      ...Object.entries(command.requires).map(
+        ([field, value]) =>
+          `Needs ${field}: ${typeof value === "string" ? value : value.join(" ")}`,
+      ),
+    ].join("\n"),
     section(
       "Flags",
       command.fields.map((field) => flagRow(field, command)),
@@ -218,6 +224,7 @@ export interface CommandDescription {
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
   readonly env?: JsonSchema;
+  readonly requires?: Shown;
   readonly errors?: PublishedErrors;
   readonly examples?: readonly PublishedExample[];
 }
@@ -298,6 +305,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(command.env.variables.length
       ? { env: embedded(cli, command, "env", envSchema(command.env)) }
       : {}),
+    ...(Object.keys(command.requires).length ? { requires: command.requires } : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
     ...(command.examples?.length
       ? {

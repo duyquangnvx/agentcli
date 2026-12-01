@@ -8,6 +8,7 @@ import {
   defineCommand,
   defineResource,
   type EnvOf,
+  type Requiring,
   type Resource,
   type ResourceContext,
 } from "../index.ts";
@@ -27,6 +28,7 @@ import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./erro
 import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
+import { missingScope, ScopeRequirement, scopeTokens } from "./scope.ts";
 import { type PickedServer, serverOf } from "./server.ts";
 import {
   configFolder,
@@ -43,6 +45,7 @@ import { expiryOf, readAccounts, readStore, type StoredAccount } from "./store.t
  * `tokenEnv` names the variable that holds a token to use instead of the stored one, such as `ACME_TOKEN`.
  * `identify`, for a CLI that signs in as several Accounts of one server, says which Account a token just issued signs in as; without it, a server keeps one Token Set.
  * `tokenStore` is where refresh tokens are kept unless the Operator sets `AGENTCLI_TOKEN_STORE`: `credential-store`, the OS credential store, by default, or `file`, `tokens.json` in the config folder.
+ * `scopeHint` writes the hint of `SCOPE_NOT_GRANTED` from the scope-tokens the sign-in lacks, for a CLI whose `login` asks for a scope something else picks, such as a variable.
  */
 export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly env: E;
@@ -50,6 +53,7 @@ export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly tokenEnv: string;
   readonly identify?: Identify<EnvOf<E>> | undefined;
   readonly tokenStore?: TokenStoreKind | undefined;
+  readonly scopeHint?: ((missing: string[]) => string) | undefined;
 }
 
 export type { Auth } from "./auth.ts";
@@ -58,7 +62,8 @@ export interface OAuth<V = unknown> {
   readonly login: Command;
   readonly logout: Command;
   readonly status: Command;
-  readonly auth: Resource<Auth<V>, StoreEnv & V, AuthErrors, { account?: string | undefined }>;
+  readonly auth: Resource<Auth<V>, StoreEnv & V, AuthErrors, { account?: string | undefined }> &
+    Requiring<ScopeRequirement>;
 }
 
 const variableIn = (env: object, name: string): string | undefined => {
@@ -174,6 +179,7 @@ export function oauth<E extends z.ZodObject, F, T>({
   tokenEnv,
   identify,
   tokenStore = "credential-store",
+  scopeHint,
 }: OAuthOptions<E, F, T>): OAuth<EnvOf<E>> {
   const owned = [...Object.keys(ConfigDirEnv.shape), TOKEN_STORE_ENV, tokenEnv].filter((name) =>
     Object.hasOwn(env.shape, name),
@@ -258,6 +264,7 @@ export function oauth<E extends z.ZodObject, F, T>({
 
   const auth = defineResource({
     input: accounts ? AccountFlag : z.object({}),
+    requires: ScopeRequirement,
     uses: { server, envToken },
     errors: authErrors,
     create: async (ctx): Promise<Auth<EnvOf<E>>> => {
@@ -327,7 +334,7 @@ export function oauth<E extends z.ZodObject, F, T>({
       };
       const account = await accountNow();
       const as = account === undefined ? "" : ` as ${account.key}`;
-      const tokens = await storedAuth({
+      const { tokens, scope } = await storedAuth({
         at: picked.store,
         account,
         grant: picked.grant,
@@ -366,6 +373,26 @@ export function oauth<E extends z.ZodObject, F, T>({
           busy,
         },
       });
+      const needed = ctx.requires?.scope ?? [];
+      const granted = scope === undefined ? undefined : scopeTokens(scope);
+      const missing = granted === undefined ? [] : missingScope(needed, granted);
+      if (granted !== undefined && missing.length > 0) {
+        throw ctx.fail(
+          "SCOPE_NOT_GRANTED",
+          `The sign-in to ${picked.origin}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
+          {
+            hint:
+              scopeHint?.(missing) ??
+              `Run: ${ctx.commandLine(login, {})}, and approve the scope ${missing.join(" ")}.`,
+            details: {
+              needed,
+              missing,
+              granted,
+              ...(account === undefined ? {} : { account: account.key }),
+            },
+          },
+        );
+      }
       return {
         ...tokens,
         env: picked.env,

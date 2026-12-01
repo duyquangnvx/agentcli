@@ -4,6 +4,11 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- A command states a Requirement on a Resource it uses, directly or through another Resource, with `requires: [resource.requiring(value)]`, and the Resource reads it in `create` as `ctx.requires`. `defineResource()` takes `requires`, a Zod object whose fields are strings or arrays of strings, for what a command may ask of it. Help shows each field under the description as `Needs <field>: <values>`, and `--schema` publishes them as the command's `requires`. `checkConformance` fails `schema` on a `requires` of any other shape. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md#what-a-resource-declares).
+- `auth` takes a scope Requirement, `auth.requiring({ scope: ["repo"] })`, and checks it before `run` or `plan`, after any refresh: a stored sign-in not granted every token fails `SCOPE_NOT_GRANTED` (exit 5) with `details.needed`, `details.missing`, `details.granted` and, with `identify`, `details.account`, so a dry run reports it too. `oauth({ scopeHint })` writes its hint. A token from `tokenEnv`, and a sign-in stored with no scope, run unchecked. `SCOPE_NOT_GRANTED` joins the errors of every command that uses `auth`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#the-scope-a-command-needs).
+
 ## v0.11.0 (2026-12-01)
 
 ### Changed
