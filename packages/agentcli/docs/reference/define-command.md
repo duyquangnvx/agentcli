@@ -53,6 +53,7 @@ Piped, `acme greet Ada --loud` prints `{"greeting":"HELLO, ADA!"}` and exits 0. 
 - **`examples`**: optional, and recommended. Each is `{ description?, input }`, with `input` typed against the schema. `createCli` checks that every example renders to a Command Line that parses back to the same input. Help and `--schema` show each one as a call; a destructive command's examples are shown as `--dry-run` calls.
 - **`render(data)`**: text for a person on a terminal. Piped output is always JSON. `--fields` turns `render` off.
 - **`env`**, **`errors`**, **`uses`**: see [Environment](#environment), [Errors](#errors) and [defineResource](define-resource.md).
+- **`requires`**: what the command asks of the Resources it uses, each made by a Resource's `requiring`, such as the OAuth scope its call needs; see [defineResource](define-resource.md#what-a-resource-declares).
 
 ### How flags parse
 

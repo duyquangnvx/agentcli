@@ -23,6 +23,7 @@ An agent waiting on a prompt hangs until timeout, which is the worst failure mod
 - When stdin is not a TTY, never prompt. If a required value is missing, exit non-zero immediately and name the missing flag.
 - A confirmation is a flag that names its target, never a prompt: `tool db drop users --confirm users`.
 - Auth must work headlessly: token via env var or file, not only a browser OAuth flow.
+- A command that needs a permission, such as an OAuth scope, says so in its help and schema, and checks the stored sign-in holds it before calling the API, so the agent learns it lacks one without spending the call.
 
 ## 2. stdout is data, stderr is everything else
 

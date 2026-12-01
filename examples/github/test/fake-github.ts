@@ -1,5 +1,21 @@
+import type { Clock } from "@duyquangnvx/agentcli";
+
 const DEVICE_CODE_URL = "https://github.com/login/device/code";
 const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+export const EPOCH_MS = 1_800_000_000_000;
+
+/** A clock whose sleeps pass at once. */
+export const fakeClock = () => {
+  let now = EPOCH_MS;
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+  return { clock, pass: (ms: number) => (now += ms) };
+};
+
 export const VERIFICATION_URI = "https://github.com/login/device";
 const API_URL = "https://api.github.com";
 const USER_URL = `${API_URL}/user`;
@@ -60,7 +76,7 @@ const NOT_FOUND = 404;
  * A fake of GitHub's device flow and `GET /user`, as GitHub documents them: every OAuth error comes with 200,
  * user tokens expire after 8 hours, and each refresh rotates both tokens. Tokens are numbered from 1 in the order issued.
  */
-export function fakeGitHub() {
+export function fakeGitHub({ scope = "" }: { readonly scope?: string } = {}) {
   const requests: SentRequest[] = [];
   const script: PollError[] = [];
   const valid = new Set<string>([PERSONAL_ACCESS_TOKEN]);
@@ -86,7 +102,7 @@ export function fakeGitHub() {
       refresh_token: refreshTokenOf(issued),
       refresh_token_expires_in: REFRESH_TOKEN_EXPIRES_S,
       token_type: "bearer",
-      scope: "",
+      scope,
     });
   };
 

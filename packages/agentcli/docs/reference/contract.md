@@ -55,7 +55,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 - A call is the CLI's name, the command path (`acme deploy status`), then the command's flags and positionals, in any order, except that a positional does not come right after an array flag's value.
 - The global flags are `--help`, `--schema`, `--json`, `--input`, `--fields`, `--dry-run` and `--version`.
 - `--help` on the root, a group or a command prints help. `help <command>` reads as `<command> --help`.
-- `--schema` prints JSON Schema for the input and output of the CLI or of one command, along with env, Error Codes, effect, Target, examples and the docs folder. A schema there that holds a `$ref` carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words joined by :>:<input|output|env>` with each part percent-encoded, so its `#` references resolve within it; see [ADR 0034](../../../../docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
+- `--schema` prints JSON Schema for the input and output of the CLI or of one command, along with env, Error Codes, effect, Target, what the command requires of the Resources it uses, examples and the docs folder. A schema there that holds a `$ref` carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words joined by :>:<input|output|env>` with each part percent-encoded, so its `#` references resolve within it; see [ADR 0034](../../../../docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
 - `--input <json|@file|->` gives the whole input as JSON, and flags override its fields. `--input -` reads piped stdin and fails as `STDIN_IS_TTY` on a terminal.
 - `--fields a,b.c` keeps only those dot-paths of the result. Arrays are projected item by item. A path the output schema rules out fails as `UNKNOWN_FIELD` before the command runs.
 - `--dry-run` runs only `plan` on a write or destructive command. On a read command it fails as `DRY_RUN_UNSUPPORTED`.
@@ -101,6 +101,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `NOT_A_FILE` | 2 | framework | The given path is a directory or another non-file. |
 | `FILE_ACCESS_DENIED` | 5 | framework | The file exists but cannot be read. |
 | `AUTH_REQUIRED` | 5 | `auth` | No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in. |
+| `SCOPE_NOT_GRANTED` | 5 | `auth` | The stored sign-in was not granted a scope the command needs, so the call was not sent; details.needed lists what the command needs, details.missing what the sign-in lacks and details.granted what it holds, and the hint is how to sign in with them. |
 | `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
 | `TOKEN_STORE_UNREADABLE` | 1 | `auth`, `login`, `logout`, `status` | A file in the CLI's token store cannot be read or is damaged; the hint is the call that clears it. |
 | `TOKEN_STORE_BUSY` | 4 | `auth`, `login`, `logout`, `status` | Another call held the token store's lock past the wait, kept replacing or holding a store file it read, or the wait was cancelled; re-running the same call is safe. |

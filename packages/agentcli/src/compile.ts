@@ -17,7 +17,9 @@ import type {
 import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
+import { statedRequirements } from "./requirement.ts";
 import {
   type DisposeContext,
   type Effect,
@@ -166,7 +168,8 @@ export interface CompiledResource {
   readonly env: z.ZodObject | undefined;
   readonly input: z.ZodObject | undefined;
   readonly uses: readonly Used[];
-  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues, EnvValues>) => unknown;
+  readonly requires: RequirementFields | undefined;
+  readonly create: (ctx: ResourceContext<ErrorCodes, EnvValues, EnvValues, unknown>) => unknown;
   readonly dispose: ((value: unknown, ctx: DisposeContext) => unknown) | undefined;
 }
 
@@ -197,6 +200,7 @@ export interface Compiled {
   readonly reaches: readonly Used[];
   /** Every resource it uses, transitively, once each, in the order they are created. */
   readonly resources: readonly CompiledResource[];
+  readonly requires: RequirementFields;
   readonly examples?: readonly Example<z.ZodObject>[];
   /** What the data is checked against, when the command declares it. */
   readonly output: z.ZodType | undefined;
@@ -412,7 +416,7 @@ function inputFields(
 }
 
 function resourceInput(
-  resources: readonly CompiledResource[],
+  resources: readonly JoinedResource[],
   input: z.ZodObject,
 ): { readonly shape: z.ZodRawShape; readonly issues: readonly string[] } {
   const owners = new Map<string, string[]>();
@@ -504,14 +508,16 @@ function usedOf(uses: Uses | undefined, at: string): { used: Used[]; issues: str
   };
 }
 
+type JoinedResource = Omit<CompiledResource, "requires">;
+
 interface Joined {
-  readonly resources: readonly CompiledResource[];
+  readonly resources: readonly JoinedResource[];
   readonly issues: readonly string[];
 }
 
 /** Every resource `used` needs, transitively, each after the ones it uses and once each. */
 function joinResources(used: readonly Used[]): Joined {
-  const resources: CompiledResource[] = [];
+  const resources: JoinedResource[] = [];
   const issues: string[] = [];
   const visit = (each: readonly Used[], prefix: string): void => {
     for (const [key, resource] of each) {
@@ -604,11 +610,13 @@ function compile(
       declaredBy(resource.errors, `resource "${name}"`),
     ),
   ]);
+  const stated = statedRequirements(definition.requires, joined.resources);
   const issues = [
     ...definitionIssues(definition, job, statusOf),
     ...direct.issues,
     ...joined.issues,
     ...errorIssues,
+    ...stated.issues,
   ];
   if (issues.length) return { ok: false, issues };
   const { shape, input: ownInput } = shapeOf(definition, job, status);
@@ -638,7 +646,11 @@ function compile(
       ownEnv,
       uses: direct.used,
       reaches,
-      resources: joined.resources,
+      resources: joined.resources.map((resource) => ({
+        ...resource,
+        requires: stated.byResource.get(resource.resource),
+      })),
+      requires: stated.fields,
       examples: definition.examples,
       output,
       selectable: output ? selectableOf(toJsonSchema(output, "output")) : ANY_FIELD,

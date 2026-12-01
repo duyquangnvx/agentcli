@@ -234,6 +234,7 @@ export async function inScope(
             ),
           ),
           effect: options.effect,
+          requires: resource.requires,
           [SURROUNDINGS]: options.surroundings,
         }),
       );

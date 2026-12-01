@@ -75,10 +75,18 @@ const remove = defineCommand({
   apply: (planned) => planned,
 });
 
+const upload = defineCommand({
+  description: "Upload a video as an Account.",
+  input: z.object({}),
+  uses: { auth },
+  requires: [auth.requiring({ scope: ["upload"] })],
+  run: (_input, ctx) => ({ account: ctx.auth.account?.key }),
+});
+
 export const accountsCli: Cli = createCli({
   name: "acme",
   version: "1.0.0",
-  commands: { auth: { login, logout, status }, read, write, remove },
+  commands: { auth: { login, logout, status }, read, write, remove, upload },
 });
 
 export const ALICE: Account = { key: "UCalice", label: "Alice's Channel" };

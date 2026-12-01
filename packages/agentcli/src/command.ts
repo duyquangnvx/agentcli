@@ -15,6 +15,7 @@ import type {
   NotReserved,
   NoUses,
   UsedValues,
+  Requirement,
   Uses,
 } from "./resource.ts";
 
@@ -181,6 +182,7 @@ interface BaseDef<
   readonly env?: E;
   /** The resources the command needs, each put on its ctx under its key. */
   readonly uses?: U & NotReserved<U>;
+  readonly requires?: readonly Requirement[];
   readonly examples?: readonly Example<X>[];
   /** Text shown to a person on a TTY. Piped output is always JSON. */
   render?(data: z.output<O>): string;

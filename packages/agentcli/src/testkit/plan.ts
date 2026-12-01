@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { jsonOrUndefined } from "../internal/json.ts";
+import { RequirementFields } from "../internal/requirement-fields.ts";
 import { CONFIRM, carriesConfirm, carriesDryRun, DRY_RUN, withFlags } from "./argv-flags.ts";
 import { CALL_DEADLINE_MS } from "./call.ts";
 import type { CheckId, Failure } from "./findings.ts";
@@ -20,6 +21,7 @@ export interface PublishedCommand {
   readonly job?: { readonly resume: string } | undefined;
   readonly errors?: PublishedErrors | undefined;
   readonly examples?: readonly PublishedExample[] | undefined;
+  readonly requires?: unknown;
 }
 
 export interface CliSchema {
@@ -38,7 +40,20 @@ const PublishedCommand = z.object({
   job: z.object({ resume: z.string() }).optional(),
   errors: PublishedErrors.optional(),
   examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })).optional(),
+  requires: z.unknown().optional(),
 });
+
+const requiresProblems = (commands: readonly PublishedCommand[]): Failure[] =>
+  commands
+    .filter(
+      ({ requires }) => requires !== undefined && !RequirementFields.safeParse(requires).success,
+    )
+    .map(({ command, requires }) => ({
+      check: "schema",
+      argv: ["--schema"],
+      expected: `${command}'s requires as an object whose fields are strings or lists of strings`,
+      actual: JSON.stringify(requires),
+    }));
 
 const CliSchema: z.ZodType<CliSchema> = z.object({
   globalFlags: z.record(z.string(), z.unknown()).optional(),
@@ -130,6 +145,7 @@ export function plan(schema: CliSchema, skip: ReadonlySet<string>): Plan {
       };
     }),
     problems: [
+      ...requiresProblems(schema.commands),
       ...authored
         .filter((a) => a.runs !== a.command.command)
         .map(({ command, argv, line, runs }): Failure => ({

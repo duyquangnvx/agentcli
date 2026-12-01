@@ -4,6 +4,7 @@ import type { CommandLineInput, Command } from "./command.ts";
 import type { EnvOrigin } from "./env.ts";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Clock } from "./job.ts";
 import type { CliInfo } from "./package.ts";
@@ -48,17 +49,42 @@ export type NotReserved<U extends Uses> = string extends keyof U
 /** What a command does, as its `effect` declares it. */
 export type Effect = "read" | "write" | "destructive";
 
+/** What a command may ask of a Resource: an object whose fields each hold a string or a list of strings, so help and `--schema` can show it. */
+export type RequiresSchema = z.ZodObject<
+  Readonly<Record<string, z.ZodType<RequirementFields[string]>>>
+>;
+
+export type NoRequires = undefined;
+
+/** What a command asks of a Resource it uses, made by the Resource's `requiring`. */
+export interface Requirement {
+  readonly kind: "requirement";
+  readonly resource: Resource;
+  readonly value: unknown;
+}
+
+/** The `requiring` a Resource that declares `requires` has. */
+export type Requiring<Q extends RequiresSchema | NoRequires> = Q extends RequiresSchema
+  ? { requiring(value: z.input<Q>): Requirement }
+  : unknown;
+
+type RequirementOf<Q extends RequiresSchema | NoRequires> = Q extends RequiresSchema
+  ? z.output<Q>
+  : never;
+
 /** What `create` gets besides the resources it uses. */
 export interface ResourceContext<
   R extends ErrorCodes = NoErrors,
   V = EnvOf<NoEnv>,
   N = EnvOf<NoEnv>,
+  Q = never,
 > {
   /** The variables the resource declares in `env`, parsed. */
   readonly env: V;
   envFrom(name: string): EnvOrigin | undefined;
   readonly input: N;
   readonly effect: Effect;
+  readonly requires: Q | undefined;
   /** Progress and diagnostics. Goes to stderr, never into the result. */
   log(message: string): void;
   /** `ctx.fetch`; read-only while the command's `plan` runs. */
@@ -94,13 +120,15 @@ export interface Resource<
   readonly kind: "resource";
   readonly env?: z.ZodObject | undefined;
   readonly input?: z.ZodObject | undefined;
+  readonly requires?: z.ZodObject | undefined;
   readonly errors?: ErrorCodes | undefined;
   readonly uses?: Uses | undefined;
   create(
     ctx: ResourceContext<
       ErrorCodes,
       Readonly<Record<string, unknown>>,
-      Readonly<Record<string, unknown>>
+      Readonly<Record<string, unknown>>,
+      unknown
     >,
   ): unknown;
   dispose?(value: T, ctx: DisposeContext): unknown;
@@ -154,16 +182,20 @@ export interface ResourceDef<
   E extends z.ZodObject,
   U extends Uses,
   N extends z.ZodObject = NoEnv,
+  Q extends RequiresSchema | NoRequires = NoRequires,
 > {
   /** The environment variables `create` reads, joined into every command that uses the resource. */
   readonly env?: E;
   readonly input?: N;
+  readonly requires?: Q;
   /** The Error Codes the resource fails with, joined into every command that uses it. */
   readonly errors?: R;
   /** Other resources `create` needs, by the field each takes on its ctx. */
   readonly uses?: U & NotReserved<U>;
   /** Builds the value, once per call, before the command runs. */
-  create(ctx: ResourceContext<R, EnvOf<E>, EnvOf<N>> & UsedValues<U>): T | Promise<T>;
+  create(
+    ctx: ResourceContext<R, EnvOf<E>, EnvOf<N>, RequirementOf<Q>> & UsedValues<U>,
+  ): T | Promise<T>;
   /** Releases the value after the command ends, however it ended. */
   dispose?(value: T, ctx: DisposeContext): void | Promise<void>;
 }
@@ -174,13 +206,21 @@ export function defineResource<
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
   N extends z.ZodObject = NoEnv,
+  Q extends RequiresSchema | NoRequires = NoRequires,
 >(
-  def: ResourceDef<T, R, E, U, N>,
-): Resource<T, EnvOf<E> & EnvOfUses<U>, R & ErrorsOfUses<U>, InputOf<N> & InputOfUses<U>>;
+  def: ResourceDef<T, R, E, U, N, Q>,
+): Resource<T, EnvOf<E> & EnvOfUses<U>, R & ErrorsOfUses<U>, InputOf<N> & InputOfUses<U>> &
+  Requiring<Q>;
 export function defineResource(
-  def: ResourceDef<unknown, ErrorCodes, z.ZodObject, Uses, z.ZodObject>,
+  def: ResourceDef<unknown, ErrorCodes, z.ZodObject, Uses, z.ZodObject, RequiresSchema>,
 ): Resource {
-  return { ...def, kind: "resource" };
+  if (def.requires === undefined) return { ...def, kind: "resource" };
+  const resource: Resource & { requiring(value: unknown): Requirement } = {
+    ...def,
+    kind: "resource",
+    requiring: (value) => ({ kind: "requirement", resource, value }),
+  };
+  return resource;
 }
 
 /** A resource swapped for a value in a test: neither `create` nor `dispose` runs. */

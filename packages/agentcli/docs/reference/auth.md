@@ -77,6 +77,7 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 - **`tokenEnv`**: the variable that holds a token to use instead of the stored one, such as a personal access token in CI. It is declared on `auth` and `status`, so help lists it. A token set only in the env file belongs to the server the env file picks: when the environment sets one of `env`'s variables to a value other than the env file's, auth ignores that token, uses the store, and adds to the hint of every `AUTH_REQUIRED`, and of `ACCOUNT_NOT_FOUND` with [`identify`](#several-accounts), that the token was ignored and why. A token set in the environment is always used.
 - **`identify`**: optional, for a CLI that signs in as [several Accounts](#several-accounts) of one server. Without it, a server keeps one sign-in.
 - **`tokenStore`**: optional, [where refresh tokens are kept](#where-refresh-tokens-are-kept): `"credential-store"`, the OS credential store, by default, or `"file"`, the config folder.
+- **`scopeHint`**: optional, `(missing: string[]) => string`, the hint of [`SCOPE_NOT_GRANTED`](#the-scope-a-command-needs) from the scope-tokens the sign-in lacks, for a CLI whose `login` asks for a scope something else picks, such as a variable.
 
 ## `rfc8628(options)`
 
@@ -214,7 +215,27 @@ Put `uses: { auth }` on each command that calls the API. Then `ctx.auth.env` hol
 - **`token()`** returns an access token to send. A stored token is refreshed with its refresh token, under the store's lock, when it is within 60 s of expiry. A token that lives for less than 2 minutes is refreshed halfway through its life instead. During `plan`, which may only read, `token()` returns the stored token as it is.
 - **`rejected(token)`** returns the error to throw when the API answered 401 to that token. If a refresh then stores a fresh token, the error is `TOKEN_REJECTED` (exit 4, retryable), and re-running the same call works. Otherwise it is `AUTH_REQUIRED` (exit 5), with the hint to run `login`. A token from `tokenEnv` always gives `AUTH_REQUIRED`, with a hint to fix the variable.
 
-Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS`, `ACCOUNT_NOT_FOUND` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
+Handle 403, rate limits and other statuses yourself with your own Error Codes. `auth` adds `AUTH_REQUIRED`, `SCOPE_NOT_GRANTED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS`, `ACCOUNT_NOT_FOUND` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
+
+## The scope a command needs
+
+A command states the scope-tokens its call needs with `auth.requiring`, whether it uses `auth` directly or through another Resource, such as an API client:
+
+```ts
+export const upload = defineCommand({
+  description: "Upload a video.",
+  input: z.object({}),
+  uses: { youtube },
+  requires: [signIn.auth.requiring({ scope: ["https://www.googleapis.com/auth/youtube.upload"] })],
+  run: async (_input, ctx) => ctx.youtube.upload(),
+});
+```
+
+Help shows `Needs scope: <tokens>` under the description, and `--schema` publishes `"requires":{"scope":[...]}`, so an agent reads what the command needs before it calls. An empty list, a token named twice, or one outside RFC 6749 §3.3's grammar is a `createCli` issue.
+
+`auth` checks it as it is made, before `run` or `plan`, so a `--dry-run` reports it too: after picking the token, failing `AUTH_REQUIRED` and the `ACCOUNT_*` codes as above, and refreshing when due, since a refresh may narrow the scope. Every required token must be among the granted scope's space-separated tokens, compared exactly: no token implies another, and nothing is split on commas. A missing one fails `SCOPE_NOT_GRANTED` (exit 5) with `details.needed`, every token the command requires, `details.missing`, `details.granted`, the granted scope's tokens, and, with [`identify`](#several-accounts), `details.account`. Its hint is `Run: <cli> auth login, and approve the scope <missing tokens>.`, or what `scopeHint` returns.
+
+A token from `tokenEnv`, and a sign-in whose provider sent no scope, which RFC 6749 §5.1 allows when it granted what was asked, run unchecked: the API still refuses a call the token cannot make. A refresh inside `token()` later in the call is not checked again; the next call fails in `create`.
 
 ## `status` and `logout`
 
