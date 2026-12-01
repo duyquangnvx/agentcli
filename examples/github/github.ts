@@ -25,7 +25,7 @@ const signIn = oauth({
 
 export const { login, logout, status } = signIn;
 
-export const API_URL = "https://api.github.com";
+const API_URL = "https://api.github.com";
 export const githubPath = pathOn(API_URL).describe(
   "A path on GitHub's REST API, starting with /, such as /repos/octocat/hello/issues",
 );
