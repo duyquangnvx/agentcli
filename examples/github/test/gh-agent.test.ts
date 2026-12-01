@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { Clock } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
+import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../cli.ts";
@@ -217,18 +218,98 @@ test("a 403 with x-ratelimit-remaining 0 is a rate limit: retryable, exit 4, ret
   expect(r.error?.hint).toBe(`Re-run the same command after ${retryAt}.`);
 });
 
-test("a 429 with x-ratelimit-remaining 0 is retryable, exit 4, as the 403 one is", async () => {
-  const setup = await setUp();
-  await signIn(setup);
-  setup.github.answerUser(rateLimited(429));
-  const r = await setup.run(["whoami"]);
-  expect([r.exitCode, r.error?.retryable]).toEqual([4, true]);
-});
+test.each([429, 503])(
+  "a %i fails UNAVAILABLE, retryable, exit 4, retrying after its Retry-After",
+  async (status) => {
+    const setup = await setUp();
+    await signIn(setup);
+    setup.github.answerUser({
+      status,
+      headers: { "retry-after": "Thu, 01 Jan 2032 00:00:00 GMT" },
+    });
+    const r = await setup.run(["whoami"]);
+    expect([r.exitCode, r.error?.code, r.error?.retryable, r.error?.details]).toEqual([
+      4,
+      "UNAVAILABLE",
+      true,
+      { retryAt: "2032-01-01T00:00:00.000Z" },
+    ]);
+  },
+);
 
-test("any other 403 fails GITHUB_FORBIDDEN, exit 5", async () => {
+test("any other 403 fails FORBIDDEN, exit 5", async () => {
   const setup = await setUp();
   await signIn(setup);
   setup.github.answerUser({ status: 403, headers: { "x-ratelimit-remaining": "4999" } });
   const r = await setup.run(["whoami"]);
-  expect([r.exitCode, r.error?.code]).toEqual([5, "GITHUB_FORBIDDEN"]);
+  expect([r.exitCode, r.error?.code]).toEqual([5, "FORBIDDEN"]);
+});
+
+test("a 404 fails NOT_FOUND, exit 3, naming the request", async () => {
+  const setup = await setUp();
+  await signIn(setup);
+  setup.github.answerUser({ status: 404, headers: {} });
+  const r = await setup.run(["whoami"]);
+  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+    3,
+    "NOT_FOUND",
+    "GitHub answered GET /user with 404.",
+  ]);
+});
+
+test.each([409, 422])("a %i fails REJECTED, exit 1", async (status) => {
+  const setup = await setUp();
+  await signIn(setup);
+  setup.github.answerUser({ status, headers: {} });
+  const r = await setup.run(["whoami"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "REJECTED"]);
+});
+
+test("a 500 to a GET fails UNAVAILABLE, retryable, exit 4", async () => {
+  const setup = await setUp();
+  await signIn(setup);
+  setup.github.answerUser({ status: 500, headers: {} });
+  const r = await setup.run(["whoami"]);
+  expect([r.exitCode, r.error?.code, r.error?.retryable]).toEqual([4, "UNAVAILABLE", true]);
+});
+
+test("a 200 whose body is not JSON fails INVALID, exit 1", async () => {
+  const setup = await setUp();
+  await signIn(setup);
+  setup.github.answerUser({ status: 200, headers: {}, body: "<html>secret-page</html>" });
+  const r = await setup.run(["whoami"]);
+  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+    1,
+    "INVALID",
+    "GitHub answered GET /user with a body the CLI cannot use.",
+  ]);
+});
+
+test("a 200 whose JSON the output schema rejects fails INVALID, exit 1", async () => {
+  const setup = await setUp();
+  await signIn(setup);
+  setup.github.answerUser({ status: 200, headers: {}, body: JSON.stringify({ login: 1 }) });
+  const r = await setup.run(["whoami"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "INVALID"]);
+});
+
+test("whoami's schema publishes the GitHub API's Error Codes with their exit codes", async () => {
+  const { run } = await setUp();
+  const r = await run(["whoami", "--schema"]);
+  const { errors } = z
+    .object({ errors: z.record(z.string(), z.object({ exitCode: z.number() })) })
+    .parse(r.data);
+  const exitCodes = Object.fromEntries(
+    ["FORBIDDEN", "NOT_FOUND", "REJECTED", "RATE_LIMITED", "INVALID"].map((code) => [
+      code,
+      errors[code]?.exitCode,
+    ]),
+  );
+  expect(exitCodes).toEqual({
+    FORBIDDEN: 5,
+    NOT_FOUND: 3,
+    REJECTED: 1,
+    RATE_LIMITED: 4,
+    INVALID: 1,
+  });
 });

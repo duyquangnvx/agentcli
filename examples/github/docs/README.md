@@ -8,5 +8,7 @@
 - `LOGIN_DENIED` means the Operator refused at GitHub, and `LOGIN_CANCELLED` that the pending sign-in was cleared or replaced: tell them, and sign in again only if they ask.
 - `gh-agent auth status` says whether it is signed in without calling GitHub. Check it before acting as the Operator.
 - `TOKEN_REJECTED` means GitHub refused the token and a fresh one is stored: run the same call again. `AUTH_REQUIRED` means sign in again with the call its hint names.
+- When GitHub refuses a call, the Error Line's `code` says why: `FORBIDDEN` (403) is a permission the account or the GitHub App lacks, so tell the Operator; `NOT_FOUND` (404) means nothing is at that path or the account cannot see it; `REJECTED` (409 or 422) means GitHub refused the request as it stands, so change it before trying again; `INVALID` means GitHub answered with something gh-agent cannot use.
+- `RATE_LIMITED` means the account's GitHub rate limit is spent, and `UNAVAILABLE` that GitHub could not be reached or turned the call away (429, 5xx). Both are retryable: wait until `details.retryAt` when it is there, then run the same call again.
 - `GITHUB_TOKEN`, when set, is sent instead of the stored sign-in.
 - `gh-agent auth logout` clears the local sign-in.

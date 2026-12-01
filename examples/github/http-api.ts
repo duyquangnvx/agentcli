@@ -1,0 +1,112 @@
+import type { CliError, CliErrorOptions, CtxFetch, ErrorCodes } from "@duyquangnvx/agentcli";
+import type { Auth } from "@duyquangnvx/agentcli/auth";
+import type { z } from "zod";
+
+type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+
+type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
+interface ApiRequest<S extends z.ZodType> {
+  readonly method: Method;
+  readonly path: `/${string}`;
+  readonly query?: Readonly<Record<string, string>>;
+  readonly body?: Json;
+  readonly output: S;
+}
+
+/** An HTTP API's client: sends a request with the signed-in token and returns the parsed body, or throws a declared Error Code. */
+export interface HttpApi {
+  request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
+}
+
+/** The Error Codes every RFC 9110 status maps to; 429 and 5xx never get here, since `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`. */
+export const HTTP_API_ERRORS = {
+  FORBIDDEN: {
+    exit: "permission",
+    description: "The API refused the call (403), such as for a permission the account lacks.",
+  },
+  NOT_FOUND: {
+    exit: "notFound",
+    description: "The API has nothing at that path (404), or hides it from this account.",
+  },
+  REJECTED: {
+    exit: "failure",
+    description:
+      "The API refused the request as it stands (409 or 422): it conflicts with the current state or fails the API's validation.",
+  },
+  INVALID: {
+    exit: "failure",
+    description:
+      "The API answered with a status or body the CLI cannot use, such as a body that is not JSON.",
+  },
+} as const satisfies ErrorCodes;
+
+type HttpApiCode = keyof typeof HTTP_API_ERRORS;
+
+/** The failure an API's own quirk makes of an answer, or nothing when the shared table applies. */
+export type Quirk = (response: Response) => CliError | undefined;
+
+export interface HttpApiOptions {
+  readonly apiName: string;
+  readonly baseUrl: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly fetch: CtxFetch;
+  readonly tokens: Pick<Auth, "token" | "rejected">;
+  readonly fail: (code: HttpApiCode, message: string, options?: CliErrorOptions) => CliError;
+  readonly quirk?: Quirk;
+}
+
+const UNAUTHORIZED = 401;
+const BY_STATUS: Readonly<Record<number, HttpApiCode>> = {
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  409: "REJECTED",
+  422: "REJECTED",
+};
+
+const notJson = (error: unknown): { readonly ok: false } => {
+  if (error instanceof SyntaxError) return { ok: false };
+  throw error;
+};
+
+const readJson = async (
+  response: Response,
+): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> =>
+  response
+    .json()
+    .then((value: unknown) => ({ ok: true as const, value }))
+    .catch(notJson);
+
+export function httpApi(options: HttpApiOptions): HttpApi {
+  const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
+  return {
+    async request({ method, path, query, body, output }) {
+      const url = new URL(path, baseUrl);
+      for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
+      const sent = `${method} ${path}`;
+      const token = await tokens.token();
+      const response = await fetch(url, {
+        method,
+        headers: {
+          ...headers,
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      if (response.status === UNAUTHORIZED) throw await tokens.rejected(token);
+      const quirky = quirk?.(response);
+      if (quirky) throw quirky;
+      const answered = `${apiName} answered ${sent} with ${response.status}.`;
+      const code = BY_STATUS[response.status];
+      if (code) throw fail(code, answered);
+      if (!response.ok) throw fail("INVALID", answered);
+      const json = await readJson(response);
+      const parsed = json.ok ? output.safeParse(json.value) : undefined;
+      if (!parsed?.success) {
+        throw fail("INVALID", `${apiName} answered ${sent} with a body the CLI cannot use.`);
+      }
+      return parsed.data;
+    },
+  };
+}

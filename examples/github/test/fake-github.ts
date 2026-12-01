@@ -34,10 +34,11 @@ export const DEVICE_CODE = "3584d83530557fdd1f46af8289938c8ef79f9dc5";
 /** One scripted answer to a poll, which GitHub sends with 200. */
 export type PollError = "authorization_pending" | "slow_down" | "access_denied" | "expired_token";
 
-/** One scripted answer to `GET /user`: a status and the headers GitHub sends with it. */
+/** One scripted answer to `GET /user`: a status, the headers GitHub sends with it, and a body, JSON unless given. */
 export interface UserAnswer {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
+  readonly body?: string;
 }
 
 interface SentRequest {
@@ -45,6 +46,7 @@ interface SentRequest {
   readonly method: string;
   readonly headers: Headers;
   readonly body: Readonly<Record<string, string>>;
+  readonly text: string | undefined;
 }
 
 const json = (status: number, body: unknown): Response =>
@@ -135,7 +137,8 @@ export function fakeGitHub() {
   const user = (headers: Headers): Response => {
     const scripted = userScript.shift();
     if (scripted !== undefined) {
-      return new Response(JSON.stringify({ message: "secret-message" }), scripted);
+      const { body = JSON.stringify({ message: "secret-message" }), ...init } = scripted;
+      return new Response(body, init);
     }
     const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
     if (bearer === undefined || !valid.has(bearer)) {
@@ -153,7 +156,8 @@ export function fakeGitHub() {
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
     const body = Object.fromEntries(formOf(init?.body));
-    requests.push({ url, method, headers, body });
+    const text = typeof init?.body === "string" ? init.body : undefined;
+    requests.push({ url, method, headers, body, text });
     if (url === USER_URL && method === "GET") return user(headers);
     if (method !== "POST") return new Response("not found", { status: NOT_FOUND });
     if (url === DEVICE_CODE_URL) return device();
