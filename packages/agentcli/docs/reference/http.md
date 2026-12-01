@@ -9,7 +9,7 @@ related: [define-resource, auth, contract]
 
 # http
 
-`httpApi(options)` from `@duyquangnvx/agentcli/http` makes an **API Client**: what a CLI calls the JSON API it wraps through. `request` sends a GET to a path on the API with the CLI's credentials and returns the body parsed by an output schema, or fails with an Error Code from `HTTP_ERRORS`. It is a factory, not a Resource: wrap it in your own `defineResource`, which owns `uses`, any codes of your own and where the base URL comes from. This page assumes the [setup](../index.md#install).
+`httpApi(options)` from `@duyquangnvx/agentcli/http` makes an **API Client**: what a CLI calls the JSON API it wraps through. `request` sends a GET, or a write with a JSON body, to a path on the API with the CLI's credentials and returns the body parsed by an output schema, or fails with an Error Code from `HTTP_ERRORS`. It is a factory, not a Resource: wrap it in your own `defineResource`, which owns `uses`, any codes of your own and where the base URL comes from. This page assumes the [setup](../index.md#install).
 
 ```ts
 // acme.ts
@@ -76,7 +76,11 @@ export const projectShow = defineCommand({
 
 ## A request
 
-`request({ path, query?, output })` sends a GET and returns the body parsed by `output`, or `null` when the body is empty.
+`request({ method?, path, query?, body?, idempotent?, output })` sends `method` and returns the body parsed by `output`, or `null` when the body is empty, as for a 204.
+
+- **`method`** is `GET`, the default, `POST`, `PATCH`, `PUT` or `DELETE`.
+- **`body`** is any JSON value, sent as JSON with `content-type: application/json`. A GET takes none, and without `body` nothing is sent and no `content-type` either, as for a `PUT` an API takes bare.
+- **`idempotent`** says whether the request may be re-sent when its answer is lost, such as to a dropped connection or a 502. It defaults by method: `POST` and `PATCH` are not, the others are. A request that is not fails `UNANSWERED` (exit 1), whose hint says to check before re-running, and one that is fails `UNAVAILABLE` (exit 4, retryable), as `ctx.fetch` does ([ADR 0004](../../../../docs/adr/0004-the-rerun-is-the-retry.md)). Mark a `POST` the API makes idempotent, such as one with an idempotency key, `idempotent: true`.
 
 - **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent, so the credentials never reach another host or another API on the same one.
 - **`query`** values are `string`, `number`, `boolean`, an array of those, or `undefined`. An array repeats its key (`{ tag: ["a", "b"] }` sends `tag=a&tag=b`, OpenAPI's `form` style with `explode: true`), and `undefined` leaves the key out. They are appended after any query the path holds.
@@ -121,4 +125,4 @@ export const apiGet = defineCommand({
 });
 ```
 
-`examples/github` in the repository shows one, `gh-agent api get`, with a `--query` flag.
+`examples/github` in the repository shows them: `gh-agent api get`, with a `--query` flag, and `api post|patch|put|delete`, which send a JSON body and name the path as their Target, so a Dry Run shows the call and `api delete` needs `--confirm`.
