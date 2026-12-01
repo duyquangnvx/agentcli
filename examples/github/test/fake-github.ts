@@ -1,7 +1,8 @@
 const DEVICE_CODE_URL = "https://github.com/login/device/code";
 const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 export const VERIFICATION_URI = "https://github.com/login/device";
-const USER_URL = "https://api.github.com/user";
+const API_URL = "https://api.github.com";
+const USER_URL = `${API_URL}/user`;
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_GRANT = "refresh_token";
 
@@ -41,6 +42,13 @@ export interface UserAnswer {
   readonly body?: string;
 }
 
+/** One scripted answer to an API call other than `GET /user`: a status, its headers and its body, empty unless given. */
+export interface ApiAnswer {
+  readonly status: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: string;
+}
+
 interface SentRequest {
   readonly url: string;
   readonly method: string;
@@ -67,6 +75,7 @@ export function fakeGitHub() {
   // Each refresh token, by the access token issued with it, so a rotation drops both.
   const refreshable = new Map<string, string>();
   const userScript: UserAnswer[] = [];
+  const apiScript: ApiAnswer[] = [];
   let interval = DEVICE_INTERVAL_S;
   let approved = false;
   let used = false;
@@ -134,21 +143,34 @@ export function fakeGitHub() {
       interval,
     });
 
+  const signedIn = (headers: Headers): boolean => {
+    const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
+    return bearer !== undefined && valid.has(bearer);
+  };
+
+  const badCredentials = (): Response =>
+    json(UNAUTHORIZED, {
+      message: "Bad credentials",
+      documentation_url: "https://docs.github.com/rest",
+      status: "401",
+    });
+
   const user = (headers: Headers): Response => {
     const scripted = userScript.shift();
     if (scripted !== undefined) {
       const { body = JSON.stringify({ message: "secret-message" }), ...init } = scripted;
       return new Response(body, init);
     }
-    const bearer = headers.get("authorization")?.replace(/^Bearer /, "");
-    if (bearer === undefined || !valid.has(bearer)) {
-      return json(UNAUTHORIZED, {
-        message: "Bad credentials",
-        documentation_url: "https://docs.github.com/rest",
-        status: "401",
-      });
-    }
+    if (!signedIn(headers)) return badCredentials();
     return json(OK, { ...OCTOCAT, node_id: "MDQ6VXNlcjU4MzIzMQ==", type: "User" });
+  };
+
+  const api = (headers: Headers): Response => {
+    if (!signedIn(headers)) return badCredentials();
+    const scripted = apiScript.shift();
+    if (scripted === undefined) return json(NOT_FOUND, { message: "Not Found" });
+    const { body, ...init } = scripted;
+    return new Response(body, init);
   };
 
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -159,6 +181,7 @@ export function fakeGitHub() {
     const text = typeof init?.body === "string" ? init.body : undefined;
     requests.push({ url, method, headers, body, text });
     if (url === USER_URL && method === "GET") return user(headers);
+    if (url.startsWith(`${API_URL}/`)) return api(headers);
     if (method !== "POST") return new Response("not found", { status: NOT_FOUND });
     if (url === DEVICE_CODE_URL) return device();
     if (url === ACCESS_TOKEN_URL) return token(body);
@@ -171,6 +194,7 @@ export function fakeGitHub() {
     polls: () => requests.filter((r) => r.body.grant_type === DEVICE_GRANT),
     refreshes: () => requests.filter((r) => r.body.grant_type === REFRESH_GRANT),
     userCalls: () => requests.filter((r) => r.url === USER_URL),
+    apiCalls: () => requests.filter((r) => r.url.startsWith(`${API_URL}/`) && r.url !== USER_URL),
     /** The Operator approves the code at github.com/login/device. */
     approve: () => {
       approved = true;
@@ -179,6 +203,7 @@ export function fakeGitHub() {
     answerPolls: (...errors: PollError[]) => script.push(...errors),
     /** Answers the next `GET /user` calls with these, in order. */
     answerUser: (...answers: UserAnswer[]) => userScript.push(...answers),
+    answerApi: (...answers: ApiAnswer[]) => apiScript.push(...answers),
     /** The API answers 401 to this access token from now on, as after the Operator revokes the App. */
     revoke: (accessToken: string) => valid.delete(accessToken),
   };

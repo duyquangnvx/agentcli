@@ -1,10 +1,10 @@
 import type { CliError, CliErrorOptions, CtxFetch, ErrorCodes } from "@duyquangnvx/agentcli";
 import type { Auth } from "@duyquangnvx/agentcli/auth";
-import type { z } from "zod";
+import { z } from "zod";
 
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 interface ApiRequest<S extends z.ZodType> {
   readonly method: Method;
@@ -71,11 +71,25 @@ const notJson = (error: unknown): { readonly ok: false } => {
 
 const readJson = async (
   response: Response,
-): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> =>
-  response
-    .json()
-    .then((value: unknown) => ({ ok: true as const, value }))
-    .catch(notJson);
+): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> => {
+  const text = await response.text();
+  if (text === "") return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    return notJson(error);
+  }
+};
+
+/** A path on the API at `baseUrl`: it starts with `/` and resolves to the API's own origin, so the token goes nowhere else. */
+export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> => {
+  const { origin } = new URL(baseUrl);
+  return z
+    .templateLiteral(["/", z.string()])
+    .refine((path) => new URL(path, baseUrl).origin === origin, {
+      message: `must be a path on ${origin}, starting with a single /`,
+    });
+};
 
 export function httpApi(options: HttpApiOptions): HttpApi {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;

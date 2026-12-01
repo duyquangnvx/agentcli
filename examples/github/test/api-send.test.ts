@@ -1,0 +1,140 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { expect, test } from "vitest";
+
+import { tempDir } from "../../../scripts/temp-dir.ts";
+import { cli } from "../cli.ts";
+import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
+
+const OK = 200;
+const CREATED = 201;
+const NO_CONTENT = 204;
+
+const setUp = () => {
+  const github = fakeGitHub();
+  const run = (argv: readonly string[], options: { readonly stdin?: string } = {}) =>
+    cli.run(argv, {
+      env: { GITHUB_TOKEN: PERSONAL_ACCESS_TOKEN },
+      fetch: github.fetch,
+      ...options,
+    });
+  return { github, run };
+};
+
+test("api post sends the inline JSON body to the path and returns GitHub's answer", async () => {
+  const { github, run } = setUp();
+  github.answerApi({ status: CREATED, body: '{"number":7,"title":"x"}' });
+  const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", '{"title":"x"}']);
+  expect([r.exitCode, r.data]).toEqual([0, { number: 7, title: "x" }]);
+  const [sent] = github.apiCalls();
+  expect([sent?.method, sent?.url, sent?.text]).toEqual([
+    "POST",
+    "https://api.github.com/repos/octocat/hello/issues",
+    '{"title":"x"}',
+  ]);
+});
+
+test("a write GitHub answers with an empty body, such as a 204, returns null", async () => {
+  const { github, run } = setUp();
+  github.answerApi({ status: NO_CONTENT });
+  const r = await run(["api", "put", "/user/starred/octocat/hello", "--data", "{}"]);
+  expect([r.exitCode, r.data]).toEqual([0, null]);
+});
+
+test("--input @file and --input - give the body as data, and the method follows the command", async () => {
+  const { github, run } = setUp();
+  const file = join(await tempDir("gh-agent-api-"), "body.json");
+  await writeFile(file, JSON.stringify({ data: { title: "from a file" } }));
+  github.answerApi({ status: OK, body: "{}" }, { status: OK, body: "{}" });
+  const fromFile = await run([
+    "api",
+    "patch",
+    "/repos/octocat/hello/issues/7",
+    "--input",
+    `@${file}`,
+  ]);
+  const fromStdin = await run(["api", "post", "/repos/octocat/hello/issues", "--input", "-"], {
+    stdin: '{"data":["a","b"]}',
+  });
+  expect([fromFile.exitCode, fromStdin.exitCode]).toEqual([0, 0]);
+  expect(github.apiCalls().map((r) => [r.method, r.text])).toEqual([
+    ["PATCH", '{"title":"from a file"}'],
+    ["POST", '["a","b"]'],
+  ]);
+});
+
+test("--data that is not a JSON object or array is a Usage Error, and nothing is sent", async () => {
+  const { github, run } = setUp();
+  for (const data of ["{title:x}", "plain text", "7"]) {
+    const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", data]);
+    expect([r.exitCode, r.error?.code]).toEqual([2, "INVALID_INPUT"]);
+  }
+  expect(github.requests).toEqual([]);
+});
+
+test("a path that does not start with / or leaves api.github.com is a Usage Error, and nothing is sent", async () => {
+  const { github, run } = setUp();
+  const paths = [
+    "repos/octocat/hello",
+    "https://evil.example/x",
+    "//evil.example/x",
+    "/\\evil.example/x",
+  ];
+  for (const path of paths) {
+    const posted = await run(["api", "post", path, "--data", "{}"]);
+    const deleted = await run(["api", "delete", path, "--confirm", path]);
+    expect([posted.exitCode, posted.error?.code, deleted.exitCode, deleted.error?.code]).toEqual([
+      2,
+      "INVALID_INPUT",
+      2,
+      "INVALID_INPUT",
+    ]);
+  }
+  expect(github.requests).toEqual([]);
+});
+
+test("--dry-run on each command reports the method, path and body and sends nothing", async () => {
+  const { github, run } = setUp();
+  const path = "/repos/octocat/hello/issues/7";
+  const writes = await Promise.all(
+    ["post", "patch", "put"].map((method) =>
+      run(["api", method, path, "--data", '{"state":"closed"}', "--dry-run"]),
+    ),
+  );
+  expect(writes.map((r) => [r.exitCode, r.data])).toEqual(
+    ["POST", "PATCH", "PUT"].map((method) => [0, { method, path, body: { state: "closed" } }]),
+  );
+  expect(writes[0]?.dryRun).toEqual({
+    command: `gh-agent api post ${path} --data '{"state":"closed"}'`,
+  });
+  const deleted = await run(["api", "delete", path, "--dry-run"]);
+  expect([deleted.exitCode, deleted.data]).toEqual([0, { method: "DELETE", path }]);
+  expect(github.requests).toEqual([]);
+});
+
+test("api delete runs only when --confirm repeats its path; the Dry Run hands back that call", async () => {
+  const { github, run } = setUp();
+  const path = "/repos/octocat/hello/labels/bug";
+  const bare = await run(["api", "delete", path]);
+  const other = await run([
+    "api",
+    "delete",
+    path,
+    "--confirm",
+    "/repos/octocat/hello/labels/wontfix",
+  ]);
+  expect([bare.error?.code, other.error?.code]).toEqual([
+    "CONFIRMATION_REQUIRED",
+    "CONFIRMATION_MISMATCH",
+  ]);
+  expect(github.requests).toEqual([]);
+  const preview = await run(["api", "delete", path, "--dry-run"]);
+  expect(preview.dryRun).toEqual({ command: `gh-agent api delete ${path} --confirm ${path}` });
+  github.answerApi({ status: NO_CONTENT });
+  const confirmed = await run(["api", "delete", path, "--confirm", path]);
+  expect([confirmed.exitCode, confirmed.data]).toEqual([0, null]);
+  expect(github.apiCalls().map((r) => [r.method, r.url, r.text])).toEqual([
+    ["DELETE", `https://api.github.com${path}`, undefined],
+  ]);
+});
