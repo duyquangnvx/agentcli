@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.10.2 (2026-12-01)
+
 ### Added
 
 - `rfc8628()` takes `deviceAuthorizationParameters`, added to the body of the device authorization request only, such as a device name a provider shows on the sign-in. Naming `client_id` or `scope` throws, as `rfc8252()` does for `authorizationParameters`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#rfc8628options).
