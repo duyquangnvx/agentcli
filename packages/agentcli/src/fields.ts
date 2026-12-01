@@ -1,6 +1,6 @@
 import { frameworkError } from "./errors.ts";
 import { printable } from "./output.ts";
-import { isSchema, type JsonSchema } from "./schema.ts";
+import { dereferenced, isSchema, type JsonSchema, type RefScope, refScope } from "./schema.ts";
 
 /** The paths `--fields` can name in a result: an open part, such as a record or a loose object, takes any path below it. */
 export type Selectable =
@@ -27,18 +27,27 @@ function merged(a: Selectable, b: Selectable): Selectable {
   return { open: false, fields };
 }
 
-const anyOf = (schemas: readonly JsonSchema[]): Selectable =>
-  schemas.map(selectableOf).reduce(merged, NO_FIELDS);
+const anyOf = (schemas: readonly JsonSchema[], scope: RefScope): Selectable =>
+  schemas.map((schema) => selectableAt(schema, scope)).reduce(merged, NO_FIELDS);
 
 /** What `--fields` can select from data that fits `schema`, read from its output JSON Schema. */
-export function selectableOf(schema: JsonSchema): Selectable {
+export const selectableOf = (schema: JsonSchema): Selectable =>
+  selectableAt(schema, refScope(schema, "Reading the paths --fields can select"));
+
+function selectableAt(node: JsonSchema, outer: RefScope): Selectable {
+  const at = dereferenced(node, outer);
+  if (!at) return ANY_FIELD;
+  const { schema, scope } = at;
   if (schema.type === "array") {
     const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems.filter(isSchema) : [];
     const items = isSchema(schema.items) ? [schema.items] : [];
-    return prefix.length || items.length ? anyOf([...prefix, ...items]) : ANY_FIELD;
+    return prefix.length || items.length ? anyOf([...prefix, ...items], scope) : ANY_FIELD;
   }
   const variants = variantsOf(schema);
-  if (variants) return anyOf(variants.filter((variant) => variant.type !== "null"));
+  if (variants) {
+    const nonNull = variants.filter((variant) => variant.type !== "null");
+    return anyOf(nonNull, scope);
+  }
   if (isSchema(schema.properties)) {
     if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) {
       return ANY_FIELD;
@@ -48,7 +57,7 @@ export function selectableOf(schema: JsonSchema): Selectable {
       fields: Object.fromEntries(
         Object.entries(schema.properties).map(([key, value]) => [
           key,
-          selectableOf(isSchema(value) ? value : {}),
+          selectableAt(isSchema(value) ? value : {}, scope),
         ]),
       ),
     };

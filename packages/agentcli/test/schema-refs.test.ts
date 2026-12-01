@@ -106,3 +106,120 @@ test("<command> --schema percent-encodes a version that is not URI text in the $
     output: { $id: "tag:duyquangnvx.github.io,2026:x:1.0.0%2Bbuild%202%23a:raw:output" },
   });
 });
+
+const host = z.string().min(1).meta({ id: "Host", description: "A host name" });
+
+test.each([
+  ["a string", host],
+  ["anything", z.unknown().meta({ id: "Anything", description: "Any value" })],
+])("createCli accepts an env variable whose $ref admits %s", async (_, variable) => {
+  const connect = defineCommand({
+    description: "Connect to a host.",
+    input: z.object({}),
+    env: z.object({ HOST: variable }),
+    examples: [{ input: {} }],
+    run: (_input, ctx) => ctx.env.HOST,
+  });
+  const app = createCli({ name: "x", version: "1.2.3", commands: { connect } });
+  const r = await app.run(["connect"], { env: { HOST: "example.com" } });
+  expect(r.data).toBe("example.com");
+});
+
+test("createCli refuses an env variable whose $ref rejects every string", () => {
+  const wait = defineCommand({
+    description: "Wait a while.",
+    input: z.object({}),
+    env: z.object({ DELAY: z.number().meta({ id: "Delay", description: "Seconds to wait" }) }),
+    examples: [{ input: {} }],
+    run: (_input, ctx) => ctx.env.DELAY,
+  });
+  expect(() => createCli({ name: "x", version: "1.2.3", commands: { wait } })).toThrow(
+    'Env variable "DELAY" rejects every string',
+  );
+});
+
+test("<command> --help shows the description of an input field written through a $ref", async () => {
+  const ping = defineCommand({
+    description: "Ping a host.",
+    input: z.object({ host, mirror: host.describe("A mirror to ping as well") }),
+    examples: [{ input: { host: "example.com", mirror: "example.org" } }],
+    run: (input) => input,
+  });
+  const app = createCli({ name: "x", version: "1.2.3", commands: { ping } });
+  const r = await app.run(["ping", "--help"], { isTTY: true });
+  expect(r.stdout).toMatch(/--host <string>\s+A host name/);
+  expect(r.stdout).toMatch(/--mirror <string>\s+A mirror to ping as well/);
+});
+
+test("a number flag written through a $ref parses its value as a number", async () => {
+  const repeat = defineCommand({
+    description: "Repeat n times.",
+    input: z.object({ n: z.number().meta({ id: "Count", description: "How many times" }) }),
+    examples: [{ input: { n: 2 } }],
+    run: ({ n }) => n,
+  });
+  const app = createCli({ name: "x", version: "1.2.3", commands: { repeat } });
+  const r = await app.run(["repeat", "--n", "3"]);
+  expect(r.data).toBe(3);
+});
+
+const server = z.object({ name: z.string(), port: z.number() }).meta({ id: "Server" });
+
+test("--fields rejects a path that an output written through a $ref rules out", async () => {
+  const show = defineCommand({
+    description: "Show the server.",
+    input: z.object({}),
+    output: server,
+    examples: [{ input: {} }],
+    run: () => ({ name: "main", port: 80 }),
+  });
+  const app = createCli({ name: "x", version: "1.2.3", commands: { show } });
+  expect((await app.run(["show", "--fields", "port"])).data).toEqual({ port: 80 });
+  const r = await app.run(["show", "--fields", "host"]);
+  expect(r.error).toMatchObject({ code: "UNKNOWN_FIELD", details: { valid: ["name", "port"] } });
+});
+
+const namedNode: z.ZodType<Node> = z
+  .object({
+    name: z.string(),
+    get children() {
+      return z.array(namedNode);
+    },
+  })
+  .meta({ id: "Tree" });
+
+test.each([
+  ["anonymous", node],
+  ["named", namedNode],
+])(
+  "--fields selects within a recursive %s output and rejects a path it rules out",
+  async (_, tree) => {
+    const grow = defineCommand({
+      description: "Grow a tree.",
+      input: z.object({}),
+      output: tree,
+      examples: [{ input: {} }],
+      run: () => ({ name: "root", children: [{ name: "leaf", children: [] }] }),
+    });
+    const app = createCli({ name: "x", version: "1.2.3", commands: { grow } });
+    const picked = await app.run(["grow", "--fields", "children.children.name"]);
+    expect(picked.data).toEqual({ children: [{ children: [] }] });
+    const r = await app.run(["grow", "--fields", "age"]);
+    expect(r.error).toMatchObject({
+      code: "UNKNOWN_FIELD",
+      details: { valid: ["name", "children"] },
+    });
+  },
+);
+
+test("createCli throws naming a $ref that does not resolve within its schema", () => {
+  const fetch = defineCommand({
+    description: "Fetch a page.",
+    input: z.object({ url: z.string().meta({ $ref: "other.json#/Url", description: "A URL" }) }),
+    examples: [{ input: { url: "https://example.com" } }],
+    run: ({ url }) => url,
+  });
+  expect(() => createCli({ name: "x", version: "1.2.3", commands: { fetch } })).toThrow(
+    'Reading the flags or variables of a command: the $ref "other.json#/Url" does not resolve',
+  );
+});
