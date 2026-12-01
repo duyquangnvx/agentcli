@@ -1,24 +1,12 @@
-import { type Clock, createCli, defineCommand } from "@duyquangnvx/agentcli";
+import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
 import { auth, github, login } from "../github.ts";
-import { fakeGitHub, OCTOCAT } from "./fake-github.ts";
+import { fakeClock, fakeGitHub, OCTOCAT } from "./fake-github.ts";
 
 const User = z.object({ login: z.string() });
-
-const EPOCH_MS = 1_800_000_000_000;
-
-const sleepsPassAtOnce = (): Clock => {
-  let now = EPOCH_MS;
-  return {
-    now: () => now,
-    sleep: async (ms) => {
-      now += ms;
-    },
-  };
-};
 
 const cliRequiring = (scope: string[]) =>
   createCli({
@@ -40,7 +28,7 @@ const cliRequiring = (scope: string[]) =>
 test("a command reaching auth only through github states the scope it needs, and fails SCOPE_NOT_GRANTED before calling GitHub without it", async () => {
   const home = await tempDir("gh-agent-");
   const fake = fakeGitHub({ scope: "repo read:org" });
-  const clock = sleepsPassAtOnce();
+  const { clock } = fakeClock();
   const run = (cli: ReturnType<typeof cliRequiring>, argv: readonly string[]) =>
     cli.run(argv, {
       env: { XDG_CONFIG_HOME: home, AGENTCLI_TOKEN_STORE: "file" },

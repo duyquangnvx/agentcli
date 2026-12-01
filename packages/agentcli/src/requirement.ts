@@ -1,53 +1,64 @@
 import { z } from "zod";
 
-import type { CompiledResource, Shown } from "./compile.ts";
-import type { Requirement, Resource } from "./resource.ts";
+import { RequirementFields } from "./internal/requirement-fields.ts";
+import type { Resource } from "./resource.ts";
+import { toJsonSchema } from "./schema.ts";
 
-const isShownValue = (value: unknown): value is string | readonly string[] =>
-  typeof value === "string" ||
-  (Array.isArray(value) && value.every((each) => typeof each === "string"));
+const StatedRequirement = z.object({
+  kind: z.literal("requirement"),
+  resource: z.unknown(),
+  value: z.unknown(),
+});
 
-const isShown = (value: unknown): value is Shown =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.values(value).every(isShownValue);
+const TextField = z.union([
+  z.object({ type: z.literal("string") }),
+  z.object({ type: z.literal("array"), items: z.object({ type: z.literal("string") }) }),
+]);
 
-const isRequirement = (value: unknown): value is Requirement =>
-  typeof value === "object" &&
-  value !== null &&
-  Reflect.get(value, "kind") === "requirement" &&
-  typeof Reflect.get(value, "resource") === "object";
+const TextFields = z.object({ properties: z.record(z.string(), TextField).default({}) });
 
-export interface Required {
-  readonly resources: readonly CompiledResource[];
-  readonly requires: Shown;
+export interface NamedResource {
+  readonly resource: Resource;
+  readonly name: string;
+}
+
+export interface Stated {
+  readonly byResource: ReadonlyMap<Resource, RequirementFields>;
+  readonly fields: RequirementFields;
   readonly issues: readonly string[];
 }
 
-/** Each resource with the Requirement the command states on it, parsed, and the fields of all of them joined. */
-export function requiredOf(
+const schemaIssues = (resources: readonly NamedResource[]): string[] =>
+  resources.flatMap(({ resource, name }) =>
+    resource.requires === undefined ||
+    TextFields.safeParse(toJsonSchema(resource.requires, "output")).success
+      ? []
+      : [`resource "${name}"'s requires has a field that is not a string or a list of strings.`],
+  );
+
+export function statedRequirements(
   stated: readonly unknown[] | undefined,
-  resources: readonly CompiledResource[],
-): Required {
-  const parsed = new Map<Resource, Shown>();
+  resources: readonly NamedResource[],
+): Stated {
+  const byResource = new Map<Resource, RequirementFields>();
   const firstField = new Map<string, string>();
-  const issues: string[] = [];
-  let requires: Shown = {};
-  for (const [i, requirement] of (stated ?? []).entries()) {
+  const issues = schemaIssues(resources);
+  let fields: RequirementFields = {};
+  for (const [i, each] of (stated ?? []).entries()) {
     const at = `requires[${i}]`;
-    if (!isRequirement(requirement)) {
+    const requirement = StatedRequirement.safeParse(each);
+    if (!requirement.success) {
       issues.push(`${at} is not a Requirement; make it with a Resource's requiring().`);
       continue;
     }
-    const used = resources.find(({ resource }) => resource === requirement.resource);
+    const used = resources.find(({ resource }) => resource === requirement.data.resource);
     if (used === undefined) {
       issues.push(
         `${at} is on a Resource the command does not use, directly or through another Resource; add it to uses, or drop the Requirement.`,
       );
       continue;
     }
-    if (parsed.has(used.resource)) {
+    if (byResource.has(used.resource)) {
       issues.push(`${at} is a second Requirement on resource "${used.name}"; state one.`);
       continue;
     }
@@ -56,20 +67,16 @@ export function requiredOf(
       issues.push(`${at}: resource "${used.name}" declares no requires.`);
       continue;
     }
-    const result = schema.safeParse(requirement.value);
+    const result = schema.safeParse(requirement.data.value);
     if (!result.success) {
       issues.push(
         `${at} on resource "${used.name}" is refused: ${z.prettifyError(result.error).replaceAll("\n", " ")}`,
       );
       continue;
     }
-    if (!isShown(result.data)) {
-      issues.push(
-        `${at}: resource "${used.name}"'s requires has a field that is not a string or a list of strings.`,
-      );
-      continue;
-    }
-    for (const field of Object.keys(result.data)) {
+    const value = RequirementFields.safeParse(result.data);
+    if (!value.success) continue;
+    for (const field of Object.keys(value.data)) {
       const earlier = firstField.get(field);
       if (earlier !== undefined) {
         issues.push(
@@ -78,15 +85,8 @@ export function requiredOf(
       }
       firstField.set(field, used.name);
     }
-    parsed.set(used.resource, result.data);
-    requires = { ...requires, ...result.data };
+    byResource.set(used.resource, value.data);
+    fields = { ...fields, ...value.data };
   }
-  return {
-    resources: resources.map((compiled) => ({
-      ...compiled,
-      requires: parsed.get(compiled.resource),
-    })),
-    requires,
-    issues,
-  };
+  return { byResource, fields, issues };
 }

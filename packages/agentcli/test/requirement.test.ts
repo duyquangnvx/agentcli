@@ -66,7 +66,7 @@ test("createCli refuses a Requirement on a Resource the command does not use, a 
   expect(cliWith(command([used.requiring({ level: ["high"] })]))).not.toThrow();
 });
 
-test("createCli refuses two Resources' Requirements naming the same field, and a requires field that is not text", () => {
+test("createCli refuses two Resources' Requirements naming the same field, and a requires schema with a field that is not text, even unstated", () => {
   const first = gate([]);
   const second = gate([]);
   const schemaFromJavaScript = z.object({ count: z.number() }) as unknown as z.ZodObject<{
@@ -90,12 +90,11 @@ test("createCli refuses two Resources' Requirements naming the same field, and a
         description: "Go.",
         input: z.object({}),
         uses: { loose },
-        requires: [loose.requiring({ count: 1 as unknown as string })],
         run: () => ({}),
       }),
     ),
   ).toThrow(
-    `go: requires[0]: resource "loose"'s requires has a field that is not a string or a list of strings`,
+    `go: resource "loose"'s requires has a field that is not a string or a list of strings`,
   );
 });
 

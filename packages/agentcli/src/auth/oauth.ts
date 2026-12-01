@@ -53,7 +53,7 @@ export interface OAuthOptions<E extends z.ZodObject, F, T> {
   readonly tokenEnv: string;
   readonly identify?: Identify<EnvOf<E>> | undefined;
   readonly tokenStore?: TokenStoreKind | undefined;
-  readonly scopeHint?: ((missing: string[]) => string) | undefined;
+  readonly scopeHint?: ((missing: readonly string[]) => string) | undefined;
 }
 
 export type { Auth } from "./auth.ts";
@@ -376,7 +376,7 @@ export function oauth<E extends z.ZodObject, F, T>({
       const needed = ctx.requires?.scope ?? [];
       const granted = scope === undefined ? undefined : scopeTokens(scope);
       const missing = granted === undefined ? [] : missingScope(needed, granted);
-      if (granted !== undefined && missing.length > 0) {
+      if (missing.length > 0) {
         throw ctx.fail(
           "SCOPE_NOT_GRANTED",
           `The sign-in to ${picked.origin}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,

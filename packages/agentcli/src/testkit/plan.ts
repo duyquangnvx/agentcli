@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { jsonOrUndefined } from "../internal/json.ts";
+import { RequirementFields } from "../internal/requirement-fields.ts";
 import { CONFIRM, carriesConfirm, carriesDryRun, DRY_RUN, withFlags } from "./argv-flags.ts";
 import { CALL_DEADLINE_MS } from "./call.ts";
 import type { CheckId, Failure } from "./findings.ts";
@@ -42,12 +43,10 @@ const PublishedCommand = z.object({
   requires: z.unknown().optional(),
 });
 
-const PublishedRequires = z.record(z.string(), z.union([z.string(), z.array(z.string())]));
-
 const requiresProblems = (commands: readonly PublishedCommand[]): Failure[] =>
   commands
     .filter(
-      ({ requires }) => requires !== undefined && !PublishedRequires.safeParse(requires).success,
+      ({ requires }) => requires !== undefined && !RequirementFields.safeParse(requires).success,
     )
     .map(({ command, requires }) => ({
       check: "schema",

@@ -1,5 +1,21 @@
+import type { Clock } from "@duyquangnvx/agentcli";
+
 const DEVICE_CODE_URL = "https://github.com/login/device/code";
 const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+export const EPOCH_MS = 1_800_000_000_000;
+
+/** A clock whose sleeps pass at once. */
+export const fakeClock = () => {
+  let now = EPOCH_MS;
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+  return { clock, pass: (ms: number) => (now += ms) };
+};
+
 export const VERIFICATION_URI = "https://github.com/login/device";
 const API_URL = "https://api.github.com";
 const USER_URL = `${API_URL}/user`;

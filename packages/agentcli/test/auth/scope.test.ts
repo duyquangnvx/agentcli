@@ -18,7 +18,7 @@ import { fakeProvider } from "./provider.ts";
 
 const HOUR_MS = 3_600_000;
 
-const acmeWith = (scopeHint?: (missing: string[]) => string) => {
+const acmeWith = (scopeHint?: (missing: readonly string[]) => string) => {
   const { login, logout, status, auth } = oauth({
     env: z.object({
       [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
@@ -144,7 +144,7 @@ test("a token from the environment, and a stored set with no scope, run unchecke
 
 test("oauth's scopeHint writes the hint from the missing scope-tokens", async () => {
   const { home, time, provider } = await setUp({ scope: "profile" });
-  const given: string[][] = [];
+  const given: (readonly string[])[] = [];
   const { cli } = acmeWith((missing) => {
     given.push(missing);
     return `Set ACME_ACCESS=write, then run acme auth login.`;

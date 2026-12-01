@@ -9,9 +9,9 @@ import {
   type Effect,
   GLOBAL_FLAGS,
   type GlobalName,
-  type Shown,
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
+import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import type { Docs } from "./package.ts";
 import { type FieldSpec, isSchema, type JsonSchema, kebab, toJsonSchema } from "./schema.ts";
@@ -224,7 +224,7 @@ export interface CommandDescription {
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
   readonly env?: JsonSchema;
-  readonly requires?: Shown;
+  readonly requires?: RequirementFields;
   readonly errors?: PublishedErrors;
   readonly examples?: readonly PublishedExample[];
 }

@@ -1,7 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Clock } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
@@ -13,6 +12,8 @@ import {
   accessTokenOf,
   DEVICE_CODE,
   DEVICE_CODE_EXPIRES_S,
+  EPOCH_MS,
+  fakeClock,
   fakeGitHub,
   OCTOCAT,
   PERSONAL_ACCESS_TOKEN,
@@ -21,20 +22,7 @@ import {
   VERIFICATION_URI,
 } from "./fake-github.ts";
 
-const EPOCH_MS = 1_800_000_000_000;
 const MS_PER_S = 1000;
-
-/** A clock whose sleeps pass at once. */
-const fakeClock = () => {
-  let now = EPOCH_MS;
-  const clock: Clock = {
-    now: () => now,
-    sleep: async (ms) => {
-      now += ms;
-    },
-  };
-  return { clock, pass: (ms: number) => (now += ms) };
-};
 
 // Every token value the fake GitHub hands out starts with one of these, as GitHub's do.
 const TOKEN_PREFIXES = ["ghu_", "ghr_", "ghp_"];

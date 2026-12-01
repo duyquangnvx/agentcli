@@ -4,6 +4,7 @@ import type { CommandLineInput, Command } from "./command.ts";
 import type { EnvOrigin } from "./env.ts";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
+import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
 import type { Clock } from "./job.ts";
 import type { CliInfo } from "./package.ts";
@@ -49,7 +50,9 @@ export type NotReserved<U extends Uses> = string extends keyof U
 export type Effect = "read" | "write" | "destructive";
 
 /** What a command may ask of a Resource: an object whose fields each hold a string or a list of strings, so help and `--schema` can show it. */
-export type RequiresSchema = z.ZodObject<Readonly<Record<string, z.ZodType<string | string[]>>>>;
+export type RequiresSchema = z.ZodObject<
+  Readonly<Record<string, z.ZodType<RequirementFields[string]>>>
+>;
 
 export type NoRequires = undefined;
 
@@ -65,7 +68,7 @@ export type Requiring<Q extends RequiresSchema | NoRequires> = Q extends Require
   ? { requiring(value: z.input<Q>): Requirement }
   : unknown;
 
-type RequiredOf<Q extends RequiresSchema | NoRequires> = Q extends RequiresSchema
+type RequirementOf<Q extends RequiresSchema | NoRequires> = Q extends RequiresSchema
   ? z.output<Q>
   : never;
 
@@ -191,7 +194,7 @@ export interface ResourceDef<
   readonly uses?: U & NotReserved<U>;
   /** Builds the value, once per call, before the command runs. */
   create(
-    ctx: ResourceContext<R, EnvOf<E>, EnvOf<N>, RequiredOf<Q>> & UsedValues<U>,
+    ctx: ResourceContext<R, EnvOf<E>, EnvOf<N>, RequirementOf<Q>> & UsedValues<U>,
   ): T | Promise<T>;
   /** Releases the value after the command ends, however it ended. */
   dispose?(value: T, ctx: DisposeContext): void | Promise<void>;

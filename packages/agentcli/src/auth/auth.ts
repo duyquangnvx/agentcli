@@ -53,7 +53,6 @@ interface AuthFailures {
   readonly unavailable: (problem: StoreUnavailable, cause?: unknown) => CliError;
 }
 
-/** The stored Token Set's tokens, and the scope it was granted as `create` left it, refreshed when due; undefined when the provider sent none. */
 export interface StoredAuth {
   readonly tokens: Pick<Auth, "token" | "rejected">;
   readonly scope: string | undefined;
