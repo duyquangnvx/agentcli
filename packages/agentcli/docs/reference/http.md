@@ -9,7 +9,7 @@ related: [define-resource, auth, contract]
 
 # http
 
-`httpApi(options)` from `@duyquangnvx/agentcli/http` makes an **API Client**: what a CLI calls the JSON API it wraps through. `request` sends a GET to a path on the API with the CLI's credentials and returns the body parsed by an output schema, or fails with an Error Code from `HTTP_ERRORS`. It is a factory, not a Resource: wrap it in your own `defineResource`, which owns `uses`, any codes of your own and where the base URL comes from. This page assumes the [setup](../index.md#install).
+`httpApi(options)` from `@duyquangnvx/agentcli/http` makes an **API Client**: what a CLI calls the JSON API it wraps through. `request` sends a GET to a path on the API with the CLI's credentials and returns the body parsed by an output schema, or fails with an Error Code from `HTTP_ERRORS`; `find` does the same for a path that may not exist. It is a factory, not a Resource: wrap it in your own `defineResource`, which owns `uses`, any codes of your own and where the base URL comes from. This page assumes the [setup](../index.md#install).
 
 ```ts
 // acme.ts
@@ -84,6 +84,17 @@ export const projectShow = defineCommand({
 
 `pathOn(baseUrl)` is a zod schema for a path given as input, such as a [Passthrough Command](#a-passthrough-command)'s: it takes exactly the paths the client would send, and its message says what a path must be, so a bad path fails `INVALID_INPUT` before anything runs.
 
+## A path that may not exist
+
+`find` takes what `request` takes and returns the body parsed by `output`, or `undefined` when the API answers 404, where `request` fails `NOT_FOUND`. Every other answer fails as it does with `request`, `quirk` included: it runs first, so a 404 that `quirk` turns into an error fails with it.
+
+```ts
+run: async ({ id }, ctx) => {
+  const project = await ctx.acme.find({ path: `/projects/${id}`, output: Project });
+  return { exists: project !== undefined };
+},
+```
+
 ## Error Codes
 
 Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as follows:
@@ -92,7 +103,7 @@ Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as
 |---|---|---|
 | 401 | `credentials.rejected(sent)`, else `UNAUTHORIZED` | 5 permission |
 | 403 | `FORBIDDEN` | 5 permission |
-| 404 | `NOT_FOUND` | 3 notFound |
+| 404 | `NOT_FOUND`, where `find` returns `undefined` | 3 notFound |
 | 400, 422 | `REJECTED` | 2 usage |
 | 409 | `CONFLICT` | 1 failure |
 | A path off the origin or out of the base path | `OFF_ORIGIN` | 2 usage |
