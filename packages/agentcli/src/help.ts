@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { exampleCall, severalValues, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
@@ -239,18 +241,14 @@ const publishErrors = (errors: ErrorCodes): PublishedErrors =>
 
 /** The joined environment as one JSON Schema object. */
 function envSchema(env: CompiledEnv): JsonSchema {
-  const parts = env.schemas.map((schema) => toJsonSchema(schema, "input"));
-  const properties = parts.flatMap((part) =>
-    isSchema(part.properties) ? Object.entries(part.properties) : [],
+  const joined = z.object(
+    Object.fromEntries(env.schemas.flatMap((schema) => Object.entries(schema.shape))),
   );
-  const required = parts.flatMap((part) =>
-    Array.isArray(part.required) ? part.required.filter((name) => typeof name === "string") : [],
-  );
-  return {
-    type: "object",
-    properties: Object.fromEntries(properties),
-    required: [...new Set(required)],
-  };
+  const required = env.schemas.flatMap((schema) => {
+    const part = toJsonSchema(schema, "input").required;
+    return Array.isArray(part) ? part.filter((name) => typeof name === "string") : [];
+  });
+  return { ...toJsonSchema(joined, "input"), required: [...new Set(required)] };
 }
 
 function jobMark(command: Compiled): { readonly job?: { readonly resume: string } } {
@@ -264,6 +262,24 @@ function jobMark(command: Compiled): { readonly job?: { readonly resume: string 
   }
 }
 
+const SCHEMA_ID_PREFIX = "tag:duyquangnvx.github.io,2026:";
+
+const containsRef = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(containsRef)
+    : isSchema(value) && ("$ref" in value || Object.values(value).some(containsRef));
+
+function embedded(
+  cli: CliMeta,
+  command: Compiled,
+  role: "input" | "output" | "env",
+  schema: JsonSchema,
+): JsonSchema {
+  if (!containsRef(schema)) return schema;
+  const words = [cli.name, cli.version, ...command.path, role].map(encodeURIComponent);
+  return { $id: `${SCHEMA_ID_PREFIX}${words.join(":")}`, ...schema };
+}
+
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
   return {
@@ -275,9 +291,13 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(command.shape.kind === "list" ? { list: { limit: command.shape.limit } } : {}),
     ...jobMark(command),
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
-    input: toJsonSchema(command.input, "input"),
-    ...(command.output ? { output: toJsonSchema(command.output, "output") } : {}),
-    ...(command.env.variables.length ? { env: envSchema(command.env) } : {}),
+    input: embedded(cli, command, "input", toJsonSchema(command.input, "input")),
+    ...(command.output
+      ? { output: embedded(cli, command, "output", toJsonSchema(command.output, "output")) }
+      : {}),
+    ...(command.env.variables.length
+      ? { env: embedded(cli, command, "env", envSchema(command.env)) }
+      : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
     ...(command.examples?.length
       ? {

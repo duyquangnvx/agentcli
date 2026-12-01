@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Fixed
+
+- A JSON Schema embedded in `--schema` or `<command> --schema` (a command's `input`, `output` or `env`) that holds a `$ref`, such as a recursive `z.json()` output or a schema with `.meta({ id })`, carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words>:<input|output|env>`, so its `"#"` and `"#/$defs/..."` references resolve within it rather than against the whole document. A command's `env` keeps its `$defs`. See [ADR 0034](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
+
 ## v0.10.1 (2026-11-29)
 
 ### Changed

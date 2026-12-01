@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../src/index.ts";
+import { createCli, defineCommand, defineResource } from "../src/index.ts";
 
 let runs = 0;
 
@@ -268,4 +268,22 @@ test("a refinement without a path fails ENV_INVALID even when no variable is set
     code: "ENV_INVALID",
     hint: "Fix A (First), B (Second) and re-run.",
   });
+});
+
+test("--schema lists a variable as required when one declaration that joins the env requires it", async () => {
+  const optionalHost = defineResource({
+    env: z.object({ HOST: z.string().optional().describe("Host name") }),
+    create: (ctx) => ctx.env.HOST,
+  });
+  const connect = defineCommand({
+    description: "Connect.",
+    input: z.object({}),
+    env: z.object({ HOST: z.string().describe("Host name") }),
+    uses: { host: optionalHost },
+    examples: [{ input: {} }],
+    run: (_input, ctx) => ctx.env.HOST,
+  });
+  const joined = createCli({ name: "x", version: "1.0.0", commands: { connect } });
+  const r = await joined.run(["connect", "--schema"]);
+  expect(r.data).toMatchObject({ env: { required: ["HOST"] } });
 });
