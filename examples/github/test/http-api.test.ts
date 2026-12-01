@@ -25,10 +25,31 @@ const comment = defineCommand({
     }),
 });
 
+const show = defineCommand({
+  description: "GET a path as given, to hand the GitHub API client a path no schema checked.",
+  input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("Any path") }),
+  output: z.unknown(),
+  positionals: ["path"],
+  uses: { github },
+  run: ({ path }, ctx) => ctx.github.request({ method: "GET", path, output: z.unknown() }),
+});
+
 const cli = createCli({
   name: "gh-test",
   packageDir: fileURLToPath(new URL("..", import.meta.url)),
-  commands: { comment },
+  commands: { comment, show },
+});
+
+test("the client refuses a path that resolves off GitHub's API origin, or does not parse, as a Usage Error before sending", async () => {
+  const github = fakeGitHub();
+  for (const path of ["//evil.example/x", "/\\evil.example/x", "/\t/evil.example", "//"]) {
+    const r = await cli.run(["show", path], {
+      env: { GITHUB_TOKEN: PERSONAL_ACCESS_TOKEN },
+      fetch: github.fetch,
+    });
+    expect([r.exitCode, r.error?.code]).toEqual([2, "OFF_ORIGIN"]);
+  }
+  expect(github.requests).toEqual([]);
 });
 
 test("the client sends the method, the query and a JSON body to GitHub's API with the token", async () => {

@@ -80,6 +80,8 @@ test("a path that does not start with / or leaves api.github.com is a Usage Erro
     "https://evil.example/x",
     "//evil.example/x",
     "/\\evil.example/x",
+    "/\t/evil.example",
+    "//",
   ];
   for (const path of paths) {
     const posted = await run(["api", "post", path, "--data", "{}"]);

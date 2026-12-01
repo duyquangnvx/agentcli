@@ -34,6 +34,11 @@ export const HTTP_API_ERRORS = {
     description:
       "The API refused the request as it stands (409 or 422): it conflicts with the current state or fails the API's validation.",
   },
+  OFF_ORIGIN: {
+    exit: "usage",
+    description:
+      "The path does not start with / or resolves to another host than the API's, so nothing was sent.",
+  },
   INVALID: {
     exit: "failure",
     description:
@@ -81,21 +86,27 @@ const readJson = async (
   }
 };
 
-/** A path on the API at `baseUrl`: it starts with `/` and resolves to the API's own origin, so the token goes nowhere else. */
-export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> => {
-  const { origin } = new URL(baseUrl);
-  return z
-    .templateLiteral(["/", z.string()])
-    .refine((path) => new URL(path, baseUrl).origin === origin, {
-      message: `must be a path on ${origin}, starting with a single /`,
-    });
+const resolvedOn = (path: string, baseUrl: string): URL | undefined => {
+  const url = URL.parse(path, baseUrl);
+  return path.startsWith("/") && url?.origin === new URL(baseUrl).origin ? url : undefined;
 };
+
+/** A path on the API at `baseUrl`: it starts with `/` and resolves to the API's own origin, so the token goes nowhere else. */
+export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> =>
+  z.templateLiteral(["/", z.string()]).refine((path) => resolvedOn(path, baseUrl) !== undefined, {
+    message: `must be a path on ${new URL(baseUrl).origin}, starting with a single /`,
+  });
 
 export function httpApi(options: HttpApiOptions): HttpApi {
   const { apiName, baseUrl, headers, fetch, tokens, fail, quirk } = options;
   return {
     async request({ method, path, query, body, output }) {
-      const url = new URL(path, baseUrl);
+      const url = resolvedOn(path, baseUrl);
+      if (!url) {
+        throw fail("OFF_ORIGIN", `${JSON.stringify(path)} is not a path on ${apiName}'s API.`, {
+          hint: "Pass a path that starts with a single /, such as /user.",
+        });
+      }
       for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
       const sent = `${method} ${path}`;
       const token = await tokens.token();
