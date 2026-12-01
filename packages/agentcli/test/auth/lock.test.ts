@@ -398,7 +398,7 @@ test("a holder releasing its lock never deletes the lock of a call that took it 
   await inSecond.opened;
 
   expect(existsSync(lockPath(dir))).toBe(true);
-  const third = withLock(dir, lockCtx(fakeClock(clock.now()).clock), async () => "third");
+  const third = withLock(dir, lockCtx(lockDeadlineClock(clock.now()).clock), async () => "third");
   await expect(third).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
   leaveSecond.open();
   await second;
