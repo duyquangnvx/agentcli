@@ -155,28 +155,11 @@ test("status on a damaged store fails TOKEN_STORE_UNREADABLE, with a hint runnin
   expect(r.stderr).not.toContain(ACCESS);
 });
 
-test("status reads the scope a Device Grant's token answer granted", async () => {
-  const { home, time, provider, run } = await setUp({ scope: "read" });
-  await run();
-  provider.approve();
-  expect((await run()).data).toEqual({ state: "signed-in" });
-  const r = await cli.run(["auth", "status"], {
-    env: { XDG_CONFIG_HOME: home },
-    clock: time.clock,
-  });
-  expect(r.data).toEqual({
-    signedIn: true,
-    server: PROD,
-    source: "store",
-    expiresAt: expect.any(String),
-    scope: "read",
-  });
-});
-
 test.each([
-  ["no scope", undefined],
-  ["an empty scope, as a GitHub App token gets", ""],
-])("status reads no scope for a token answer with %s", async (_kind, scope) => {
+  ["the scope it granted", "read", { scope: "read" }],
+  ["no scope for no scope", undefined, {}],
+  ["no scope for an empty scope, as a GitHub App token gets", "", {}],
+])("status reads %s in a Device Grant's token answer", async (_kind, scope, printed) => {
   const { home, time, provider, run } = await setUp(scope === undefined ? {} : { scope });
   await run();
   provider.approve();
@@ -190,5 +173,6 @@ test.each([
     server: PROD,
     source: "store",
     expiresAt: expect.any(String),
+    ...printed,
   });
 });

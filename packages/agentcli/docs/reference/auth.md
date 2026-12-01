@@ -362,7 +362,7 @@ export const facebook = (
 
 The Facebook example matches each state on Graph's code and subcode together, since code 17 is a slow-down with subcode 1349172 and a rate limit with any other.
 
-agentcli turns `expiresIn` into times with its clock, keeps the old refresh token when a refresh brings none, adds 5 s to the interval on `slow-down`, and fails `AUTH_PROVIDER_INVALID` when a `verificationUri` is not a server URL, an access token is not one an `Authorization: Bearer` header can carry, or a lifetime is not positive.
+agentcli turns `expiresIn` into times with its clock, keeps the old refresh token and scope when a refresh brings none, adds 5 s to the interval on `slow-down`, and fails `AUTH_PROVIDER_INVALID` when a `verificationUri` is not a server URL, an access token is not one an `Authorization: Bearer` header can carry, a lifetime is not positive, or a scope breaks RFC 6749 §3.3's grammar.
 
 ## Writing a Loopback Grant
 

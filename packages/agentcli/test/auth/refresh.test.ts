@@ -342,4 +342,27 @@ test("a refresh answer's scope replaces the stored one, and one without scope ke
   expect((await kept.run(["api"])).exitCode).toBe(0);
   expect(kept.provider.refreshes()).toHaveLength(1);
   expect(await status(kept)).toMatchObject({ scope: "read write" });
+
+  const keptOnEmpty = await setUpWithScope();
+  keptOnEmpty.provider.answerRefreshes({
+    status: 200,
+    body: JSON.stringify({ access_token: "secret-access-r1", token_type: "Bearer", scope: "" }),
+  });
+  expect((await keptOnEmpty.run(["api"])).exitCode).toBe(0);
+  expect(await status(keptOnEmpty)).toMatchObject({ scope: "read write" });
+});
+
+test("a refresh answer whose scope breaks RFC 6749's grammar fails AUTH_PROVIDER_INVALID and keeps the stored set", async () => {
+  const s = await setUp(30_000);
+  s.provider.answerRefreshes({
+    status: 200,
+    body: JSON.stringify({
+      access_token: "secret-access-r1",
+      token_type: "Bearer",
+      scope: 'a "b"',
+    }),
+  });
+  const r = await s.run(["api"]);
+  expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+  expect(await s.tokens()).toMatchObject({ accessToken: "secret-access-old" });
 });

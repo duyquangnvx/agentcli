@@ -85,7 +85,7 @@ const ScopeField = z
   .string()
   .optional()
   .describe(
-    "The scope the provider granted the stored sign-in, as it sent it; absent when it sent none",
+    "The scope the provider granted the stored sign-in, as it sent it; absent when it sent none or an empty one, and for a token from the environment",
   );
 
 const Status = z.discriminatedUnion("signedIn", [

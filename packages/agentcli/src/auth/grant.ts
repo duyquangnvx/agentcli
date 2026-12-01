@@ -145,7 +145,7 @@ const Issued = z.object({
   accessToken: z.string().regex(BEARER_TOKEN),
   expiresIn: z.number().positive().optional(),
   refreshToken: z.string().min(1).optional(),
-  scope: z.union([z.literal(""), z.string().regex(SCOPE)]).optional(),
+  scope: z.union([z.literal("").transform(() => undefined), z.string().regex(SCOPE)]).optional(),
 });
 
 export type KernelPollAnswer<T> =
@@ -223,7 +223,7 @@ function checksOf<F, T>(grant: Grant<F, T>, call: ProviderCall, clock: Clock): C
     const issued = checked(Issued, tokens);
     const data = checked(grant.tokenData, tokens.data);
     const refreshToken = issued.refreshToken ?? previous.refreshToken;
-    const scope = issued.scope === undefined || issued.scope === "" ? previous.scope : issued.scope;
+    const scope = issued.scope ?? previous.scope;
     return {
       id: randomUUID(),
       accessToken: issued.accessToken,
@@ -246,7 +246,7 @@ function checksOf<F, T>(grant: Grant<F, T>, call: ProviderCall, clock: Clock): C
         return answer.kind === "refreshed"
           ? {
               kind: "refreshed",
-              set: setOf(answer.tokens, afterRejection, { refreshToken, scope: set.scope }),
+              set: setOf(answer.tokens, afterRejection, set),
             }
           : answer;
       };
