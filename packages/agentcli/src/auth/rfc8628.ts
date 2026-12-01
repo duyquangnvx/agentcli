@@ -3,7 +3,15 @@ import { z } from "zod";
 import type { CliError } from "../index.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import type { DeviceGrant, ProviderCall } from "./grant.ts";
-import { form, post, read, registeredOnly, revocationAt, tokensOf } from "./oauth-wire.ts";
+import {
+  assertNoOwnParameters,
+  form,
+  post,
+  read,
+  registeredOnly,
+  revocationAt,
+  tokensOf,
+} from "./oauth-wire.ts";
 import { assertServerUrl } from "./server.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
@@ -13,11 +21,12 @@ export interface OAuthMetadata {
   readonly revocationEndpoint?: string | undefined;
 }
 
-/** `clientId` is the OAuth client's public ID, `scope` is sent as is, and `metadata` gives the server's endpoints. */
+/** `clientId` is the OAuth client's public ID, `scope` is sent as is, `metadata` gives the server's endpoints, and `deviceAuthorizationParameters` are added to the device authorization request, such as a device name the provider shows on the sign-in. */
 export interface Rfc8628Options {
   readonly clientId: string;
   readonly scope?: string | undefined;
   readonly metadata: OAuthMetadata;
+  readonly deviceAuthorizationParameters?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface Rfc8628Endpoints {
@@ -32,6 +41,8 @@ export interface Rfc8628Flow extends Rfc8628Endpoints {
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_GRANT = "refresh_token";
 const DEFAULT_INTERVAL_S = 5;
+
+const OWN_DEVICE_AUTHORIZATION_PARAMETERS: ReadonlySet<string> = new Set(["client_id", "scope"]);
 
 const CLIENT_SETUP_HINT =
   "Tell the Operator to check the CLI's OAuth client ID and that Device Flow is enabled on its app at the provider.";
@@ -69,11 +80,12 @@ const endpointsOf = ({
   ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }),
 });
 
-/** The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation, and GitHub's departures from them, whose server is the token endpoint's origin. Throws, naming only the field and its origin, unless each endpoint is an `https://` URL, or `http://` on a loopback host, with no user name or password. */
+/** The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation, and GitHub's departures from them, whose server is the token endpoint's origin. Throws, naming only the field and its origin, unless each endpoint is an `https://` URL, or `http://` on a loopback host, with no user name or password, and when `deviceAuthorizationParameters` names a parameter the grant sends itself. */
 export function rfc8628({
   clientId,
   scope,
   metadata,
+  deviceAuthorizationParameters = {},
 }: Rfc8628Options): DeviceGrant<Rfc8628Flow, Rfc8628Endpoints> {
   const endpoints: OAuthMetadata = {
     tokenEndpoint: metadata.tokenEndpoint,
@@ -85,6 +97,11 @@ export function rfc8628({
   for (const [field, url] of Object.entries(endpoints)) {
     assertServerUrl(`rfc8628: metadata's ${field}`, url);
   }
+  assertNoOwnParameters(
+    "rfc8628: deviceAuthorizationParameters",
+    deviceAuthorizationParameters,
+    OWN_DEVICE_AUTHORIZATION_PARAMETERS,
+  );
   const server = new URL(endpoints.tokenEndpoint).origin;
   const onServer = ({ tokenEndpoint }: Rfc8628Endpoints): boolean =>
     URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === server;
@@ -105,7 +122,7 @@ export function rfc8628({
         await post(
           call.fetch,
           endpoints.deviceAuthorizationEndpoint,
-          form({ client_id: clientId, scope }),
+          form({ ...deviceAuthorizationParameters, client_id: clientId, scope }),
         ),
       );
       if (!answer.ok) throw unruled(call, answer.error);

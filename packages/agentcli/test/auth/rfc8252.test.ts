@@ -1,35 +1,12 @@
-import { CliError } from "@duyquangnvx/agentcli";
-import { type ProviderCall, rfc8252 } from "@duyquangnvx/agentcli/auth";
+import { rfc8252 } from "@duyquangnvx/agentcli/auth";
 import { describe, expect, it } from "vitest";
 
-import { formOf, urlOf } from "../fetch-input.ts";
+import { callAnswering } from "./answering-call.ts";
 
 const metadata = {
   authorizationEndpoint: "https://accounts.example.com/authorize",
   tokenEndpoint: "https://id.example.com/token",
   revocationEndpoint: "https://id.example.com/revoke",
-};
-
-interface Sent {
-  readonly url: string;
-  readonly body: Readonly<Record<string, string>>;
-}
-
-const callAnswering = (status: number, body: unknown) => {
-  const sent: Sent[] = [];
-  const call: ProviderCall = {
-    fetch: async (input, init) => {
-      sent.push({ url: urlOf(input), body: Object.fromEntries(formOf(init?.body)) });
-      return new Response(JSON.stringify(body), { status });
-    },
-    invalid: (problem) =>
-      new CliError("AUTH_PROVIDER_INVALID", "invalid", {
-        details: problem?.error,
-        hint: problem?.hint,
-      }),
-    unavailable: () => new CliError("UNAVAILABLE", "unavailable"),
-  };
-  return { call, sent };
 };
 
 const grant = rfc8252({ clientId: "desktop", clientSecret: "shipped", metadata });
