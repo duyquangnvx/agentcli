@@ -61,7 +61,7 @@ export const github = defineResource({
   },
   create: (ctx) => {
     // GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.
-    const rateLimit: HttpApiOptions["refine"] = async (response) => {
+    const rateLimit: NonNullable<HttpApiOptions["refine"]> = async (response) => {
       if (response.status !== FORBIDDEN) return undefined;
       if (response.headers.get("x-ratelimit-remaining") !== "0") return undefined;
       const retryAt = resetOf(response);

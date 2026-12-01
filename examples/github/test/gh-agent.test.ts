@@ -202,7 +202,12 @@ test("a 403 with x-ratelimit-remaining 0 is a rate limit: retryable, exit 4, ret
   setup.github.answerUser(rateLimited(403));
   const r = await setup.run(["whoami"]);
   const retryAt = new Date(RESET_EPOCH_S * MS_PER_S).toISOString();
-  expect([r.exitCode, r.error?.retryable, r.error?.details]).toEqual([4, true, { retryAt }]);
+  expect([r.exitCode, r.error?.code, r.error?.retryable, r.error?.details]).toEqual([
+    4,
+    "RATE_LIMITED",
+    true,
+    { retryAt },
+  ]);
   expect(r.error?.hint).toBe(`Re-run the same command after ${retryAt}.`);
 });
 

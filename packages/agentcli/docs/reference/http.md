@@ -130,7 +130,7 @@ export const acme = defineResource({
 });
 ```
 
-A 2xx answer never reaches `refine`, so its body goes to `output` as sent. A 401 goes to `credentials.rejected` first when the credentials have one, so `/auth` learns of every refused token; `refine` sees a 401 only without it. 429 and 5xx never reach the client, as the table says.
+The client has read the response's body by then, so `refine` reads `body`, not `response.text()`, and the status and headers from `response`. A 2xx answer never reaches `refine`, so its body goes to `output` as sent. A 401 goes to `credentials.rejected` first when the credentials have one, so `/auth` learns of every refused token; `refine` sees a 401 only without it. 429 and 5xx never reach the client, as the table says.
 
 ## Pagination
 

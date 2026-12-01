@@ -109,13 +109,26 @@ test("a 401 goes to credentials.rejected before refine, so the credentials learn
     },
     refine: async (response) => {
       refined.push(response.status);
-      return fail("CONFLICT", "refined");
+      return fail("QUOTA_SPENT", "refined");
     },
   }));
 
   const r = await cli.run(["get", "/user"], { fetch: api.fetch });
 
   expect([r.error?.code, refined]).toEqual(["TOKEN_REJECTED", []]);
+});
+
+test("without credentials.rejected, a 401 reaches refine, whose error replaces UNAUTHORIZED", async () => {
+  const api = fakeApi();
+  api.answer({ status: 401, body: JSON.stringify({ code: "QUOTA_SPENT" }) });
+  const cli = cliOn((fail) => ({
+    credentials: { headers: async () => ({ "x-api-key": "k1" }) },
+    refine: async () => fail("QUOTA_SPENT", "Acme's quota is spent."),
+  }));
+
+  const r = await cli.run(["get", "/user"], { fetch: api.fetch });
+
+  expect(r.error?.code).toBe("QUOTA_SPENT");
 });
 
 test("an array query value repeats its key, a number or boolean is sent as JSON writes it, and undefined is left out", async () => {
@@ -142,7 +155,7 @@ test("refine's error is thrown in place of the status table's, and undefined lea
   const cli = cliOn((fail) => ({
     refine: async (_response, body) =>
       z.object({ code: z.literal("QUOTA_SPENT") }).safeParse(body).success
-        ? fail("TOKEN_REJECTED", "Acme's quota is spent.")
+        ? fail("QUOTA_SPENT", "Acme's quota is spent.")
         : undefined,
   }));
 
@@ -150,7 +163,7 @@ test("refine's error is thrown in place of the status table's, and undefined lea
   const forbidden = await cli.run(["get", "/user"], { fetch: api.fetch });
 
   expect([spent.error?.code, spent.error?.message, forbidden.error?.code]).toEqual([
-    "TOKEN_REJECTED",
+    "QUOTA_SPENT",
     "Acme's quota is spent.",
     "FORBIDDEN",
   ]);
@@ -190,7 +203,7 @@ test("refine gets the response and its body parsed as JSON, or undefined when th
 test("refine runs only on a status outside 2xx, so a 2xx body reaches output untouched", async () => {
   const api = fakeApi();
   api.answer({ status: OK, body: JSON.stringify({ code: "QUOTA_SPENT" }) });
-  const cli = cliOn((fail) => ({ refine: async () => fail("TOKEN_REJECTED", "refined") }));
+  const cli = cliOn((fail) => ({ refine: async () => fail("QUOTA_SPENT", "refined") }));
 
   const r = await cli.run(["get", "/x"], { fetch: api.fetch });
 

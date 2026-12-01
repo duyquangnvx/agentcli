@@ -68,8 +68,7 @@ export interface Credentials {
 
 /**
  * An API Client's options: `baseUrl` may end in a path, such as `https://h/api/v1`, which every path is sent under.
- * `fail` is the wrapping Resource's `ctx.fail`. `refine` gets an answer outside 2xx and its body parsed as JSON, `undefined` when empty or not JSON,
- * and may return the API's own failure in place of the status table's; a 401 goes to `credentials.rejected` first when there is one.
+ * `fail` is the wrapping Resource's `ctx.fail`, and `refine` may turn an answer outside 2xx into the API's own failure, as docs/reference/http.md says.
  */
 export interface HttpApiOptions {
   readonly apiName: string;

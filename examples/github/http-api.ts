@@ -62,11 +62,9 @@ const notJson = (error: unknown): { readonly ok: false } => {
   throw error;
 };
 
-const readJson = async (
-  response: Response,
-): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> => {
-  const text = await response.text();
-  if (text === "") return { ok: true, value: null };
+type ReadJson = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
+
+const jsonOf = (text: string): ReadJson => {
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (error) {
@@ -74,15 +72,15 @@ const readJson = async (
   }
 };
 
+const readJson = async (response: Response): Promise<ReadJson> => {
+  const text = await response.text();
+  return text === "" ? { ok: true, value: null } : jsonOf(text);
+};
+
 const errorBodyOf = async (response: Response): Promise<unknown> => {
   const text = await response.text();
-  if (text === "") return undefined;
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
+  const json: ReadJson = text === "" ? { ok: false } : jsonOf(text);
+  return json.ok ? json.value : undefined;
 };
 
 const onOrigin = (url: URL | null, baseUrl: string): URL | undefined =>

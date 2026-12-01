@@ -199,12 +199,16 @@ test.each([
 
 test("a write GitHub refuses for a spent rate limit fails RATE_LIMITED, exit 4, as a GET does", async () => {
   const { github, run } = setUp();
-  github.answerApi({ status: 403, headers: { "x-ratelimit-remaining": "0" } }, { status: 403 });
+  github.answerApi(
+    { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800003600" } },
+    { status: 403 },
+  );
   const spent = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
   const forbidden = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
-  expect([spent.exitCode, spent.error?.code, forbidden.error?.code]).toEqual([
+  expect([spent.exitCode, spent.error?.code, spent.error?.details, forbidden.error?.code]).toEqual([
     4,
     "RATE_LIMITED",
+    { retryAt: "2027-01-15T09:00:00.000Z" },
     "FORBIDDEN",
   ]);
 });
