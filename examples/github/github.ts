@@ -25,7 +25,7 @@ const signIn = oauth({
 
 export const { login, logout, status } = signIn;
 
-const API_URL = "https://api.github.com";
+export const API_URL = "https://api.github.com";
 const API_VERSION = "2022-11-28";
 const FORBIDDEN = 403;
 const MS_PER_S = 1000;

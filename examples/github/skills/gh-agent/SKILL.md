@@ -1,6 +1,6 @@
 ---
 name: gh-agent
-description: "Sign in to GitHub and see the signed-in account with the `gh-agent` CLI: `gh-agent auth login` through GitHub's device flow, `gh-agent whoami`, `gh-agent auth status` and `gh-agent auth logout`. Use whenever the user asks to sign gh-agent in to GitHub, check which GitHub account it uses, or sign it out."
+description: "Sign in to GitHub and see the signed-in account with the `gh-agent` CLI: `gh-agent auth login` through GitHub's device flow, `gh-agent whoami`, `gh-agent auth status` and `gh-agent auth logout`, and read any path on GitHub's REST API with `gh-agent api get`. Use whenever the user asks to sign gh-agent in to GitHub, check which GitHub account it uses, sign it out, or read something from GitHub's API through gh-agent."
 allowed-tools: Bash(gh-agent --version) Read(//**/node_modules/gh-agent/docs/**)
 ---
 
