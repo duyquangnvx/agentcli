@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
 import { type Clock, DEFAULT_WAIT_S } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
@@ -501,6 +502,21 @@ test("on a TTY, a pending login shows the code and URL and ends with waiting: <c
   expect(r.stderr.trimEnd().split("\n").at(-1)).toBe("waiting: acme auth login");
 });
 
+const MS_PER_S = 1000;
+
+const pollingOnce = (clock: Clock): Clock => {
+  let polled = false;
+  return {
+    now: clock.now,
+    sleep: (ms, signal) => {
+      if (ms === LOCK_POLL_MS) return clock.sleep(ms, signal);
+      const passes = polled ? DEFAULT_WAIT_S * MS_PER_S : ms;
+      polled = true;
+      return clock.sleep(passes, signal);
+    },
+  };
+};
+
 test("two pollers that both get slow_down store both increases", async () => {
   const { home, time, provider, run } = await setUp();
   await run();
@@ -522,11 +538,12 @@ test("two pollers that both get slow_down store both increases", async () => {
       cli.run(LOGIN, {
         env: { XDG_CONFIG_HOME: home },
         fetch,
-        clock: lockWaitClock(authDir(home), time.clock.now()),
+        clock: pollingOnce(lockWaitClock(authDir(home), time.clock.now())),
       }),
     ),
   );
   expect(both.map((r) => r.exitCode)).toEqual([0, 0]);
+  expect(provider.polls()).toHaveLength(2);
   expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toMatchObject({
     interval: 15,
     data: { deviceCode: deviceCodeOf(1) },
