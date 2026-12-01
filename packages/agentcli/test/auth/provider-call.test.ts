@@ -16,6 +16,7 @@ interface Script {
   poll?: Failing;
   refresh?: Failing;
   revoke?: Failing;
+  scope?: string;
 }
 
 const grantOf = (script: Script): DeviceGrant<object, object> => ({
@@ -38,6 +39,7 @@ const grantOf = (script: Script): DeviceGrant<object, object> => ({
         accessToken: "access-1",
         expiresIn: LIFETIME_S,
         refreshToken: "refresh-1",
+        ...(script.scope === undefined ? {} : { scope: script.scope }),
         data: {},
       },
     };
@@ -138,4 +140,20 @@ test("a revocation the Device Grant fails as unavailable is logged, and logout s
     "The provider did not revoke the token: The sign-in provider turned the request away for now, such as for a rate limit.",
   );
   expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: SERVER });
+});
+
+test("a scope the Device Grant returns is stored as it was given, and one RFC 6749 does not allow fails login AUTH_PROVIDER_INVALID", async () => {
+  const given = await setUp();
+  given.script.scope = "repo,gist read:org";
+  await given.signIn();
+  expect((await given.run(["auth", "status"])).data).toMatchObject({ scope: "repo,gist read:org" });
+
+  for (const scope of ['read "write"', "read  write", " read", "read\twrite"]) {
+    const refused = await setUp();
+    refused.script.scope = scope;
+    await refused.run(["auth", "login"]);
+    const r = await refused.run(["auth", "login"]);
+    expect([r.exitCode, r.error?.code]).toEqual([1, "AUTH_PROVIDER_INVALID"]);
+    expect((await refused.run(["auth", "status"])).data).toMatchObject({ signedIn: false });
+  }
 });

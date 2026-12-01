@@ -11,6 +11,7 @@ import { assertServerUrl } from "./server.ts";
 const MS_PER_S = 1000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 export const BEARER_TOKEN: RegExp = /^[A-Za-z0-9\-._~+/]+=*$/;
+export const SCOPE: RegExp = /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/;
 const SLOW_DOWN_S = 5;
 
 /** The provider's identifiers for a failure that hold no secret, such as its error code and trace id; the Device Grant decides what is safe. */
@@ -57,11 +58,12 @@ export interface DeviceFlow<F> {
   readonly data: F;
 }
 
-/** Tokens the provider issued, with the access token's lifetime in seconds from now when it gave one. */
+/** Tokens the provider issued, with the access token's lifetime in seconds from now when it gave one, and the scope it granted (RFC 6749 §3.3) when it said, as it said it; an empty scope counts as none. */
 export interface IssuedTokens<T> {
   readonly accessToken: string;
   readonly expiresIn?: number | undefined;
   readonly refreshToken?: string | undefined;
+  readonly scope?: string | undefined;
   readonly data: T;
 }
 
@@ -72,6 +74,7 @@ export interface TokenSet<T> {
   readonly expiresAt?: number | undefined;
   readonly issuedAt?: number | undefined;
   readonly refreshToken?: string | undefined;
+  readonly scope?: string | undefined;
   readonly afterRejection: boolean;
   readonly data: T;
 }
@@ -142,6 +145,7 @@ const Issued = z.object({
   accessToken: z.string().regex(BEARER_TOKEN),
   expiresIn: z.number().positive().optional(),
   refreshToken: z.string().min(1).optional(),
+  scope: z.union([z.literal(""), z.string().regex(SCOPE)]).optional(),
 });
 
 export type KernelPollAnswer<T> =
@@ -214,17 +218,19 @@ function checksOf<F, T>(grant: Grant<F, T>, call: ProviderCall, clock: Clock): C
   const setOf = (
     tokens: IssuedTokens<T>,
     afterRejection = false,
-    previousRefreshToken?: string,
+    previous: Pick<TokenSet<T>, "refreshToken" | "scope"> = {},
   ): TokenSet<T> => {
     const issued = checked(Issued, tokens);
     const data = checked(grant.tokenData, tokens.data);
-    const refreshToken = issued.refreshToken ?? previousRefreshToken;
+    const refreshToken = issued.refreshToken ?? previous.refreshToken;
+    const scope = issued.scope === undefined || issued.scope === "" ? previous.scope : issued.scope;
     return {
       id: randomUUID(),
       accessToken: issued.accessToken,
       issuedAt: Math.round(clock.now()),
       ...(issued.expiresIn === undefined ? {} : { expiresAt: timeIn(issued.expiresIn) }),
       ...(refreshToken === undefined ? {} : { refreshToken }),
+      ...(scope === undefined ? {} : { scope }),
       afterRejection,
       data,
     };
@@ -238,7 +244,10 @@ function checksOf<F, T>(grant: Grant<F, T>, call: ProviderCall, clock: Clock): C
       return async (afterRejection) => {
         const answer = await refreshOf(call, set);
         return answer.kind === "refreshed"
-          ? { kind: "refreshed", set: setOf(answer.tokens, afterRejection, refreshToken) }
+          ? {
+              kind: "refreshed",
+              set: setOf(answer.tokens, afterRejection, { refreshToken, scope: set.scope }),
+            }
           : answer;
       };
     },

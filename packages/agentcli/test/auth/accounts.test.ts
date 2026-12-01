@@ -479,3 +479,19 @@ test("a CLI without identify has no --account flag", async () => {
   const r = await cli.run(["token", "--account", "x"], { env: { XDG_CONFIG_HOME: home } });
   expect(r.error?.code).toBe("UNKNOWN_FLAG");
 });
+
+test("status lists each Account's scope as granted, and none for an Account granted none", async () => {
+  const s = await setUpAccounts({ scope: "read" });
+  await s.signIn(ALICE);
+  s.provider.grantScope(undefined);
+  await s.signIn(BOB);
+  expect((await s.run(["auth", "status"])).data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    accounts: [
+      { key: ALICE.key, label: ALICE.label, expiresAt: expect.any(String), scope: "read" },
+      { key: BOB.key, label: BOB.label, expiresAt: expect.any(String) },
+    ],
+  });
+});

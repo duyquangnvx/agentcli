@@ -81,6 +81,13 @@ const ExpiresAtField = z
   .optional()
   .describe("When the stored access token expires, as ISO 8601");
 
+const ScopeField = z
+  .string()
+  .optional()
+  .describe(
+    "The scope the provider granted the stored sign-in, as it sent it; absent when it sent none",
+  );
+
 const Status = z.discriminatedUnion("signedIn", [
   z.object({
     signedIn: z.literal(false),
@@ -97,6 +104,7 @@ const Status = z.discriminatedUnion("signedIn", [
     server: ServerField,
     source: SourceField,
     expiresAt: ExpiresAtField,
+    scope: ScopeField,
   }),
 ]);
 
@@ -114,6 +122,7 @@ const AccountsStatus = z.discriminatedUnion("source", [
           key: z.string().describe("What --account names it by"),
           label: z.string().describe("What the provider calls it, for a person to read"),
           expiresAt: ExpiresAtField,
+          scope: ScopeField,
           expired: z
             .literal(true)
             .optional()
@@ -125,6 +134,9 @@ const AccountsStatus = z.discriminatedUnion("source", [
       .describe("Every Account with a stored sign-in on the server, by key"),
   }),
 ]);
+
+const scopeOf = (scope: string | undefined): { scope?: string } =>
+  scope === undefined ? {} : { scope };
 
 const isoAt = (ms: number): string => new Date(ms).toISOString();
 
@@ -395,6 +407,7 @@ export function oauth<E extends z.ZodObject, F, T>({
               key: account.key,
               label: account.label,
               ...isoOf(account.expiresAt),
+              ...scopeOf(account.scope),
               ...(signIn.kind === "expired" ? { expired: true } : {}),
             })),
           };
@@ -426,7 +439,13 @@ export function oauth<E extends z.ZodObject, F, T>({
           if (signIn.kind === "expired") {
             return { signedIn: false, server: origin, expiredAt: isoAt(signIn.at) };
           }
-          return { signedIn: true, server: origin, source: "store", ...isoOf(stored.expiresAt) };
+          return {
+            signedIn: true,
+            server: origin,
+            source: "store",
+            ...isoOf(stored.expiresAt),
+            ...scopeOf(stored.scope),
+          };
         },
       });
 

@@ -14,6 +14,7 @@ import {
   storeTokens,
   TOKEN_ENV,
 } from "./fixture.ts";
+import { setUp } from "./login-fixture.ts";
 
 const ACCESS = "secret-access-token";
 const REFRESH = "secret-refresh-token";
@@ -107,6 +108,7 @@ test("status reads source: env with tokenEnv set, whatever the store holds", asy
   for (const stored of [
     null,
     { accessToken: ACCESS, id: "set-1", afterRejection: false },
+    { accessToken: ACCESS, id: "set-1", afterRejection: false, scope: "read write" },
     "{ damaged",
   ]) {
     const home = await scratch();
@@ -151,4 +153,42 @@ test("status on a damaged store fails TOKEN_STORE_UNREADABLE, with a hint runnin
   expect([r.exitCode, r.error?.code]).toEqual([1, "TOKEN_STORE_UNREADABLE"]);
   expect(r.error?.hint).toContain("Run: acme auth logout");
   expect(r.stderr).not.toContain(ACCESS);
+});
+
+test("status reads the scope a Device Grant's token answer granted", async () => {
+  const { home, time, provider, run } = await setUp({ scope: "read" });
+  await run();
+  provider.approve();
+  expect((await run()).data).toEqual({ state: "signed-in" });
+  const r = await cli.run(["auth", "status"], {
+    env: { XDG_CONFIG_HOME: home },
+    clock: time.clock,
+  });
+  expect(r.data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    expiresAt: expect.any(String),
+    scope: "read",
+  });
+});
+
+test.each([
+  ["no scope", undefined],
+  ["an empty scope, as a GitHub App token gets", ""],
+])("status reads no scope for a token answer with %s", async (_kind, scope) => {
+  const { home, time, provider, run } = await setUp(scope === undefined ? {} : { scope });
+  await run();
+  provider.approve();
+  expect((await run()).data).toEqual({ state: "signed-in" });
+  const r = await cli.run(["auth", "status"], {
+    env: { XDG_CONFIG_HOME: home },
+    clock: time.clock,
+  });
+  expect(r.data).toEqual({
+    signedIn: true,
+    server: PROD,
+    source: "store",
+    expiresAt: expect.any(String),
+  });
 });

@@ -40,6 +40,7 @@ export interface ProviderOptions {
   readonly tokenExpiresIn?: number | null;
   /** Whether a token answer carries `refresh_token`. */
   readonly refreshToken?: boolean;
+  readonly scope?: string;
   /** Whether a refresh answer carries a new `refresh_token`, spending the one sent. */
   readonly rotate?: boolean;
   /** GitHub mode: OAuth errors come with 200 instead of 400, and `slow_down` carries the new `interval`, as GitHub sends them; a redeemed device code gets `slow_down` and a spent refresh token `incorrect_client_credentials`, as measured on 2026-11-22. */
@@ -104,6 +105,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     rotate = true,
     github = false,
   } = options;
+  let scope = options.scope;
   const requests: SentRequest[] = [];
   const script: PollAnswer[] = [];
   const deviceScript: RawAnswer[] = [];
@@ -163,6 +165,7 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
       token_type: "Bearer",
       ...(tokenExpiresIn === null ? {} : { expires_in: tokenExpiresIn }),
       ...(refreshToken ? { refresh_token: `secret-refresh-${n}` } : {}),
+      ...(scope === undefined ? {} : { scope }),
     });
   };
 
@@ -283,6 +286,9 @@ export function fakeProvider(clock: Clock, options: ProviderOptions = {}) {
     answerRevocations: (...answers: RevocationAnswer[]) => revocationScript.push(...answers),
     /** The API answers 401 to this access token from now on. */
     revoke: (accessToken: string) => revokedAccess.add(accessToken),
+    grantScope: (granted: string | undefined) => {
+      scope = granted;
+    },
     /** The API answers 401 to every token from now on. */
     rejectAll: () => {
       rejectingAll = true;

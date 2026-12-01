@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `status` prints `scope`, the scope the provider granted the stored sign-in, as it sent it, when its token answer carried one; the `status` of a CLI with several Accounts prints it on each Account. A refresh whose answer carries `scope` replaces it, and one without keeps it. `rfc8628()` and `rfc8252()` read it from the token answer, and a Device Grant or Loopback Grant a CLI writes returns it as `tokens.scope`. An empty `scope` counts as none, one that breaks RFC 6749 §3.3's grammar fails `AUTH_PROVIDER_INVALID`, and `status` prints none for a token from `tokenEnv`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#status-and-logout).
+
 ## v0.10.2 (2026-12-01)
 
 ### Added

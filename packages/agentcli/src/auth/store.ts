@@ -28,7 +28,7 @@ import {
   storeFolder,
   strayFolder,
 } from "./files.ts";
-import { BEARER_TOKEN, type DeviceFlow, EpochMs, type TokenSet } from "./grant.ts";
+import { BEARER_TOKEN, type DeviceFlow, EpochMs, SCOPE, type TokenSet } from "./grant.ts";
 import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
 
 const TOKENS_FILE = "tokens.json";
@@ -152,6 +152,7 @@ const tokenFile = <T>(
       issuedAt: EpochMs.optional(),
       refreshToken: z.string().min(1).optional(),
       refreshTokenIn: z.literal("credential-store").optional(),
+      scope: z.string().regex(SCOPE).optional(),
       afterRejection: z.boolean(),
       data,
       account: account ?? z.undefined().optional(),
@@ -166,6 +167,7 @@ const tokenFile = <T>(
         ? {}
         : { refreshToken: { in: "file", token: file.refreshToken } }),
       ...(file.refreshTokenIn === undefined ? {} : { refreshToken: IN_CREDENTIAL_STORE }),
+      ...(file.scope === undefined ? {} : { scope: file.scope }),
       afterRejection: file.afterRejection,
       data: file.data,
       ...(file.account === undefined ? {} : { account: file.account }),
@@ -354,7 +356,7 @@ export const expiryOf = <T>({ expiresAt, refreshToken }: StoredSet<T>): SignInEx
   refreshable: refreshToken !== undefined,
 });
 
-export interface StoredAccount extends Account, SignInExpiry {}
+export interface StoredAccount extends Account, SignInExpiry, Pick<StoredSet<unknown>, "scope"> {}
 
 const byKey = (a: Account, b: Account): number => {
   if (a.key === b.key) return 0;
@@ -393,7 +395,11 @@ export function listAccounts<F, T>(at: StoreAt<F, T>, busy: () => CliError): Pro
       if (found === undefined || account === undefined || accountFolder(account.key) !== name) {
         return { kind: "damaged" };
       }
-      accounts.push({ ...account, ...expiryOf(found) });
+      accounts.push({
+        ...account,
+        ...expiryOf(found),
+        ...(found.scope === undefined ? {} : { scope: found.scope }),
+      });
     }
     return { kind: "read", accounts: accounts.toSorted(byKey) };
   });
