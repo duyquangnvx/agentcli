@@ -83,5 +83,10 @@
     "file": "scripts/run-temp-dir.ts",
     "comment": "npm enables Node's compile cache, which defaults to os.tmpdir()/node-compile-cache: a cache npm owns, not a test's leftover.",
     "reason": "Dependency: npm puts its compile cache in the temp folder, outside any test's control."
+  },
+  {
+    "file": "examples/github/github.ts",
+    "comment": "GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.",
+    "reason": "Vendor: GitHub's REST API signals a spent rate limit with a 403 rather than a 429, so the quirk hook must read its headers."
   }
 ]
