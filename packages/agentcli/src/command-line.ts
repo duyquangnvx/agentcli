@@ -137,7 +137,7 @@ function booleanOf(raw: string): boolean | string {
   return raw;
 }
 
-function coerce(kind: Kind, raw: string, field: FieldSpec): unknown {
+function coerce(kind: Kind, raw: string, flag: string): unknown {
   switch (kind) {
     case "integer":
     case "number":
@@ -149,7 +149,7 @@ function coerce(kind: Kind, raw: string, field: FieldSpec): unknown {
       const parsed = parseJson(raw);
       if (parsed.kind === "json") return parsed.value;
       if (kind === "json") return raw;
-      throw frameworkError("INVALID_JSON", `${field.flag} expects a JSON object, got: ${raw}`, {
+      throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
         cause: parsed.error,
       });
     }
@@ -169,12 +169,12 @@ const parsedJsonArray = (raw: string): unknown[] | undefined => {
 };
 
 function assigned(field: FieldSpec, raw: string, earlier: unknown): unknown {
-  if (field.kind !== "array") return coerce(field.kind, raw, field);
+  if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
   const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];
   const whole = parsedJsonArray(raw);
   if (whole) return [...list, ...whole];
   const items = splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
-  return [...list, ...items.map((item) => coerce(field.itemKind, item, field))];
+  return [...list, ...items.map((item) => coerce(field.itemKind, item, field.flag))];
 }
 
 type Token =

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { BUG_HINT, frameworkError } from "./errors.ts";
+import { isNumberKind } from "./number-word.ts";
 
 export type Kind = "string" | "integer" | "number" | "boolean" | "array" | "object" | "json";
 
@@ -84,14 +85,13 @@ export function dereferenced(node: JsonSchema, scope: RefScope): Dereferenced {
 }
 
 const SCALAR_KINDS: ReadonlySet<Kind> = new Set(["string", "integer", "number", "boolean"]);
-const NUMERIC_KINDS: ReadonlySet<Kind> = new Set(["integer", "number"]);
 
 function unionKind(kinds: readonly Kind[]): Kind {
   const [first, ...rest] = kinds;
   if (first !== undefined && SCALAR_KINDS.has(first) && rest.every((kind) => kind === first)) {
     return first;
   }
-  return kinds.every((kind) => NUMERIC_KINDS.has(kind)) ? "number" : "json";
+  return kinds.every(isNumberKind) ? "number" : "json";
 }
 
 type Deref = (node: JsonSchema) => JsonSchema;

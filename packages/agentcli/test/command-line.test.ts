@@ -155,6 +155,7 @@ test.each([
   ["1.5e3", 1500],
   ["1e+21", 1e21],
   ["0", 0],
+  ["-0", -0],
 ])("a number flag reads %j as a JSON number", async (word, value) => {
   expect(await data(["add", "A", "--count", word])).toMatchObject({ count: value });
 });
@@ -163,6 +164,7 @@ test.each(["0x2", " 2", "+2", ".5", "2.", "02", "Infinity", "NaN"])(
   "a number flag refuses %j, naming the JSON form it expects",
   async (word) => {
     const r = await cli.run(["add", "A", "--count", word]);
+    expect(r.exitCode).toBe(2);
     expect(r.error).toMatchObject({
       code: "INVALID_INPUT",
       message: `Invalid input: --count: expects a number written as JSON, got ${JSON.stringify(word)}.`,
@@ -184,6 +186,24 @@ test("an integer is a negative positional, and each item of an integer array is 
         },
       ],
     },
+  });
+});
+
+test("a word outside the grammar is refused even when the schema would catch it", async () => {
+  const caught = echo(z.object({ n: z.int().catch(0).describe("N") }), [], { n: 1 });
+  const app = createCli({ name: "x", version: "1.0.0", commands: { caught } });
+  const r = await app.run(["caught", "--n", "0x5"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.message).toBe(
+    'Invalid input: --n: expects a whole number in decimal digits, got "0x5".',
+  );
+});
+
+test("a string inside a JSON array flag keeps the schema's message, since the caller wrote JSON", async () => {
+  const r = await cli.run(["pick", "--ids", '["0x1"]']);
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    details: { issues: [{ path: "ids.0", message: expect.stringContaining("expected number") }] },
   });
 });
 

@@ -7,7 +7,7 @@ import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
 import { parseJson } from "./internal/json.ts";
-import { isNumberKind, notANumber } from "./number-word.ts";
+import { asWritten, NotANumber } from "./number-word.ts";
 import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -62,30 +62,36 @@ async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<str
   return { ...parsed };
 }
 
-const wordAt = (value: unknown, index: PropertyKey | undefined): unknown => {
-  if (index === undefined) return value;
-  return Array.isArray(value) && typeof index === "number" ? value[index] : undefined;
-};
+interface Issue {
+  readonly flag: string;
+  readonly path: string;
+  readonly message: string;
+}
 
-function notANumberWord(
-  command: Compiled,
-  values: Readonly<Record<string, unknown>>,
-  fromLine: ReadonlySet<string>,
-  path: readonly PropertyKey[],
-): string | undefined {
-  const [key, index, ...deeper] = path;
-  if (typeof key !== "string" || !fromLine.has(key) || deeper.length) return undefined;
-  const field = command.fields.find((each) => each.key === key);
-  const kind = index === undefined ? field?.kind : field?.itemKind;
-  const word = wordAt(values[key], index);
-  return isNumberKind(kind) && typeof word === "string" ? notANumber(kind, word) : undefined;
+function invalidInput(issues: readonly Issue[]): never {
+  const listed = issues
+    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
+    .join("; ");
+  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+}
+
+function refuseNotANumbers(command: Compiled, values: Readonly<Record<string, unknown>>): void {
+  const issues = command.fields.flatMap(({ key, flag }): Issue[] => {
+    const value = values[key];
+    const items = Array.isArray(value)
+      ? value.map((item, i) => [`${key}.${i}`, item] as const)
+      : [];
+    return [[key, value] as const, ...items].flatMap(([path, item]) =>
+      item instanceof NotANumber ? [{ flag, path, message: item.message }] : [],
+    );
+  });
+  if (issues.length) invalidInput(issues);
 }
 
 /** Checks the values against the input schema, naming every bad flag at once. */
 function checked(
   command: Compiled,
   values: Readonly<Record<string, unknown>>,
-  fromLine: ReadonlySet<string>,
 ): z.output<z.ZodObject> {
   const known = command.fields.map((field) => field.key);
   const unknown = Object.keys(values).filter((key) => !known.includes(key));
@@ -108,15 +114,10 @@ function checked(
     return {
       flag: flagOf(key),
       path: issue.path.join("."),
-      message: missing
-        ? "required"
-        : (notANumberWord(command, values, fromLine, issue.path) ?? issue.message),
+      message: missing ? "required" : issue.message,
     };
   });
-  const listed = issues
-    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
-    .join("; ");
-  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+  return invalidInput(issues);
 }
 
 export interface Input {
@@ -172,8 +173,9 @@ export async function inputOf(
   const { confirm } = command;
   if (confirm) requireConfirm(confirm, call, label);
   const { [CONFIRM]: restated, ...flags } = call.values;
+  refuseNotANumbers(command, flags);
   const input = await merged(command, confirm ? flags : call.values, call.options.input, readStdin);
-  if (confirm) checkConfirm(command, confirm, restated, input);
+  if (confirm) checkConfirm(command, confirm, asWritten(restated), input);
   return input;
 }
 
@@ -193,5 +195,5 @@ async function merged(
     );
   }
   const given = { ...fromInput, ...values };
-  return { given, parsed: checked(command, given, new Set(Object.keys(values))) };
+  return { given, parsed: checked(command, given) };
 }

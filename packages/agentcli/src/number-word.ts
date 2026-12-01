@@ -1,9 +1,9 @@
 import type { Kind } from "./schema.ts";
 
+export type NumberKind = "integer" | "number";
+
 const DECIMAL_INTEGER = /^-?(?:0|[1-9][0-9]*)$/;
 const JSON_NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
-
-export type NumberKind = "integer" | "number";
 
 const NUMBER_WORDS: Readonly<Record<NumberKind, { grammar: RegExp; form: string }>> = {
   integer: { grammar: DECIMAL_INTEGER, form: "a whole number in decimal digits" },
@@ -13,8 +13,24 @@ const NUMBER_WORDS: Readonly<Record<NumberKind, { grammar: RegExp; form: string 
 export const isNumberKind = (kind: Kind | undefined): kind is NumberKind =>
   kind === "integer" || kind === "number";
 
-export const numberOf = (kind: NumberKind, word: string): number | string =>
-  NUMBER_WORDS[kind].grammar.test(word) ? Number(word) : word;
+export class NotANumber {
+  readonly kind: NumberKind;
+  readonly word: string;
 
-export const notANumber = (kind: NumberKind, word: string): string =>
-  `expects ${NUMBER_WORDS[kind].form}, got ${JSON.stringify(word)}`;
+  constructor(kind: NumberKind, word: string) {
+    this.kind = kind;
+    this.word = word;
+  }
+
+  get message(): string {
+    return `expects ${NUMBER_WORDS[this.kind].form}, got ${JSON.stringify(this.word)}`;
+  }
+}
+
+export const numberOf = (kind: NumberKind, word: string): number | NotANumber =>
+  NUMBER_WORDS[kind].grammar.test(word) ? Number(word) : new NotANumber(kind, word);
+
+export const asWritten = (value: unknown): unknown => {
+  if (value instanceof NotANumber) return value.word;
+  return Array.isArray(value) ? value.map(asWritten) : value;
+};
