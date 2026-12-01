@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { github } from "../github.ts";
 import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
+import { OFF_ORIGIN_PATHS } from "./off-origin.ts";
 
 const comment = defineCommand({
   description:
@@ -42,7 +43,7 @@ const cli = createCli({
 
 test("the client refuses a path that resolves off GitHub's API origin, or does not parse, as a Usage Error before sending", async () => {
   const github = fakeGitHub();
-  for (const path of ["//evil.example/x", "/\\evil.example/x", "/\t/evil.example", "//"]) {
+  for (const path of OFF_ORIGIN_PATHS) {
     const r = await cli.run(["show", path], {
       env: { GITHUB_TOKEN: PERSONAL_ACCESS_TOKEN },
       fetch: github.fetch,

@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 
 import { cli } from "../cli.ts";
 import { fakeGitHub, OCTOCAT, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
+import { NOT_PATHS, OFF_ORIGIN_PATHS } from "./off-origin.ts";
 
 const OK = 200;
 
@@ -38,14 +39,7 @@ test("api get sends --query to GitHub, so the caller pages with GitHub's own per
   ]);
 });
 
-test.each([
-  "repos/octocat/hello",
-  "https://evil.example/user",
-  "//evil.example/user",
-  "/\\evil.example/user",
-  "/\t/evil.example/user",
-  "//[",
-])(
+test.each([...NOT_PATHS, ...OFF_ORIGIN_PATHS])(
   "api get fails %j as a Usage Error before sending anything, so the token never leaves GitHub's API",
   async (path) => {
     const { github, run } = setUp();
@@ -87,4 +81,16 @@ test("api get takes a query value holding a comma as a JSON array item", async (
   expect(github.requests.map((sent) => new URL(sent.url).searchParams.get("q"))).toEqual([
     "repo:octocat/hello,is:open",
   ]);
+});
+
+test("a path without a leading / is told what a path must be, as a path off GitHub's API is", async () => {
+  const { run } = setUp();
+  const [bare, offOrigin] = await Promise.all([
+    run(["api", "get", "repos/octocat/hello"]),
+    run(["api", "get", "//evil.example/user"]),
+  ]);
+  expect(bare.error?.message).toBe(
+    "Invalid input: --path: must be a path on https://api.github.com, starting with a single /.",
+  );
+  expect(bare.error?.message).toBe(offOrigin.error?.message);
 });

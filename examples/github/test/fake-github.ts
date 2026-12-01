@@ -35,15 +35,7 @@ export const DEVICE_CODE = "3584d83530557fdd1f46af8289938c8ef79f9dc5";
 /** One scripted answer to a poll, which GitHub sends with 200. */
 export type PollError = "authorization_pending" | "slow_down" | "access_denied" | "expired_token";
 
-/** One scripted answer to `GET /user`: a status, the headers GitHub sends with it, and a body, JSON unless given. */
-export interface UserAnswer {
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body?: string;
-}
-
-/** One scripted answer to an API call other than `GET /user`: a status, its headers and its body, empty unless given. */
-export interface ApiAnswer {
+interface Answer {
   readonly status: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
@@ -74,8 +66,8 @@ export function fakeGitHub() {
   const valid = new Set<string>([PERSONAL_ACCESS_TOKEN]);
   // Each refresh token, by the access token issued with it, so a rotation drops both.
   const refreshable = new Map<string, string>();
-  const userScript: UserAnswer[] = [];
-  const apiScript: ApiAnswer[] = [];
+  const userScript: Answer[] = [];
+  const apiScript: Answer[] = [];
   let interval = DEVICE_INTERVAL_S;
   let approved = false;
   let used = false;
@@ -202,8 +194,8 @@ export function fakeGitHub() {
     /** Answers the next polls with these errors, in order. */
     answerPolls: (...errors: PollError[]) => script.push(...errors),
     /** Answers the next `GET /user` calls with these, in order. */
-    answerUser: (...answers: UserAnswer[]) => userScript.push(...answers),
-    answerApi: (...answers: ApiAnswer[]) => apiScript.push(...answers),
+    answerUser: (...answers: Answer[]) => userScript.push(...answers),
+    answerApi: (...answers: Answer[]) => apiScript.push(...answers),
     /** The API answers 401 to this access token from now on, as after the Operator revokes the App. */
     revoke: (accessToken: string) => valid.delete(accessToken),
   };

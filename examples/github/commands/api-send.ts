@@ -8,21 +8,23 @@ const Data = z
   .union([z.record(z.string(), z.json()), z.array(z.json())], {
     error: "must be a JSON object or array",
   })
+  .optional()
   .describe(
-    'The JSON body, an object or array; from a file or stdin, pass --input @file or --input - holding {"data": …}',
+    'The JSON body, an object or array, or none when absent; from a file or stdin, pass --input @file or --input - holding {"data": …}',
   );
 
 const Answer = z.unknown().describe("GitHub's response body, or null when it is empty");
 
 const send = (method: Exclude<Method, "GET" | "DELETE">) =>
   defineCommand({
-    description: `Send a ${method} with a JSON body to a path on GitHub's REST API and return the response body.`,
+    description: `Send a ${method}, with a JSON body when given, to a path on GitHub's REST API and return the response body.`,
     effect: "write",
+    target: "path",
     input: z.object({ path: githubPath, data: Data }),
     output: Answer,
     positionals: ["path"],
     uses: { github },
-    plan: ({ path, data }) => ({ method, path, body: data }),
+    plan: ({ path, data }) => ({ method, path, ...(data === undefined ? {} : { body: data }) }),
     apply: (call, ctx) => ctx.github.request({ ...call, output: Answer }),
   });
 

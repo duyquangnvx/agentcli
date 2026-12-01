@@ -3,17 +3,16 @@ import { z } from "zod";
 
 import { github, githubPath } from "../github.ts";
 
-const QueryItem = z
-  .string()
-  .regex(/^[^=]+=/, { error: "Each --query item is key=value, such as state=open" });
+const SEPARATOR = "=";
 
-const queryOf = (items: readonly string[]): Record<string, string> =>
-  Object.fromEntries(
-    items.map((item) => {
-      const at = item.indexOf("=");
-      return [item.slice(0, at), item.slice(at + 1)];
-    }),
-  );
+const QueryItem = z.string().transform((item, ctx): readonly [string, string] => {
+  const [key = "", ...rest] = item.split(SEPARATOR);
+  if (key === "" || rest.length === 0) {
+    ctx.addIssue({ code: "custom", message: "Each --query item is key=value, such as state=open" });
+    return z.NEVER;
+  }
+  return [key, rest.join(SEPARATOR)];
+});
 
 export const apiGet = defineCommand({
   description:
@@ -23,11 +22,12 @@ export const apiGet = defineCommand({
     query: z
       .array(QueryItem)
       .default([])
+      .transform((items) => Object.fromEntries(items))
       .describe("Query parameters as key=value, such as state=open,per_page=100,page=2"),
   }),
   positionals: ["path"],
   output: z.unknown(),
   uses: { github },
   run: ({ path, query }, ctx) =>
-    ctx.github.request({ method: "GET", path, query: queryOf(query), output: z.unknown() }),
+    ctx.github.request({ method: "GET", path, query, output: z.unknown() }),
 });

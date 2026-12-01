@@ -6,12 +6,22 @@ import { github } from "../github.ts";
 const GITHUB_MAX_PER_PAGE = 100;
 const GITHUB_DEFAULT_PER_PAGE = 30;
 
+const DOT_SEGMENTS: ReadonlySet<string> = new Set([".", ".."]);
+
 const Repo = z
   .string()
-  .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, {
-    error: "--repo is owner/repo, such as octocat/hello",
+  .transform((repo, ctx) => {
+    const parts = repo.split("/");
+    if (parts.length !== 2 || parts.some((part) => part === "" || DOT_SEGMENTS.has(part))) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "--repo is owner/repo, two names split by one /, neither . nor .., such as octocat/hello",
+      });
+      return z.NEVER;
+    }
+    return parts.map(encodeURIComponent).join("/");
   })
-  .refine((repo) => !/\/\.{1,2}$/.test(repo), { error: "--repo names no repository . or .." })
   .describe("The repository as owner/repo, such as octocat/hello");
 
 const Issue = z.object({

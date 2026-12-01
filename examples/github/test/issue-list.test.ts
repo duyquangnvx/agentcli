@@ -113,7 +113,11 @@ test("issue list fails INVALID on a Link header it cannot read, rather than endi
     body: JSON.stringify([issueOf(1)]),
   });
   const r = await run(["issue", "list", "--repo", "octocat/hello"]);
-  expect([r.exitCode, r.error?.code]).toEqual([1, "INVALID"]);
+  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+    1,
+    "INVALID",
+    'GitHub answered GET /repos/octocat/hello/issues with a Link header the CLI cannot read; expected RFC 8288 links, such as <https://api.github.com/…>; rel="next".',
+  ]);
 });
 
 test("issue list fails INVALID when GitHub's next URL is off its API's origin, so no next can send the token there", async () => {
@@ -124,7 +128,11 @@ test("issue list fails INVALID when GitHub's next URL is off its API's origin, s
     body: JSON.stringify([issueOf(1)]),
   });
   const r = await run(["issue", "list", "--repo", "octocat/hello"]);
-  expect([r.exitCode, r.error?.code]).toEqual([1, "INVALID"]);
+  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+    1,
+    "INVALID",
+    "GitHub answered GET /repos/octocat/hello/issues with a next page off its API's origin; expected a next URL on https://api.github.com.",
+  ]);
 });
 
 test.each([
@@ -182,15 +190,29 @@ test.each([
   },
 );
 
-test.each(["octocat", "octocat/hello/extra", "octocat/..", "../octocat/hello", "octo cat/hello"])(
-  "issue list fails --repo %j as a Usage Error before sending anything",
-  async (repo) => {
-    const { github, run } = setUp();
-    const r = await run(["issue", "list", "--repo", repo]);
-    expect([r.exitCode, r.error?.code]).toEqual([2, "INVALID_INPUT"]);
-    expect(github.requests).toEqual([]);
-  },
-);
+test.each([
+  "octocat",
+  "octocat/hello/extra",
+  "octocat/..",
+  "octocat/.",
+  "../hello",
+  "/hello",
+  "octocat/",
+])("issue list fails --repo %j as a Usage Error before sending anything", async (repo) => {
+  const { github, run } = setUp();
+  const r = await run(["issue", "list", "--repo", repo]);
+  expect([r.exitCode, r.error?.code]).toEqual([2, "INVALID_INPUT"]);
+  expect(github.requests).toEqual([]);
+});
+
+test("issue list sends a --repo outside GitHub's naming percent-encoded, and GitHub's 404 fails NOT_FOUND", async () => {
+  const { github, run } = setUp();
+  const r = await run(["issue", "list", "--repo", "octo cat/hel?lo#x"]);
+  expect([r.exitCode, r.error?.code]).toEqual([3, "NOT_FOUND"]);
+  expect(github.apiCalls().map((sent) => sent.url)).toEqual([
+    "https://api.github.com/repos/octo%20cat/hel%3Flo%23x/issues?state=open&per_page=30",
+  ]);
+});
 
 test("issue list is a read List Command with an array output schema", async () => {
   const r = await cli.run(["issue", "list", "--schema"], {});

@@ -2,7 +2,7 @@ import type { CliError, CliErrorOptions, CtxFetch, ErrorCodes } from "@duyquangn
 import type { Auth } from "@duyquangnvx/agentcli/auth";
 import { z } from "zod";
 
-type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+type Json = z.output<z.ZodJSONSchema>;
 
 export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -14,12 +14,9 @@ interface ApiRequest<S extends z.ZodType> {
   readonly output: S;
 }
 
-interface ListRequest<S extends z.ZodArray> {
-  readonly path: `/${string}`;
-  readonly query?: Readonly<Record<string, string>>;
+type ListRequest<S extends z.ZodArray> = Pick<ApiRequest<S>, "path" | "query" | "output"> & {
   readonly cursor?: string | undefined;
-  readonly output: S;
-}
+};
 
 interface Listed<T> {
   readonly items: T;
@@ -27,17 +24,15 @@ interface Listed<T> {
 }
 
 /**
- * An HTTP API's client: sends a request with the signed-in token and returns the parsed body, or throws a declared Error Code.
- * `list` GETs one page at `path`, or at `cursor` when continuing, with `query` set on either, and returns the items with
- * the `rel="next"` URL of the RFC 8288 `Link` header as `cursor` when there is one; a `cursor` that is not an absolute URL
- * on the API's origin fails `OFF_ORIGIN` before anything is sent.
+ * An HTTP API's client: sends a request with the signed-in token and returns the parsed body, or throws one of `HTTP_API_ERRORS`.
+ * `list` GETs one page, at `cursor` when continuing, and returns the RFC 8288 `Link` header's `rel="next"` URL as `cursor`.
  */
 export interface HttpApi {
   request<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S>>;
   list<S extends z.ZodArray>(request: ListRequest<S>): Promise<Listed<z.output<S>>>;
 }
 
-/** The Error Codes every RFC 9110 status maps to; 429 and 5xx never get here, since `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`. */
+/** The Error Codes the client fails with, for a refused status, an off-origin path or Cursor, or an answer it cannot use; [docs/README.md](docs/README.md) maps each. */
 export const HTTP_API_ERRORS = {
   FORBIDDEN: {
     exit: "permission",
@@ -50,7 +45,7 @@ export const HTTP_API_ERRORS = {
   REJECTED: {
     exit: "failure",
     description:
-      "The API refused the request as it stands (409 or 422): it conflicts with the current state or fails the API's validation.",
+      "The API refused the request as it stands (400, 409 or 422): it is malformed, conflicts with the current state or fails the API's validation.",
   },
   OFF_ORIGIN: {
     exit: "usage",
@@ -79,12 +74,18 @@ export interface HttpApiOptions {
   readonly quirk?: Quirk;
 }
 
+const BAD_REQUEST = 400;
 const UNAUTHORIZED = 401;
+const FORBIDDEN = 403;
+const NOT_FOUND = 404;
+const CONFLICT = 409;
+const UNPROCESSABLE_CONTENT = 422;
 const BY_STATUS: Readonly<Record<number, HttpApiCode>> = {
-  403: "FORBIDDEN",
-  404: "NOT_FOUND",
-  409: "REJECTED",
-  422: "REJECTED",
+  [BAD_REQUEST]: "REJECTED",
+  [FORBIDDEN]: "FORBIDDEN",
+  [NOT_FOUND]: "NOT_FOUND",
+  [CONFLICT]: "REJECTED",
+  [UNPROCESSABLE_CONTENT]: "REJECTED",
 };
 
 const notJson = (error: unknown): { readonly ok: false } => {
@@ -110,11 +111,13 @@ const onOrigin = (url: URL | null, baseUrl: string): URL | undefined =>
 const resolvedOn = (path: string, baseUrl: string): URL | undefined =>
   path.startsWith("/") ? onOrigin(URL.parse(path, baseUrl), baseUrl) : undefined;
 
-/** A path on the API at `baseUrl`: it starts with `/` and resolves to the API's own origin, so the token goes nowhere else. */
-export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> =>
-  z.templateLiteral(["/", z.string()]).refine((path) => resolvedOn(path, baseUrl) !== undefined, {
-    message: `must be a path on ${new URL(baseUrl).origin}, starting with a single /`,
-  });
+/** A path on the API at `baseUrl`, checked by the rule the client sends by. */
+export const pathOn = (baseUrl: string): z.ZodTemplateLiteral<`/${string}`> => {
+  const expected = `must be a path on ${new URL(baseUrl).origin}, starting with a single /`;
+  return z
+    .templateLiteral(["/", z.string()], { error: expected })
+    .refine((path) => resolvedOn(path, baseUrl) !== undefined, { error: expected });
+};
 
 const splitOutside = (text: string, separator: string): readonly string[] => {
   const parts: string[] = [];
@@ -187,10 +190,10 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     if (response.status === UNAUTHORIZED) throw await tokens.rejected(token);
     const quirky = quirk?.(response);
     if (quirky) throw quirky;
-    const answered = `${apiName} answered ${sent} with ${response.status}.`;
+    const answered = `${apiName} answered ${sent} with ${response.status}`;
     const code = BY_STATUS[response.status];
-    if (code) throw fail(code, answered);
-    if (!response.ok) throw fail("INVALID", answered);
+    if (code) throw fail(code, `${answered}.`);
+    if (!response.ok) throw fail("INVALID", `${answered}; expected a 2xx status.`);
     return response;
   };
 
@@ -199,10 +202,21 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     output: S,
     sent: string,
   ): Promise<z.output<S>> => {
+    const answered = `${apiName} answered ${sent} with ${response.status}`;
     const json = await readJson(response);
-    const parsed = json.ok ? output.safeParse(json.value) : undefined;
-    if (!parsed?.success) {
-      throw fail("INVALID", `${apiName} answered ${sent} with a body the CLI cannot use.`);
+    if (!json.ok) {
+      throw fail(
+        "INVALID",
+        `${answered} and a body that is not JSON; expected JSON matching the command's output.`,
+      );
+    }
+    const parsed = output.safeParse(json.value);
+    if (!parsed.success) {
+      const at = parsed.error.issues[0]?.path.map(String).join(".") ?? "";
+      throw fail(
+        "INVALID",
+        `${answered} and JSON that does not match the command's output${at === "" ? "" : ` at ${at}`}; expected JSON matching it.`,
+      );
     }
     return parsed.data;
   };
@@ -236,12 +250,18 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   const nextOf = (response: Response, sentTo: URL, sent: string): string | undefined => {
     const link = nextLink(response.headers.get("link") ?? "");
     if (!link.ok) {
-      throw fail("INVALID", `${apiName} answered ${sent} with a Link header the CLI cannot read.`);
+      throw fail(
+        "INVALID",
+        `${apiName} answered ${sent} with a Link header the CLI cannot read; expected RFC 8288 links, such as <${baseUrl}/…>; rel="next".`,
+      );
     }
     if (link.next === undefined) return undefined;
     const next = onOrigin(URL.parse(link.next, sentTo.href), baseUrl);
     if (!next) {
-      throw fail("INVALID", `${apiName} answered ${sent} with a next page off its API's origin.`);
+      throw fail(
+        "INVALID",
+        `${apiName} answered ${sent} with a next page off its API's origin; expected a next URL on ${new URL(baseUrl).origin}.`,
+      );
     }
     return next.href;
   };

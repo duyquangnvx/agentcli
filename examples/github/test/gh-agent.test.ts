@@ -281,7 +281,7 @@ test("a 200 whose body is not JSON fails INVALID, exit 1", async () => {
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    "GitHub answered GET /user with a body the CLI cannot use.",
+    "GitHub answered GET /user with 200 and a body that is not JSON; expected JSON matching the command's output.",
   ]);
 });
 
@@ -290,7 +290,11 @@ test("a 200 whose JSON the output schema rejects fails INVALID, exit 1", async (
   await signIn(setup);
   setup.github.answerUser({ status: 200, headers: {}, body: JSON.stringify({ login: 1 }) });
   const r = await setup.run(["whoami"]);
-  expect([r.exitCode, r.error?.code]).toEqual([1, "INVALID"]);
+  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+    1,
+    "INVALID",
+    "GitHub answered GET /user with 200 and JSON that does not match the command's output at login; expected JSON matching it.",
+  ]);
 });
 
 test("whoami's schema publishes the GitHub API's Error Codes with their exit codes", async () => {
