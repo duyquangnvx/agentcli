@@ -65,7 +65,7 @@ export const projectShow = defineCommand({
 | `fetch` | The wrapping Resource's `ctx.fetch`, so timeouts, retry classes and the proxy apply. |
 | `credentials` | How a request is signed: `{ headers(), rejected?(sent) }`. Optional, for a public API. |
 | `fail` | The wrapping Resource's `ctx.fail`; its `errors` must hold `HTTP_ERRORS`. |
-| `quirk` | `(response) => CliError \| undefined`, run before the status table, for an API that signals a failure its own way, such as a 403 that means a spent rate limit. |
+| `refine` | `async (response, body) => CliError \| undefined`, for an API that signals a failure its own way. See [Refining an error](#refining-an-error). |
 
 ## Credentials
 
@@ -89,7 +89,7 @@ export const projectShow = defineCommand({
 
 ## A path that may not exist
 
-`find` takes what `request` takes and returns the body parsed by `output`, or `undefined` when the API answers 404, where `request` fails `NOT_FOUND`. Every other answer fails as it does with `request`, `quirk` included: it runs first, so a 404 that `quirk` turns into an error fails with it.
+`find` takes what `request` takes and returns the body parsed by `output`, or `undefined` when the API answers 404, where `request` fails `NOT_FOUND`. Every other answer fails as it does with `request`, [`refine`](#refining-an-error) included: it runs first, so a 404 that `refine` turns into an error fails with it.
 
 ```ts
 run: async ({ id }, ctx) => {
@@ -115,6 +115,36 @@ Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as
 429, 503 and other 5xx never reach the table: `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`, as the [Contract](contract.md#error-codes) says. An `INVALID` for a body that does not match `output` names the first place it differs, such as `at user.login`.
 
 A command that needs another code for one of these catches the `CliError` by its `code` and throws its own.
+
+## Refining an error
+
+An API that says more than its status, such as a 403 that means a spent rate limit or a body `code` naming the failure, declares one `refine(response, body)`. It runs on every answer outside 2xx before the table, with `body` the response parsed as JSON, or `undefined` when it is empty or not JSON. A `CliError` it returns is thrown in place of the table's code, and `undefined` leaves the table to decide. Declare its codes in the Resource's `errors` beside `HTTP_ERRORS`:
+
+```ts
+const ApiError = z.object({ code: z.literal("QUOTA_SPENT") });
+
+export const acme = defineResource({
+  uses: { auth },
+  errors: {
+    ...HTTP_ERRORS,
+    QUOTA_SPENT: { exit: "retryable", description: "Acme's quota for this account is spent." },
+  },
+  create: (ctx) =>
+    httpApi({
+      apiName: "Acme",
+      baseUrl: API_URL,
+      fetch: ctx.fetch,
+      credentials: bearer(ctx.auth),
+      fail: ctx.fail,
+      refine: async (_response, body) =>
+        ApiError.safeParse(body).success
+          ? ctx.fail("QUOTA_SPENT", "Acme's quota for this account is spent.")
+          : undefined,
+    }),
+});
+```
+
+The client has read the response's body by then, so `refine` reads `body`, not `response.text()`, and the status and headers from `response`. A 2xx answer never reaches `refine`, so its body goes to `output` as sent. A 401 goes to `credentials.rejected` first when the credentials have one, so `/auth` learns of every refused token; `refine` sees a 401 only without it. 429 and 5xx never reach the client, as the table says.
 
 ## Pagination
 

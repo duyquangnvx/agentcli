@@ -57,6 +57,10 @@ const API_ERRORS = {
     exit: "retryable",
     description: "The API refused the token; a fresh one is stored.",
   },
+  QUOTA_SPENT: {
+    exit: "retryable",
+    description: "The API's quota for this account is spent.",
+  },
 } as const satisfies ErrorCodes;
 
 type Fail = (code: keyof typeof API_ERRORS, message: string) => CliError;

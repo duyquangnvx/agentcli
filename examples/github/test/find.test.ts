@@ -45,7 +45,7 @@ test("find returns the repository GitHub sent, and nothing for one GitHub answer
   expect([missing.exitCode, missing.data]).toEqual([0, { repo: null }]);
 });
 
-test("find fails a 403 for a spent rate limit RATE_LIMITED, through the github Resource's quirk", async () => {
+test("find fails a 403 for a spent rate limit RATE_LIMITED, through the github Resource's refine", async () => {
   const { fake, run } = setUp();
   fake.answerApi({ status: 403, headers: { "x-ratelimit-remaining": "0" } });
 

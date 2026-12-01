@@ -23,6 +23,16 @@ test("find returns the body parsed by output for a 2xx, and undefined for a 404"
   expect([missing.exitCode, missing.data]).toEqual([0, { found: false }]);
 });
 
+test("find returns undefined for a 404 that refine leaves to the table", async () => {
+  const api = fakeApi();
+  api.answer({ status: NOT_FOUND, body: JSON.stringify({ message: "Not Found" }) });
+  const cli = cliOn({ refine: async () => undefined });
+
+  const missing = await cli.run(["find", "/users/nobody"], { fetch: api.fetch });
+
+  expect([missing.exitCode, missing.data]).toEqual([0, { found: false }]);
+});
+
 test.each([
   [401, 5, "UNAUTHORIZED"],
   [403, 5, "FORBIDDEN"],
@@ -47,7 +57,7 @@ test.each([
   ]);
 });
 
-test("find fails a 404 that quirk claims with quirk's error, and a body output rejects INVALID", async () => {
+test("find fails a 404 that refine claims with refine's error, and a body output rejects INVALID", async () => {
   const api = fakeApi();
   api.answer(
     { status: NOT_FOUND, headers: { "x-quota": "0" } },
@@ -55,7 +65,7 @@ test("find fails a 404 that quirk claims with quirk's error, and a body output r
   );
   const cli = cliOn(
     (fail) => ({
-      quirk: (response) =>
+      refine: async (response) =>
         response.headers.get("x-quota") === "0"
           ? fail("TOKEN_REJECTED", "Acme's quota is spent.")
           : undefined,
