@@ -24,7 +24,7 @@ const save = defineCommand({
   description: "Save.",
   input: fields,
   output: z.record(z.string(), z.unknown()),
-  positionals: ["title"],
+  positionals: ["title", "tags"],
   effect: "write",
   examples: [{ input: { title: "a" } }],
   plan: (input) => input,

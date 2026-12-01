@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** An array positional splits on commas and trims each item, as an array flag does, so `cmd a,b` gives two items, `["a","b"]`, where it gave one, `["a,b"]`, and a dry run hands it back as `cmd a b`. A command that split such a value itself can drop that split; a caller passes an item holding a comma as a JSON array, `cmd '["a,b"]'`. A scalar positional and an array of objects or JSON are not split. See [ADR 0036](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0036-commas-split-array-positionals.md).
+
 ### Added
 
 - A command states a Requirement on a Resource it uses, directly or through another Resource, with `requires: [resource.requiring(value)]`, and the Resource reads it in `create` as `ctx.requires`. `defineResource()` takes `requires`, a Zod object whose fields are strings or arrays of strings, for what a command may ask of it. Help shows each field under the description as `Needs <field>: <values>`, and `--schema` publishes them as the command's `requires`. `checkConformance` fails `schema` on a `requires` of any other shape. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md#what-a-resource-declares).

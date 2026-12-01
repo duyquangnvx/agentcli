@@ -190,8 +190,65 @@ test("a number array flag splits on commas", async () => {
   expect(await data(["tagged", "--ids", "1,2"])).toEqual({ ids: [1, 2] });
 });
 
-test("a positional array keeps commas in its values", async () => {
-  expect(await data(["tagged", "a,b", "c"])).toEqual({ words: ["a,b", "c"] });
+test("an array positional splits on commas and trims its items, as an array flag does", async () => {
+  expect(await data(["tagged", "a, b", "c"])).toEqual({ words: ["a", "b", "c"] });
+});
+
+test("an array positional whose value is a JSON array keeps commas inside items", async () => {
+  expect(await data(["tagged", '["a,b"]', "c"])).toEqual({ words: ["a,b", "c"] });
+});
+
+test("an array positional of objects keeps the commas of its JSON", async () => {
+  const items = echo(
+    z.object({
+      items: z.array(z.object({ id: z.number(), tag: z.string() })).describe("Items"),
+    }),
+    ["items"],
+    { items: [{ id: 1, tag: "a" }] },
+  );
+  const objects = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await objects.run(["items", '{"id":1,"tag":"a,b"}', '{"id":2,"tag":"c"}']);
+  expect(r.data).toEqual({
+    items: [
+      { id: 1, tag: "a,b" },
+      { id: 2, tag: "c" },
+    ],
+  });
+});
+
+test("a scalar positional keeps its commas", async () => {
+  expect(await data(["add", "milk, eggs"])).toMatchObject({ title: "milk, eggs" });
+});
+
+test("an array positional of comma-separated keys dry-runs as one word per key", async () => {
+  const bulkUpdate = defineCommand({
+    description: "Update several issues.",
+    input: z.object({
+      keys: z.array(z.string()).describe("Issue keys"),
+      status: z.string().describe("New status"),
+    }),
+    output: z.record(z.string(), z.unknown()),
+    positionals: ["keys"],
+    effect: "write",
+    examples: [{ input: { keys: ["TMTE-1"], status: "done" } }],
+    plan: (input) => input,
+    apply: (changes) => changes,
+  });
+  const ztask = createCli({
+    name: "ztask",
+    version: "1.0.0",
+    commands: { issue: { "bulk-update": bulkUpdate } },
+  });
+  const r = await ztask.run([
+    "issue",
+    "bulk-update",
+    "TMTE-157,TMTE-158",
+    "--status",
+    "done",
+    "--dry-run",
+  ]);
+  expect(r.data).toEqual({ keys: ["TMTE-157", "TMTE-158"], status: "done" });
+  expect(r.dryRun?.command).toBe("ztask issue bulk-update TMTE-157 TMTE-158 --status done");
 });
 
 const ARRAY_FORMS_HINT =
