@@ -214,6 +214,13 @@ test("issue list sends a --repo outside GitHub's naming percent-encoded, and Git
   ]);
 });
 
+test("issue list fails RATE_LIMITED on a 403 with x-ratelimit-remaining 0, as every call to GitHub does", async () => {
+  const { github, run } = setUp();
+  github.answerApi({ status: 403, headers: { "x-ratelimit-remaining": "0" } });
+  const r = await run(["issue", "list", "--repo", "octocat/hello"]);
+  expect([r.exitCode, r.error?.code]).toEqual([4, "RATE_LIMITED"]);
+});
+
 test("issue list is a read List Command with an array output schema", async () => {
   const r = await cli.run(["issue", "list", "--schema"], {});
   expect(r.data).toMatchObject({ effect: "read", output: { type: "array" } });
