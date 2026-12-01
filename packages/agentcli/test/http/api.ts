@@ -59,7 +59,7 @@ interface Call {
 
 /**
  * A CLI whose `get` command GETs its path with `call`'s query and output through an API Client built from `options`,
- * and whose `find` command does by `find`, returning `{ found: false }` for nothing.
+ * and whose `find` command GETs it through `find`, returning `{ found: false }` for a 404.
  */
 export const cliOn = (
   options: ClientOptions | ((fail: Fail) => ClientOptions) = {},

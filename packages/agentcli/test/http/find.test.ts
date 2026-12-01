@@ -5,6 +5,8 @@ import { cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
 const NOT_FOUND = 404;
+const CALLS = 2;
+const ATTEMPTS_AT_MOST = 3;
 
 test("find returns the body parsed by output for a 2xx, and undefined for a 404", async () => {
   const api = fakeApi();
@@ -31,7 +33,7 @@ test.each([
   [500, 4, "UNAVAILABLE"],
 ])("find fails a %i with exit %i and %s, as request does", async (status, exitCode, code) => {
   const api = fakeApi();
-  api.answer(...Array.from({ length: 6 }, () => ({ status })));
+  api.answer(...Array.from({ length: CALLS * ATTEMPTS_AT_MOST }, () => ({ status })));
   const cli = cliOn();
 
   const found = await cli.run(["find", "/repos/x"], { fetch: api.fetch });
