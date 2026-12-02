@@ -67,7 +67,8 @@ The framework reads each field's kind from its JSON Schema. It does not coerce t
 | `z.boolean()` | `--loud`, `--no-loud` | A switch. Give it `.default(false)` so that leaving it out is valid. |
 | `z.enum([...])` | `--state open` | |
 | `z.array(z.string())` | `--tag a,b` or `--tag a --tag b` | A flag splits on commas, and so does a positional: `cmd a,b c` gives three items. `'["a,b"]'` passes a JSON array whole. |
-| `z.object({...})` | `--filter '{"a":1}'` | JSON. A value that does not parse fails as `INVALID_JSON`. |
+| `z.record(z.string(), z.string())` | `--set a=1 --set 'b=x, y'` | One `key=value` pair per flag, split at the first `=`; the value is taken whole, commas and spaces included. `'{"a":"1"}'` passes a JSON object, and the forms merge. A key given twice fails `REPEATED_FLAG`. Values are read by their schema, as a flag of that type is; a record of objects, arrays or JSON takes only JSON. It cannot be a positional. |
+| `z.object({...})` | `--filter '{"a":1}'` | JSON, given once. A value that does not parse fails as `INVALID_JSON`. |
 
 `--input '{"name":"Ada"}'`, `--input @file.json` and `--input -` (stdin) give the whole input as JSON, and flags given beside it override its fields. The global flags (`help`, `schema`, `json`, `input`, `fields`, `dryRun`, `version`) cannot be field names, and neither can the fields the framework adds (`confirm`, `limit`, `cursor`, `wait`). A field whose name looks like a credential, such as `password`, `apiKey` or `accessToken`, is rejected: read it from [`env`](#environment) instead, so that it stays out of shell history.
 

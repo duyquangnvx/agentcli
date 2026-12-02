@@ -14,7 +14,7 @@ import {
   type SwitchName,
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
-import { assigned, booleanOf, severalValues, spell } from "./field-words.ts";
+import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
 import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -284,14 +284,7 @@ function rejectFlag(
   );
 }
 
-const repeats = (field: FieldSpec): boolean => field.kind === "array";
-
-function repeated(flag: string, label: string, hint: string): CliError {
-  return frameworkError("REPEATED_FLAG", `${flag} is given more than once for "${label}".`, {
-    hint,
-    details: { flag },
-  });
-}
+const repeats = (field: FieldSpec): boolean => field.kind === "array" || field.kind === "record";
 
 const onceHint = (field: FieldSpec): string =>
   field.kind === "object"
@@ -344,7 +337,12 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           break;
         case "field":
           onceField(token.field);
-          values[token.field.key] = assigned(token.field, token.raw, values[token.field.key]);
+          values[token.field.key] = assigned(
+            token.field,
+            token.raw,
+            values[token.field.key],
+            label,
+          );
           break;
         case "global":
           onceGlobal(token.name);
@@ -385,7 +383,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       if (!field || (index >= positionals.length && field.kind !== "array")) {
         throw unexpected(raw, positionals, label);
       }
-      values[field.key] = assigned(field, raw, values[field.key]);
+      values[field.key] = assigned(field, raw, values[field.key], label);
     }
 
     return { ok: true, parsed: { values, switches, options } };

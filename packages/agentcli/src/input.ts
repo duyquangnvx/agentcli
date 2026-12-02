@@ -8,6 +8,7 @@ import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts"
 import { frameworkError } from "./errors.ts";
 import { parseJson } from "./internal/json.ts";
 import { asWritten, NotANumber } from "./number-word.ts";
+import type { Kind } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
@@ -75,12 +76,15 @@ function invalidInput(issues: readonly Issue[]): never {
   throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
 }
 
+function itemsOf(kind: Kind, value: unknown): (readonly [string | number, unknown])[] {
+  if (Array.isArray(value)) return [...value.entries()];
+  return kind === "record" && isRecord(value) ? Object.entries(value) : [];
+}
+
 function refuseNotANumbers(command: Compiled, values: Readonly<Record<string, unknown>>): void {
-  const issues = command.fields.flatMap(({ key, flag }): Issue[] => {
+  const issues = command.fields.flatMap(({ key, flag, kind }): Issue[] => {
     const value = values[key];
-    const items = Array.isArray(value)
-      ? value.map((item, i) => [`${key}.${i}`, item] as const)
-      : [];
+    const items = itemsOf(kind, value).map(([at, item]) => [`${key}.${at}`, item] as const);
     return [[key, value] as const, ...items].flatMap(([path, item]) =>
       item instanceof NotANumber ? [{ flag, path, message: item.message }] : [],
     );

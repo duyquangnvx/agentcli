@@ -196,6 +196,11 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
       .find((earlier) => byKey.get(earlier)?.required === false);
     return [
       ...(field ? [] : [`Positional "${key}" is not an input field.`]),
+      ...(field?.kind === "record"
+        ? [
+            `Record positional "${key}" takes key=value pairs only as a flag; remove it from positionals.`,
+          ]
+        : []),
       ...(field?.kind === "array" && index !== positionals.length - 1
         ? [`Array positional "${key}" must be last.`]
         : []),

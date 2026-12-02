@@ -3,7 +3,15 @@ import { z } from "zod";
 import { BUG_HINT, frameworkError } from "./errors.ts";
 import { isNumberKind } from "./number-word.ts";
 
-export type Kind = "string" | "integer" | "number" | "boolean" | "array" | "object" | "json";
+export type Kind =
+  | "string"
+  | "integer"
+  | "number"
+  | "boolean"
+  | "array"
+  | "record"
+  | "object"
+  | "json";
 
 export interface FieldSpec {
   readonly key: string;
@@ -108,6 +116,11 @@ function nonNullVariants(schema: JsonSchema, deref: Deref): JsonSchema[] | undef
   return types.filter((type) => type !== "null").map((type) => ({ ...schema, type }));
 }
 
+function recordValues(schema: JsonSchema, deref: Deref): JsonSchema | undefined {
+  if (schema.type !== "object" || schema.properties !== undefined) return undefined;
+  return isSchema(schema.additionalProperties) ? deref(schema.additionalProperties) : undefined;
+}
+
 function kindOf(schema: JsonSchema | undefined, deref: Deref): Kind {
   if (!schema) return "json";
   const variants = nonNullVariants(schema, deref);
@@ -152,11 +165,14 @@ export function fieldsFrom(input: z.ZodObject): FieldSpec[] {
   return Object.entries(properties).map(([key, value]) => {
     const raw = deref(isSchema(value) ? value : {});
     const prop = unwrapNullable(raw, deref);
-    const items = isSchema(prop.items) ? deref(prop.items) : undefined;
+    const values = recordValues(prop, deref);
+    const items = isSchema(prop.items) ? deref(prop.items) : values;
+    const kind = kindOf(prop, deref);
     return {
       key,
       flag: `--${kebab(key)}`,
-      kind: kindOf(prop, deref),
+      kind:
+        kind === "object" && values && SCALAR_KINDS.has(kindOf(values, deref)) ? "record" : kind,
       itemKind: kindOf(items, deref),
       required: required.has(key),
       description: typeof raw.description === "string" ? raw.description : undefined,
