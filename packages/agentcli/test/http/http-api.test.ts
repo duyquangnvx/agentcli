@@ -7,6 +7,7 @@ import { type Handler, withServer } from "../local-server.ts";
 import { apiOn, cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
+const CREATED = 201;
 
 test("a GET sends the API's headers and the credentials' headers, and returns the body parsed by output", async () => {
   const api = fakeApi();
@@ -30,32 +31,34 @@ test("a GET sends the API's headers and the credentials' headers, and returns th
   ]);
 });
 
-test("a body that does not match output fails INVALID, exit 1, naming where in the body", async () => {
+test("a body that does not match output fails INVALID, exit 1, naming where in the body, with the 2xx status in details", async () => {
   const api = fakeApi();
   api.answer({ status: OK, body: JSON.stringify({ user: { login: 7 } }) });
   const cli = cliOn({}, { output: z.object({ user: z.object({ login: z.string() }) }) });
 
   const r = await cli.run(["get", "/me"], { fetch: api.fetch });
 
-  expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
+  expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
     1,
     "INVALID",
     "Acme answered GET /me with 200 and JSON that does not match the command's output at user.login; expected JSON matching it.",
+    { status: 200 },
   ]);
 });
 
-test("a body that is not JSON fails INVALID, and an empty body is null", async () => {
+test("a body that is not JSON fails INVALID with the 2xx status in details, and an empty body is null", async () => {
   const api = fakeApi();
-  api.answer({ status: OK, body: "<html>" }, { status: OK, body: "" });
+  api.answer({ status: CREATED, body: "<html>" }, { status: OK, body: "" });
   const cli = cliOn();
 
   const html = await cli.run(["get", "/me"], { fetch: api.fetch });
   const empty = await cli.run(["get", "/me"], { fetch: api.fetch });
 
-  expect([html.exitCode, html.error?.code, html.error?.message]).toEqual([
+  expect([html.exitCode, html.error?.code, html.error?.message, html.error?.details]).toEqual([
     1,
     "INVALID",
-    "Acme answered GET /me with 200 and a body that is not JSON; expected JSON matching the command's output.",
+    "Acme answered GET /me with 201 and a body that is not JSON; expected JSON matching the command's output.",
+    { status: 201 },
   ]);
   expect([empty.exitCode, empty.data]).toEqual([0, null]);
 });
@@ -68,18 +71,32 @@ test.each([
   [422, 2, "REJECTED"],
   [409, 1, "CONFLICT"],
   [418, 1, "INVALID"],
-  [500, 4, "UNAVAILABLE"],
-  [429, 4, "UNAVAILABLE"],
-])("a %i fails with exit %i and %s, naming the request", async (status, exitCode, code) => {
-  const api = fakeApi();
-  api.answer({ status }, { status }, { status });
-  const cli = cliOn();
+])(
+  "a %i fails with exit %i and %s, naming the request, with the status in details.status",
+  async (status, exitCode, code) => {
+    const api = fakeApi();
+    api.answer({ status, body: JSON.stringify({ message: "no" }) });
+    const cli = cliOn();
 
-  const r = await cli.run(["get", "/repos/x"], { fetch: api.fetch });
+    const r = await cli.run(["get", "/repos/x"], { fetch: api.fetch });
 
-  expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
-  if (code !== "UNAVAILABLE") expect(r.error?.message).toContain(`GET /repos/x with ${status}`);
-});
+    expect([r.exitCode, r.error?.code, r.error?.details]).toEqual([exitCode, code, { status }]);
+    expect(r.error?.message).toContain(`GET /repos/x with ${status}`);
+  },
+);
+
+test.each([500, 429])(
+  "a %i fails UNAVAILABLE from ctx.fetch, before the API Client",
+  async (status) => {
+    const api = fakeApi();
+    api.answer({ status }, { status }, { status });
+    const cli = cliOn();
+
+    const r = await cli.run(["get", "/repos/x"], { fetch: api.fetch });
+
+    expect([r.exitCode, r.error?.code]).toEqual([4, "UNAVAILABLE"]);
+  },
+);
 
 test("a 401 fails with the error credentials.rejected makes, given the headers that were refused", async () => {
   const api = fakeApi();
@@ -132,6 +149,24 @@ test("without credentials.rejected, a 401 reaches refine, whose error replaces U
   const r = await cli.run(["get", "/user"], { fetch: api.fetch });
 
   expect(r.error?.code).toBe("QUOTA_SPENT");
+});
+
+test("refine's and credentials.rejected's errors are thrown as they made them, with no status added", async () => {
+  const api = fakeApi();
+  api.answer({ status: 401 }, { status: 403 });
+  const cli = cliOn((fail) => ({
+    credentials: {
+      headers: async () => ({}),
+      rejected: async () => fail("TOKEN_REJECTED", "The token was refused."),
+    },
+    refine: async () => fail("QUOTA_SPENT", "Acme's quota is spent."),
+  }));
+
+  const rejected = await cli.run(["get", "/user"], { fetch: api.fetch });
+  const refined = await cli.run(["get", "/user"], { fetch: api.fetch });
+
+  expect([rejected.error?.code, rejected.error?.details]).toEqual(["TOKEN_REJECTED", undefined]);
+  expect([refined.error?.code, refined.error?.details]).toEqual(["QUOTA_SPENT", undefined]);
 });
 
 test("an array query value repeats its key, a number or boolean is sent as JSON writes it, and undefined is left out", async () => {
@@ -365,7 +400,7 @@ test("a 3xx to another host fails INVALID naming the status and Location, and th
     1,
     "INVALID",
     `Acme answered GET /user with 302 to ${r.elsewhere}/user; expected a 2xx status, as the client follows a redirect only to a path under ${r.origin}.`,
-    { location: `${r.elsewhere}/user` },
+    { location: `${r.elsewhere}/user`, status: 302 },
   ]);
   expect(reached).toEqual([]);
 });
@@ -417,7 +452,7 @@ test("a POST's 307 is not followed, so it fails INVALID, and a POST marked idemp
     1,
     "INVALID",
     "Acme answered POST /posts with 307 to /v2/posts; expected a 2xx status, as the client follows a redirect only for an idempotent request.",
-    { location: "/v2/posts" },
+    { location: "/v2/posts", status: 307 },
   ]);
   expect([marked.exitCode, marked.data]).toEqual([0, {}]);
   expect(sent).toEqual(["POST /posts", "POST /posts", "POST /v2/posts"]);
@@ -482,9 +517,32 @@ test("a redirect to the API's origin but out of its base path is not followed", 
     1,
     "INVALID",
     `Acme answered GET /user with 302 to /other/user; expected a 2xx status, as the client follows a redirect only to a path under ${r.origin}/api.`,
-    { location: "/other/user" },
+    { location: "/other/user", status: 302 },
   ]);
   expect(sent).toEqual(["/api/user"]);
+});
+
+test("a redirect chain that stops fails INVALID with the last hop's status and Location", async () => {
+  const sent: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      sent.push(request.url ?? "");
+      if (request.url === "/api/user") {
+        response.writeHead(301, { location: "/api/v2/user" });
+      } else {
+        response.writeHead(307, { location: "/other/user" });
+      }
+      response.end();
+    },
+    (origin) => cliOn({ baseUrl: `${origin}/api` }).run(["get", "/user"]),
+  );
+
+  expect([r.exitCode, r.error?.code, r.error?.details]).toEqual([
+    1,
+    "INVALID",
+    { location: "/other/user", status: 307 },
+  ]);
+  expect(sent).toEqual(["/api/user", "/api/v2/user"]);
 });
 
 test("a sixth redirect in a row fails INVALID after five are followed", async () => {
@@ -502,12 +560,12 @@ test("a sixth redirect in a row fails INVALID after five are followed", async ()
     1,
     "INVALID",
     "Acme answered GET /hop/0 with 302 to /hop/6; expected a 2xx status, as the client follows at most 5 redirects.",
-    { location: "/hop/6" },
+    { location: "/hop/6", status: 302 },
   ]);
   expect(sent).toEqual(["/hop/0", "/hop/1", "/hop/2", "/hop/3", "/hop/4", "/hop/5"]);
 });
 
-test("a 3xx without a Location fails INVALID with no details", async () => {
+test("a 3xx without a Location fails INVALID with only its status in details", async () => {
   const api = fakeApi();
   api.answer({ status: 300 });
   const cli = cliOn();
@@ -518,7 +576,7 @@ test("a 3xx without a Location fails INVALID with no details", async () => {
     1,
     "INVALID",
     "Acme answered GET /user with 300; expected a 2xx status.",
-    undefined,
+    { status: 300 },
   ]);
 });
 

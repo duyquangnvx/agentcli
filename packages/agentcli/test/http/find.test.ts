@@ -51,10 +51,11 @@ test.each([
   const requested = await cli.run(["get", "/repos/x"], { fetch: api.fetch });
 
   expect([found.exitCode, found.error?.code]).toEqual([exitCode, code]);
-  expect([found.exitCode, found.error?.code, found.error?.message]).toEqual([
+  expect([found.exitCode, found.error?.code, found.error?.message, found.error?.details]).toEqual([
     requested.exitCode,
     requested.error?.code,
     requested.error?.message,
+    requested.error?.details,
   ]);
 });
 
@@ -77,7 +78,11 @@ test("find fails a 404 that refine claims with refine's error, and a body output
   const spent = await cli.run(["find", "/user"], { fetch: api.fetch });
   const invalid = await cli.run(["find", "/user"], { fetch: api.fetch });
 
-  expect([spent.error?.code, invalid.error?.code]).toEqual(["QUOTA_SPENT", "INVALID"]);
+  expect([spent.error?.code, invalid.error?.code, invalid.error?.details]).toEqual([
+    "QUOTA_SPENT",
+    "INVALID",
+    { status: 200 },
+  ]);
 });
 
 test("find refuses an output that may be undefined, since undefined is how it says absent", () => {

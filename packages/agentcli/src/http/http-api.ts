@@ -10,25 +10,27 @@ export const HTTP_ERRORS = {
   UNAUTHORIZED: {
     exit: "permission",
     description:
-      "The API refused the CLI's credentials (401), such as an API key it does not take.",
+      "The API refused the CLI's credentials (401), such as an API key it does not take; details.status is 401.",
   },
   FORBIDDEN: {
     exit: "permission",
-    description: "The API refused the call (403), such as for a permission the account lacks.",
+    description:
+      "The API refused the call (403), such as for a permission the account lacks; details.status is 403.",
   },
   NOT_FOUND: {
     exit: "notFound",
-    description: "The API has nothing at that path (404), or hides it from this account.",
+    description:
+      "The API has nothing at that path (404), or hides it from this account; details.status is 404.",
   },
   REJECTED: {
     exit: "usage",
     description:
-      "The API refused the request as malformed or failing its validation (400 or 422), so the caller changes the request.",
+      "The API refused the request as malformed or failing its validation (400 or 422), so the caller changes the request; details.status says which.",
   },
   CONFLICT: {
     exit: "failure",
     description:
-      "The request conflicts with the current state of what it names (409), such as one that already exists.",
+      "The request conflicts with the current state of what it names (409), such as one that already exists; details.status is 409.",
   },
   OFF_ORIGIN: {
     exit: "usage",
@@ -38,7 +40,7 @@ export const HTTP_ERRORS = {
   INVALID: {
     exit: "failure",
     description:
-      "The API answered with a status or body the CLI cannot use, such as a body that is not JSON.",
+      "The API answered with a status or body the CLI cannot use, such as a body that is not JSON; details.status is the status it answered, a 2xx when only the body was unusable, and details.location the Location of a redirect not followed.",
   },
 } as const;
 
@@ -212,16 +214,17 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   };
 
   const unusable = ({ response, answered, unfollowed }: Answer): CliError => {
+    const details = { status: response.status };
     const location = response.headers.get("location");
     if (isRedirect(response.status) && location !== null) {
       return fail("INVALID", `${answered} to ${location}; expected a 2xx status, ${unfollowed}.`, {
-        details: { location },
+        details: { location, ...details },
       });
     }
     const code = BY_STATUS[response.status];
     return code
-      ? fail(code, `${answered}.`)
-      : fail("INVALID", `${answered}; expected a 2xx status.`);
+      ? fail(code, `${answered}.`, { details })
+      : fail("INVALID", `${answered}; expected a 2xx status.`, { details });
   };
 
   const hopFrom = (response: Response, url: URL, resend: Resend, hops: number): Hop => {
@@ -288,11 +291,13 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     { response, answered }: Answer,
     output: S,
   ): Promise<z.output<S>> => {
+    const details = { status: response.status };
     const json = bodyOf(await response.text());
     if (json.kind === "not-json") {
       throw fail(
         "INVALID",
         `${answered} and a body that is not JSON; expected JSON matching the command's output.`,
+        { details },
       );
     }
     const parsed = output.safeParse(json.value);
@@ -301,6 +306,7 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       throw fail(
         "INVALID",
         `${answered} and JSON that does not match the command's output${at === "" ? "" : ` at ${at}`}; expected JSON matching it.`,
+        { details },
       );
     }
     return parsed.data;
