@@ -11,6 +11,7 @@ const SPAWNED_SUITES = [
   "packages/agentcli/test/setup/real-npm.test.ts",
   "packages/agentcli/test/setup/cancel.test.ts",
   "packages/agentcli/test/process.test.ts",
+  "packages/agentcli/test/setup/entry-loads.test.ts",
   "packages/agentcli/test/proxy.test.ts",
   "scripts/require-posix-sh.test.ts",
 ];
