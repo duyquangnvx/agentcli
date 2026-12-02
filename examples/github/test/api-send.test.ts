@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { cli } from "../cli.ts";
+import { cli } from "../src/cli.ts";
 import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
 import { NOT_PATHS, OFF_ORIGIN_PATHS } from "./off-origin.ts";
 

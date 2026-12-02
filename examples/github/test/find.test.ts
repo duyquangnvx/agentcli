@@ -4,7 +4,7 @@ import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { github } from "../github.ts";
+import { github } from "../src/github.ts";
 import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
 
 const OK = 200;

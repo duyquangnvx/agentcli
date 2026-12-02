@@ -12,7 +12,7 @@ related: [ship-a-cli, create-cli, contract]
 `globalSetup(options)` from `@duyquangnvx/agentcli/setup` returns two commands, `setup` and `update`, for a CLI that npm installs globally. `setup` installs the latest version and copies the Skills the package declares to where agents load them. It is what the **Setup Line**, `npx -y <name>@latest setup`, runs on a machine where nothing is installed yet. [Ship a CLI](../guides/ship-a-cli.md) walks through the whole release, and this page assumes the [setup](../index.md#install).
 
 ```ts
-// src/cli.ts, built to dist/cli.js
+// src/cli.ts, bundled into dist/notes.mjs
 import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
@@ -36,7 +36,7 @@ export const cli = createCli({
   "name": "notes",
   "version": "1.0.0",
   "type": "module",
-  "bin": { "notes": "./dist/notes.js" },
+  "bin": { "notes": "./dist/notes.mjs" },
   "files": ["dist", "skills", "docs"],
   "agentcli": { "skills": ["skills/notes"], "docs": "docs" }
 }

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "tsdown"
+  },
   "files": [
     "skills",
     "docs"
@@ -13,11 +16,12 @@
     ],
     "docs": "docs"
   },
-  "dependencies": {
-    "@duyquangnvx/agentcli": "workspace:*",
-    "zod": "^4.0.0"
-  },
   "bin": {
-    "gh-agent": "./gh-agent.ts"
+    "gh-agent": "./src/gh-agent.ts"
+  },
+  "devDependencies": {
+    "@duyquangnvx/agentcli": "workspace:*",
+    "zod": "^4.0.0",
+    "tsdown": "^0.23.7"
   }
 }

@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { cli as todo } from "../../../examples/todo/cli.ts";
-import { add } from "../../../examples/todo/commands/add.ts";
-import { done } from "../../../examples/todo/commands/done.ts";
-import { list } from "../../../examples/todo/commands/list.ts";
-import { remove } from "../../../examples/todo/commands/remove.ts";
-import { show } from "../../../examples/todo/commands/show.ts";
+import { cli as todo } from "../../../examples/todo/src/cli.ts";
+import { add } from "../../../examples/todo/src/commands/add.ts";
+import { done } from "../../../examples/todo/src/commands/done.ts";
+import { list } from "../../../examples/todo/src/commands/list.ts";
+import { remove } from "../../../examples/todo/src/commands/remove.ts";
+import { show } from "../../../examples/todo/src/commands/show.ts";
 import { todoCalls } from "../src/calls.ts";
 
 interface Authored {

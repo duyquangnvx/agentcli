@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { cli } from "../cli.ts";
+import { cli } from "../src/cli.ts";
 import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
 
 const OK = 200;

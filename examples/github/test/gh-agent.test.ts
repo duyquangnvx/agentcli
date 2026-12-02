@@ -5,8 +5,8 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { cli } from "../cli.ts";
-import { GITHUB_APP_CLIENT_ID } from "../github.ts";
+import { cli } from "../src/cli.ts";
+import { GITHUB_APP_CLIENT_ID } from "../src/github.ts";
 import {
   ACCESS_TOKEN_EXPIRES_S,
   accessTokenOf,

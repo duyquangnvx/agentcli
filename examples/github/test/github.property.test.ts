@@ -5,8 +5,8 @@ import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { cli as ghAgent } from "../cli.ts";
-import { github } from "../github.ts";
+import { cli as ghAgent } from "../src/cli.ts";
+import { github } from "../src/github.ts";
 import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
 import { NOT_PATHS, OFF_ORIGIN_PATHS } from "./off-origin.ts";
 

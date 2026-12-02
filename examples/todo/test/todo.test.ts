@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, expect, test } from "vitest";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { cli as todo } from "../cli.ts";
+import { cli as todo } from "../src/cli.ts";
 
 const todos = [
   { id: 1, title: "Buy milk", priority: "medium", tags: ["home"], done: false },

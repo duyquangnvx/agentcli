@@ -13,7 +13,7 @@ import {
 import { expect, test } from "vitest";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { cli } from "../cli.ts";
+import { cli } from "../src/cli.ts";
 
 const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const LATEST = "0.2.0";

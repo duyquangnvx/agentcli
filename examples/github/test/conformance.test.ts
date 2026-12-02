@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 import { expect, test } from "vitest";
 
-const ghAgent = fileURLToPath(new URL("../gh-agent.ts", import.meta.url));
+const ghAgent = fileURLToPath(new URL("../src/gh-agent.ts", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 
 // oxlint-disable-next-line vitest/no-disabled-tests -- checkConformance rejects win32, as the testkit reference states.

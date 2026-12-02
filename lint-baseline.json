@@ -1,5 +1,5 @@
 {
-  "examples/github/github.ts local(no-comments)": 1,
+  "examples/github/src/github.ts local(no-comments)": 1,
   "examples/github/test/fake-github.ts local(no-comments)": 5,
   "examples/github/test/gh-agent.test.ts local(no-comments)": 5,
   "packages/agentcli/src/auth/auth.ts local(no-comments)": 13,

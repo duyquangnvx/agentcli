@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { checkConformance } from "@duyquangnvx/agentcli/testkit";
 import { expect, test } from "vitest";
 
-const todo = fileURLToPath(new URL("../todo.ts", import.meta.url));
+const todo = fileURLToPath(new URL("../src/todo.ts", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/todos.json", import.meta.url));
 const CONFORMANCE_TIMEOUT_MS = 60_000;
 

@@ -4,6 +4,7 @@ const SOURCE_CONDITION = "source";
 const SPAWNED_SUITE_WORKERS = 2;
 const SPAWNED_SUITES = [
   "packages/agentcli/test/testkit/**/*.test.ts",
+  "examples/bundle.test.ts",
   "examples/todo/test/conformance.test.ts",
   "examples/github/test/conformance.test.ts",
   "packages/agentcli/test/auth/conformance.test.ts",

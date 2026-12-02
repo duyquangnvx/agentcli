@@ -13,7 +13,7 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "gh-agent",
-  packageDir: fileURLToPath(new URL(".", import.meta.url)),
+  packageDir: fileURLToPath(new URL("..", import.meta.url)),
   commands: {
     auth: { login, logout, status },
     api: { get: apiGet, post, patch, put, delete: remove },

@@ -13,6 +13,6 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "todo",
-  packageDir: fileURLToPath(new URL(".", import.meta.url)),
+  packageDir: fileURLToPath(new URL("..", import.meta.url)),
   commands: { add, list, show, done, remove, setup, update },
 });
