@@ -5,8 +5,7 @@ import { z } from "zod";
 import { API_URL, github, githubPath } from "../github.ts";
 import { nextLink } from "../link.ts";
 
-const API = new URL(API_URL);
-const API_PREFIX = API.pathname.replace(/\/$/, "");
+const API_ORIGIN = new URL(API_URL).origin;
 
 interface Page {
   readonly path: `/${string}`;
@@ -15,8 +14,8 @@ interface Page {
 
 const pageOf = (cursor: string): Page | undefined => {
   const url = URL.parse(cursor);
-  if (url?.origin !== API.origin || !url.pathname.startsWith(`${API_PREFIX}/`)) return undefined;
-  const path = githubPath.safeParse(url.pathname.slice(API_PREFIX.length));
+  if (url?.origin !== API_ORIGIN) return undefined;
+  const path = githubPath.safeParse(url.pathname);
   if (!path.success) return undefined;
   const query: Record<string, string[]> = {};
   for (const [key, value] of url.searchParams) query[key] = [...(query[key] ?? []), value];
