@@ -127,6 +127,9 @@ const FORBIDDEN = 403;
 const NOT_FOUND = 404;
 const CONFLICT = 409;
 const UNPROCESSABLE_CONTENT = 422;
+const REDIRECTION = 300;
+const CLIENT_ERROR = 400;
+const isRedirect = (status: number): boolean => status >= REDIRECTION && status < CLIENT_ERROR;
 const BY_STATUS: Readonly<Record<number, HttpCode>> = {
   [BAD_REQUEST]: "REJECTED",
   [UNAUTHORIZED]: "UNAUTHORIZED",
@@ -177,6 +180,21 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return url;
   };
 
+  const unusable = (response: Response, answered: string): CliError => {
+    const location = response.headers.get("location");
+    if (isRedirect(response.status) && location !== null) {
+      return fail(
+        "INVALID",
+        `${answered} to ${location}; expected a 2xx status, as an API Client follows no redirect.`,
+        { details: { location } },
+      );
+    }
+    const code = BY_STATUS[response.status];
+    return code
+      ? fail(code, `${answered}.`)
+      : fail("INVALID", `${answered}; expected a 2xx status.`);
+  };
+
   const send = async (
     url: URL,
     init: Outgoing,
@@ -190,6 +208,7 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       headers: mergedHeaders(headers, body === undefined ? {} : JSON_CONTENT, signed),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(idempotent === undefined ? {} : { idempotent }),
+      redirect: "manual",
     });
     if (response.status === UNAUTHORIZED && credentials?.rejected) {
       throw await credentials.rejected(signed);
@@ -202,10 +221,8 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       if (!refine) await response.body?.cancel();
       return undefined;
     }
-    const answered = `${apiName} answered ${sent} with ${response.status}`;
-    const code = BY_STATUS[response.status];
-    if (code) throw fail(code, `${answered}.`);
-    if (!response.ok) throw fail("INVALID", `${answered}; expected a 2xx status.`);
+    if (!response.ok)
+      throw unusable(response, `${apiName} answered ${sent} with ${response.status}`);
     return response;
   };
 

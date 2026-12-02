@@ -2,6 +2,7 @@ import { expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
 
 import { createCli, defineCommand } from "../../src/index.ts";
+import { withServer } from "../local-server.ts";
 import { apiOn, cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
@@ -332,4 +333,55 @@ test("withHeaders: true returns the parsed body as data beside the answer's head
     0,
     { first: [1, 2], link: '<https://api.example.com/items?page=2>; rel="next"', second: [3] },
   ]);
+});
+
+test("a 3xx to another host fails INVALID naming the status and Location, and the other host receives nothing", async () => {
+  const reached: Headers[] = [];
+  const r = await withServer(
+    (request, response) => {
+      reached.push(new Headers(request.headers as Record<string, string>));
+      response.end("{}");
+    },
+    (elsewhere) =>
+      withServer(
+        (_request, response) => {
+          response.writeHead(302, { location: `${elsewhere}/user` });
+          response.end();
+        },
+        (origin) =>
+          cliOn({
+            baseUrl: origin,
+            headers: { "x-static": "s1" },
+            credentials: { headers: async () => ({ "x-api-key": "k1" }) },
+          }).run(["get", "/user"]),
+      ).then((result) => ({ ...result, elsewhere })),
+  );
+
+  expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
+    1,
+    "INVALID",
+    `Acme answered GET /user with 302 to ${r.elsewhere}/user; expected a 2xx status, as an API Client follows no redirect.`,
+    { location: `${r.elsewhere}/user` },
+  ]);
+  expect(reached).toEqual([]);
+});
+
+test("a 3xx on the API's own origin fails INVALID too, and its Location is not requested", async () => {
+  const paths: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      paths.push(request.url ?? "");
+      response.writeHead(301, { location: "/users/ada" });
+      response.end();
+    },
+    (origin) => cliOn({ baseUrl: origin }).run(["get", "/user"]),
+  );
+
+  expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
+    1,
+    "INVALID",
+    "Acme answered GET /user with 301 to /users/ada; expected a 2xx status, as an API Client follows no redirect.",
+    { location: "/users/ada" },
+  ]);
+  expect(paths).toEqual(["/user"]);
 });

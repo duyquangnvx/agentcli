@@ -215,11 +215,11 @@ test("a write GitHub refuses for a spent rate limit fails RATE_LIMITED, exit 4, 
 
 test("a status the client does not map fails INVALID, saying it expected a 2xx", async () => {
   const { github, run } = setUp();
-  github.answerApi({ status: 302, headers: { location: "https://api.github.com/x" } });
+  github.answerApi({ status: 418 });
   const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    "GitHub answered POST /repos/octocat/hello/issues with 302; expected a 2xx status.",
+    "GitHub answered POST /repos/octocat/hello/issues with 418; expected a 2xx status.",
   ]);
 });
