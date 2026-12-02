@@ -63,6 +63,16 @@ test.each([[["change", "--dry-run"]], [["change", "--dry-run", "--server", PROD]
   },
 );
 
+test.each([[["erase", "--id", "1", "--confirm", "1"]], [["erase", "--id", "1", "--dry-run"]]])(
+  "a destructive command %j without --server fails SERVER_REQUIRED, exit 2",
+  async (argv) => {
+    const run = await runIn(STAGING);
+    const r = await run(argv);
+    expect([r.exitCode, r.error?.code]).toEqual([2, "SERVER_REQUIRED"]);
+    expect(r.error?.message).toContain(STAGING);
+  },
+);
+
 test("--server stays required with the token variable set, since a token does not decide the Server", async () => {
   const home = await scratch();
   const env = { XDG_CONFIG_HOME: home, [SERVER_ENV]: STAGING, [TOKEN_ENV]: "pat-1" };

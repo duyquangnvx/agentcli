@@ -1,48 +1,8 @@
 import { expect, test } from "vitest";
-import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
-import { createCli, defineCommand } from "../../src/index.ts";
 import { cli, fakeClock, PROD, scratch, SERVER_ENV, TOKEN_ENV } from "./fixture.ts";
+import { namedCli, STAGING } from "./named-cli.ts";
 import { fakeProvider } from "./provider.ts";
-
-const STAGING = "https://id.staging.example.com";
-const SERVERS = { prod: PROD, staging: STAGING };
-
-const namedCli = (serverName: (env: { [SERVER_ENV]: "prod" | "staging" }) => string) => {
-  const { login, logout, status, auth } = oauth({
-    env: z.object({
-      [SERVER_ENV]: z.enum(["prod", "staging"]).default("prod").describe("The server to call"),
-    }),
-    grant: (env) =>
-      rfc8628({
-        clientId: "acme-cli",
-        metadata: {
-          tokenEndpoint: `${SERVERS[env[SERVER_ENV]]}/token`,
-          deviceAuthorizationEndpoint: `${SERVERS[env[SERVER_ENV]]}/device`,
-        },
-      }),
-    serverName,
-    tokenEnv: TOKEN_ENV,
-    tokenStore: "file",
-  });
-  return createCli({
-    name: "acme",
-    version: "1.0.0",
-    commands: {
-      auth: { login, logout, status },
-      change: defineCommand({
-        description: "Change something.",
-        input: z.object({}),
-        output: z.object({ planned: z.boolean() }),
-        effect: "write",
-        uses: { auth },
-        plan: () => ({ planned: true }),
-        apply: (planned) => planned,
-      }),
-    },
-  });
-};
 
 const named = namedCli((env) => env[SERVER_ENV]);
 
