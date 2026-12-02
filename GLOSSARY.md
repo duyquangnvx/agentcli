@@ -57,7 +57,7 @@ A call of a `write` or `destructive` command that reports what would change with
 _Avoid_: preview, simulation, plan mode
 
 **Target**:
-The named thing a `write` or `destructive` command changes, such as an environment or an account. The caller names it on every call; it never comes from a default, a config file or the env file.
+The named thing a `write` or `destructive` command changes, such as a Server or an Account. The caller names it on every call; it never comes from a default, a config file or the env file.
 _Avoid_: scope, destination, context
 
 **Resource**:
@@ -108,8 +108,12 @@ _Avoid_: test case, benchmark, scenario
 One version of agentcli, named by a git ref, whose Eval Task results are compared with another's.
 _Avoid_: flag, experiment, arm
 
+**Server**:
+The sign-in server one call acts on, such as a service's prod or staging, named by its origin and picked by the CLI's variables. A command that changes data on a Server names that Server as its Target.
+_Avoid_: environment, stage, profile, deployment
+
 **Token Set**:
-What signing in leaves on the machine for one CLI, one server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry, the scope it was granted, and the refresh token that gets a new one without signing in again. Its scope is the OAuth scope the provider granted, not a Target.
+What signing in leaves on the machine for one CLI, one Server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry, the scope it was granted, and the refresh token that gets a new one without signing in again. Its scope is the OAuth scope the provider granted, not a Target.
 _Avoid_: credentials, session, auth state
 
 **Signed In**:

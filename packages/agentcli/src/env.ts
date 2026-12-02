@@ -7,6 +7,7 @@ import type { z } from "zod";
 import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { errnoOf, frameworkError } from "./errors.ts";
+import { agreeing } from "./internal/sentence.ts";
 
 const ENV_FILE = ".env";
 
@@ -149,7 +150,7 @@ export async function readEnv(
   // A schema's own messages may quote the value, so only names and their state go out.
   throw frameworkError(
     code,
-    `${adjective} environment ${list.length === 1 ? "variable" : "variables"}: ${list.join(", ")}.`,
+    `${adjective} environment ${agreeing(list, "variable", "variables")}: ${list.join(", ")}.`,
     {
       hint: `${verb} ${described(list)}${envFile ? ` in the environment or in ${envFile}` : ""} and re-run.`,
       details: { missing, invalid },

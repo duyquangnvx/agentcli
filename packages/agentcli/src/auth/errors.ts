@@ -62,6 +62,20 @@ export const ACCOUNT_ERRORS = {
   },
 } as const;
 
+/** The codes `auth` and `status` add on a CLI whose `oauth({ env })` declares a variable. */
+export const SERVER_ERRORS = {
+  SERVER_REQUIRED: {
+    exit: "usage",
+    description:
+      "The call changes data and names no Server with --server; the message names the Server the environment picks by its origin, and its name when the CLI gives one, and the hint the variables that pick it, so check it is the one meant before naming it.",
+  },
+  SERVER_MISMATCH: {
+    exit: "usage",
+    description:
+      "--server names another Server than the one the environment picks, which the message names by its origin, and its name when the CLI gives one; --server never picks, so set the variables the hint names to pick the Server meant.",
+  },
+} as const;
+
 /** The codes only `login` declares, beside those of the token store and the provider it shares with `auth`. */
 export const LOGIN_ONLY_ERRORS = {
   LOGIN_DENIED: {

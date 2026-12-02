@@ -257,8 +257,19 @@ const change = defineCommand({
   apply: (planned) => planned,
 });
 
+const erase = defineCommand({
+  description: "Erase something with the Operator's token.",
+  input: z.object({ id: z.string().describe("The thing to erase") }),
+  output: z.object({ erased: z.boolean() }),
+  effect: "destructive",
+  target: "id",
+  uses: { auth },
+  plan: () => ({ erased: true }),
+  apply: (planned) => planned,
+});
+
 export const cli: Cli = createCli({
   name: CLI_NAME,
   version: "1.0.0",
-  commands: { auth: { login, logout, status }, token, api, twice, update, change },
+  commands: { auth: { login, logout, status }, token, api, twice, update, change, erase },
 });

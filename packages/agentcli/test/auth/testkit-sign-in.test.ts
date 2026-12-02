@@ -17,7 +17,7 @@ import {
   codeAccessOf,
   fakeCodeProvider,
 } from "./code-provider.ts";
-import { authDir, fakeClock, scratch } from "./fixture.ts";
+import { authDir, fakeClock, PROD, scratch } from "./fixture.ts";
 import { loopbackCli } from "./loopback-fixture.ts";
 import { fakeProvider } from "./provider.ts";
 
@@ -123,7 +123,7 @@ describe("signIn", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    expect(result.data).toEqual({ state: "signed-in", account: ALICE });
+    expect(result.data).toEqual({ state: "signed-in", server: PROD, account: ALICE });
     const after = await cli.run(["whoami", "--account", ALICE.key], {
       env,
       fetch: provider.fetch,
@@ -206,7 +206,7 @@ describe("signIn", () => {
       },
     });
 
-    expect(result.data).toEqual({ state: "signed-in", account: ALICE });
+    expect(result.data).toEqual({ state: "signed-in", server: PROD, account: ALICE });
     expect(await isClosed(redirectUri)).toBe(true);
   });
 
@@ -258,7 +258,7 @@ describe("signIn", () => {
       },
     });
 
-    expect(again.data).toEqual({ state: "signed-in" });
+    expect(again.data).toEqual({ state: "signed-in", server: PROD });
     expect(redirected).toBe(false);
     expect(provider.exchanges()).toHaveLength(1);
   });

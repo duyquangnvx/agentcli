@@ -1,6 +1,7 @@
 import http from "node:http";
 
 import { type CliError, frameworkError } from "./errors.ts";
+import { agreeing } from "./internal/sentence.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -94,7 +95,7 @@ function applyProxy(env: Env, warn: (message: string) => void): ProxySetup {
   if (!hasProxyFromEnv(http)) {
     const named = variables.join(" and ");
     warn(
-      `${named} ${variables.length === 1 ? "is" : "are"} set but ignored: this Node has no http.setGlobalProxyFromEnv. Set NODE_USE_ENV_PROXY=1, or upgrade Node to 24.14 or later.`,
+      `${named} ${agreeing(variables, "is", "are")} set but ignored: this Node has no http.setGlobalProxyFromEnv. Set NODE_USE_ENV_PROXY=1, or upgrade Node to 24.14 or later.`,
     );
     return { kind: "ready" };
   }

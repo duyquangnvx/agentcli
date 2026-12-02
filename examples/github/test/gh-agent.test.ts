@@ -78,7 +78,10 @@ test("login returns GitHub's code, then waits through authorization_pending and 
   github.answerPolls("authorization_pending", "slow_down");
   github.approve();
   const second = await run(["auth", "login"]);
-  expect([second.exitCode, second.data]).toEqual([0, { state: "signed-in" }]);
+  expect([second.exitCode, second.data]).toEqual([
+    0,
+    { state: "signed-in", server: "https://github.com" },
+  ]);
   expect(github.polls().map((p) => p.body)).toEqual([
     {
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",

@@ -142,7 +142,7 @@ test("without revocationEndpoint, login and logout sign in and out without revok
   };
   await plain.run(["login"], options);
   provider.approve();
-  expect((await plain.run(["login"], options)).data).toEqual({ state: "signed-in" });
+  expect((await plain.run(["login"], options)).data).toEqual({ state: "signed-in", server: PROD });
   const signingIn = provider.requests.length;
   expect((await plain.run(["logout", "--dry-run"], options)).data).toEqual({
     revoke: false,

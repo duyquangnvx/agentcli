@@ -1,10 +1,12 @@
 ---
-status: accepted, amended by ADR 0026 and ADR 0027
+status: accepted, amended by ADR 0026, ADR 0027 and ADR 0040
 ---
 
 Amended by [ADR 0026](0026-the-device-sign-in-is-a-device-grant.md): the store folder is named from the Device Grant's server, which each file records.
 
 Amended by [ADR 0027](0027-one-token-set-per-account.md): a CLI that gives `identify` keeps one Token Set per Account in the server's folder, named with `--account`.
+
+Amended by [ADR 0040](0040-a-write-names-its-server.md): when `env` declares a variable, a call takes `--server`, required on a write, which restates the Server the environment picks and never picks one.
 
 # One token store per server, picked by the environment
 

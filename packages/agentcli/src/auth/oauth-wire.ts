@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { CliError, type CtxFetch } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { agreeing } from "../internal/sentence.ts";
 import type { IssuedTokens, ProviderCall, TokenSet } from "./grant.ts";
 
 const OK = 200;
@@ -52,7 +53,7 @@ export const assertNoOwnParameters = (
   const taken = Object.keys(extra).filter((name) => own.has(name));
   if (taken.length > 0) {
     throw new Error(
-      `${option} names ${taken.join(", ")}, which the grant sends itself; remove ${taken.length === 1 ? "it" : "them"}.`,
+      `${option} names ${taken.join(", ")}, which the grant sends itself; remove ${agreeing(taken, "it", "them")}.`,
     );
   }
 };

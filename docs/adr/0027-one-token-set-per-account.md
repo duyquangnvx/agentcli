@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0040
 ---
+
+Amended by [ADR 0040](0040-a-write-names-its-server.md): a write also names its Server with `--server`, which stays required with `tokenEnv` set, unlike `--account`, since a token does not decide the Server.
 
 # One Token Set per Account, named by `--account`
 

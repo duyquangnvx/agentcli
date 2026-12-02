@@ -69,7 +69,7 @@ test(
         expect(page.status).toBe(200);
         expect(await page.text()).toContain("Signed in");
 
-        expect(await run(home, provider)).toEqual({ state: "signed-in" });
+        expect(await run(home, provider)).toEqual({ state: "signed-in", server: provider });
         const folder = `http_127.0.0.1_${new URL(provider).port}`;
         const tokens: unknown = JSON.parse(
           await readFile(join(home, "acme", "auth", folder, "tokens.json"), "utf8"),

@@ -4,6 +4,15 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** A CLI whose `oauth({ env })` declares a variable gives every command that uses `auth`, and `status`, a `--server` flag that restates the origin of the Server the environment picks, such as `--server https://id.staging.example.com`; the variables still pick it. A `write` or `destructive` command must name it, even with `tokenEnv` set, and fails `SERVER_REQUIRED` (exit 2) without it; a `--server` naming another origin fails `SERVER_MISMATCH` (exit 2). Both fail before `plan`, so a dry run reports them, with a message naming the picked Server's origin and a hint naming the variables that pick it. A read and `status` check `--server` when given; `login` and `logout` take none. Callers add `--server <origin>` to every write. A CLI whose `env` declares no variable is unchanged. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-servers) and [ADR 0040](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0040-a-write-names-its-server.md).
+- **Breaking:** `login`'s `signed-in` result names the server it signed in to as `server`, its origin, as `pending` does: `{"state":"signed-in","server":"https://id.example.com"}`. A caller that compared the whole result adds `server`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#signing-in-login).
+
+### Added
+
+- `oauth({ serverName: (env) => string })` names each Server in words a person reads, such as `prod` and `staging`, so a caller writes `--server prod` instead of an origin. `--server` matches the name in any case, with nothing trimmed, as well as the origin; `SERVER_REQUIRED` and `SERVER_MISMATCH` name the picked Server by name and origin, such as `staging (https://id.staging.example.com)`; and `login`, pending and signed in, and `status` print it as `serverName` beside `server`. The name is worked out from `env` on each call and never keys the store; one that is empty fails the call as `INTERNAL`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-servers) and [ADR 0040](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0040-a-write-names-its-server.md).
+
 ## v0.13.1 (2026-12-02)
 
 ### Changed

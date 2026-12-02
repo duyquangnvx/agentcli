@@ -70,7 +70,7 @@ test("login runs identify on the new token and stores the Token Set in that Acco
   const s = await setUpAccounts();
   const { started, done } = await s.signIn(ALICE);
   expect(started.data).toMatchObject({ state: "pending", server: PROD });
-  expect(done.data).toEqual({ state: "signed-in", account: ALICE });
+  expect(done.data).toEqual({ state: "signed-in", server: PROD, account: ALICE });
   expect(identified.at(-1)).toBe(accessTokenOf(1));
   expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
     server: PROD,
@@ -146,7 +146,7 @@ test("logging in again as a known Account replaces its Token Set and label", asy
   await s.signIn(ALICE);
   const renamed = { key: ALICE.key, label: "Alice, renamed" };
   const { done } = await s.signIn(renamed);
-  expect(done.data).toEqual({ state: "signed-in", account: renamed });
+  expect(done.data).toEqual({ state: "signed-in", server: PROD, account: renamed });
   expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
     account: renamed,
     accessToken: accessTokenOf(2),
@@ -195,8 +195,8 @@ test("two calls polling one flow both end signed in as the Account the first sto
   void Promise.race(runs).then(firstDone);
   const both = await Promise.all(runs);
   expect(both.map((r) => r.data)).toEqual([
-    { state: "signed-in", account: ALICE },
-    { state: "signed-in", account: ALICE },
+    { state: "signed-in", server: PROD, account: ALICE },
+    { state: "signed-in", server: PROD, account: ALICE },
   ]);
   expect(await s.entries()).toEqual([ALICE_FOLDER]);
   expect(s.provider.deviceRequests()).toHaveLength(1);
@@ -233,7 +233,9 @@ test("--account picks an Account by its label as well as by its key, and ctx.aut
     token: accessTokenOf(2),
     account: BOB.key,
   });
-  expect((await s.run(["write", "--account", ALICE.label])).data).toEqual({ account: ALICE.key });
+  expect((await s.run(["write", "--server", PROD, "--account", ALICE.label])).data).toEqual({
+    account: ALICE.key,
+  });
 });
 
 test("--account naming several Accounts, by their labels or as one's key and another's label, fails ACCOUNT_AMBIGUOUS listing them, with the hint to use the key", async () => {
@@ -287,12 +289,14 @@ test("a label matches in any case and either Unicode normalization form, with no
 test("a write command requires --account even with one Account stored, since the Account is its Target", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
-  const r = await s.run(["write"]);
+  const r = await s.run(["write", "--server", PROD]);
   expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
   expect(r.error?.message).toContain(ALICE.key);
-  expect((await s.run(["write", "--account", ALICE.key])).data).toEqual({ account: ALICE.key });
-  const dryRun = await s.run(["write", "--account", ALICE.key, "--dry-run"]);
-  expect(dryRun.stderr).toContain(`"command":"acme write --account ${ALICE.key}"`);
+  expect((await s.run(["write", "--server", PROD, "--account", ALICE.key])).data).toEqual({
+    account: ALICE.key,
+  });
+  const dryRun = await s.run(["write", "--server", PROD, "--account", ALICE.key, "--dry-run"]);
+  expect(dryRun.stderr).toContain(`"command":"acme write --server ${PROD} --account ${ALICE.key}"`);
 });
 
 test("a Dry Run without --account fails ACCOUNT_REQUIRED as the call would, so it never hands back a call missing it", async () => {
@@ -300,8 +304,8 @@ test("a Dry Run without --account fails ACCOUNT_REQUIRED as the call would, so i
   await s.signIn(ALICE);
   await s.signIn(BOB);
   for (const argv of [
-    ["write", "--dry-run"],
-    ["remove", "--video", "v1", "--dry-run"],
+    ["write", "--server", PROD, "--dry-run"],
+    ["remove", "--video", "v1", "--server", PROD, "--dry-run"],
   ]) {
     const r = await s.run(argv);
     expect([argv, r.exitCode, r.error?.code, r.dryRun]).toEqual([
@@ -317,10 +321,20 @@ test("a Dry Run without --account fails ACCOUNT_REQUIRED as the call would, so i
 test("a destructive command requires --account even with one Account stored, while --confirm names its own Target", async () => {
   const s = await setUpAccounts();
   await s.signIn(ALICE);
-  const r = await s.run(["remove", "--video", "v1", "--confirm", "v1"]);
+  const r = await s.run(["remove", "--video", "v1", "--server", PROD, "--confirm", "v1"]);
   expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_REQUIRED"]);
   expect(r.error?.message).toContain(ALICE.key);
-  const done = await s.run(["remove", "--video", "v1", "--account", ALICE.key, "--confirm", "v1"]);
+  const done = await s.run([
+    "remove",
+    "--video",
+    "v1",
+    "--server",
+    PROD,
+    "--account",
+    ALICE.key,
+    "--confirm",
+    "v1",
+  ]);
   expect(done.data).toEqual({ account: ALICE.key, removed: "v1" });
 });
 
@@ -328,7 +342,7 @@ test("--account naming no Account signed in fails ACCOUNT_NOT_FOUND, a Usage Err
   const s = await setUpAccounts();
   await s.signIn(ALICE);
   await s.signIn(BOB);
-  const r = await s.run(["write", "--account", "UCnobody"]);
+  const r = await s.run(["write", "--server", PROD, "--account", "UCnobody"]);
   expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_NOT_FOUND"]);
   expect(r.error?.message).toContain("UCnobody");
   expect(r.error?.message).toContain(`${ALICE.key} (${ALICE.label})`);
@@ -365,10 +379,10 @@ test("with no Account stored, a read and a write fail AUTH_REQUIRED with the hin
   const s = await setUpAccounts();
   for (const argv of [
     ["read"],
-    ["write"],
-    ["write", "--account", ALICE.key],
-    ["write", "--account", ALICE.key, "--dry-run"],
-    ["remove", "--video", "v1", "--account", ALICE.key, "--dry-run"],
+    ["write", "--server", PROD],
+    ["write", "--server", PROD, "--account", ALICE.key],
+    ["write", "--server", PROD, "--account", ALICE.key, "--dry-run"],
+    ["remove", "--video", "v1", "--server", PROD, "--account", ALICE.key, "--dry-run"],
   ]) {
     const r = await s.run(argv);
     expect([argv, r.exitCode, r.error?.code, r.dryRun]).toEqual([
@@ -389,7 +403,7 @@ test("with the token variable set, --account is a Usage Error, and without it th
   expect([refused.exitCode, refused.error?.code]).toEqual([2, "ACCOUNT_WITH_TOKEN"]);
   expect(refused.error?.message).toContain(TOKEN_ENV);
   expect((await s.run(["read"], env)).data).toEqual({ token: "secret-env-token" });
-  expect((await s.run(["write"], env)).data).toEqual({});
+  expect((await s.run(["write", "--server", PROD], env)).data).toEqual({});
   expect((await s.run(["auth", "status"], env)).data).toEqual({
     signedIn: true,
     server: PROD,
