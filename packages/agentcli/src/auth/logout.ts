@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import { CliError, type Command, type Context, defineCommand } from "../index.ts";
+import {
+  CliError,
+  type Command,
+  type Context,
+  defineCommand,
+  defineResource,
+  type Resource,
+  type ResourceContext,
+} from "../index.ts";
 import {
   accountNamed,
   accountsDetails,
@@ -25,13 +33,17 @@ import {
   type StoreFile,
 } from "./store.ts";
 
-const LOGOUT_ERRORS = {
+const STORE_ERRORS = {
   TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
   TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+} as const;
+type StoreErrors = typeof STORE_ERRORS;
+
+const ACCOUNT_KEY_ERRORS = {
+  ...STORE_ERRORS,
   ACCOUNT_REQUIRED: ACCOUNT_ERRORS.ACCOUNT_REQUIRED,
   ACCOUNT_AMBIGUOUS: ACCOUNT_ERRORS.ACCOUNT_AMBIGUOUS,
 } as const;
-type LogoutErrors = typeof LOGOUT_ERRORS;
 
 export interface LogoutOptions<F, T> {
   readonly server: ServerResource<F, T>;
@@ -60,7 +72,7 @@ const AccountInput = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("The Account to sign out, by the key or label status lists; required"),
+    .describe("The Account to sign out, by the key or label status lists"),
 });
 
 const stored = (file: StoreFile<unknown>): boolean => file.kind !== "absent";
@@ -75,13 +87,62 @@ const revocable = <T>(
 const withoutRefreshToken = <T>({ refreshToken, ...rest }: StoredSet<T>): TokenSet<T> =>
   refreshToken?.in === "file" ? { ...rest, refreshToken: refreshToken.token } : rest;
 
-const accountIn = (input: Readonly<Record<string, unknown>>): string | undefined => {
-  const { account } = input;
-  return typeof account === "string" ? account : undefined;
-};
+const failures = <F, T>(
+  ctx: Pick<ResourceContext<StoreErrors>, "fail">,
+  at: StoreAt<F, T> | AccountAt<F, T>,
+) => ({
+  unreadable: (): CliError =>
+    ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+      hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
+    }),
+  busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+});
+
+function accountKey<F, T>(
+  server: ServerResource<F, T>,
+  accounts: boolean,
+): Resource<
+  string | undefined,
+  object,
+  Partial<typeof ACCOUNT_KEY_ERRORS>,
+  { account?: string | undefined }
+> {
+  if (!accounts) return defineResource({ create: (): undefined => undefined });
+  return defineResource({
+    input: AccountInput,
+    requiredOn: { account: ["write", "destructive"] },
+    uses: { server },
+    errors: ACCOUNT_KEY_ERRORS,
+    create: async (ctx): Promise<string> => {
+      const value = ctx.input.account;
+      const at = ctx.server.store;
+      if (value === undefined) {
+        const signedIn = await readAccounts(at, failures(ctx, at));
+        throw ctx.fail(
+          "ACCOUNT_REQUIRED",
+          `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
+          { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
+        );
+      }
+      const read = await listAccounts(at, failures(ctx, at).busy);
+      if (read.kind === "damaged") return value;
+      const named = accountNamed(read.accounts, value);
+      switch (named.kind) {
+        case "found":
+          return named.account.key;
+        case "ambiguous": {
+          const { message, ...options } = ambiguous(value, ctx.server.origin, named.candidates);
+          throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
+        }
+        case "none":
+          return value;
+      }
+    },
+  });
+}
 
 export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): Command {
-  type Ctx = Context<LogoutErrors> & { readonly server: PickedServer<F, T> };
+  type Ctx = Context<StoreErrors> & { readonly server: PickedServer<F, T> };
 
   const revocationOf = (
     ctx: Ctx,
@@ -89,46 +150,10 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
   ): ((call: ProviderCall) => Promise<void>) | undefined =>
     set === undefined ? undefined : ctx.server.grant.revocation?.(set);
 
-  const failures = (ctx: Ctx, at: StoreAt<F, T> | AccountAt<F, T>) => ({
-    unreadable: (): CliError =>
-      ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-        hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
-      }),
-    busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-  });
-
-  const keyOf = async (
-    ctx: Ctx,
-    input: Readonly<Record<string, unknown>>,
-  ): Promise<string | undefined> => {
-    if (!accounts) return undefined;
-    const value = accountIn(input);
-    const at = ctx.server.store;
-    if (value === undefined) {
-      const signedIn = await readAccounts(at, failures(ctx, at));
-      throw ctx.fail(
-        "ACCOUNT_REQUIRED",
-        `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
-        { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
-      );
-    }
-    const read = await listAccounts(at, failures(ctx, at).busy);
-    if (read.kind === "damaged") return value;
-    const named = accountNamed(read.accounts, value);
-    switch (named.kind) {
-      case "found":
-        return named.account.key;
-      case "ambiguous": {
-        const { message, ...options } = ambiguous(value, ctx.server.origin, named.candidates);
-        throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
-      }
-      case "none":
-        return value;
-    }
-  };
-
   const storeOf = (ctx: Ctx, key: string | undefined): ClearingStore<F, T> => {
-    if (key === undefined) return openStore(ctx.server.store, failures(ctx, ctx.server.store), ctx);
+    if (key === undefined) {
+      return openStore(ctx.server.store, failures(ctx, ctx.server.store), ctx);
+    }
     const at = accountAt(ctx.server.store, key);
     return openClearingStore(at, failures(ctx, at), ctx);
   };
@@ -176,17 +201,12 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
       ? "Sign out one Account: ask the provider to revoke its stored token when it supports revocation, then clear its stored sign-in."
       : "Sign out: ask the provider to revoke the stored token when it supports revocation, then clear the stored sign-in and any pending flow.",
     effect: "write",
-    input: accounts ? AccountInput : z.object({}),
+    input: z.object({}),
     output: Logout,
-    uses: { server },
-    errors: accounts
-      ? LOGOUT_ERRORS
-      : {
-          TOKEN_STORE_UNREADABLE: LOGOUT_ERRORS.TOKEN_STORE_UNREADABLE,
-          TOKEN_STORE_BUSY: LOGOUT_ERRORS.TOKEN_STORE_BUSY,
-        },
-    plan: async (input, ctx): Promise<Plan> => {
-      const key = await keyOf(ctx, input);
+    uses: { server, accountKey: accountKey(server, accounts) },
+    errors: STORE_ERRORS,
+    plan: async (_input, ctx): Promise<Plan> => {
+      const key = ctx.accountKey;
       const named = key === undefined ? {} : { account: key };
       const store = storeOf(ctx, key);
       const { folder, tokens, device, loopback, lockDamaged } = await store.inspect();
