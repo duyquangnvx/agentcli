@@ -10,7 +10,7 @@ The client sends one request and does not page. The three APIs page three ways, 
 
 A Passthrough Command, which sends a request the caller writes and returns the body, stays a pattern of a few lines on the client, shown by `gh-agent`'s `api get|post|patch|put|delete`, one command per method so its Effect is static. ztask's `api get` is driven by its OpenAPI index and refuses writes, and portal has none, so a factory would fit one CLI of three.
 
-The client is built on `ctx.fetch` with no dependency. ky, ofetch and openapi-fetch cover URL, query and JSON handling, which is the small part; what is deep here, Error Codes with Exit Classes, a 401 through `/auth`, the lock on the API's origin and base path, and `ctx.fetch`'s retry classes (ADR 0004), none of them has. tRPC and oRPC need the server built on them, and none of the three APIs is.
+The client is built on `ctx.fetch` with no dependency. ky, ofetch and openapi-fetch cover URL, query and JSON handling, which is the small part; what is deep here, Error Codes with Exit Classes, a 401 through `/auth`, the lock on the API's origin and base path, and `ctx.fetch`'s retry classes (ADR 0004), none of them has. tRPC and oRPC need the server built on them, and none of the three APIs is. A 401 goes to `credentials.rejected` before `refine`, so `/auth` hears of every refused token; `refine` sees a 401 only when there is no `rejected`.
 
 ## Considered Options
 
