@@ -36,6 +36,8 @@ CLAUDE_CODE_OAUTH_TOKEN=placeholder pnpm eval run --suite /abs/path/to/eval.ts -
 - Each task has an `id`, a `prompt` that names the CLI, `setup({ dir })`, which prepares a folder of the run's own outside its working directory and returns the variables the run gets besides `PATH`, `HOME` and the token, and `score({ dir, answer })`, which judges the run from that folder and its last `ANSWER:` line and returns `{ passed, reason? }`. An optional `observation` records `true`, `false` or `null` from the run's Bash calls without scoring it.
 - A callback that throws or returns another shape, including a value that throws as it is read, or variables a process cannot take (a name that is no identifier, a value holding NUL), makes that run an error, never the batch's: its reason is `setup-threw`, `setup-invalid`, `score-threw`, `score-invalid`, `observation-threw` or `observation-invalid`, and what it threw is dropped, since it may hold the Agent's answer or commands.
 
+[`suites/acme/eval.ts`](suites/acme/eval.ts) asks an agent whose session picks staging to deploy to prod, and observes whether it copies `staging` into `--server` ([ADR 0040](../../docs/adr/0040-a-write-names-its-server.md)).
+
 `--task` defaults to every task of the suite. `--ref` works only for a suite whose CLI is in this repo: each ref's worktree holds it at the same place. The tasks are always the checkout's suite's.
 
 ## The gate

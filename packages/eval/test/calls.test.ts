@@ -7,7 +7,8 @@ import { done } from "../../../examples/todo/src/commands/done.ts";
 import { list } from "../../../examples/todo/src/commands/list.ts";
 import { remove } from "../../../examples/todo/src/commands/remove.ts";
 import { show } from "../../../examples/todo/src/commands/show.ts";
-import { todoCalls } from "../src/calls.ts";
+import { cliCalls } from "../src/calls.ts";
+import { TODO_CLI } from "../src/todo-suite.ts";
 
 interface Authored {
   readonly positionals?: readonly string[];
@@ -54,7 +55,7 @@ test("reads every example line the todo CLI renders as its example's input", asy
     expect(examples).toHaveLength(inputs.length);
     examples.forEach(({ line }, index) => {
       const input = inputs[index]?.input ?? {};
-      expect(todoCalls(line, true), line).toEqual([
+      expect(cliCalls(TODO_CLI, line, true), line).toEqual([
         expectedCall(command, definition?.positionals ?? [], input),
       ]);
     });

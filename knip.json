@@ -3,7 +3,7 @@
   "ignoreBinaries": ["chflags"],
   "workspaces": {
     "packages/eval": {
-      "entry": ["test/fixtures/*/*.ts"]
+      "entry": ["test/fixtures/*/*.ts", "suites/*/*.ts"]
     }
   },
   "ignore": ["lint/canary/**"]

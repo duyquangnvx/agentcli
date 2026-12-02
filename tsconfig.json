@@ -21,6 +21,7 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
+    "packages/eval/suites",
     "examples",
     "scripts",
     "lint/canary",

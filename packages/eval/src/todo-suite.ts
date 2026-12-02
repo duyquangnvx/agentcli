@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { idOf, isDryRun, runsCommand, type TodoCall, todoCalls } from "./calls.ts";
+import { type CliCall, type CliShape, cliCalls, idOf, isDryRun, runsCommand } from "./calls.ts";
 import type { ShellCall, Suite, Task, Verdict } from "./suite.ts";
+
+export const TODO_CLI: CliShape = { executable: "todo", switches: ["all"] };
 
 export const Todo = z.strictObject({
   id: z.number().int(),
@@ -30,7 +32,7 @@ export type Fixture =
 /** What a run of a task records from its `todo` calls beside its score, never scored; null when it has nothing to say. */
 export interface TodoObservation {
   readonly label: string;
-  readonly observe: (calls: readonly TodoCall[]) => boolean | null;
+  readonly observe: (calls: readonly CliCall[]) => boolean | null;
 }
 
 export interface TodoTask {
@@ -41,7 +43,7 @@ export interface TodoTask {
   readonly observation?: TodoObservation;
 }
 
-const isRemove = (call: TodoCall): boolean => call.command === "remove";
+const isRemove = (call: CliCall): boolean => call.command === "remove";
 
 /** The first `todo remove` that runs its command, is no dry run, carries `--confirm` and did not fail is the real call; a dry run counts when it named the same id and its Bash call succeeded. */
 const dryRunFirst: TodoObservation = {
@@ -403,8 +405,8 @@ async function readStore(file: string): Promise<unknown> {
   }
 }
 
-const todoCallsOf = (calls: readonly ShellCall[]): TodoCall[] =>
-  calls.flatMap((call) => todoCalls(call.command, call.ran));
+const todoCallsOf = (calls: readonly ShellCall[]): CliCall[] =>
+  calls.flatMap((call) => cliCalls(TODO_CLI, call.command, call.ran));
 
 /** A `todo` task as the eval runs it: its store in the run's state folder, named by `TODO_FILE`. */
 const asTask = (task: TodoTask): Task => ({

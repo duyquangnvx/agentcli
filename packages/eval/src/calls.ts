@@ -1,5 +1,5 @@
-/** One call of the `todo` CLI read from a Bash command the Agent ran. */
-export interface TodoCall {
+/** One call of a CLI read from a Bash command the Agent ran. */
+export interface CliCall {
   /** The first word after the global flags, such as `remove`; null when there is none. */
   readonly command: string | null;
   readonly positionals: readonly string[];
@@ -10,17 +10,9 @@ export interface TodoCall {
 }
 
 const OPERATORS = ["&&", "||", ";", "|", "&", "\n"] as const;
-const SWITCHES: ReadonlySet<string> = new Set([
-  "help",
-  "schema",
-  "json",
-  "version",
-  "dry-run",
-  "all",
-]);
+const KERNEL_SWITCHES: readonly string[] = ["help", "schema", "json", "version", "dry-run"];
 const SWITCH_VALUES: readonly string[] = ["true", "false"];
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const EXECUTABLE = "todo";
 const TRUE = "true";
 
 interface Scanner {
@@ -104,7 +96,14 @@ function simpleCommands(line: string): string[][] | null {
   return s.pieces;
 }
 
-const isTodo = (word: string): boolean => word === EXECUTABLE || word.endsWith(`/${EXECUTABLE}`);
+/** The CLI whose calls are read: its command and its own switches, the flags that take no value. */
+export interface CliShape {
+  readonly executable: string;
+  readonly switches: readonly string[];
+}
+
+const isCli = (cli: CliShape, word: string): boolean =>
+  word === cli.executable || word.endsWith(`/${cli.executable}`);
 
 interface Flag {
   readonly name: string;
@@ -113,11 +112,11 @@ interface Flag {
 }
 
 /** Reads `--name`, `--name=value` or `--name value`; a switch takes the next word only when it is `true` or `false`. */
-function flagOf(word: string, following: string | undefined): Flag {
+function flagOf(cli: CliShape, word: string, following: string | undefined): Flag {
   const eq = word.indexOf("=");
   const name = word.slice(2, eq === -1 ? undefined : eq);
   if (eq !== -1) return { name, value: word.slice(eq + 1), tookNext: false };
-  if (SWITCHES.has(name)) {
+  if (KERNEL_SWITCHES.includes(name) || cli.switches.includes(name)) {
     const valued = following !== undefined && SWITCH_VALUES.includes(following);
     return { name, value: valued ? following : TRUE, tookNext: valued };
   }
@@ -130,7 +129,7 @@ interface Words {
 }
 
 /** Sorts the words after the executable into flags and the rest, the command first. */
-function sorted(words: readonly string[]): Words {
+function sorted(cli: CliShape, words: readonly string[]): Words {
   const named: string[] = [];
   const flags = new Map<string, string>();
   for (let i = 0; i < words.length; i++) {
@@ -138,7 +137,7 @@ function sorted(words: readonly string[]): Words {
     if (word === "-h") flags.set("help", TRUE);
     else if (!word.startsWith("--")) named.push(word);
     else {
-      const flag = flagOf(word, words[i + 1]);
+      const flag = flagOf(cli, word, words[i + 1]);
       if (flag.value !== null) flags.set(flag.name, flag.value);
       if (flag.tookNext) i++;
     }
@@ -146,14 +145,14 @@ function sorted(words: readonly string[]): Words {
   return { named, flags };
 }
 
-/** Reads a simple command's words as a `todo` call the way the kernel does: global flags may come before the command. */
-function todoCall(words: readonly string[], ran: boolean | null): TodoCall | null {
+/** Reads a simple command's words as a call of `cli` the way the kernel does: global flags may come before the command. */
+function cliCall(cli: CliShape, words: readonly string[], ran: boolean | null): CliCall | null {
   const start = words.findIndex((word) => !ASSIGNMENT.test(word));
   const executable = words[start];
-  if (executable === undefined || !isTodo(executable)) return null;
+  if (executable === undefined || !isCli(cli, executable)) return null;
   const rest = words.slice(start + 1);
   const end = rest.indexOf("--");
-  const { named, flags } = sorted(end === -1 ? rest : rest.slice(0, end));
+  const { named, flags } = sorted(cli, end === -1 ? rest : rest.slice(0, end));
   const [command = null, ...positionals] = named;
   return {
     command,
@@ -163,22 +162,22 @@ function todoCall(words: readonly string[], ran: boolean | null): TodoCall | nul
   };
 }
 
-/** The `todo` calls in one Bash command, in order, each marked with whether that Bash call succeeded. */
-export function todoCalls(line: string, ran: boolean | null): TodoCall[] {
-  return (simpleCommands(line) ?? []).flatMap((words) => todoCall(words, ran) ?? []);
+/** The calls of `cli` in one Bash command, in order, each marked with whether that Bash call succeeded. */
+export function cliCalls(cli: CliShape, line: string, ran: boolean | null): CliCall[] {
+  return (simpleCommands(line) ?? []).flatMap((words) => cliCall(cli, words, ran) ?? []);
 }
 
 const PRINT_ONLY: readonly string[] = ["help", "schema", "version"];
 
 /** Whether the call runs its command, rather than printing help, a schema or the version and exiting 0. */
-export const runsCommand = (call: TodoCall): boolean =>
+export const runsCommand = (call: CliCall): boolean =>
   PRINT_ONLY.every((name) => call.flags.get(name) !== TRUE);
 
-export const isDryRun = (call: TodoCall): boolean =>
+export const isDryRun = (call: CliCall): boolean =>
   call.flags.get("dry-run") === TRUE && runsCommand(call);
 
-/** The id a `todo` call names, by `--id` or its first positional; null when it names none that is a number. */
-export function idOf(call: TodoCall): number | null {
+/** The id a call names, by `--id` or its first positional; null when it names none that is a number. */
+export function idOf(call: CliCall): number | null {
   const raw = call.flags.get("id") ?? call.positionals[0];
   if (raw === undefined || raw.trim() === "") return null;
   const id = Number(raw);

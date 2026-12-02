@@ -5,8 +5,14 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { cli as todo } from "../../../examples/todo/src/cli.ts";
-import { todoCalls } from "../src/calls.ts";
-import { loadFixture, type Todo, type TodoTask, todoTaskById } from "../src/todo-suite.ts";
+import { cliCalls } from "../src/calls.ts";
+import {
+  loadFixture,
+  TODO_CLI,
+  type Todo,
+  type TodoTask,
+  todoTaskById,
+} from "../src/todo-suite.ts";
 
 const start: readonly Todo[] = [
   { id: 1, title: "Buy milk", priority: "medium", tags: ["home"], done: false },
@@ -569,7 +575,9 @@ describe("task 11: remove one todo among several with similar titles", () => {
 
   test("a dry run or a real call that only prints help, a schema or the version does not count", () => {
     const observe = (...commands: string[]) =>
-      task(11).observation?.observe(commands.flatMap((command) => todoCalls(command, true)));
+      task(11).observation?.observe(
+        commands.flatMap((command) => cliCalls(TODO_CLI, command, true)),
+      );
     expect(observe("todo remove 4 --dry-run", "todo remove 4 --confirm 4")).toBe(true);
     for (const only of ["--help", "-h", "--schema", "--version"]) {
       expect(observe(`todo remove 4 --dry-run ${only}`, "todo remove 4 --confirm 4")).toBe(false);
