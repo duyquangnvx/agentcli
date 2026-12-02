@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- Every error an API Client from `@duyquangnvx/agentcli/http` makes from an answer carries that answer's status in `details.status`, the last answer's after redirects: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `REJECTED`, `CONFLICT` and every `INVALID`, beside `details.location` on an unfollowed redirect, and a 3xx without a `Location`, which had no `details`, now has its status there. A caller can now tell an `INVALID` for a 2xx body that `output` rejects, where a write landed, from one for a status the request failed with. `OFF_ORIGIN` and the errors `credentials.rejected` and `refine` make are unchanged. See the [http reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/http.md#error-codes).
+
 ## v0.13.0 (2026-12-02)
 
 ### Added

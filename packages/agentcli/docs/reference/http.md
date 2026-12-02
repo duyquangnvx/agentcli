@@ -101,7 +101,7 @@ run: async ({ id }, ctx) => {
 
 ## Error Codes
 
-Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as follows:
+Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as follows, and each code it makes from an answer, every row but `OFF_ORIGIN`, carries that answer's status in `details.status`, the last answer's after redirects:
 
 | Answer | Code | Exit |
 |---|---|---|
@@ -112,10 +112,12 @@ Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as
 | 409 | `CONFLICT` | 1 failure |
 | A path off the origin or out of the base path | `OFF_ORIGIN` | 2 usage |
 | A 3xx the client does not follow: a `Location` off the API, a request that is not idempotent, a sixth redirect in a row | `INVALID`, with the `Location` in `details.location` | 1 failure |
-| A 3xx without a `Location` | `INVALID`, with no `details` | 1 failure |
+| A 3xx without a `Location` | `INVALID` | 1 failure |
 | Another status outside 2xx, a body that is not JSON, or JSON `output` rejects | `INVALID` | 1 failure |
 
 429, 503 and other 5xx never reach the table: `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`, as the [Contract](contract.md#error-codes) says. An `INVALID` for a body that does not match `output` names the first place it differs, such as `at user.login`.
+
+`details.status` lets a caller tell an `INVALID` for a 2xx body that `output` rejects, where the API took the request, from one for a status the request failed with. `details` never holds the answer's body, which only `refine` is given. An error from `credentials.rejected` or `refine` is thrown as they made it, with no `details.status` added.
 
 A command that needs another code for one of these catches the `CliError` by its `code` and throws its own.
 
