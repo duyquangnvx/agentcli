@@ -110,3 +110,116 @@ test("a resource's input key that a command's own input or another resource also
     /own: Input field "tenant" is added by resource "tenant"; remove it from input\.[\s\S]*both: Input field "tenant" is added by both resource "tenant" and resource "other"/,
   );
 });
+
+const requiredTenant = defineResource({
+  input: z.object({ tenant: z.string().optional().describe("The tenant to act as") }),
+  requiredOn: { tenant: ["write", "destructive"] },
+  create: (ctx) => ({ name: ctx.input.tenant ?? "none" }),
+});
+
+const tenantCli = (tenant: typeof requiredTenant) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      show: defineCommand({
+        description: "Show.",
+        input: z.object({}),
+        uses: { tenant },
+        run: (_input, ctx) => ({ tenant: ctx.tenant.name }),
+      }),
+      add: defineCommand({
+        description: "Add.",
+        input: z.object({}),
+        output: z.object({ tenant: z.string() }),
+        effect: "write",
+        uses: { tenant },
+        plan: () => ({}),
+        apply: (_changes, ctx) => ({ tenant: ctx.tenant.name }),
+      }),
+    },
+  });
+
+test("a requiredOn field is shown required in help and --schema on the effects it names, and optional on the others", async () => {
+  const cli = tenantCli(requiredTenant);
+  expect((await cli.run(["add", "--schema"])).data).toMatchObject({
+    input: { required: ["tenant"] },
+  });
+  expect((await cli.run(["add", "--help"])).stdout).toMatch(
+    /--tenant <string> +The tenant to act as \(required\)/,
+  );
+  expect((await cli.run(["show", "--schema"])).data).not.toHaveProperty("input.required");
+  expect((await cli.run(["show", "--help"])).stdout).toMatch(
+    /--tenant <string> +The tenant to act as \(optional\)/,
+  );
+});
+
+test("a requiredOn field left out still reaches create, which decides the failure", async () => {
+  const r = await tenantCli(requiredTenant).run(["add"]);
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual({ tenant: "none" });
+});
+
+test("a requiredOn field is shown required through a resource in between", async () => {
+  const between = defineResource({
+    uses: { tenant: requiredTenant },
+    create: (ctx) => ctx.tenant,
+  });
+  const cli = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      add: defineCommand({
+        description: "Add.",
+        input: z.object({}),
+        output: z.object({ tenant: z.string() }),
+        effect: "write",
+        uses: { between },
+        plan: () => ({}),
+        apply: (_changes, ctx) => ({ tenant: ctx.between.name }),
+      }),
+    },
+  });
+  expect((await cli.run(["add", "--schema"])).data).toMatchObject({
+    input: { required: ["tenant"] },
+  });
+});
+
+test("a requiredOn field whose schema is not optional is a createCli issue", () => {
+  const strict = defineResource({
+    input: z.object({ tenant: z.string().describe("The tenant to act as") }),
+    requiredOn: { tenant: ["write"] },
+    create: () => null,
+  });
+  expect(() =>
+    createCli({
+      name: "x",
+      version: "1.0.0",
+      commands: {
+        show: defineCommand({
+          description: "Show.",
+          input: z.object({}),
+          uses: { strict },
+          run: () => null,
+        }),
+      },
+    }),
+  ).toThrow(
+    /show: resource "strict": requiredOn field "tenant" is not optional, so the input check fails before create can; make it \.optional\(\)\./,
+  );
+});
+
+test("requiredOn takes only the resource's own input fields, each with effects", () => {
+  defineResource({
+    input: z.object({ tenant: z.string().optional().describe("The tenant to act as") }),
+    // @ts-expect-error region is not an input field
+    requiredOn: { region: ["write"] },
+    create: () => null,
+  });
+  defineResource({
+    input: z.object({ tenant: z.string().optional().describe("The tenant to act as") }),
+    // @ts-expect-error update is not an Effect
+    requiredOn: { tenant: ["update"] },
+    create: () => null,
+  });
+});

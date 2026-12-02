@@ -43,6 +43,7 @@ export function serverFlag(
   const hint = `${pickedBy}; --server only restates it. To act on another Server, set ${agreeing(variables, "it", "them")} to pick that one, then name it with --server.`;
   return defineResource({
     input: byName ? ByName : ByOrigin,
+    requiredOn: { server: ["write", "destructive"] },
     uses: { server },
     errors: SERVER_ERRORS,
     create: (ctx): undefined => {

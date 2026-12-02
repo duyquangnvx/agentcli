@@ -1,8 +1,10 @@
 ---
-status: accepted, amended by ADR 0035
+status: accepted, amended by ADR 0035 and ADR 0043
 ---
 
 Amended by [ADR 0035](0035-a-command-states-a-requirement-on-a-resource.md): a command may also state a Requirement on a Resource, which `create` reads in `ctx.requires`.
+
+Amended by [ADR 0043](0043-a-resource-field-is-required-by-effect.md): `requiredOn` shows a field required on the effects that require it, while the field stays optional in the input check.
 
 # A Resource declares input, and create sees the command's effect
 

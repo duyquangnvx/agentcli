@@ -407,12 +407,27 @@ function inputFields(
   own: z.ZodObject,
   called: z.ZodObject,
   added: ReadonlySet<string>,
+  shownRequired: ReadonlySet<string>,
 ): InputField[] {
   const ownerOf = (key: string): InputField["owner"] => {
     if (Object.hasOwn(own.shape, key)) return "author";
     return added.has(key) ? "resource" : "framework";
   };
-  return fieldsFrom(called).map((field) => ({ ...field, owner: ownerOf(field.key) }));
+  return fieldsFrom(called).map((field) => ({
+    ...field,
+    required: field.required || shownRequired.has(field.key),
+    owner: ownerOf(field.key),
+  }));
+}
+
+function requiredOnEffect(resources: readonly JoinedResource[], effect: Effect): Set<string> {
+  return new Set(
+    resources.flatMap(({ resource }) =>
+      Object.entries(resource.requiredOn ?? {}).flatMap(([key, effects]) =>
+        effects?.includes(effect) ? [key] : [],
+      ),
+    ),
+  );
 }
 
 function resourceInput(
@@ -515,6 +530,20 @@ interface Joined {
   readonly issues: readonly string[];
 }
 
+function requiredOnIssues(resource: Resource, at: string): string[] {
+  const required = new Set(
+    fieldsFrom(resource.input ?? z.object({})).flatMap((field) =>
+      field.required ? [field.key] : [],
+    ),
+  );
+  return Object.keys(resource.requiredOn ?? {})
+    .filter((key) => required.has(key))
+    .map(
+      (key) =>
+        `${at}requiredOn field "${key}" is not optional, so the input check fails before create can; make it .optional().`,
+    );
+}
+
 /** Every resource `used` needs, transitively, each after the ones it uses and once each. */
 function joinResources(used: readonly Used[]): Joined {
   const resources: JoinedResource[] = [];
@@ -524,7 +553,7 @@ function joinResources(used: readonly Used[]): Joined {
       if (resources.some((compiled) => compiled.resource === resource)) continue;
       const name = `${prefix}${key}`;
       const own = usedOf(resource.uses, `resource "${name}": `);
-      issues.push(...own.issues);
+      issues.push(...own.issues, ...requiredOnIssues(resource, `resource "${name}": `));
       visit(own.used, `${name}.`);
       resources.push({
         resource,
@@ -627,13 +656,19 @@ function compile(
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
-  const fields = inputFields(definition.input, input, new Set(Object.keys(added.shape)));
+  const effect = definition.effect ?? "read";
+  const fields = inputFields(
+    definition.input,
+    input,
+    new Set(Object.keys(added.shape)),
+    requiredOnEffect(joined.resources, effect),
+  );
   return {
     ok: true,
     compiled: {
       path,
       description: definition.description,
-      effect: definition.effect ?? "read",
+      effect,
       target: definition.target,
       shape,
       input,

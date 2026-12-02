@@ -39,6 +39,7 @@ export type {
   EnvOf,
   InputOf,
   Replacement,
+  RequiredOn,
   Requirement,
   RequiresSchema,
   Requiring,

@@ -49,6 +49,9 @@ export type NotReserved<U extends Uses> = string extends keyof U
 /** What a command does, as its `effect` declares it. */
 export type Effect = "read" | "write" | "destructive";
 
+/** The effects on which each of a Resource's input fields is shown required, by field. */
+export type RequiredOn<K extends string = string> = { readonly [F in K]?: readonly Effect[] };
+
 /** What a command may ask of a Resource: an object whose fields each hold a string or a list of strings, so help and `--schema` can show it. */
 export type RequiresSchema = z.ZodObject<
   Readonly<Record<string, z.ZodType<RequirementFields[string]>>>
@@ -120,6 +123,7 @@ export interface Resource<
   readonly kind: "resource";
   readonly env?: z.ZodObject | undefined;
   readonly input?: z.ZodObject | undefined;
+  readonly requiredOn?: RequiredOn | undefined;
   readonly requires?: z.ZodObject | undefined;
   readonly errors?: ErrorCodes | undefined;
   readonly uses?: Uses | undefined;
@@ -187,6 +191,7 @@ export interface ResourceDef<
   /** The environment variables `create` reads, joined into every command that uses the resource. */
   readonly env?: E;
   readonly input?: N;
+  readonly requiredOn?: RequiredOn<keyof InputOf<N> & string>;
   readonly requires?: Q;
   /** The Error Codes the resource fails with, joined into every command that uses it. */
   readonly errors?: R;
