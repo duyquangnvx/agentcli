@@ -15,6 +15,8 @@ const fields = z.object({
   notify: z.boolean().default(true).describe("Notify"),
   meta: z.unknown().optional().describe("Anything"),
   tags: z.array(z.string()).optional().describe("Tags"),
+  labels: z.record(z.string(), z.string()).optional().describe("Labels"),
+  limits: z.record(z.string(), z.int()).optional().describe("Limits"),
   due: z
     .union([z.iso.date(), z.literal("none")])
     .optional()
@@ -49,6 +51,8 @@ const input = fc.record(
     notify: fc.boolean(),
     meta: fc.jsonValue(),
     tags: fc.array(text),
+    labels: fc.dictionary(text, text),
+    limits: fc.dictionary(text, fc.maxSafeInteger()),
     due: fc.oneof(isoDate, fc.constant("none")),
   },
   { requiredKeys: [] },

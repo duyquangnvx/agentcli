@@ -23,6 +23,7 @@ export type FrameworkCode =
   | "UNKNOWN_FLAG"
   | "MISSING_VALUE"
   | "UNEXPECTED_ARGUMENT"
+  | "REPEATED_FLAG"
   | "INVALID_INPUT"
   | "INVALID_JSON"
   | "STDIN_IS_TTY"
@@ -55,6 +56,10 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   UNEXPECTED_ARGUMENT: {
     exit: "usage",
     description: "A positional argument the command does not take.",
+  },
+  REPEATED_FLAG: {
+    exit: "usage",
+    description: "A flag that takes one value, or a record flag's key, was given more than once.",
   },
   INVALID_INPUT: { exit: "usage", description: "The input fails the command's input schema." },
   INVALID_JSON: { exit: "usage", description: "A value that must be JSON does not parse." },

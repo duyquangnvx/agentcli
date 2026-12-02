@@ -38,6 +38,17 @@ test("a destructive command runs when --confirm repeats its Target", async () =>
   expect(saved).toEqual([1, 2]);
 });
 
+test("--confirm of a scalar Target given twice fails as REPEATED_FLAG, and nothing is removed", async () => {
+  const { cli, saved } = notes();
+  const r = await cli.run(["remove", "3", "--confirm", "2", "--confirm", "3"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--confirm is given more than once for "x remove".',
+  });
+  expect(saved).toEqual([1, 2, 3]);
+});
+
 test("--confirm 03 does not confirm 3, since an integer is written in decimal digits", async () => {
   const { cli, saved } = notes();
   const r = await cli.run(["remove", "3", "--confirm", "03"]);
@@ -330,6 +341,7 @@ test("createCli reports a Target that a caller could not restate on every call",
     nullable: untyped({ ...changes, input: field(z.string().nullable()), target: "t" }),
     object: untyped({ ...changes, input: field(z.object({ a: z.string() })), target: "t" }),
     json: untyped({ ...changes, input: field(z.unknown()), target: "t" }),
+    record: untyped({ ...changes, input: field(z.record(z.string(), z.string())), target: "t" }),
     confirms: untyped({
       ...changes,
       input: z.object({ t: z.string().describe("t"), confirm: z.string().describe("c") }),
@@ -354,6 +366,7 @@ test("createCli reports a Target that a caller could not restate on every call",
       'nullable: Target "t" is nullable; a Target names something.',
       'object: Target "t" is an object or JSON field, which --confirm cannot repeat.',
       'json: Target "t" is an object or JSON field, which --confirm cannot repeat.',
+      'record: Target "t" is an object or JSON field, which --confirm cannot repeat.',
       'confirms: Input field "confirm" is added by destructive; remove it from input.',
       "reads: A read command has no target; it changes nothing.",
     ),

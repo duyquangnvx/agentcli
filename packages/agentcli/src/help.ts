@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { exampleCall, severalValues, spelledFlag, usage } from "./command-line.ts";
+import { exampleCall, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
@@ -11,6 +11,7 @@ import {
   type GlobalName,
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
+import { severalPairs, severalValues } from "./field-words.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import type { Docs } from "./package.ts";
@@ -86,6 +87,7 @@ export function groupHelp(
 
 function typeLabel(field: FieldSpec): string {
   if (field.kind === "boolean") return "";
+  if (field.kind === "record") return " <key=value>...";
   const scalar = field.enum?.join("|") ?? (field.kind === "array" ? field.itemKind : field.kind);
   return ` <${scalar}>`;
 }
@@ -96,6 +98,12 @@ function presence(field: FieldSpec): string {
   return "optional";
 }
 
+function severalNote(field: FieldSpec): string {
+  if (field.kind === "array") return `; takes several values: ${severalValues(field)}`;
+  if (field.kind === "record") return `; takes several pairs: ${severalPairs(field)}`;
+  return "";
+}
+
 function flagRow(field: FieldSpec, command: Compiled): [string, string] {
   const target = field.key === CONFIRM ? command.confirm?.target : undefined;
   const at = command.positionals.indexOf(field.key);
@@ -103,7 +111,7 @@ function flagRow(field: FieldSpec, command: Compiled): [string, string] {
     target ? "required without --dry-run" : presence(field),
     ...(at === -1 ? [] : [`positional ${at + 1}`]),
   ];
-  const several = field.kind === "array" ? `; takes several values: ${severalValues(field)}` : "";
+  const several = severalNote(field);
   return [
     target ? confirmForm(target) : `${spelledFlag(field)}${typeLabel(field)}`,
     `${field.description ?? ""} (${notes.join(", ")})${several}`.trim(),

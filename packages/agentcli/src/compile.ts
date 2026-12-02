@@ -289,7 +289,7 @@ function targetFieldIssues(field: FieldSpec, named: string): string[] {
       ? []
       : [`${named} is optional or has a default; the caller must name it on every call.`];
   if (field.nullable) return [...unnamed, `${named} is nullable; a Target names something.`];
-  return field.kind === "object" || field.kind === "json"
+  return field.kind === "object" || field.kind === "record" || field.kind === "json"
     ? [...unnamed, `${named} is an object or JSON field, which --confirm cannot repeat.`]
     : unnamed;
 }

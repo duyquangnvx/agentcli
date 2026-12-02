@@ -14,9 +14,8 @@ import {
   type SwitchName,
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
-import { jsonOrUndefined, parseJson } from "./internal/json.ts";
-import { numberOf } from "./number-word.ts";
-import { type FieldSpec, type Kind, kebab } from "./schema.ts";
+import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
+import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
 const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_FLAGS, name);
@@ -54,6 +53,7 @@ export interface Resolved {
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
+  readonly helpAlias: boolean;
 }
 
 interface Walked extends Resolved {
@@ -85,6 +85,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const rest: string[] = [];
   let node: Command | CommandTree = tree;
   let aliasOpen = hasHelpAlias(tree);
+  let helpAlias = false;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const word = itemAt(argv, i);
@@ -97,7 +98,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
     const readsAsHelp = aliasOpen && word === HELP_COMMAND;
     aliasOpen = false;
     if (readsAsHelp) {
-      rest.push("--help=true");
+      helpAlias = true;
       continue;
     }
     const next: Command | CommandTree | undefined = Object.hasOwn(node, word)
@@ -108,13 +109,14 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
         path,
         node,
         rest: [...rest, ...argv.slice(i)],
+        helpAlias,
         unknown: { name: word, available: Object.keys(node) },
       };
     }
     path.push(word);
     node = next;
   }
-  return { path, node, rest: [...rest, ...argv.slice(i)] };
+  return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
 }
 
 /** The command the words name, or the group they stop at. */
@@ -129,52 +131,6 @@ export function resolve(tree: CommandTree, argv: readonly string[], cliName: str
     });
   }
   return resolved;
-}
-
-function booleanOf(raw: string): boolean | string {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  return raw;
-}
-
-function coerce(kind: Kind, raw: string, flag: string): unknown {
-  switch (kind) {
-    case "integer":
-    case "number":
-      return numberOf(kind, raw);
-    case "boolean":
-      return booleanOf(raw);
-    case "object":
-    case "json": {
-      const parsed = parseJson(raw);
-      if (parsed.kind === "json") return parsed.value;
-      if (kind === "json") return raw;
-      throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
-        cause: parsed.error,
-      });
-    }
-    default:
-      return raw;
-  }
-}
-
-// An object or JSON item is written as JSON, where a comma is syntax rather than a separator.
-const splitsOnCommas = (field: FieldSpec): boolean =>
-  field.itemKind !== "object" && field.itemKind !== "json";
-
-const parsedJsonArray = (raw: string): unknown[] | undefined => {
-  if (!raw.trimStart().startsWith("[")) return undefined;
-  const parsed = jsonOrUndefined(raw);
-  return Array.isArray(parsed) ? parsed : undefined;
-};
-
-function assigned(field: FieldSpec, raw: string, earlier: unknown): unknown {
-  if (field.kind !== "array") return coerce(field.kind, raw, field.flag);
-  const list: readonly unknown[] = Array.isArray(earlier) ? earlier : [];
-  const whole = parsedJsonArray(raw);
-  if (whole) return [...list, ...whole];
-  const items = splitsOnCommas(field) ? raw.split(",").map((item) => item.trim()) : [raw];
-  return [...list, ...items.map((item) => coerce(field.itemKind, item, field.flag))];
 }
 
 type Token =
@@ -331,13 +287,20 @@ function rejectFlag(
   );
 }
 
-/** How an array flag takes several values, as help's flag row and the hint for a word after its value state it. */
-export function severalValues(field: FieldSpec): string {
-  const { flag } = field;
-  const forms = splitsOnCommas(field)
-    ? `repeat it (${flag} a ${flag} b), separate them with commas (${flag} a,b), or pass a JSON array for an item holding a comma (${flag} '["a,b"]')`
-    : `repeat it (${flag} <json> ${flag} <json>), or pass one JSON array (${flag} '[<json>,<json>]')`;
-  return `${forms}; put -- before a word that is a positional`;
+const repeats = (field: FieldSpec): boolean => field.kind === "array" || field.kind === "record";
+
+const onceHint = (field: FieldSpec): string =>
+  field.kind === "object"
+    ? `Give ${field.flag} once, with every field in one JSON object.`
+    : `Give ${field.flag} once.`;
+
+function givenBothWays(field: FieldSpec, index: number, label: string): CliError {
+  const { flag, key } = field;
+  return frameworkError(
+    "REPEATED_FLAG",
+    `${flag} is given more than once for "${label}", as a positional and as a flag.`,
+    { hint: `Give ${key} once: as positional ${index + 1}, or as ${flag}.`, details: { flag } },
+  );
 }
 
 function unexpected(raw: string, positionals: readonly string[], label: string): CliError {
@@ -353,15 +316,48 @@ export type Read =
   | { readonly ok: true; readonly parsed: Parsed }
   | { readonly ok: false; readonly failure: unknown; readonly switches: ReadonlySet<SwitchName> };
 
+function withPositionals(
+  { fields, positionals }: Grammar,
+  loose: readonly string[],
+  flags: {
+    readonly values: Readonly<Record<string, unknown>>;
+    readonly given: ReadonlySet<string>;
+  },
+  label: string,
+): Record<string, unknown> {
+  const byKey = new Map(fields.map((field) => [field.key, field]));
+  const values = { ...flags.values };
+  for (const [index, raw] of loose.entries()) {
+    const key = positionals[Math.min(index, positionals.length - 1)];
+    const field = key === undefined ? undefined : byKey.get(key);
+    if (!field || (index >= positionals.length && field.kind !== "array")) {
+      throw unexpected(raw, positionals, label);
+    }
+    if (!repeats(field) && flags.given.has(field.flag)) throw givenBothWays(field, index, label);
+    values[field.key] = assigned(field, raw, values[field.key], label);
+  }
+  return values;
+}
+
 /** The flags and positionals after the command path; `label` names the command in errors. */
 export function read(grammar: Grammar, rest: readonly string[], label: string): Read {
   const switches = new Set<SwitchName>();
   try {
-    const { positionals } = grammar;
-    const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
     const values: Record<string, unknown> = {};
     const options: Partial<Record<OptionName, string>> = {};
     const loose: string[] = [];
+    const given = new Set<string>();
+    const once = (flag: string, hint: string): void => {
+      if (given.has(flag)) throw repeated(flag, label, hint);
+      given.add(flag);
+    };
+    const onceField = (field: FieldSpec): void => {
+      if (!repeats(field)) once(field.flag, onceHint(field));
+    };
+    const onceGlobal = (name: GlobalName): void => {
+      const flag = `--${kebab(name)}`;
+      once(flag, `Give ${flag} once.`);
+    };
 
     for (const token of tokenize(rest, grammar)) {
       switch (token.type) {
@@ -369,16 +365,25 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           loose.push(token.raw);
           break;
         case "flag":
+          onceField(token.field);
           values[token.field.key] = token.value;
           break;
         case "field":
-          values[token.field.key] = assigned(token.field, token.raw, values[token.field.key]);
+          onceField(token.field);
+          values[token.field.key] = assigned(
+            token.field,
+            token.raw,
+            values[token.field.key],
+            label,
+          );
           break;
         case "global":
+          onceGlobal(token.name);
           if (token.on) switches.add(token.name);
           else switches.delete(token.name);
           break;
         case "option":
+          onceGlobal(token.name);
           options[token.name] = token.raw;
           break;
         case "missingValue":
@@ -405,16 +410,8 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       }
     }
 
-    for (const [index, raw] of loose.entries()) {
-      const key = positionals[Math.min(index, positionals.length - 1)];
-      const field = key === undefined ? undefined : byKey.get(key);
-      if (!field || (index >= positionals.length && field.kind !== "array")) {
-        throw unexpected(raw, positionals, label);
-      }
-      values[field.key] = assigned(field, raw, values[field.key]);
-    }
-
-    return { ok: true, parsed: { values, switches, options } };
+    const placed = withPositionals(grammar, loose, { values, given }, label);
+    return { ok: true, parsed: { values: placed, switches, options } };
   } catch (failure) {
     return { ok: false, failure, switches: new Set(switches) };
   }
@@ -434,22 +431,6 @@ export function switchedOn(
     if (token.type === "global" && token.name === name) on = token.on;
   }
   return on;
-}
-
-// A json-kind value is parsed as JSON when it can be, so a string must be rendered quoted to come back a string.
-const text = (kind: Kind, value: unknown): string =>
-  typeof value === "string" && kind !== "json" ? value : JSON.stringify(value);
-
-function spell(field: FieldSpec, value: unknown): string[] {
-  if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
-  const items = value.map((item) => text(field.itemKind, item));
-  // Parsing spreads a value that reads as a JSON array, splits an array on commas and trims its items, and an empty array would leave no word, so these are passed whole.
-  const survivesSplit = (item: string) =>
-    !splitsOnCommas(field) || (!item.includes(",") && item === item.trim());
-  const whole =
-    items.length === 0 ||
-    items.some((item) => item.trimStart().startsWith("[") || !survivesSplit(item));
-  return whole ? [JSON.stringify(value)] : items;
 }
 
 function renderPositionals(
