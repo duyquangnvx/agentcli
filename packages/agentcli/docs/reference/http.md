@@ -79,10 +79,10 @@ export const projectShow = defineCommand({
 `request({ method?, path, query?, body?, idempotent?, output, withHeaders? })` sends `method` and returns the body parsed by `output`, or `null` when the body is empty, as for a 204.
 
 - **`method`** is `GET`, the default, `POST`, `PATCH`, `PUT` or `DELETE`.
-- **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent. The client never follows a redirect either, so neither the credentials nor `headers` reach another host or another API on the same one.
+- **`path`** is `/${string}`, appended to the base URL's path: with `baseUrl` `https://h/api/v1`, `/games` is sent to `https://h/api/v1/games`. The URL that results must be on the base URL's origin and stay under its path. `//evil.example/x` leaves the origin and `/../x` leaves `/api/v1`, so both fail `OFF_ORIGIN` and nothing is sent. A redirect is followed by the same rule: the client re-sends an `idempotent` request, with the same method, headers and body, to a `Location` on the API's origin and under its base path, at most 5 in a row, as when an API answers 301 for a renamed resource. Any other 3xx fails `INVALID`, so neither the credentials nor `headers` reach another host or another API on the same one.
 - **`query`** values are `string`, `number`, `boolean`, an array of those, or `undefined`. An array repeats its key (`{ tag: ["a", "b"] }` sends `tag=a&tag=b`, OpenAPI's `form` style with `explode: true`), and `undefined` leaves the key out. They are appended after any query the path holds.
 - **`body`** is any JSON value, sent as JSON with `content-type: application/json`, which replaces a `content-type` in `headers` in any case. A GET takes none, and without `body` nothing is sent and no `content-type` either, as for a `PUT` an API takes bare.
-- **`idempotent`** says whether the request may be re-sent when its answer is lost, such as to a dropped connection or a 502. It defaults by method: `POST` and `PATCH` are not, the others are. A request that is not fails `UNANSWERED` (exit 1), whose hint says to check before re-running, and one that is fails `UNAVAILABLE` (exit 4, retryable), as `ctx.fetch` does ([ADR 0004](../../../../docs/adr/0004-the-rerun-is-the-retry.md)). Mark a `POST` the API makes idempotent, such as one with an idempotency key, `idempotent: true`.
+- **`idempotent`** says whether the request may be re-sent when its answer is lost, such as to a dropped connection or a 502, or to the API's redirect. It defaults by method: `POST` and `PATCH` are not, the others are. A request that is not fails `UNANSWERED` (exit 1), whose hint says to check before re-running, and one that is fails `UNAVAILABLE` (exit 4, retryable), as `ctx.fetch` does ([ADR 0004](../../../../docs/adr/0004-the-rerun-is-the-retry.md)). Mark a `POST` the API makes idempotent, such as one with an idempotency key, `idempotent: true`.
 - **`output`** is a zod schema. Parse an envelope such as `{ data, meta }` with it, and take what the command returns from the result.
 - **`withHeaders: true`** returns `{ data, headers }` instead: `data` is the parsed body and `headers` the answer's `Headers`, for a command that reads a header, such as a [List Command](#pagination) that pages by `Link`. Without it, `request` returns the data alone.
 
@@ -111,7 +111,8 @@ Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as
 | 400, 422 | `REJECTED` | 2 usage |
 | 409 | `CONFLICT` | 1 failure |
 | A path off the origin or out of the base path | `OFF_ORIGIN` | 2 usage |
-| A 3xx, which the client never follows | `INVALID`, with its `Location`, when it sends one, in `details.location` | 1 failure |
+| A 3xx the client does not follow: a `Location` off the API, a request that is not idempotent, a sixth redirect in a row | `INVALID`, with the `Location` in `details.location` | 1 failure |
+| A 3xx without a `Location` | `INVALID`, with no `details` | 1 failure |
 | Another status outside 2xx, a body that is not JSON, or JSON `output` rejects | `INVALID` | 1 failure |
 
 429, 503 and other 5xx never reach the table: `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`, as the [Contract](contract.md#error-codes) says. An `INVALID` for a body that does not match `output` names the first place it differs, such as `at user.login`.

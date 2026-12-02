@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { HTTP_ERRORS } from "../../src/http/index.ts";
 import { createCli, defineCommand, type ErrorCodes } from "../../src/index.ts";
-import { withServer } from "../local-server.ts";
+import { type Handler, withServer } from "../local-server.ts";
 import { apiOn, cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
@@ -349,42 +349,136 @@ test("a 3xx to another host fails INVALID naming the status and Location, and th
           response.writeHead(302, { location: `${elsewhere}/user` });
           response.end();
         },
-        (origin) =>
-          cliOn({
+        async (origin) => ({
+          ...(await cliOn({
             baseUrl: origin,
             headers: { "x-static": "s1" },
             credentials: { headers: async () => ({ "x-api-key": "k1" }) },
-          }).run(["get", "/user"]),
-      ).then((result) => ({ ...result, elsewhere })),
+          }).run(["get", "/user"])),
+          origin,
+          elsewhere,
+        }),
+      ),
   );
 
   expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
     1,
     "INVALID",
-    `Acme answered GET /user with 302 to ${r.elsewhere}/user; expected a 2xx status, as an API Client follows no redirect.`,
+    `Acme answered GET /user with 302 to ${r.elsewhere}/user; expected a 2xx status, as the client follows a redirect only to a path under ${r.origin}.`,
     { location: `${r.elsewhere}/user` },
   ]);
   expect(reached).toEqual([]);
 });
 
-test("a 3xx on the API's own origin fails INVALID too, and its Location is not requested", async () => {
-  const paths: string[] = [];
+test("a 301 to a path under the API's base is followed with the same request, as for a renamed repository", async () => {
+  const sent: string[] = [];
   const r = await withServer(
     (request, response) => {
-      paths.push(request.url ?? "");
-      response.writeHead(301, { location: "/users/ada" });
+      sent.push(`${request.method} ${request.url} ${String(request.headers["x-api-key"])}`);
+      if (request.url === "/api/repos/old") {
+        response.writeHead(301, { location: "/api/repositories/7?page=1" });
+        response.end();
+        return;
+      }
+      response.end(JSON.stringify({ name: "new" }));
+    },
+    (origin) =>
+      cliOn({
+        baseUrl: `${origin}/api`,
+        credentials: { headers: async () => ({ "x-api-key": "k1" }) },
+      }).run(["get", "/repos/old"]),
+  );
+
+  expect([r.exitCode, r.data]).toEqual([0, { name: "new" }]);
+  expect(sent).toEqual(["GET /api/repos/old k1", "GET /api/repositories/7?page=1 k1"]);
+});
+
+test("a POST's 307 is not followed, so it fails INVALID, and a POST marked idempotent is", async () => {
+  const sent: string[] = [];
+  const handle: Handler = (request, response) => {
+    sent.push(`${request.method} ${request.url}`);
+    if (request.url === "/posts") {
+      response.writeHead(307, { location: "/v2/posts" });
+      response.end();
+      return;
+    }
+    response.end("{}");
+  };
+  const post = { method: "POST", body: {} } as const;
+
+  const plain = await withServer(handle, (origin) =>
+    cliOn({ baseUrl: origin }, post).run(["get", "/posts"]),
+  );
+  const marked = await withServer(handle, (origin) =>
+    cliOn({ baseUrl: origin }, { ...post, idempotent: true }).run(["get", "/posts"]),
+  );
+
+  expect([plain.exitCode, plain.error?.code, plain.error?.message, plain.error?.details]).toEqual([
+    1,
+    "INVALID",
+    "Acme answered POST /posts with 307 to /v2/posts; expected a 2xx status, as the client follows a redirect only for an idempotent request.",
+    { location: "/v2/posts" },
+  ]);
+  expect([marked.exitCode, marked.data]).toEqual([0, {}]);
+  expect(sent).toEqual(["POST /posts", "POST /posts", "POST /v2/posts"]);
+});
+
+test("a redirect to the API's origin but out of its base path is not followed", async () => {
+  const sent: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      sent.push(request.url ?? "");
+      response.writeHead(302, { location: "/other/user" });
       response.end();
     },
-    (origin) => cliOn({ baseUrl: origin }).run(["get", "/user"]),
+    async (origin) => ({
+      ...(await cliOn({ baseUrl: `${origin}/api` }).run(["get", "/user"])),
+      origin,
+    }),
   );
 
   expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
     1,
     "INVALID",
-    "Acme answered GET /user with 301 to /users/ada; expected a 2xx status, as an API Client follows no redirect.",
-    { location: "/users/ada" },
+    `Acme answered GET /user with 302 to /other/user; expected a 2xx status, as the client follows a redirect only to a path under ${r.origin}/api.`,
+    { location: "/other/user" },
   ]);
-  expect(paths).toEqual(["/user"]);
+  expect(sent).toEqual(["/api/user"]);
+});
+
+test("a sixth redirect in a row fails INVALID after five are followed", async () => {
+  const sent: string[] = [];
+  const r = await withServer(
+    (request, response) => {
+      sent.push(request.url ?? "");
+      response.writeHead(302, { location: `/hop/${sent.length}` });
+      response.end();
+    },
+    (origin) => cliOn({ baseUrl: origin }).run(["get", "/hop/0"]),
+  );
+
+  expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
+    1,
+    "INVALID",
+    "Acme answered GET /hop/0 with 302 to /hop/6; expected a 2xx status, as the client follows at most 5 redirects.",
+    { location: "/hop/6" },
+  ]);
+  expect(sent).toEqual(["/hop/0", "/hop/1", "/hop/2", "/hop/3", "/hop/4", "/hop/5"]);
+});
+
+test("a 3xx without a Location fails INVALID with no details", async () => {
+  const api = fakeApi();
+  api.answer({ status: 300 });
+  const cli = cliOn();
+
+  const r = await cli.run(["get", "/user"], { fetch: api.fetch });
+
+  expect([r.exitCode, r.error?.code, r.error?.message, r.error?.details]).toEqual([
+    1,
+    "INVALID",
+    "Acme answered GET /user with 300; expected a 2xx status.",
+    undefined,
+  ]);
 });
 
 test("HTTP_ERRORS is a table of Error Codes a Resource can declare", () => {

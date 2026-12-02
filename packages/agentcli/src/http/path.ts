@@ -14,12 +14,13 @@ export const baseOf = (baseUrl: string): Base => {
 
 export const apiUrlOf = ({ origin, prefix }: Base): string => `${origin}${prefix}`;
 
+export const isOn = (url: URL, { origin, prefix }: Base): boolean =>
+  url.origin === origin && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
+
 export const resolvedOn = (path: string, base: Base): URL | undefined => {
   if (!path.startsWith("/")) return undefined;
   const url = URL.parse(`${base.prefix}${path}`, base.origin);
-  if (url?.origin !== base.origin) return undefined;
-  const inside = url.pathname === base.prefix || url.pathname.startsWith(`${base.prefix}/`);
-  return inside ? url : undefined;
+  return url && isOn(url, base) ? url : undefined;
 };
 
 /** A path on the API at `baseUrl`, checked by the rule an API Client sends by: under its origin and path. */

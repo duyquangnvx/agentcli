@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import type { CliError, CliErrorOptions, CtxFetch } from "../index.ts";
 import { jsonOrUndefined, type Parsed, parseJson } from "../internal/json.ts";
-import { apiUrlOf, baseOf, resolvedOn } from "./path.ts";
+import { idempotentOf } from "../internal/methods.ts";
+import { apiUrlOf, baseOf, isOn, resolvedOn } from "./path.ts";
 
 /** The Error Codes an API Client fails with; a Resource that wraps one declares them in its `errors`. */
 export const HTTP_ERRORS = {
@@ -135,7 +136,14 @@ const BY_STATUS: Readonly<Record<number, HttpCode>> = {
 interface Answer {
   readonly response: Response;
   readonly answered: string;
+  readonly unfollowed: string;
 }
+
+type Hop =
+  | { readonly kind: "follow"; readonly url: URL }
+  | { readonly kind: "stop"; readonly why: string };
+
+const MAX_REDIRECTS = 5;
 
 const JSON_CONTENT = { "content-type": "application/json" };
 
@@ -176,19 +184,39 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     return url;
   };
 
-  const unusable = ({ response, answered }: Answer): CliError => {
+  const unusable = ({ response, answered, unfollowed }: Answer): CliError => {
     const location = response.headers.get("location");
     if (isRedirect(response.status) && location !== null) {
-      return fail(
-        "INVALID",
-        `${answered} to ${location}; expected a 2xx status, as an API Client follows no redirect.`,
-        { details: { location } },
-      );
+      return fail("INVALID", `${answered} to ${location}; expected a 2xx status, ${unfollowed}.`, {
+        details: { location },
+      });
     }
     const code = BY_STATUS[response.status];
     return code
       ? fail(code, `${answered}.`)
       : fail("INVALID", `${answered}; expected a 2xx status.`);
+  };
+
+  const hopFrom = (response: Response, url: URL, resends: boolean, hops: number): Hop => {
+    const location = response.headers.get("location");
+    if (!isRedirect(response.status) || location === null) return { kind: "stop", why: "" };
+    if (!resends) {
+      return {
+        kind: "stop",
+        why: "as the client follows a redirect only for an idempotent request",
+      };
+    }
+    const next = URL.parse(location, url.href);
+    if (!next || !isOn(next, base)) {
+      return {
+        kind: "stop",
+        why: `as the client follows a redirect only to a path under ${apiUrlOf(base)}`,
+      };
+    }
+    if (hops === MAX_REDIRECTS) {
+      return { kind: "stop", why: `as the client follows at most ${MAX_REDIRECTS} redirects` };
+    }
+    return { kind: "follow", url: next };
   };
 
   const send = async ({
@@ -198,18 +226,27 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     body,
     idempotent,
   }: ApiRequest<z.ZodType>): Promise<Answer> => {
-    const url = withQuery(urlOf(path), query);
+    let url = withQuery(urlOf(path), query);
     const signed = (await credentials?.headers()) ?? {};
-    const response = await fetch(url, {
+    const init = {
       method,
       headers: mergedHeaders(headers, body === undefined ? {} : JSON_CONTENT, signed),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(idempotent === undefined ? {} : { idempotent }),
       redirect: "manual",
-    });
+    } as const;
+    const resends = idempotentOf(method, idempotent);
+    let response = await fetch(url, init);
+    let hop = hopFrom(response, url, resends, 0);
+    for (let hops = 1; hop.kind === "follow"; hops += 1) {
+      url = hop.url;
+      response = await fetch(url, init);
+      hop = hopFrom(response, url, resends, hops);
+    }
     const answer = {
       response,
       answered: `${apiName} answered ${method} ${path} with ${response.status}`,
+      unfollowed: hop.why,
     };
     if (response.ok) return answer;
     const errorBody = jsonOrUndefined(await response.text());

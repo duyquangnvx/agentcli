@@ -14,7 +14,7 @@
   "packages/agentcli/src/compile.ts local(no-comments)": 40,
   "packages/agentcli/src/env.ts local(no-comments)": 5,
   "packages/agentcli/src/errors.ts local(no-comments)": 1,
-  "packages/agentcli/src/fetch.ts local(no-comments)": 22,
+  "packages/agentcli/src/fetch.ts local(no-comments)": 20,
   "packages/agentcli/src/fields.ts local(no-comments)": 1,
   "packages/agentcli/src/files.ts local(no-comments)": 1,
   "packages/agentcli/src/help.ts local(no-comments)": 6,
