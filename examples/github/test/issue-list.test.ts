@@ -116,7 +116,7 @@ test("issue list fails INVALID on a Link header it cannot read, rather than endi
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    'GitHub answered GET /repos/octocat/hello/issues with a Link header the CLI cannot read; expected RFC 8288 links, such as <https://api.github.com/…>; rel="next".',
+    'issue list cannot read the Link header GitHub sent for the next page; expected RFC 8288 links, such as <https://api.github.com/…>; rel="next".',
   ]);
 });
 
@@ -131,7 +131,7 @@ test("issue list fails INVALID when GitHub's next URL is off its API's origin, s
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    "GitHub answered GET /repos/octocat/hello/issues with a next page off its API; expected a next URL on https://api.github.com.",
+    "issue list got a next page from GitHub that is not on its API; expected a next URL under https://api.github.com/.",
   ]);
 });
 

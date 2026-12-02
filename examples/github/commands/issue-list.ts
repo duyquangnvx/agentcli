@@ -5,7 +5,7 @@ import { z } from "zod";
 import { API_URL, github, githubPath } from "../github.ts";
 import { nextLink } from "../link.ts";
 
-const API_ORIGIN = new URL(API_URL).origin;
+const API_ROOT = new URL(`${API_URL}/`);
 
 interface Page {
   readonly path: `/${string}`;
@@ -14,8 +14,10 @@ interface Page {
 
 const pageOf = (cursor: string): Page | undefined => {
   const url = URL.parse(cursor);
-  if (url?.origin !== API_ORIGIN) return undefined;
-  const path = githubPath.safeParse(url.pathname);
+  if (url?.origin !== API_ROOT.origin || !url.pathname.startsWith(API_ROOT.pathname)) {
+    return undefined;
+  }
+  const path = githubPath.safeParse(`/${url.pathname.slice(API_ROOT.pathname.length)}`);
   if (!path.success) return undefined;
   const query: Record<string, string[]> = {};
   for (const [key, value] of url.searchParams) query[key] = [...(query[key] ?? []), value];
@@ -84,7 +86,6 @@ export const issueList = defineCommand({
       });
     }
     const { path, query } = page;
-    const sent = `GET ${path}`;
     const { data, headers } = await ctx.github.request({
       path,
       query: { ...query, state, per_page: Math.min(limit, GITHUB_MAX_PER_PAGE) },
@@ -95,7 +96,7 @@ export const issueList = defineCommand({
     if (!link.ok) {
       throw ctx.fail(
         "INVALID",
-        `GitHub answered ${sent} with a Link header the CLI cannot read; expected RFC 8288 links, such as <${API_URL}/…>; rel="next".`,
+        `issue list cannot read the Link header GitHub sent for the next page; expected RFC 8288 links, such as <${API_URL}/…>; rel="next".`,
       );
     }
     if (link.next === undefined) return data;
@@ -103,7 +104,7 @@ export const issueList = defineCommand({
     if (!next || !pageOf(next.href)) {
       throw ctx.fail(
         "INVALID",
-        `GitHub answered ${sent} with a next page off its API; expected a next URL on ${API_URL}.`,
+        `issue list got a next page from GitHub that is not on its API; expected a next URL under ${API_ROOT.href}.`,
       );
     }
     return ctx.page(data, next.href);
