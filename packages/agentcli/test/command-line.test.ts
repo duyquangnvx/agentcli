@@ -121,6 +121,24 @@ test.each([
   });
 });
 
+test.each([
+  ["positional first", ["add", "A", "--title", "B"]],
+  ["flag first", ["add", "--title", "B", "A"]],
+])("a field given as a positional and as its flag fails as REPEATED_FLAG (%s)", async (_, argv) => {
+  const r = await cli.run(argv);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--title is given more than once for "todo add", as a positional and as a flag.',
+    hint: "Give title once: as positional 1, or as --title.",
+    details: { flag: "--title" },
+  });
+});
+
+test("an array positional and its array flag merge, the flag's items first", async () => {
+  expect(await data(["tagged", "a", "--words", "b"])).toEqual({ words: ["b", "a"] });
+});
+
 test("--json before the command name is accepted", async () => {
   expect(await data(["--json", "list", "--all"])).toEqual({ all: true });
 });

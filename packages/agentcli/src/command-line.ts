@@ -294,6 +294,15 @@ const onceHint = (field: FieldSpec): string =>
     ? `Give ${field.flag} once, with every field in one JSON object.`
     : `Give ${field.flag} once.`;
 
+function givenBothWays(field: FieldSpec, index: number, label: string): CliError {
+  const { flag, key } = field;
+  return frameworkError(
+    "REPEATED_FLAG",
+    `${flag} is given more than once for "${label}", as a positional and as a flag.`,
+    { hint: `Give ${key} once: as positional ${index + 1}, or as ${flag}.`, details: { flag } },
+  );
+}
+
 function unexpected(raw: string, positionals: readonly string[], label: string): CliError {
   return frameworkError("UNEXPECTED_ARGUMENT", `Unexpected argument "${raw}" for "${label}".`, {
     hint: positionals.length
@@ -307,12 +316,33 @@ export type Read =
   | { readonly ok: true; readonly parsed: Parsed }
   | { readonly ok: false; readonly failure: unknown; readonly switches: ReadonlySet<SwitchName> };
 
+function withPositionals(
+  { fields, positionals }: Grammar,
+  loose: readonly string[],
+  flags: {
+    readonly values: Readonly<Record<string, unknown>>;
+    readonly given: ReadonlySet<string>;
+  },
+  label: string,
+): Record<string, unknown> {
+  const byKey = new Map(fields.map((field) => [field.key, field]));
+  const values = { ...flags.values };
+  for (const [index, raw] of loose.entries()) {
+    const key = positionals[Math.min(index, positionals.length - 1)];
+    const field = key === undefined ? undefined : byKey.get(key);
+    if (!field || (index >= positionals.length && field.kind !== "array")) {
+      throw unexpected(raw, positionals, label);
+    }
+    if (!repeats(field) && flags.given.has(field.flag)) throw givenBothWays(field, index, label);
+    values[field.key] = assigned(field, raw, values[field.key], label);
+  }
+  return values;
+}
+
 /** The flags and positionals after the command path; `label` names the command in errors. */
 export function read(grammar: Grammar, rest: readonly string[], label: string): Read {
   const switches = new Set<SwitchName>();
   try {
-    const { positionals } = grammar;
-    const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
     const values: Record<string, unknown> = {};
     const options: Partial<Record<OptionName, string>> = {};
     const loose: string[] = [];
@@ -380,16 +410,8 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       }
     }
 
-    for (const [index, raw] of loose.entries()) {
-      const key = positionals[Math.min(index, positionals.length - 1)];
-      const field = key === undefined ? undefined : byKey.get(key);
-      if (!field || (index >= positionals.length && field.kind !== "array")) {
-        throw unexpected(raw, positionals, label);
-      }
-      values[field.key] = assigned(field, raw, values[field.key], label);
-    }
-
-    return { ok: true, parsed: { values, switches, options } };
+    const placed = withPositionals(grammar, loose, { values, given }, label);
+    return { ok: true, parsed: { values: placed, switches, options } };
   } catch (failure) {
     return { ok: false, failure, switches: new Set(switches) };
   }
