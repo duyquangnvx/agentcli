@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --conditions=source
+#!/usr/bin/env node
 import { cli } from "./cli.ts";
 
 await cli.main();

@@ -75,7 +75,7 @@ export default defineConfig({
 
 `npx tsdown` writes `dist/notes.mjs`, keeps its shebang and marks it executable. Code only some commands need, such as the YAML parser `setup` loads to read a Skill, lands in a chunk beside it that loads when used.
 
-Bundle rather than compile file by file with `tsc`: every module Node opens at startup costs a file read, and on a machine whose antivirus scans each file on open that is tens of milliseconds or more per file. A `tsc` build of a small CLI opens about 110 files for `--version`, mostly from zod; the bundle opens 2. tsdown does not type-check, so keep running `tsc --noEmit` in your checks.
+Bundle rather than compile file by file with `tsc`: every module Node opens at startup costs a file read, and on a machine whose antivirus scans each file on open that is tens of milliseconds or more per file. A `tsc` build of a small CLI loads about 110 modules for `--version`, mostly from zod; the bundle loads 2. tsdown does not type-check, so keep running `tsc --noEmit` in your checks.
 
 ## Write the docs
 
@@ -135,7 +135,7 @@ When the Skill loads, Claude Code runs the `!` line, so the agent sees the insta
 }
 ```
 
-npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). agentcli and `zod` are dev dependencies because the bundle inlines them: an install of the CLI then fetches nothing else. `zod` is listed because it is a peer dependency of agentcli.
+npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). agentcli and `zod` are dev dependencies because the bundle inlines them: an install of the CLI then fetches nothing else. `zod` is listed because it is a peer dependency of agentcli. A package that cannot be inlined, such as a native addon or one that reads its own files at runtime, goes in `dependencies`, which tsdown leaves out of the bundle for npm to install.
 
 ## Test it before publishing
 
