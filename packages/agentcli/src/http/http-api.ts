@@ -64,7 +64,7 @@ export type Refine = (response: Response, body: unknown) => Promise<CliError | u
 
 /**
  * An API Client's options: `baseUrl` may end in a path, such as `https://h/api/v1`, which every path is sent under.
- * `fail` is the wrapping Resource's `ctx.fail`, and `refine` may turn an answer outside 2xx into the API's own failure, as docs/reference/http.md says.
+ * `fail` is the wrapping Resource's `ctx.fail`; see docs/reference/http.md.
  */
 export interface HttpApiOptions {
   readonly apiName: string;
@@ -122,8 +122,7 @@ const NOT_FOUND = 404;
 const CONFLICT = 409;
 const UNPROCESSABLE_CONTENT = 422;
 const REDIRECTION = 300;
-const CLIENT_ERROR = 400;
-const isRedirect = (status: number): boolean => status >= REDIRECTION && status < CLIENT_ERROR;
+const isRedirect = (status: number): boolean => status >= REDIRECTION && status < BAD_REQUEST;
 const BY_STATUS: Readonly<Record<number, HttpCode>> = {
   [BAD_REQUEST]: "REJECTED",
   [UNAUTHORIZED]: "UNAUTHORIZED",
@@ -213,11 +212,11 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       answered: `${apiName} answered ${method} ${path} with ${response.status}`,
     };
     if (response.ok) return answer;
-    const refused = jsonOrUndefined(await response.text());
+    const errorBody = jsonOrUndefined(await response.text());
     if (response.status === UNAUTHORIZED && credentials?.rejected) {
       throw await credentials.rejected(signed);
     }
-    const refined = await refine?.(response, refused);
+    const refined = await refine?.(response, errorBody);
     if (refined) throw refined;
     return answer;
   };

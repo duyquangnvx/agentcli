@@ -111,7 +111,7 @@ Spread `HTTP_ERRORS` into the Resource's `errors`. The client fails with them as
 | 400, 422 | `REJECTED` | 2 usage |
 | 409 | `CONFLICT` | 1 failure |
 | A path off the origin or out of the base path | `OFF_ORIGIN` | 2 usage |
-| A 3xx, which the client never follows | `INVALID`, with the `Location` in `details.location` | 1 failure |
+| A 3xx, which the client never follows | `INVALID`, with its `Location`, when it sends one, in `details.location` | 1 failure |
 | Another status outside 2xx, a body that is not JSON, or JSON `output` rejects | `INVALID` | 1 failure |
 
 429, 503 and other 5xx never reach the table: `ctx.fetch` fails them `UNAVAILABLE` or `UNANSWERED`, as the [Contract](contract.md#error-codes) says. An `INVALID` for a body that does not match `output` names the first place it differs, such as `at user.login`.

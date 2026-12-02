@@ -1,7 +1,8 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand } from "../../src/index.ts";
+import { HTTP_ERRORS } from "../../src/http/index.ts";
+import { createCli, defineCommand, type ErrorCodes } from "../../src/index.ts";
 import { withServer } from "../local-server.ts";
 import { apiOn, cliOn, fakeApi } from "./api.ts";
 
@@ -336,10 +337,10 @@ test("withHeaders: true returns the parsed body as data beside the answer's head
 });
 
 test("a 3xx to another host fails INVALID naming the status and Location, and the other host receives nothing", async () => {
-  const reached: Headers[] = [];
+  const reached: string[] = [];
   const r = await withServer(
     (request, response) => {
-      reached.push(new Headers(request.headers as Record<string, string>));
+      reached.push(request.url ?? "");
       response.end("{}");
     },
     (elsewhere) =>
@@ -384,4 +385,8 @@ test("a 3xx on the API's own origin fails INVALID too, and its Location is not r
     { location: "/users/ada" },
   ]);
   expect(paths).toEqual(["/user"]);
+});
+
+test("HTTP_ERRORS is a table of Error Codes a Resource can declare", () => {
+  expectTypeOf(HTTP_ERRORS).toExtend<ErrorCodes>();
 });
