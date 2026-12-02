@@ -120,7 +120,7 @@ A command that needs another code for one of these catches the `CliError` by its
 
 ## Refining an error
 
-An API that says more than its status, such as a 403 that means a spent rate limit or a body `code` naming the failure, declares one `refine(response, body)`. It runs on every answer outside 2xx before the table, with `body` the response parsed as JSON, or `undefined` when it is empty or not JSON. A `CliError` it returns is thrown in place of the table's code, and `undefined` leaves the table to decide. Declare its codes in the Resource's `errors` beside `HTTP_ERRORS`:
+An API that says more than its status, such as a 403 that means a spent rate limit or a body `code` naming the failure, declares one `refine(response, body)`, of the exported type `Refine`. It runs on every answer outside 2xx before the table, with `body` the response parsed as JSON, or `undefined` when it is empty or not JSON. A `CliError` it returns is thrown in place of the table's code, and `undefined` leaves the table to decide. Declare its codes in the Resource's `errors` beside `HTTP_ERRORS`:
 
 ```ts
 const ApiError = z.object({ code: z.literal("QUOTA_SPENT") });

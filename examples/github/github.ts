@@ -1,15 +1,7 @@
 import { defineResource } from "@duyquangnvx/agentcli";
 import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
-import {
-  bearer,
-  HTTP_ERRORS,
-  httpApi,
-  type HttpApiOptions,
-  pathOn,
-} from "@duyquangnvx/agentcli/http";
+import { bearer, HTTP_ERRORS, httpApi, pathOn, type Refine } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
-
-type Refine = NonNullable<HttpApiOptions["refine"]>;
 
 /** The GitHub App's client ID: public by design in the device flow. */
 export const GITHUB_APP_CLIENT_ID = "Iv23liiQgt62Id4gZsHg";

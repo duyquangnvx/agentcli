@@ -1,20 +1,11 @@
 import { z } from "zod";
 
-import type { CliError, CliErrorOptions, CtxFetch, ErrorCodeDef } from "../index.ts";
+import type { CliError, CliErrorOptions, CtxFetch } from "../index.ts";
 import { jsonOrUndefined, type Parsed, parseJson } from "../internal/json.ts";
 import { apiUrlOf, baseOf, resolvedOn } from "./path.ts";
 
-export type HttpCode =
-  | "UNAUTHORIZED"
-  | "FORBIDDEN"
-  | "NOT_FOUND"
-  | "REJECTED"
-  | "CONFLICT"
-  | "OFF_ORIGIN"
-  | "INVALID";
-
 /** The Error Codes an API Client fails with; a Resource that wraps one declares them in its `errors`. */
-export const HTTP_ERRORS: Readonly<Record<HttpCode, ErrorCodeDef>> = {
+export const HTTP_ERRORS = {
   UNAUTHORIZED: {
     exit: "permission",
     description:
@@ -48,7 +39,9 @@ export const HTTP_ERRORS: Readonly<Record<HttpCode, ErrorCodeDef>> = {
     description:
       "The API answered with a status or body the CLI cannot use, such as a body that is not JSON.",
   },
-};
+} as const;
+
+export type HttpCode = keyof typeof HTTP_ERRORS;
 
 /** A query value: an array repeats its key, as OpenAPI's `form` style with `explode: true`, and `undefined` leaves the key out. */
 export type QueryValue =
@@ -66,6 +59,9 @@ export interface Credentials {
   rejected?(sent: Readonly<Record<string, string>>): Promise<CliError>;
 }
 
+/** Turns an answer outside 2xx and its body, parsed as JSON or `undefined`, into the API's own failure, or `undefined` to leave it to the status table. */
+export type Refine = (response: Response, body: unknown) => Promise<CliError | undefined>;
+
 /**
  * An API Client's options: `baseUrl` may end in a path, such as `https://h/api/v1`, which every path is sent under.
  * `fail` is the wrapping Resource's `ctx.fail`, and `refine` may turn an answer outside 2xx into the API's own failure, as docs/reference/http.md says.
@@ -77,7 +73,7 @@ export interface HttpApiOptions {
   readonly fetch: CtxFetch;
   readonly credentials?: Credentials;
   readonly fail: (code: HttpCode, message: string, options?: CliErrorOptions) => CliError;
-  readonly refine?: (response: Response, body: unknown) => Promise<CliError | undefined>;
+  readonly refine?: Refine;
 }
 
 export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";

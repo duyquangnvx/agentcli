@@ -1,7 +1,7 @@
-import { expect, test } from "vitest";
+import { expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
 
-import type { HttpApi } from "../../src/http/http-api.ts";
+import type { HttpApi } from "../../src/http/index.ts";
 import { cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
@@ -68,7 +68,7 @@ test("find fails a 404 that refine claims with refine's error, and a body output
     (fail) => ({
       refine: async (response) =>
         response.headers.get("x-quota") === "0"
-          ? fail("TOKEN_REJECTED", "Acme's quota is spent.")
+          ? fail("QUOTA_SPENT", "Acme's quota is spent.")
           : undefined,
     }),
     { output: z.object({ login: z.string() }) },
@@ -77,13 +77,14 @@ test("find fails a 404 that refine claims with refine's error, and a body output
   const spent = await cli.run(["find", "/user"], { fetch: api.fetch });
   const invalid = await cli.run(["find", "/user"], { fetch: api.fetch });
 
-  expect([spent.error?.code, invalid.error?.code]).toEqual(["TOKEN_REJECTED", "INVALID"]);
+  expect([spent.error?.code, invalid.error?.code]).toEqual(["QUOTA_SPENT", "INVALID"]);
 });
 
 test("find refuses an output that may be undefined, since undefined is how it says absent", () => {
-  const findOn = (api: HttpApi) =>
+  expectTypeOf<HttpApi["find"]>().toBeCallableWith({ path: "/user", output: z.string() });
+  expectTypeOf<HttpApi["find"]>().toBeCallableWith({
+    path: "/user",
     // @ts-expect-error an optional output cannot tell a missing path from a body that is undefined
-    api.find({ path: "/user", output: z.string().optional() });
-
-  expect(findOn).toBeTypeOf("function");
+    output: z.string().optional(),
+  });
 });
