@@ -558,3 +558,16 @@ test("a read's --schema and help keep --server and --account optional", async ()
   expect(help).toMatch(/--server <string> .*\(optional\)/);
   expect(help).toMatch(/--account <string> .*\(optional\)/);
 });
+
+test("logout's --schema lists --account under required, and help prints it required", async () => {
+  const schema = (await accountsCli.run(["auth", "logout", "--schema"])).data;
+  expect(schema).toHaveProperty("input.required", ["account"]);
+  const help = (await accountsCli.run(["auth", "logout", "--help"])).stdout;
+  expect(help).toMatch(/--account <string> .*\(required\)/);
+});
+
+test("without identify, logout declares no --account and none of the ACCOUNT_ errors", async () => {
+  const schema = (await cli.run(["auth", "logout", "--schema"])).data;
+  expect(schema).not.toHaveProperty("input.properties.account");
+  expect(JSON.stringify(schema)).not.toContain("ACCOUNT_");
+});
