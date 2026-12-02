@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
+import type { HttpApi } from "../../src/http/http-api.ts";
 import { cliOn, fakeApi } from "./api.ts";
 
 const OK = 200;
@@ -77,4 +78,12 @@ test("find fails a 404 that refine claims with refine's error, and a body output
   const invalid = await cli.run(["find", "/user"], { fetch: api.fetch });
 
   expect([spent.error?.code, invalid.error?.code]).toEqual(["TOKEN_REJECTED", "INVALID"]);
+});
+
+test("find refuses an output that may be undefined, since undefined is how it says absent", () => {
+  const findOn = (api: HttpApi) =>
+    // @ts-expect-error an optional output cannot tell a missing path from a body that is undefined
+    api.find({ path: "/user", output: z.string().optional() });
+
+  expect(findOn).toBeTypeOf("function");
 });

@@ -90,7 +90,7 @@ export const projectShow = defineCommand({
 
 ## A path that may not exist
 
-`find` takes what `request` takes, but `withHeaders`, and returns the body parsed by `output`, or `undefined` when the API answers 404, where `request` fails `NOT_FOUND`. Every other answer fails as it does with `request`, [`refine`](#refining-an-error) included: it runs first, so a 404 that `refine` turns into an error fails with it.
+`find` takes what `request` takes, but `withHeaders`, and returns the body parsed by `output`, or `undefined` when the API answers 404, where `request` fails `NOT_FOUND`, so `output` must not accept `undefined`, such as `.optional()`, and the type refuses one. Every other answer fails as it does with `request`, [`refine`](#refining-an-error) included: it runs first, so a 404 that `refine` turns into an error fails with it.
 
 ```ts
 run: async ({ id }, ctx) => {

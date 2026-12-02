@@ -68,7 +68,7 @@ type Fail = (code: keyof typeof API_ERRORS, message: string) => CliError;
 type ClientOptions = Partial<Omit<HttpApiOptions, "fetch" | "fail">>;
 
 type CallOf<R> = R extends unknown
-  ? Omit<R, "path" | "output"> & { readonly output?: z.ZodType }
+  ? Omit<R, "path" | "output"> & { readonly output?: z.ZodType<{} | null> }
   : never;
 
 type Call = CallOf<ApiRequest<z.ZodType>>;
@@ -111,7 +111,7 @@ export const cliOn = (
     output: z.object({ found: z.boolean(), body: z.unknown().optional() }),
     uses: { api },
     run: async ({ path }, ctx) => {
-      const body: unknown = await ctx.api.find({ output: z.unknown(), ...call, path });
+      const body = await ctx.api.find({ output: z.json(), ...call, path });
       return body === undefined ? { found: false } : { found: true, body };
     },
   });

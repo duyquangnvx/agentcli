@@ -114,8 +114,10 @@ export interface HttpApi {
   request<S extends z.ZodType>(
     request: ApiRequest<S> & { readonly withHeaders: true },
   ): Promise<WithHeaders<z.output<S>>>;
-  find<S extends z.ZodType>(request: ApiRequest<S>): Promise<z.output<S> | undefined>;
+  find<S extends z.ZodType<Present>>(request: ApiRequest<S>): Promise<z.output<S> | undefined>;
 }
+
+type Present = {} | null;
 
 type OnNotFound = "fail" | "absent";
 
