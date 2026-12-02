@@ -282,144 +282,155 @@ export function oauth<E extends z.ZodObject, F, T>({
     ? { ...AUTH_ERRORS, ...ACCOUNT_ERRORS }
     : AUTH_ERRORS;
 
-  const auth = defineResource({
-    input: accounts ? AccountFlag : z.object({}),
-    requires: ScopeRequirement,
-    uses: { restated, server, envToken },
-    errors: authErrors,
-    create: async (ctx): Promise<Auth<EnvOf<E>>> => {
-      const picked = ctx.server;
-      const tokenInEnv = ctx.envToken;
-      const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, tokenInEnv) });
-      const named = variableIn(ctx.input, "account");
-      if (tokenInEnv.kind === "used") {
-        const fromEnv = tokenInEnv.token;
-        if (named !== undefined) {
-          throw ctx.fail(
-            "ACCOUNT_WITH_TOKEN",
-            `--account names an Account, but ${tokenEnv} is set, and its token decides the Account.`,
-            { hint: `Drop --account to act as ${tokenEnv}'s token, or unset ${tokenEnv}.` },
-          );
-        }
-        return {
-          env: picked.env,
-          token: async () => fromEnv,
-          rejected: async (_token) =>
-            ctx.fail(
-              "AUTH_REQUIRED",
-              `The API rejected the token in ${tokenEnv}, used for ${picked.origin}.`,
-              {
-                hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
-              },
-            ),
-        };
-      }
-      const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
-      const accountNow = async (): Promise<Account | undefined> => {
-        if (!accounts) return undefined;
-        const signedIn = await readAccounts(picked.store, {
-          unreadable: () =>
-            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-              hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${picked.store.dir} by hand.`,
-            }),
-          busy,
-        });
-        const listed = signedInAs(signedIn, picked.origin);
-        if (signedIn.length === 0) {
-          const as = named === undefined ? "" : ` as ${named}`;
-          throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere());
-        }
-        if (named !== undefined) {
-          const found = accountNamed(signedIn, named);
-          if (found.kind === "found") return found.account;
-          if (found.kind === "ambiguous") {
-            const { message, ...options } = ambiguous(named, picked.origin, found.candidates);
-            throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
-          }
-          const { message, hint, details } = notFound(named, picked.origin, signedIn);
-          throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
-            hint: signInHint(ctx, tokenInEnv, hint),
-            details,
-          });
-        }
-        const [only] = signedIn;
-        if (ctx.effect === "read" && only !== undefined && signedIn.length === 1) return only;
+  const authAs = async (
+    ctx: ResourceContext<typeof authErrors, unknown, unknown, z.output<ScopeRequirement>> & {
+      readonly server: Picked<EnvOf<E>, F, T>;
+      readonly envToken: EnvToken;
+    },
+    named: string | undefined,
+  ): Promise<Auth<EnvOf<E>>> => {
+    const picked = ctx.server;
+    const tokenInEnv = ctx.envToken;
+    const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, tokenInEnv) });
+    if (tokenInEnv.kind === "used") {
+      const fromEnv = tokenInEnv.token;
+      if (named !== undefined) {
         throw ctx.fail(
-          "ACCOUNT_REQUIRED",
-          ctx.effect === "read"
-            ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
-            : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
-          { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
-        );
-      };
-      const account = await accountNow();
-      const as = account === undefined ? "" : ` as ${account.key}`;
-      const { tokens, scope } = await storedAuth({
-        at: picked.store,
-        account,
-        grant: picked.grant,
-        call: providerCall(ctx.fetch, (message, options) =>
-          ctx.fail("AUTH_PROVIDER_INVALID", message, options),
-        ),
-        clock: ctx.clock,
-        signal: ctx.signal,
-        log: (message) => ctx.log(message),
-        fail: {
-          unavailable: (problem, cause) =>
-            storeUnavailable(
-              (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
-              picked.store,
-              problem,
-              cause,
-            ),
-          signedOut: () =>
-            ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere()),
-          signInAgain: () =>
-            ctx.fail(
-              "AUTH_REQUIRED",
-              `The stored sign-in to ${picked.origin}${as} can no longer be used.`,
-              signInHere(),
-            ),
-          rejected: () =>
-            ctx.fail(
-              "TOKEN_REJECTED",
-              "The API rejected the access token; a fresh one is stored.",
-              {
-                hint: "Re-run the same call.",
-              },
-            ),
-          unreadable: (): CliError =>
-            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
-          busy,
-        },
-      });
-      const needed = ctx.requires?.scope ?? [];
-      const granted = scope === undefined ? undefined : scopeTokens(scope);
-      const missing = granted === undefined ? [] : missingScope(needed, granted);
-      if (missing.length > 0) {
-        throw ctx.fail(
-          "SCOPE_NOT_GRANTED",
-          `The sign-in to ${picked.origin}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
-          {
-            hint:
-              scopeHint?.(missing) ??
-              `Run: ${ctx.commandLine(login, {})}, and approve the scope ${missing.join(" ")}.`,
-            details: {
-              needed,
-              missing,
-              granted,
-              ...(account === undefined ? {} : { account: account.key }),
-            },
-          },
+          "ACCOUNT_WITH_TOKEN",
+          `--account names an Account, but ${tokenEnv} is set, and its token decides the Account.`,
+          { hint: `Drop --account to act as ${tokenEnv}'s token, or unset ${tokenEnv}.` },
         );
       }
       return {
-        ...tokens,
         env: picked.env,
-        ...(account === undefined ? {} : { account: { key: account.key, label: account.label } }),
+        token: async () => fromEnv,
+        rejected: async (_token) =>
+          ctx.fail(
+            "AUTH_REQUIRED",
+            `The API rejected the token in ${tokenEnv}, used for ${picked.origin}.`,
+            {
+              hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
+            },
+          ),
       };
-    },
-  });
+    }
+    const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
+    const accountNow = async (): Promise<Account | undefined> => {
+      if (!accounts) return undefined;
+      const signedIn = await readAccounts(picked.store, {
+        unreadable: () =>
+          ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+            hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${picked.store.dir} by hand.`,
+          }),
+        busy,
+      });
+      const listed = signedInAs(signedIn, picked.origin);
+      if (signedIn.length === 0) {
+        const as = named === undefined ? "" : ` as ${named}`;
+        throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere());
+      }
+      if (named !== undefined) {
+        const found = accountNamed(signedIn, named);
+        if (found.kind === "found") return found.account;
+        if (found.kind === "ambiguous") {
+          const { message, ...options } = ambiguous(named, picked.origin, found.candidates);
+          throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
+        }
+        const { message, hint, details } = notFound(named, picked.origin, signedIn);
+        throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
+          hint: signInHint(ctx, tokenInEnv, hint),
+          details,
+        });
+      }
+      const [only] = signedIn;
+      if (ctx.effect === "read" && only !== undefined && signedIn.length === 1) return only;
+      throw ctx.fail(
+        "ACCOUNT_REQUIRED",
+        ctx.effect === "read"
+          ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
+          : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
+        { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
+      );
+    };
+    const account = await accountNow();
+    const as = account === undefined ? "" : ` as ${account.key}`;
+    const { tokens, scope } = await storedAuth({
+      at: picked.store,
+      account,
+      grant: picked.grant,
+      call: providerCall(ctx.fetch, (message, options) =>
+        ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+      ),
+      clock: ctx.clock,
+      signal: ctx.signal,
+      log: (message) => ctx.log(message),
+      fail: {
+        unavailable: (problem, cause) =>
+          storeUnavailable(
+            (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
+            picked.store,
+            problem,
+            cause,
+          ),
+        signedOut: () =>
+          ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere()),
+        signInAgain: () =>
+          ctx.fail(
+            "AUTH_REQUIRED",
+            `The stored sign-in to ${picked.origin}${as} can no longer be used.`,
+            signInHere(),
+          ),
+        rejected: () =>
+          ctx.fail("TOKEN_REJECTED", "The API rejected the access token; a fresh one is stored.", {
+            hint: "Re-run the same call.",
+          }),
+        unreadable: (): CliError =>
+          ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
+        busy,
+      },
+    });
+    const needed = ctx.requires?.scope ?? [];
+    const granted = scope === undefined ? undefined : scopeTokens(scope);
+    const missing = granted === undefined ? [] : missingScope(needed, granted);
+    if (missing.length > 0) {
+      throw ctx.fail(
+        "SCOPE_NOT_GRANTED",
+        `The sign-in to ${picked.origin}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
+        {
+          hint:
+            scopeHint?.(missing) ??
+            `Run: ${ctx.commandLine(login, {})}, and approve the scope ${missing.join(" ")}.`,
+          details: {
+            needed,
+            missing,
+            granted,
+            ...(account === undefined ? {} : { account: account.key }),
+          },
+        },
+      );
+    }
+    return {
+      ...tokens,
+      env: picked.env,
+      ...(account === undefined ? {} : { account: { key: account.key, label: account.label } }),
+    };
+  };
+  const authUses = { restated, server, envToken };
+  const auth = accounts
+    ? defineResource({
+        input: AccountFlag,
+        requires: ScopeRequirement,
+        uses: authUses,
+        errors: authErrors,
+        create: (ctx) => authAs(ctx, ctx.input.account),
+      })
+    : defineResource({
+        input: z.object({}),
+        requires: ScopeRequirement,
+        uses: authUses,
+        errors: authErrors,
+        create: (ctx) => authAs(ctx, undefined),
+      });
 
   const status = accounts
     ? defineCommand({
