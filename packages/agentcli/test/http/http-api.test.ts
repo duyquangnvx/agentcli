@@ -423,6 +423,47 @@ test("a POST's 307 is not followed, so it fails INVALID, and a POST marked idemp
   expect(sent).toEqual(["POST /posts", "POST /posts", "POST /v2/posts"]);
 });
 
+test.each([
+  ["PUT", 303, {}],
+  ["POST", 302, { idempotent: true }],
+  ["POST", 301, { idempotent: true }],
+] as const)(
+  "a %s's %i is followed as a GET with no body and no content-type, as the Fetch standard's HTTP-redirect fetch does",
+  async (method, status, marked) => {
+    const sent: string[] = [];
+    const r = await withServer(
+      (request, response) => {
+        let text = "";
+        request.on("data", (chunk: Buffer) => {
+          text += chunk.toString();
+        });
+        request.on("end", () => {
+          sent.push(
+            `${request.method} ${request.url} ${String(request.headers["content-type"])} ${text}`,
+          );
+          if (request.url === "/jobs") {
+            response.writeHead(status, { location: "/jobs/7" });
+            response.end();
+            return;
+          }
+          response.end(JSON.stringify({ id: 7 }));
+        });
+      },
+      (origin) =>
+        cliOn({ baseUrl: origin }, { method, body: { name: "x" }, ...marked }).run([
+          "get",
+          "/jobs",
+        ]),
+    );
+
+    expect([r.exitCode, r.data]).toEqual([0, { id: 7 }]);
+    expect(sent).toEqual([
+      `${method} /jobs application/json {"name":"x"}`,
+      "GET /jobs/7 undefined ",
+    ]);
+  },
+);
+
 test("a redirect to the API's origin but out of its base path is not followed", async () => {
   const sent: string[] = [];
   const r = await withServer(

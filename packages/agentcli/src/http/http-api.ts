@@ -145,6 +145,33 @@ type Hop =
 
 const MAX_REDIRECTS = 5;
 
+interface Resend {
+  readonly method: Method;
+  readonly headers: Headers;
+  readonly body?: string;
+  readonly idempotent?: boolean;
+}
+
+const MOVED_PERMANENTLY = 301;
+const FOUND = 302;
+const SEE_OTHER = 303;
+const REQUEST_BODY_HEADERS = [
+  "content-encoding",
+  "content-language",
+  "content-location",
+  "content-type",
+] as const;
+
+const resentAsFetchDoes = (status: number, resend: Resend): Resend => {
+  const toGet =
+    ((status === MOVED_PERMANENTLY || status === FOUND) && resend.method === "POST") ||
+    (status === SEE_OTHER && resend.method !== "GET");
+  if (!toGet) return resend;
+  const headers = new Headers(resend.headers);
+  for (const name of REQUEST_BODY_HEADERS) headers.delete(name);
+  return { method: "GET", headers };
+};
+
 const JSON_CONTENT = { "content-type": "application/json" };
 
 const mergedHeaders = (...layers: readonly Readonly<Record<string, string>>[]): Headers => {
@@ -197,10 +224,10 @@ export function httpApi(options: HttpApiOptions): HttpApi {
       : fail("INVALID", `${answered}; expected a 2xx status.`);
   };
 
-  const hopFrom = (response: Response, url: URL, resends: boolean, hops: number): Hop => {
+  const hopFrom = (response: Response, url: URL, resend: Resend, hops: number): Hop => {
     const location = response.headers.get("location");
     if (!isRedirect(response.status) || location === null) return { kind: "stop", why: "" };
-    if (!resends) {
+    if (!idempotentOf(resend.method, resend.idempotent)) {
       return {
         kind: "stop",
         why: "as the client follows a redirect only for an idempotent request",
@@ -228,20 +255,19 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   }: ApiRequest<z.ZodType>): Promise<Answer> => {
     let url = withQuery(urlOf(path), query);
     const signed = (await credentials?.headers()) ?? {};
-    const init = {
+    let resend: Resend = {
       method,
       headers: mergedHeaders(headers, body === undefined ? {} : JSON_CONTENT, signed),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...(idempotent === undefined ? {} : { idempotent }),
-      redirect: "manual",
-    } as const;
-    const resends = idempotentOf(method, idempotent);
-    let response = await fetch(url, init);
-    let hop = hopFrom(response, url, resends, 0);
+    };
+    let response = await fetch(url, { ...resend, redirect: "manual" });
+    let hop = hopFrom(response, url, resend, 0);
     for (let hops = 1; hop.kind === "follow"; hops += 1) {
       url = hop.url;
-      response = await fetch(url, init);
-      hop = hopFrom(response, url, resends, hops);
+      resend = resentAsFetchDoes(response.status, resend);
+      response = await fetch(url, { ...resend, redirect: "manual" });
+      hop = hopFrom(response, url, resend, hops);
     }
     const answer = {
       response,
