@@ -1,7 +1,7 @@
 import { cp, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { type Document, isMap, isScalar, parseDocument, type Scalar, YAMLError } from "yaml";
+import type { Document, Scalar } from "yaml";
 
 import { deniedAsWriteDenied, errnoOf, skillConflict } from "./errors.ts";
 import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
@@ -23,20 +23,19 @@ const textOf = (bytes: Buffer): string | null => {
   }
 };
 
-const isStringKey = (node: unknown): node is Scalar<string> =>
-  isScalar(node) && node.tag === undefined && typeof node.value === "string";
-
-const resolves = (document: Document): boolean => {
-  try {
-    document.toJS();
-    return true;
-  } catch (error) {
-    if (error instanceof ReferenceError || error instanceof YAMLError) return false;
-    throw error;
-  }
-};
-
-const nameInYaml = (yaml: string): string | null => {
+const nameInYaml = async (yaml: string): Promise<string | null> => {
+  const { isMap, isScalar, parseDocument, YAMLError } = await import("yaml");
+  const isStringKey = (node: unknown): node is Scalar<string> =>
+    isScalar(node) && node.tag === undefined && typeof node.value === "string";
+  const resolves = (document: Document): boolean => {
+    try {
+      document.toJS();
+      return true;
+    } catch (error) {
+      if (error instanceof ReferenceError || error instanceof YAMLError) return false;
+      throw error;
+    }
+  };
   const document = parseDocument(yaml);
   if (document.errors.length > 0 || document.warnings.length > 0) return null;
   if (!resolves(document)) return null;
@@ -47,7 +46,7 @@ const nameInYaml = (yaml: string): string | null => {
   return isScalar(value) && typeof value.value === "string" ? value.value : null;
 };
 
-const frontmatterNameOf = (bytes: Buffer): string | null => {
+const frontmatterNameOf = async (bytes: Buffer): Promise<string | null> => {
   const text = textOf(bytes);
   if (text === null) return null;
   const lines = (text.startsWith(BOM) ? text.slice(BOM.length) : text).split(/\r?\n/);
@@ -87,7 +86,7 @@ const adoptionAt = async ({ name, copy, links }: SkillPlace): Promise<Adoption> 
   const other = { kind: "other", path: copy } as const;
   if (present.kind !== "folder") return other;
   const skillBytes = await bytesOrNull(join(copy, SKILL_FILE));
-  if (skillBytes === null || frontmatterNameOf(skillBytes) !== name) return other;
+  if (skillBytes === null || (await frontmatterNameOf(skillBytes)) !== name) return other;
   const claims = new Map<string, Claim>();
   for (const link of links) {
     const claim = await linkClaim(link, copy, skillBytes);
