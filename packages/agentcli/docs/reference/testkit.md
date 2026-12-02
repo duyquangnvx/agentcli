@@ -100,7 +100,7 @@ const result = await signIn(cli, {
     return new URLSearchParams({ code: "code-1", state: authorizationUrl.searchParams.get("state") ?? "" });
   },
 });
-expect(result.data).toEqual({ state: "signed-in", account: { key: "UCalice", label: "Alice" } });
+expect(result.data).toMatchObject({ state: "signed-in", account: { key: "UCalice", label: "Alice" } });
 
 const videos = await cli.run(["videos", "list", "--account", "UCalice"], { env, fetch: provider.fetch });
 

@@ -201,7 +201,7 @@ test("login waits through a pending and a slow-down answer, polling 5 s slower a
   graph.answer(PENDING, SLOW_DOWN);
   graph.approve();
   const r = await run(["auth", "login"]);
-  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: GRAPH }]);
   expect(time.sleeps).toEqual([5000, 5000, 10_000]);
   expect(
     graph.requests.filter(({ url }) => url === STATUS_URL).map(({ body }) => body.code),
@@ -224,7 +224,7 @@ test.each([200, 403])(
     });
     expect(r.error?.hint).toBe("Re-run the same command later.");
     graph.approve();
-    expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in" });
+    expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in", server: GRAPH });
   },
 );
 

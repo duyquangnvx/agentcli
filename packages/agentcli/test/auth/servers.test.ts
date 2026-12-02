@@ -59,7 +59,7 @@ const setUp = async (origins: readonly string[] = [PROD, STAGING]) => {
 
 test("signing in to one server leaves another signed out, and each call sends the token of the server its env picks", async () => {
   const { run, signIn } = await setUp();
-  expect((await signIn(STAGING)).data).toEqual({ state: "signed-in" });
+  expect((await signIn(STAGING)).data).toEqual({ state: "signed-in", server: STAGING });
 
   expect((await run(["auth", "status"])).data).toEqual({ signedIn: false, server: PROD });
   expect((await run(["token"])).error?.code).toBe("AUTH_REQUIRED");
@@ -190,7 +190,7 @@ const signedInToSplit = async () => {
     });
   await run(["login"]);
   servers.at(PROD).approve();
-  expect((await run(["login"])).data).toEqual({ state: "signed-in" });
+  expect((await run(["login"])).data).toEqual({ state: "signed-in", server: PROD });
   return { servers, run };
 };
 
@@ -222,7 +222,7 @@ test("a server whose host is as long as DNS allows gets a store folder of at mos
   const first = `https://${longHost("1")}`;
   const second = `https://${longHost("2")}`;
   const { home, run, signIn } = await setUp([first, second]);
-  expect((await signIn(first)).data).toEqual({ state: "signed-in" });
+  expect((await signIn(first)).data).toEqual({ state: "signed-in", server: first });
   expect((await run(["auth", "status"], first)).data).toMatchObject({ signedIn: true });
   expect((await run(["auth", "status"], second)).data).toEqual({
     signedIn: false,
@@ -271,7 +271,7 @@ test("a pending sign-in polls the token endpoint it started with, also when the 
   expect((await run(["login"])).data).toMatchObject({ state: "pending" });
   servers.at(PROD).approve();
   const r = await run(["login"], { ACME_TOKEN_PATH: "/alternate-token" });
-  expect(r.data).toEqual({ state: "signed-in" });
+  expect(r.data).toEqual({ state: "signed-in", server: PROD });
   expect(servers.at(PROD).requests.filter(({ url }) => url.endsWith("/alternate-token"))).toEqual(
     [],
   );
@@ -282,7 +282,10 @@ test("a sign-in records the revocation endpoint its flow started with, not one t
   await run(["logout"]);
   await run(["login"]);
   servers.at(PROD).approve();
-  expect((await run(["login"], { ACME_REVOKE: STAGING })).data).toEqual({ state: "signed-in" });
+  expect((await run(["login"], { ACME_REVOKE: STAGING })).data).toEqual({
+    state: "signed-in",
+    server: PROD,
+  });
   expect((await run(["logout"], { ACME_REVOKE: STAGING })).data).toEqual({
     revoked: true,
     cleared: true,

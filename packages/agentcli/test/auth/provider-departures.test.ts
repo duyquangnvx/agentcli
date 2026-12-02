@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { authDir, cli, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
+import { authDir, cli, EPOCH_MS, fakeClock, PROD, scratch, storeTokens } from "./fixture.ts";
 import {
   accessTokenOf,
   FEW_POLLS_INTERVAL_S,
@@ -38,7 +38,7 @@ test("login against a provider that answers its errors with 200 waits through au
   });
   provider.approve();
   const r = await run();
-  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: PROD }]);
   expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toMatchObject({
     accessToken: accessTokenOf(1),
   });
@@ -110,7 +110,7 @@ test("a 200 holding both a token and an error is read as the token answer", asyn
     status: 200,
     body: JSON.stringify({ access_token: "ghu_x", token_type: "bearer", error: "ignored" }),
   });
-  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toMatchObject({
     accessToken: "ghu_x",
   });

@@ -31,7 +31,7 @@ testWithFileModes(
     provider.approve();
     const r = await run();
     expect(r.exitCode).toBe(0);
-    expect(r.data).toEqual({ state: "signed-in" });
+    expect(r.data).toEqual({ state: "signed-in", server: PROD });
     expect(r.next).toBeUndefined();
     expect(provider.polls().map((p) => p.body)).toEqual([
       { grant_type: DEVICE_GRANT, device_code: deviceCodeOf(1), client_id: "acme-cli" },

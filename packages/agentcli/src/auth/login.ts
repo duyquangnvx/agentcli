@@ -21,7 +21,7 @@ import {
 } from "./grant.ts";
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
-import type { ServerResource } from "./server.ts";
+import { type ServerResource, ServerNameField, whereOf } from "./server.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
@@ -69,6 +69,7 @@ const Login = z.union([
       .describe("verificationUri with userCode in it, when the provider sends one"),
     expiresAt: z.string().describe("When the code expires, as ISO 8601"),
     server: z.string().describe("The origin of the sign-in server this flow is with"),
+    serverName: ServerNameField,
     hint: z
       .string()
       .describe("How to run the next call: in the same environment, so it polls the same server"),
@@ -82,19 +83,27 @@ const Login = z.union([
       ),
     expiresAt: z.string().describe("When the sign-in expires, as ISO 8601"),
     server: z.string().describe("The origin of the sign-in server this flow is with"),
+    serverName: ServerNameField,
     hint: z
       .string()
       .describe(
         "How to run the next call: in the same environment, so it waits on the same server",
       ),
   }),
-  z.object({ state: z.literal("signed-in"), account: AccountOutput }),
+  z.object({
+    state: z.literal("signed-in"),
+    server: z.string().describe("The origin of the sign-in server signed in to"),
+    serverName: ServerNameField,
+    account: AccountOutput,
+  }),
 ]);
 type Login = z.input<typeof Login>;
 
-const pendingOf = (flow: StoredFlow<unknown>, server: string, hint: string): Login => ({
+type Where = ReturnType<typeof whereOf>;
+
+const pendingOf = (flow: StoredFlow<unknown>, where: Where, hint: string): Login => ({
   state: "pending",
-  server,
+  ...where,
   hint,
   userCode: flow.userCode,
   verificationUri: flow.verificationUri,
@@ -114,8 +123,10 @@ type Settled<F> = SignedIn | { readonly kind: "pending"; readonly flow: StoredFl
 
 const signedIn: SignedIn = { kind: "signed-in" };
 
-const signedInOutput = ({ account }: SignedIn): Login =>
-  account === undefined ? { state: "signed-in" } : { state: "signed-in", account };
+const signedInOutput = ({ account }: SignedIn, where: Where): Login =>
+  account === undefined
+    ? { state: "signed-in", ...where }
+    : { state: "signed-in", ...where, account };
 
 interface Cancelled {
   readonly kind: "cancelled";
@@ -432,14 +443,14 @@ export function loginCommand<F, T>({
       });
     }
     if (outcome.kind === "failed") throw ctx.fail("LOGIN_LISTENER_FAILED", outcome.message);
-    return signedInOutput({ kind: "signed-in", account: outcome.account });
+    return signedInOutput({ kind: "signed-in", account: outcome.account }, whereOf(ctx.server));
   };
 
-  const loopbackPendingOf = (flow: ListeningFlow, server: string): Login => ({
+  const loopbackPendingOf = (flow: ListeningFlow, where: Where): Login => ({
     state: "pending",
     authorizationUrl: flow.authorizationUrl,
     expiresAt: new Date(flow.expiresAt).toISOString(),
-    server,
+    ...where,
     hint: sameEnvironment,
   });
 
@@ -464,6 +475,7 @@ export function loginCommand<F, T>({
     },
     apply: async ({ step }, ctx) => {
       const { grant } = ctx.server;
+      const where = whereOf(ctx.server);
       if (grant.kind === "loopback") {
         const { listeningFor } = ctx.loopbackCall;
         if (step === "listen" && listeningFor !== undefined) {
@@ -471,17 +483,17 @@ export function loginCommand<F, T>({
         }
         const settled = await loopbackOf(ctx, grant).settle();
         return settled.kind === "signed-in"
-          ? signedInOutput(settled)
-          : ctx.again(loopbackPendingOf(settled.flow, ctx.server.origin));
+          ? signedInOutput(settled, where)
+          : ctx.again(loopbackPendingOf(settled.flow, where));
       }
       const s = store(ctx, grant);
-      if (await s.isSignedIn()) return signedInOutput(signedIn);
+      if (await s.isSignedIn()) return signedInOutput(signedIn, where);
       // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
       const flow = step === "start" ? null : await s.device();
       const settled = flow === null || !s.open(flow) ? await flowNow(s) : await poll(s, ctx, flow);
       return settled.kind === "signed-in"
-        ? signedInOutput(settled)
-        : ctx.again(pendingOf(settled.flow, ctx.server.origin, sameEnvironment));
+        ? signedInOutput(settled, where)
+        : ctx.again(pendingOf(settled.flow, where, sameEnvironment));
     },
   });
 }

@@ -163,7 +163,7 @@ test.each([
   const { home, time, provider, run } = await setUp(scope === undefined ? {} : { scope });
   await run();
   provider.approve();
-  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   const r = await cli.run(["auth", "status"], {
     env: { XDG_CONFIG_HOME: home },
     clock: time.clock,

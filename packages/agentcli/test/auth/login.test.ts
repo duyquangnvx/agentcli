@@ -230,8 +230,8 @@ test.each([
     void Promise.race(runs).then(firstDone.open);
     const both = await Promise.all(runs);
     expect(both.map((r) => [r.exitCode, r.data])).toEqual([
-      [0, { state: "signed-in" }],
-      [0, { state: "signed-in" }],
+      [0, { state: "signed-in", server: PROD }],
+      [0, { state: "signed-in", server: PROD }],
     ]);
     expect(clocks.map((clock) => clock.now() - start)).toEqual([5000, 5000]);
     expect(answers).toEqual([
@@ -297,7 +297,11 @@ test("with a Token Set stored, login and login --dry-run return signed-in and se
   await storeTokens(home, { accessToken: "secret-stored", id: "set-1", afterRejection: false });
   const { fetch, requests } = noServer();
   const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch });
-  expect([r.exitCode, r.data, r.next]).toEqual([0, { state: "signed-in" }, undefined]);
+  expect([r.exitCode, r.data, r.next]).toEqual([
+    0,
+    { state: "signed-in", server: PROD },
+    undefined,
+  ]);
   const dry = await cli.run([...LOGIN, "--dry-run"], { env: { XDG_CONFIG_HOME: home }, fetch });
   expect(dry.data).toEqual({ step: "signed-in" });
   expect(requests).toEqual([]);
@@ -321,7 +325,7 @@ test("with a Token Set past its expiry and no refresh token, login starts a flow
   expect((await run()).data).toMatchObject({ state: "pending" });
   expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ accessToken: "secret-expired" });
   provider.approve();
-  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ accessToken: accessTokenOf(1) });
 });
 
@@ -337,7 +341,7 @@ test("with a Token Set past its expiry that holds a refresh token, login returns
   });
   const { fetch, requests } = noServer();
   const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock });
-  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: PROD }]);
   expect(requests).toEqual([]);
 });
 
@@ -346,7 +350,7 @@ test("with tokenEnv set, login still signs in to the store", async () => {
   const env = { [TOKEN_ENV]: "pat-1" };
   expect((await run({ env })).data).toMatchObject({ state: "pending" });
   provider.approve();
-  expect((await run({ env })).data).toEqual({ state: "signed-in" });
+  expect((await run({ env })).data).toEqual({ state: "signed-in", server: PROD });
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
 });
 
@@ -442,7 +446,7 @@ test.each([
     expect(r.stderr).not.toContain("secret-body");
     expect(existsSync(join(authDir(home), "device.json"))).toBe(true);
     provider.approve();
-    expect((await run()).data).toEqual({ state: "signed-in" });
+    expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   },
 );
 
@@ -464,7 +468,7 @@ test("an approval that finds a Token Set already stored returns signed-in and ke
     return response;
   };
   const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
-  expect(r.data).toEqual({ state: "signed-in" });
+  expect(r.data).toEqual({ state: "signed-in", server: PROD });
   expect(JSON.parse(await readFile(join(authDir(home), "tokens.json"), "utf8"))).toEqual(first);
   expect(existsSync(join(authDir(home), "device.json"))).toBe(false);
 });
@@ -485,7 +489,7 @@ test("an approval that arrives as the call is cancelled is still stored", async 
     clock: time.clock,
     signal: cancel.signal,
   });
-  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: PROD }]);
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
 });
 
@@ -603,7 +607,11 @@ test.each(["authorization_pending", "slow_down"] as const)(
       return response;
     };
     const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: other.clock });
-    expect([r.exitCode, r.data, r.next]).toEqual([0, { state: "signed-in" }, undefined]);
+    expect([r.exitCode, r.data, r.next]).toEqual([
+      0,
+      { state: "signed-in", server: PROD },
+      undefined,
+    ]);
     expect(provider.polls()).toHaveLength(LAST_POLL);
   },
 );
@@ -622,7 +630,7 @@ test("a tokens.json a poll cannot read while another login holds the lock is jud
     return response;
   };
   const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: other.clock });
-  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+  expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: PROD }]);
   expect(provider.polls()).toHaveLength(1);
 });
 
@@ -692,7 +700,7 @@ test("a token_type of bearer in any case is accepted", async () => {
   const { home, provider, run } = await setUp();
   await run();
   provider.answerPolls({ status: 200, body: '{"access_token":"secret-at","token_type":"bEaReR"}' });
-  expect((await run()).data).toEqual({ state: "signed-in" });
+  expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   expect(existsSync(join(authDir(home), "tokens.json"))).toBe(true);
 });
 
@@ -751,7 +759,7 @@ test.each(["authorization_pending", "slow_down", "expired_token"] as const)(
       return response;
     };
     const r = await cli.run(LOGIN, { env: { XDG_CONFIG_HOME: home }, fetch, clock: time.clock });
-    expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in" }]);
+    expect([r.exitCode, r.data]).toEqual([0, { state: "signed-in", server: PROD }]);
     expect(JSON.parse(await readFile(join(authDir(home), "device.json"), "utf8"))).toEqual(other);
   },
 );

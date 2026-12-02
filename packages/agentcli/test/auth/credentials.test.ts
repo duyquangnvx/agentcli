@@ -9,7 +9,7 @@ import {
   SERVICE,
   setUpCredentials,
 } from "./credentials-fixture.ts";
-import { authDir, storeTokens } from "./fixture.ts";
+import { authDir, PROD, storeTokens } from "./fixture.ts";
 import {
   accessTokenOf,
   refreshedAccessOf,
@@ -25,7 +25,7 @@ const UNREACHABLE = "no Secret Service on the session bus";
 test("login keeps the refresh token in the credential store and the rest of the Token Set in tokens.json", async () => {
   const { credentials, signIn, tokensIn } = await setUpCredentials();
   const done = await signIn();
-  expect(done.data).toEqual({ state: "signed-in" });
+  expect(done.data).toEqual({ state: "signed-in", server: PROD });
   expect(credentials.secretOf(SERVER_ITEM)).toBe(refreshTokenOf(1));
   const tokens = await tokensIn();
   expect(tokens).toMatchObject({ accessToken: accessTokenOf(1) });
@@ -115,7 +115,7 @@ test("with AGENTCLI_TOKEN_STORE=file, the refresh token goes in tokens.json and 
   const file = { AGENTCLI_TOKEN_STORE: "file" };
   await run(["auth", "login"], file);
   provider.approve(1);
-  expect((await run(["auth", "login"], file)).data).toEqual({ state: "signed-in" });
+  expect((await run(["auth", "login"], file)).data).toEqual({ state: "signed-in", server: PROD });
   expect(await tokensIn()).toMatchObject({ refreshToken: refreshTokenOf(1) });
   expect(credentials.operations).toEqual([]);
 });

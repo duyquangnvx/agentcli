@@ -67,12 +67,12 @@ export const SERVER_ERRORS = {
   SERVER_REQUIRED: {
     exit: "usage",
     description:
-      "The call changes data and names no Server with --server; the message names the origin of the Server the environment picks and the hint the variables that pick it, so check it is the one meant before naming it.",
+      "The call changes data and names no Server with --server; the message names the Server the environment picks by its origin, and its name when the CLI gives one, and the hint the variables that pick it, so check it is the one meant before naming it.",
   },
   SERVER_MISMATCH: {
     exit: "usage",
     description:
-      "--server names another Server than the one the environment picks, which the message names by origin; --server never picks, so set the variables the hint names to pick the Server meant.",
+      "--server names another Server than the one the environment picks, which the message names by its origin, and its name when the CLI gives one; --server never picks, so set the variables the hint names to pick the Server meant.",
   },
 } as const;
 

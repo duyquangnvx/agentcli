@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { z } from "zod";
+
 import type { Resource } from "../index.ts";
 import { isServerUrl } from "../internal/server-url.ts";
 import type { Account } from "./account.ts";
@@ -66,8 +68,9 @@ export function serverOf(what: string, url: string): Server {
   return { origin: parsed.origin, folder: folderOf(parsed) };
 }
 
-/** A server picked for one call, with its Device Grant, where its store is, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
+/** A server picked for one call, with its Device Grant, where its store is, the name `serverName` gives it, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
 export interface PickedServer<F, T> extends Server {
+  readonly name?: string | undefined;
   readonly grant: Grant<F, T>;
   readonly store: StoreAt<F, T>;
   readonly identify?: ((token: string, call: ProviderCall) => Promise<Account>) | undefined;
@@ -79,3 +82,19 @@ export type ServerResource<F, T> = Resource<
   object,
   Readonly<Record<never, never>>
 >;
+
+export const ServerNameField: z.ZodOptional<z.ZodString> = z
+  .string()
+  .optional()
+  .describe(
+    "What the CLI calls the server, such as prod, which --server matches too; absent when the CLI gives no name",
+  );
+
+/** Where a call acts, as `login` and `status` print it: the server's origin, and its name when the CLI gives one. */
+export const whereOf = ({
+  origin,
+  name,
+}: Pick<PickedServer<unknown, unknown>, "origin" | "name">): {
+  server: string;
+  serverName?: string;
+} => (name === undefined ? { server: origin } : { server: origin, serverName: name });

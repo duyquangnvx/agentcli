@@ -94,7 +94,8 @@ export type AccountNamed =
   | { readonly kind: "ambiguous"; readonly candidates: readonly Account[] }
   | { readonly kind: "none" };
 
-const folded = (text: string): string => text.normalize("NFC").toLowerCase();
+/** `text` as a name a person reads compares in any case (ADR 0032). */
+export const folded = (text: string): string => text.normalize("NFC").toLowerCase();
 
 /** The Account `--account <value>` names among `signedIn`: by its key, matched exactly, or by its label, matched in any case and Unicode normalization form, an empty label never matching. */
 export const accountNamed = (signedIn: readonly Account[], value: string): AccountNamed => {

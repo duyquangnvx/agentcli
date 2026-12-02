@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
 import { codeAccessOf, codeRefreshOf, fakeCodeProvider } from "./code-provider.ts";
-import { authDir, scratch } from "./fixture.ts";
+import { authDir, PROD, scratch } from "./fixture.ts";
 import {
   LOGIN,
   loopbackAccountsCli,
@@ -64,7 +64,7 @@ describe("login with a Loopback Grant", () => {
 
     const done = await run();
     expect(done.exitCode).toBe(0);
-    expect(done.data).toEqual({ state: "signed-in" });
+    expect(done.data).toEqual({ state: "signed-in", server: PROD });
     expect(done.next).toBeUndefined();
     expect(await fileOf("tokens.json")).toMatchObject({
       accessToken: codeAccessOf(1),
@@ -96,7 +96,7 @@ describe("login with a Loopback Grant", () => {
     expect(provider.exchanges()).toHaveLength(0);
 
     expect((await browse(redirect.href)).status).toBe(200);
-    expect((await run()).data).toEqual({ state: "signed-in" });
+    expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   });
 
   it("fails AUTH_TIMEOUT when the flow expires while next waits, with a hint on where the redirect must go", async () => {
@@ -132,7 +132,7 @@ describe("login with a Loopback Grant", () => {
     expect(provider.exchanges()).toHaveLength(0);
 
     await browse(provider.consent(pendingUrl(second.data)));
-    expect((await run()).data).toEqual({ state: "signed-in" });
+    expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   });
 
   it("reports the failure an expired flow recorded once, then starts a new flow", async () => {
@@ -154,6 +154,7 @@ describe("login with a Loopback Grant", () => {
 
     expect((await run()).data).toEqual({
       state: "signed-in",
+      server: PROD,
       account: { key: "UCalice", label: "Alice's Channel" },
     });
   });
@@ -163,7 +164,7 @@ describe("login with a Loopback Grant", () => {
     const started = await run();
 
     expect((await browse(provider.consent(pendingUrl(started.data)))).text).toContain("Signed in");
-    expect((await run()).data).toEqual({ state: "signed-in" });
+    expect((await run()).data).toEqual({ state: "signed-in", server: PROD });
   });
 
   it("stops listening once the flow's expiresAt passes", async () => {
@@ -212,7 +213,7 @@ describe("login with a Loopback Grant", () => {
     const first = await run();
     await browse(provider.consent(pendingUrl(first.data)));
     const again = await run();
-    expect(again.data).toEqual({ state: "signed-in" });
+    expect(again.data).toEqual({ state: "signed-in", server: PROD });
     expect(listeners).toHaveLength(1);
   });
 
@@ -252,6 +253,7 @@ describe("login with a Loopback Grant", () => {
     const done = await run();
     expect(done.data).toEqual({
       state: "signed-in",
+      server: PROD,
       account: { key: "UCalice", label: "Alice's Channel" },
     });
     expect(await isGone(join(authDir(home), "%55%43alice", "tokens.json"))).toBe(false);

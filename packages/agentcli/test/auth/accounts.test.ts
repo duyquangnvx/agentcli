@@ -70,7 +70,7 @@ test("login runs identify on the new token and stores the Token Set in that Acco
   const s = await setUpAccounts();
   const { started, done } = await s.signIn(ALICE);
   expect(started.data).toMatchObject({ state: "pending", server: PROD });
-  expect(done.data).toEqual({ state: "signed-in", account: ALICE });
+  expect(done.data).toEqual({ state: "signed-in", server: PROD, account: ALICE });
   expect(identified.at(-1)).toBe(accessTokenOf(1));
   expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
     server: PROD,
@@ -146,7 +146,7 @@ test("logging in again as a known Account replaces its Token Set and label", asy
   await s.signIn(ALICE);
   const renamed = { key: ALICE.key, label: "Alice, renamed" };
   const { done } = await s.signIn(renamed);
-  expect(done.data).toEqual({ state: "signed-in", account: renamed });
+  expect(done.data).toEqual({ state: "signed-in", server: PROD, account: renamed });
   expect(await s.tokensOf(ALICE_FOLDER)).toMatchObject({
     account: renamed,
     accessToken: accessTokenOf(2),
@@ -195,8 +195,8 @@ test("two calls polling one flow both end signed in as the Account the first sto
   void Promise.race(runs).then(firstDone);
   const both = await Promise.all(runs);
   expect(both.map((r) => r.data)).toEqual([
-    { state: "signed-in", account: ALICE },
-    { state: "signed-in", account: ALICE },
+    { state: "signed-in", server: PROD, account: ALICE },
+    { state: "signed-in", server: PROD, account: ALICE },
   ]);
   expect(await s.entries()).toEqual([ALICE_FOLDER]);
   expect(s.provider.deviceRequests()).toHaveLength(1);
