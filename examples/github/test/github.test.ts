@@ -32,7 +32,7 @@ const show = defineCommand({
   output: z.unknown(),
   positionals: ["path"],
   uses: { github },
-  run: ({ path }, ctx) => ctx.github.request({ method: "GET", path, output: z.unknown() }),
+  run: ({ path }, ctx) => ctx.github.request({ path, output: z.unknown() }),
 });
 
 const cli = createCli({

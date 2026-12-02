@@ -8,7 +8,7 @@ Greenfield with no deployments or users: change code directly. Breaking changes 
 
 ## Layout
 
-- `packages/agentcli` is the one published package, `@duyquangnvx/agentcli`: its main entry is the kernel, and its subpaths `/setup`, `/auth` and `/testkit` (`checkConformance`) live in `src/setup/`, `src/auth/` and `src/testkit/`. `pnpm build` bundles them into `dist/` with tsdown, which rewrites `package.json`'s `exports` from `tsdown.config.ts`. Tests, typecheck and the examples resolve the package through its `source` export condition, so they need no build.
+- `packages/agentcli` is the one published package, `@duyquangnvx/agentcli`: its main entry is the kernel, and its subpaths `/setup`, `/auth`, `/http` (the API Client) and `/testkit` (`checkConformance`) live in `src/setup/`, `src/auth/`, `src/http/` and `src/testkit/`. `pnpm build` bundles them into `dist/` with tsdown, which rewrites `package.json`'s `exports` from `tsdown.config.ts`. Tests, typecheck and the examples resolve the package through its `source` export condition, so they need no build.
 - `examples/todo` and `examples/github` are example CLIs built on the package; see `## Verify`.
 - `packages/eval` is the private eval. `pnpm eval run --dry-run` plans a run without spending quota; nothing in `pnpm check` runs the real eval.
 

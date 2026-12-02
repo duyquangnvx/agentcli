@@ -1,8 +1,8 @@
 import { defineCommand } from "@duyquangnvx/agentcli";
+import type { Method } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
 import { github, githubPath } from "../github.ts";
-import type { Method } from "../http-api.ts";
 
 const Data = z
   .union([z.record(z.string(), z.json()), z.array(z.json())], {

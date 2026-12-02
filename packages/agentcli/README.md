@@ -18,6 +18,7 @@ Start at [docs/index.md](docs/index.md). It covers setup, a first working CLI, a
 |---|---|
 | `@duyquangnvx/agentcli` | `createCli`, `defineCommand`, `defineResource`, `replace`, `configDir` |
 | `@duyquangnvx/agentcli/auth` | `oauth()`: device-flow sign-in and the token Resource ([docs](docs/reference/auth.md)) |
+| `@duyquangnvx/agentcli/http` | `httpApi()`: an API Client for a JSON HTTP API, with `bearer()` for `/auth` ([docs](docs/reference/http.md)) |
 | `@duyquangnvx/agentcli/setup` | `globalSetup()`: `setup` and `update` commands that install the CLI and its Skills ([docs](docs/reference/setup.md)) |
 | `@duyquangnvx/agentcli/testkit` | `checkConformance()`: checks a built CLI against the Contract ([docs](docs/reference/testkit.md)) |
 

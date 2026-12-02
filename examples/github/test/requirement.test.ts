@@ -20,7 +20,7 @@ const cliRequiring = (scope: string[]) =>
         output: User,
         uses: { github },
         requires: [auth.requiring({ scope })],
-        run: (_input, ctx) => ctx.github.request({ method: "GET", path: "/user", output: User }),
+        run: (_input, ctx) => ctx.github.request({ path: "/user", output: User }),
       }),
     },
   });

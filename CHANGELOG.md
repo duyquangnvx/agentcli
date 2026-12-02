@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `@duyquangnvx/agentcli/http`, a new subpath with an API Client for a JSON HTTP API: `httpApi({ apiName, baseUrl, headers, fetch, credentials, fail, refine })`, wrapped in a CLI's own Resource with `errors: HTTP_ERRORS`, returns a client whose `request` sends a method to a path under `baseUrl` and returns the body parsed by `output`, and whose `find` returns `undefined` for a 404. A path off the API fails `OFF_ORIGIN` with nothing sent, and a redirect is followed only for an idempotent request to a `Location` on the API, at most 5 in a row, so the credentials never reach another host. `pathOn(baseUrl)` checks a path given as input, `bearer(auth)` signs with the `/auth` Resource's token, and `refine`, of type `Refine`, turns an API's own failures into its Error Codes. See the [http reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/http.md), which lists the Error Code for each status, and [ADR 0039](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0039-an-api-client-subpath-on-fetch.md).
+
 ## v0.12.0 (2026-12-01)
 
 ### Changed

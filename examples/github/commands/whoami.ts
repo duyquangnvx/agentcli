@@ -14,5 +14,5 @@ export const whoami = defineCommand({
   input: z.object({}),
   output: User,
   uses: { github },
-  run: (_input, ctx) => ctx.github.request({ method: "GET", path: "/user", output: User }),
+  run: (_input, ctx) => ctx.github.request({ path: "/user", output: User }),
 });

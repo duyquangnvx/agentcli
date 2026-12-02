@@ -183,23 +183,43 @@ test("a write without --data sends no body, as a PUT GitHub takes bare does", as
   expect(preview.data).toEqual({ method: "PUT", path: "/user/starred/octocat/hello" });
 });
 
-test.each([400, 409, 422])(
-  "GitHub refusing a write with %i fails REJECTED, so the caller changes the request",
-  async (status) => {
+test.each([
+  [400, 2, "REJECTED"],
+  [422, 2, "REJECTED"],
+  [409, 1, "CONFLICT"],
+])(
+  "GitHub refusing a write with %i fails exit %i, %s, as a GET does",
+  async (status, exitCode, code) => {
     const { github, run } = setUp();
     github.answerApi({ status, body: '{"message":"Problems parsing JSON"}' });
     const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
-    expect([r.exitCode, r.error?.code]).toEqual([1, "REJECTED"]);
+    expect([r.exitCode, r.error?.code]).toEqual([exitCode, code]);
   },
 );
 
+test("a write GitHub refuses for a spent rate limit fails RATE_LIMITED, exit 4, as a GET does", async () => {
+  const { github, run } = setUp();
+  github.answerApi(
+    { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800003600" } },
+    { status: 403 },
+  );
+  const spent = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
+  const forbidden = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
+  expect([spent.exitCode, spent.error?.code, spent.error?.details, forbidden.error?.code]).toEqual([
+    4,
+    "RATE_LIMITED",
+    { retryAt: "2027-01-15T09:00:00.000Z" },
+    "FORBIDDEN",
+  ]);
+});
+
 test("a status the client does not map fails INVALID, saying it expected a 2xx", async () => {
   const { github, run } = setUp();
-  github.answerApi({ status: 302, headers: { location: "https://api.github.com/x" } });
+  github.answerApi({ status: 418 });
   const r = await run(["api", "post", "/repos/octocat/hello/issues", "--data", "{}"]);
   expect([r.exitCode, r.error?.code, r.error?.message]).toEqual([
     1,
     "INVALID",
-    "GitHub answered POST /repos/octocat/hello/issues with 302; expected a 2xx status.",
+    "GitHub answered POST /repos/octocat/hello/issues with 418; expected a 2xx status.",
   ]);
 });

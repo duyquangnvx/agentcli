@@ -1,6 +1,7 @@
 import agentcli from "../package.json" with { type: "json" };
 import { BUG_HINT, type CliError, frameworkError } from "./errors.ts";
 import { type Unavailable, unavailableError } from "./internal/errors.ts";
+import { idempotentOf, SAFE } from "./internal/methods.ts";
 import type { CliInfo } from "./package.ts";
 import { isProxyConfigError } from "./proxy.ts";
 
@@ -55,12 +56,6 @@ const UNTRUSTED = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
-// RFC 9110 §9.2.1: these request no change on the server.
-const SAFE = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
-
-// RFC 9110 §9.2.2: resending these leaves the server as one send would.
-const IDEMPOTENT = new Set([...SAFE, "PUT", "DELETE"]);
-
 // 429 and 503 say the server turned the request away, so it was not applied.
 const REFUSED = new Set([429, 503]);
 const SERVER_ERROR = 500;
@@ -77,7 +72,7 @@ function sentOf(input: string | URL, init: RequestInit, idempotent?: boolean): S
   const url = new URL(input);
   return {
     method,
-    idempotent: idempotent ?? IDEMPOTENT.has(method),
+    idempotent: idempotentOf(method, idempotent),
     target: `${method} ${url.origin}${url.pathname}`,
   };
 }

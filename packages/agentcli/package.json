@@ -12,6 +12,10 @@
       "source": "./src/auth/index.ts",
       "default": "./dist/auth.mjs"
     },
+    "./http": {
+      "source": "./src/http/index.ts",
+      "default": "./dist/http.mjs"
+    },
     "./setup": {
       "source": "./src/setup/index.ts",
       "default": "./dist/setup.mjs"
@@ -43,6 +47,7 @@
     "exports": {
       ".": "./dist/index.mjs",
       "./auth": "./dist/auth.mjs",
+      "./http": "./dist/http.mjs",
       "./setup": "./dist/setup.mjs",
       "./testkit": "./dist/testkit.mjs",
       "./package.json": "./package.json"

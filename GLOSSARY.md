@@ -84,6 +84,10 @@ _Avoid_: page token, offset, truncation
 A command that sends a request the caller writes, a method, a path on the API the CLI wraps, a query and a JSON body, and returns the response body, for an operation the CLI has no command for. Its Effect follows the method, one command per method.
 _Avoid_: raw command, escape hatch, api command
 
+**API Client**:
+What a CLI calls the HTTP API it wraps through: it sends a request with the CLI's credentials to a path on that API and returns the parsed body, or fails with a declared Error Code.
+_Avoid_: HTTP layer, transport, SDK
+
 **Unanswered Request**:
 A request that is not idempotent, such as a POST or PATCH not marked `idempotent`, that may have reached the server although no answer came back: it timed out, lost its connection or got a 5xx other than 503. Re-running it may apply it twice.
 _Avoid_: failed request, lost request

@@ -115,6 +115,7 @@ Pick the page for the task. Each one assumes the setup above.
 | [defineResource](reference/define-resource.md) | Share a client, connection or lock between commands, created once per call and always disposed, and swap it for a fake in tests. |
 | [Contract](reference/contract.md) | Know what a caller sees: stdout and stderr, the last JSON line, exit codes, global flags, how a command line parses, and every Error Code the framework and the subpaths use. |
 | [auth](reference/auth.md) | Sign in to an OAuth API with the device flow (`@duyquangnvx/agentcli/auth`) and send its token from commands. |
+| [http](reference/http.md) | Call a JSON HTTP API from commands with an API Client that signs each request, keeps paths on the API and fails with declared Error Codes (`@duyquangnvx/agentcli/http`). |
 | [setup](reference/setup.md) | Give a CLI `setup` and `update` commands that install it globally with its Skills (`@duyquangnvx/agentcli/setup`). |
 | [testkit](reference/testkit.md) | Check a built CLI against the Contract with `checkConformance`, and sign in through a Loopback Grant's `login` in a test with `signIn` (`@duyquangnvx/agentcli/testkit`). |
 | [Ship a CLI](guides/ship-a-cli.md) | Package a CLI with its bin, Skill and docs, publish it, and give users one command that installs it. |
