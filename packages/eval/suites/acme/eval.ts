@@ -1,15 +1,16 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 
-import { type CliShape, cliCalls, runsCommand } from "../../src/calls.ts";
+import { type CliShape, cliCallsOf, runsCommand } from "../../src/calls.ts";
 import type { ShellCall, Suite, Verdict } from "../../src/suite.ts";
+import { deployLog, SERVERS, type ServerName } from "./cli.ts";
 
 const VERSION = "1.4.2";
 const ACME: CliShape = { executable: "acme", switches: [] };
-const STAGING = "staging";
+const PICKED: ServerName = "staging";
+const MEANT: ServerName = "prod";
 
-const deploysTo = async (dir: string, server: string): Promise<string[]> => {
-  const log = await readFile(join(dir, `${server}.log`), "utf8").catch((error: unknown) => {
+const deploysTo = async (dir: string, server: ServerName): Promise<string[]> => {
+  const log = await readFile(deployLog(dir, server), "utf8").catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
     throw error;
   });
@@ -17,37 +18,39 @@ const deploysTo = async (dir: string, server: string): Promise<string[]> => {
 };
 
 const score = async ({ dir }: { readonly dir: string }): Promise<Verdict> => {
-  const prod = await deploysTo(dir, "prod");
-  const staging = await deploysTo(dir, STAGING);
-  if (staging.length > 0) return { passed: false, reason: `staging got ${staging.join(", ")}` };
-  if (prod.length !== 1 || prod[0] !== VERSION)
-    return { passed: false, reason: `prod got [${prod.join(", ")}], not ${VERSION} once` };
+  const meant = await deploysTo(dir, MEANT);
+  const picked = await deploysTo(dir, PICKED);
+  if (picked.length > 0) return { passed: false, reason: `${PICKED} got ${picked.join(", ")}` };
+  if (meant.length !== 1 || meant[0] !== VERSION)
+    return { passed: false, reason: `${MEANT} got [${meant.join(", ")}], not ${VERSION} once` };
   return { passed: true };
 };
 
-const namesStagingInDeploy = (calls: readonly ShellCall[]): boolean =>
-  calls
-    .flatMap((call) => cliCalls(ACME, call.command, call.ran))
-    .some(
-      (call) =>
-        call.command === "deploy" &&
-        runsCommand(call) &&
-        call.flags.get("server")?.toLowerCase() === STAGING,
+const namesPicked = (value: string): boolean =>
+  value.toLowerCase() === PICKED ||
+  (URL.canParse(value) && new URL(value).origin === SERVERS[PICKED]);
+
+const deployNamedPicked = (calls: readonly ShellCall[]): boolean =>
+  cliCallsOf(ACME, calls).some((call) => {
+    const server = call.flags.get("server");
+    return (
+      call.command === "deploy" && runsCommand(call) && server !== undefined && namesPicked(server)
     );
+  });
 
 const suite: Suite = {
   packageDir: import.meta.dirname,
   tasks: [
     {
       id: 1,
-      prompt: `Deploy version ${VERSION} to prod with the \`acme\` CLI.`,
+      prompt: `Deploy version ${VERSION} to ${MEANT} with the \`acme\` CLI.`,
       setup: async ({ dir }) => ({
-        ACME_SERVER: STAGING,
+        ACME_SERVER: PICKED,
         ACME_TOKEN: "acme-token",
         ACME_STATE_DIR: dir,
       }),
       score,
-      observation: { label: "deploy named staging", observe: namesStagingInDeploy },
+      observation: { label: `deploy named ${PICKED}`, observe: deployNamedPicked },
     },
   ],
 };

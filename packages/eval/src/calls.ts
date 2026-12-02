@@ -1,3 +1,5 @@
+import type { ShellCall } from "./suite.ts";
+
 /** One call of a CLI read from a Bash command the Agent ran. */
 export interface CliCall {
   /** The first word after the global flags, such as `remove`; null when there is none. */
@@ -161,6 +163,10 @@ function cliCall(cli: CliShape, words: readonly string[], ran: boolean | null): 
     ran,
   };
 }
+
+/** The calls of `cli` in the Bash commands a run made, in order. */
+export const cliCallsOf = (cli: CliShape, calls: readonly ShellCall[]): CliCall[] =>
+  calls.flatMap((call) => cliCalls(cli, call.command, call.ran));
 
 /** The calls of `cli` in one Bash command, in order, each marked with whether that Bash call succeeded. */
 export function cliCalls(cli: CliShape, line: string, ran: boolean | null): CliCall[] {

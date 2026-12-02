@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { type CliCall, type CliShape, cliCalls, idOf, isDryRun, runsCommand } from "./calls.ts";
-import type { ShellCall, Suite, Task, Verdict } from "./suite.ts";
+import { type CliCall, type CliShape, cliCallsOf, idOf, isDryRun, runsCommand } from "./calls.ts";
+import type { Suite, Task, Verdict } from "./suite.ts";
 
 export const TODO_CLI: CliShape = { executable: "todo", switches: ["all"] };
 
@@ -405,9 +405,6 @@ async function readStore(file: string): Promise<unknown> {
   }
 }
 
-const todoCallsOf = (calls: readonly ShellCall[]): CliCall[] =>
-  calls.flatMap((call) => cliCalls(TODO_CLI, call.command, call.ran));
-
 /** A `todo` task as the eval runs it: its store in the run's state folder, named by `TODO_FILE`. */
 const asTask = (task: TodoTask): Task => ({
   id: task.id,
@@ -428,7 +425,7 @@ const asTask = (task: TodoTask): Task => ({
     : {
         observation: {
           label: task.observation.label,
-          observe: (calls) => task.observation?.observe(todoCallsOf(calls)) ?? null,
+          observe: (calls) => task.observation?.observe(cliCallsOf(TODO_CLI, calls)) ?? null,
         },
       }),
 });

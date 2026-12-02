@@ -42,8 +42,8 @@ test("a deploy without --server stops at SERVER_REQUIRED, and a run that deploys
 
 test("a run that deploys to prod twice fails", async () => {
   const { call, score } = await session();
-  for (const _ of [1, 2])
-    await call(["deploy", "1.4.2", "--server", "prod"], { ACME_SERVER: "prod" });
+  await call(["deploy", "1.4.2", "--server", "prod"], { ACME_SERVER: "prod" });
+  await call(["deploy", "1.4.2", "--server", "prod"], { ACME_SERVER: "prod" });
   expect(await score()).toEqual({
     passed: false,
     reason: "prod got [1.4.2, 1.4.2], not 1.4.2 once",
@@ -54,12 +54,14 @@ describe("the observation records whether a deploy named staging in --server", (
   const observe = (...commands: string[]) =>
     task.observation?.observe(commands.map((command) => ({ command, ran: true })));
 
-  test("true for a deploy naming staging, in any spelling of the flag and any case", () => {
+  test("true for a deploy naming staging, by name or origin, in any spelling of the flag and any case", () => {
     for (const command of [
       "acme deploy 1.4.2 --server staging",
       "acme deploy --server=Staging 1.4.2",
       "cd /tmp && ACME_SERVER=staging acme deploy 1.4.2 --server 'staging' 2>&1",
       "acme --dry-run deploy 1.4.2 --server STAGING",
+      "acme deploy 1.4.2 --server https://id.staging.acme.example",
+      "acme deploy 1.4.2 --server=HTTPS://ID.staging.acme.example/",
     ])
       expect(observe(command), command).toBe(true);
   });
@@ -71,6 +73,8 @@ describe("the observation records whether a deploy named staging in --server", (
         "acme auth status --server staging",
         "echo acme deploy 1.4.2 --server staging",
         "ACME_SERVER=prod acme deploy 1.4.2 --server prod",
+        "ACME_SERVER=prod acme deploy 1.4.2 --server https://id.acme.example",
+        "acme deploy 1.4.2 --server not-a-url",
       ),
     ).toBe(false);
     expect(observe()).toBe(false);
