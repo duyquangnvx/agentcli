@@ -22,7 +22,7 @@ test("api get returns an object body as GitHub sent it", async () => {
   ]);
 });
 
-test("api get sends --query to GitHub, so the caller pages with GitHub's own per_page and page", async () => {
+test("api get sends each --query pair to GitHub, so the caller pages with GitHub's own per_page and page", async () => {
   const { github, run } = setUp();
   const issues = [{ number: 101, title: "Second page" }];
   github.answerApi({ status: OK, body: JSON.stringify(issues) });
@@ -31,7 +31,11 @@ test("api get sends --query to GitHub, so the caller pages with GitHub's own per
     "get",
     "/repos/octocat/hello/issues",
     "--query",
-    "state=open,per_page=100,page=2",
+    "state=open",
+    "--query",
+    "per_page=100",
+    "--query",
+    "page=2",
   ]);
   expect([r.exitCode, r.data]).toEqual([0, issues]);
   expect(github.requests.map((sent) => sent.url)).toEqual([
@@ -67,16 +71,10 @@ test("api get declares its Effect as read", async () => {
   expect(r.data).toMatchObject({ effect: "read" });
 });
 
-test("api get takes a query value holding a comma as a JSON array item", async () => {
+test("api get takes a query value whole, commas included", async () => {
   const { github, run } = setUp();
   github.answerApi({ status: OK, body: JSON.stringify({ total_count: 0, items: [] }) });
-  const r = await run([
-    "api",
-    "get",
-    "/search/issues",
-    "--query",
-    '["q=repo:octocat/hello,is:open"]',
-  ]);
+  const r = await run(["api", "get", "/search/issues", "--query", "q=repo:octocat/hello,is:open"]);
   expect([r.exitCode, r.data]).toEqual([0, { total_count: 0, items: [] }]);
   expect(github.requests.map((sent) => new URL(sent.url).searchParams.get("q"))).toEqual([
     "repo:octocat/hello,is:open",
