@@ -83,18 +83,24 @@ export type ServerResource<F, T> = Resource<
   Readonly<Record<never, never>>
 >;
 
-export const ServerNameField: z.ZodOptional<z.ZodString> = z
-  .string()
-  .optional()
-  .describe(
-    "What the CLI calls the server, such as prod, which --server matches too; absent when the CLI gives no name",
-  );
+/** A picked server as `--server` matches it and `login` and `status` print it: its origin, and its name when the CLI gives one. */
+export type NamedServer = Pick<PickedServer<unknown, unknown>, "origin" | "name">;
 
-/** Where a call acts, as `login` and `status` print it: the server's origin, and its name when the CLI gives one. */
-export const whereOf = ({
-  origin,
-  name,
-}: Pick<PickedServer<unknown, unknown>, "origin" | "name">): {
-  server: string;
-  serverName?: string;
-} => (name === undefined ? { server: origin } : { server: origin, serverName: name });
+/** The output fields saying where a call acts: `server`, the origin, which `described` describes, and `serverName`. */
+export const whereFields = (
+  described: string,
+): { readonly server: z.ZodString; readonly serverName: z.ZodOptional<z.ZodString> } => ({
+  server: z.string().describe(described),
+  serverName: z
+    .string()
+    .optional()
+    .describe(
+      "What the CLI calls the server, such as prod, which --server matches too; absent when the CLI gives no name",
+    ),
+});
+
+export type Where = z.input<z.ZodObject<ReturnType<typeof whereFields>>>;
+
+/** Where a call acts, as `whereFields` declares it. */
+export const whereOf = ({ origin, name }: NamedServer): Where =>
+  name === undefined ? { server: origin } : { server: origin, serverName: name };

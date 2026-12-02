@@ -12,6 +12,7 @@ import {
   type Resource,
   type ResourceContext,
 } from "../index.ts";
+import { agreeing, joinedNames } from "../internal/sentence.ts";
 import {
   type Account,
   accountNamed,
@@ -29,8 +30,8 @@ import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { missingScope, ScopeRequirement, scopeTokens } from "./scope.ts";
-import { joinedNames, serverFlag } from "./server-flag.ts";
-import { type PickedServer, ServerNameField, serverOf, whereOf } from "./server.ts";
+import { serverFlag } from "./server-flag.ts";
+import { type PickedServer, serverOf, whereFields, whereOf } from "./server.ts";
 import {
   configFolder,
   STORE_UNREADABLE,
@@ -79,9 +80,9 @@ const variableIn = (env: object, name: string): string | undefined => {
   return typeof value === "string" && value !== "" ? value : undefined;
 };
 
-const ServerField = z
-  .string()
-  .describe("The origin of the sign-in server the environment picks, which status reports on");
+const Where = whereFields(
+  "The origin of the sign-in server the environment picks, which status reports on",
+);
 
 const SourceField = z
   .enum(["env", "store"])
@@ -104,8 +105,7 @@ const ScopeField = z
 const Status = z.discriminatedUnion("signedIn", [
   z.object({
     signedIn: z.literal(false),
-    server: ServerField,
-    serverName: ServerNameField,
+    ...Where,
     expiredAt: z
       .string()
       .optional()
@@ -115,8 +115,7 @@ const Status = z.discriminatedUnion("signedIn", [
   }),
   z.object({
     signedIn: z.literal(true),
-    server: ServerField,
-    serverName: ServerNameField,
+    ...Where,
     source: SourceField,
     expiresAt: ExpiresAtField,
     scope: ScopeField,
@@ -126,16 +125,14 @@ const Status = z.discriminatedUnion("signedIn", [
 const AccountsStatus = z.discriminatedUnion("source", [
   z.object({
     signedIn: z.literal(true),
-    server: ServerField,
-    serverName: ServerNameField,
+    ...Where,
     source: z.literal("env"),
   }),
   z.object({
     signedIn: z
       .boolean()
       .describe("Whether any Account is signed in, its access token unexpired or refreshable"),
-    server: ServerField,
-    serverName: ServerNameField,
+    ...Where,
     source: z.literal("store"),
     accounts: z
       .array(
@@ -200,10 +197,11 @@ export function oauth<E extends z.ZodObject, F, T>({
   );
   if (owned.length > 0) {
     throw new Error(
-      `oauth: env declares ${owned.join(", ")}, which auth reads itself; remove ${owned.length === 1 ? "it" : "them"} from env.`,
+      `oauth: env declares ${owned.join(", ")}, which auth reads itself; remove ${agreeing(owned, "it", "them")} from env.`,
     );
   }
   const accounts = identify !== undefined;
+  const serverVariables = Object.keys(env.shape);
   const server = defineResource({
     env,
     uses: { configFolder, tokenStore: tokenStoreChoice(tokenStore) },
@@ -221,8 +219,8 @@ export function oauth<E extends z.ZodObject, F, T>({
         ...(name === undefined ? {} : { name }),
         grant: deviceGrant,
         env: ctx.env,
-        pickedByEnvironment: Object.keys(env.shape).filter((name) => {
-          const origin = ctx.envFrom(name);
+        pickedByEnvironment: serverVariables.filter((variable) => {
+          const origin = ctx.envFrom(variable);
           return origin?.from === "environment" && !origin.matchesFile;
         }),
         store: storeAt(ctx.configFolder, signInServer, deviceGrant, ctx.tokenStore),
@@ -232,7 +230,6 @@ export function oauth<E extends z.ZodObject, F, T>({
       };
     },
   });
-  const serverVariables = Object.keys(env.shape);
   const restated = serverFlag(server, serverVariables, serverName !== undefined);
   const logout = logoutCommand({ server, accounts });
   const signOut = (
@@ -274,7 +271,7 @@ export function oauth<E extends z.ZodObject, F, T>({
     [
       before,
       found.kind === "ignored"
-        ? `${tokenEnv} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${found.by.length === 1 ? "is" : "are"} set in the environment; set ${tokenEnv} in the environment too, or sign in.`
+        ? `${tokenEnv} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${agreeing(found.by, "is", "are")} set in the environment; set ${tokenEnv} in the environment too, or sign in.`
         : undefined,
       `Run: ${ctx.commandLine(login, {})}`,
     ]

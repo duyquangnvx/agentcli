@@ -7,6 +7,7 @@ import {
   DEFAULT_WAIT_S,
   defineCommand,
 } from "../index.ts";
+import { agreeing } from "../internal/sentence.ts";
 import type { Account } from "./account.ts";
 import { signInOf } from "./auth.ts";
 import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
@@ -21,7 +22,7 @@ import {
 } from "./grant.ts";
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
-import { type ServerResource, ServerNameField, whereOf } from "./server.ts";
+import { type ServerResource, type Where, whereFields, whereOf } from "./server.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
@@ -68,8 +69,7 @@ const Login = z.union([
       .optional()
       .describe("verificationUri with userCode in it, when the provider sends one"),
     expiresAt: z.string().describe("When the code expires, as ISO 8601"),
-    server: z.string().describe("The origin of the sign-in server this flow is with"),
-    serverName: ServerNameField,
+    ...whereFields("The origin of the sign-in server this flow is with"),
     hint: z
       .string()
       .describe("How to run the next call: in the same environment, so it polls the same server"),
@@ -82,8 +82,7 @@ const Login = z.union([
         "Where the Operator signs in, in a browser on the machine running the CLI, which the provider redirects back to",
       ),
     expiresAt: z.string().describe("When the sign-in expires, as ISO 8601"),
-    server: z.string().describe("The origin of the sign-in server this flow is with"),
-    serverName: ServerNameField,
+    ...whereFields("The origin of the sign-in server this flow is with"),
     hint: z
       .string()
       .describe(
@@ -92,14 +91,11 @@ const Login = z.union([
   }),
   z.object({
     state: z.literal("signed-in"),
-    server: z.string().describe("The origin of the sign-in server signed in to"),
-    serverName: ServerNameField,
+    ...whereFields("The origin of the sign-in server signed in to"),
     account: AccountOutput,
   }),
 ]);
 type Login = z.input<typeof Login>;
-
-type Where = ReturnType<typeof whereOf>;
 
 const pendingOf = (flow: StoredFlow<unknown>, where: Where, hint: string): Login => ({
   state: "pending",
@@ -161,7 +157,7 @@ export function loginCommand<F, T>({
   const sameEnvironment =
     serverVariables.length === 0
       ? "Run next in the same environment as this call."
-      : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${serverVariables.length === 1 ? "it" : "them"} for the whole session rather than per command.`;
+      : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${agreeing(serverVariables, "it", "them")} for the whole session rather than per command.`;
   type Ctx = LoopbackContext<F, T>;
   type Flow = StoredFlow<F>;
   type Writer = StoreWriter<F, T>;
