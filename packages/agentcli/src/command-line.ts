@@ -53,6 +53,7 @@ export interface Resolved {
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
+  readonly helpAlias: boolean;
 }
 
 interface Walked extends Resolved {
@@ -84,6 +85,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   const rest: string[] = [];
   let node: Command | CommandTree = tree;
   let aliasOpen = hasHelpAlias(tree);
+  let helpAlias = false;
   let i = 0;
   for (; i < argv.length && !isCommand(node); i++) {
     const word = itemAt(argv, i);
@@ -96,7 +98,7 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
     const readsAsHelp = aliasOpen && word === HELP_COMMAND;
     aliasOpen = false;
     if (readsAsHelp) {
-      rest.push("--help=true");
+      helpAlias = true;
       continue;
     }
     const next: Command | CommandTree | undefined = Object.hasOwn(node, word)
@@ -107,13 +109,14 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
         path,
         node,
         rest: [...rest, ...argv.slice(i)],
+        helpAlias,
         unknown: { name: word, available: Object.keys(node) },
       };
     }
     path.push(word);
     node = next;
   }
-  return { path, node, rest: [...rest, ...argv.slice(i)] };
+  return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
 }
 
 /** The command the words name, or the group they stop at. */

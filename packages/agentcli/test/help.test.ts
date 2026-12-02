@@ -74,6 +74,11 @@ test("help and -h read as --help, before or after the command", async () => {
   expect(await stdoutOf(["add", "-h"])).toBe(addHelp);
 });
 
+test("help <command> --help prints the command's help, since the alias's --help is not one the caller gave", async () => {
+  expect(await stdoutOf(["help", "add", "--help"])).toBe(await stdoutOf(["add", "--help"]));
+  expect((await cli.run(["add", "--help", "--help"])).error?.code).toBe("REPEATED_FLAG");
+});
+
 test("help reads as --help only as the first name of the path", async () => {
   const r = await cli.run(["help", "help", "add"]);
   expect(r.exitCode).toBe(2);

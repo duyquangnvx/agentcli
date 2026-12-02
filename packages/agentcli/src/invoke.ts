@@ -526,8 +526,11 @@ async function answer(
     learn({ dryRun: (words.ok ? words.parsed.switches : words.switches).has("dryRun") });
     if (!words.ok) throw words.failure;
     const { parsed } = words;
-    if (!command) return catalog.groupReply(path, parsed.switches, host.envFile);
-    const reply = catalog.commandReply(command, parsed.switches, host.envFile);
+    const switches = resolved.helpAlias
+      ? new Set<SwitchName>([...parsed.switches, "help"])
+      : parsed.switches;
+    if (!command) return catalog.groupReply(path, switches, host.envFile);
+    const reply = catalog.commandReply(command, switches, host.envFile);
     if (reply) return reply;
     const outcome = await invoke(command, parsed, label, {
       ...host,
