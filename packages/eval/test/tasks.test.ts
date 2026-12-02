@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-import { cli as todo } from "../../../examples/todo/cli.ts";
+import { cli as todo } from "../../../examples/todo/src/cli.ts";
 import { todoCalls } from "../src/calls.ts";
 import { loadFixture, type Todo, type TodoTask, todoTaskById } from "../src/todo-suite.ts";
 

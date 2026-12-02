@@ -8,7 +8,7 @@ import { expect, test } from "vitest";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
 
-const todo = fileURLToPath(new URL("../todo.ts", import.meta.url));
+const todo = fileURLToPath(new URL("../src/todo.ts", import.meta.url));
 const MORE_THAN_THE_DEFAULT_LIMIT = 60;
 const HEAD_BYTES = 200;
 

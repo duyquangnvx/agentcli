@@ -16,7 +16,7 @@ This guide turns a working CLI into an npm package that installs with one comman
 ```txt
 notes/
 ├── package.json
-├── tsconfig.build.json
+├── tsdown.config.ts
 ├── src/
 │   ├── cli.ts          # createCli, imported by tests
 │   ├── notes.ts        # the bin: await cli.main()
@@ -56,31 +56,26 @@ import { cli } from "./cli.ts";
 await cli.main();
 ```
 
-`packageDir` is the package root. From `src/cli.ts`, and from `dist/cli.js` once built, that is one folder up. `createCli` reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` there.
+`packageDir` is the package root. From `src/cli.ts`, and from the bundled `dist/notes.mjs`, that is one folder up. `createCli` reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` there.
 
 ## Build
 
-Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Install `typescript` 5.7 or later and `@types/node` as dev dependencies. `tsc` can then rewrite the `.ts` imports as it compiles:
+Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Bundle it with [tsdown](https://tsdown.dev), installed as a dev dependency, into one file with agentcli, zod and the CLI's own modules inlined:
 
-```json
-// tsconfig.build.json
-{
-  "compilerOptions": {
-    "target": "ES2023",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "strict": true,
-    "rootDir": "src",
-    "outDir": "dist",
-    "rewriteRelativeImportExtensions": true,
-    "skipLibCheck": true,
-    "types": ["node"]
-  },
-  "include": ["src"]
-}
+```ts
+// tsdown.config.ts
+import { defineConfig } from "tsdown";
+
+export default defineConfig({
+  entry: { notes: "src/notes.ts" },
+  format: "esm",
+  platform: "node",
+});
 ```
 
-`npx tsc -p tsconfig.build.json` writes `dist/cli.js` and `dist/notes.js`.
+`npx tsdown` writes `dist/notes.mjs`, keeps its shebang and marks it executable. Code only some commands need, such as the YAML parser `setup` loads to read a Skill, lands in a chunk beside it that loads when used.
+
+Bundle rather than compile file by file with `tsc`: every module Node opens at startup costs a file read, and on a machine whose antivirus scans each file on open that is tens of milliseconds or more per file. A `tsc` build of a small CLI loads about 110 modules for `--version`, mostly from zod; the bundle loads 2. tsdown does not type-check, so keep running `tsc --noEmit` in your checks.
 
 ## Write the docs
 
@@ -131,16 +126,16 @@ When the Skill loads, Claude Code runs the `!` line, so the agent sees the insta
   "name": "notes",
   "version": "1.0.0",
   "type": "module",
-  "bin": { "notes": "./dist/notes.js" },
+  "bin": { "notes": "./dist/notes.mjs" },
   "files": ["dist", "skills", "docs", "CHANGELOG.md"],
   "agentcli": { "skills": ["skills/notes"], "docs": "docs", "changelog": "CHANGELOG.md" },
   "engines": { "node": ">=22" },
-  "scripts": { "prepack": "tsc -p tsconfig.build.json" },
-  "dependencies": { "@duyquangnvx/agentcli": "^0.3.0", "zod": "^4.0.0" }
+  "scripts": { "prepack": "tsdown" },
+  "devDependencies": { "@duyquangnvx/agentcli": "^0.3.0", "tsdown": "^0.23.7", "zod": "^4.0.0" }
 }
 ```
 
-npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). `zod` is a dependency of the CLI because it is a peer dependency of agentcli.
+npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). agentcli and `zod` are dev dependencies because the bundle inlines them: an install of the CLI then fetches nothing else. `zod` is listed because it is a peer dependency of agentcli. A package that cannot be inlined, such as a native addon or one that reads its own files at runtime, goes in `dependencies`, which tsdown leaves out of the bundle for npm to install.
 
 ## Test it before publishing
 
@@ -175,7 +170,7 @@ test("the Skill holds the Skill Header of this agentcli", async () => {
 
 The header test fails when an agentcli upgrade changes the header, which tells you to paste the new one.
 
-`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.js`, `skills/notes/SKILL.md`, `docs/README.md` and `CHANGELOG.md`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
+`npm pack --dry-run` lists what will ship. Check that it includes `dist/notes.mjs`, `skills/notes/SKILL.md`, `docs/README.md` and `CHANGELOG.md`. Add [`checkConformance`](../reference/testkit.md) for the CLI's own commands, with `skip: ["setup", "update"]`.
 
 ## Publish and install
 

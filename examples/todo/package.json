@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "tsdown"
+  },
   "files": [
     "skills",
     "docs",
@@ -15,11 +18,12 @@
     "docs": "docs",
     "changelog": "CHANGELOG.md"
   },
-  "dependencies": {
-    "@duyquangnvx/agentcli": "workspace:*",
-    "zod": "^4.0.0"
-  },
   "bin": {
-    "todo": "./todo.ts"
+    "todo": "./src/todo.ts"
+  },
+  "devDependencies": {
+    "@duyquangnvx/agentcli": "workspace:*",
+    "zod": "^4.0.0",
+    "tsdown": "^0.23.7"
   }
 }

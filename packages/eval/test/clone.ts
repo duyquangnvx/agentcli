@@ -56,8 +56,7 @@ export async function withClone(use: (clone: Clone) => Promise<void>): Promise<v
 }
 
 export const worktreeOf = (shim: string): string => {
-  const example = /'([^']*\/examples\/todo\/todo\.ts)'/.exec(shim)?.[1] ?? "";
-  return example.slice(0, -"/examples/todo/todo.ts".length);
+  return /'([^']*)\/examples\/todo\/(?:src\/)?todo\.ts'/.exec(shim)?.[1] ?? "";
 };
 
 const realPnpm = execFileSync("/usr/bin/which", ["pnpm"], { encoding: "utf8" }).trim();

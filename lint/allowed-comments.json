@@ -85,7 +85,7 @@
     "reason": "Dependency: npm puts its compile cache in the temp folder, outside any test's control."
   },
   {
-    "file": "examples/github/github.ts",
+    "file": "examples/github/src/github.ts",
     "comment": "GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.",
     "reason": "Vendor: GitHub's REST API signals a spent rate limit with a 403 rather than a 429, so the refine hook must read its headers."
   }

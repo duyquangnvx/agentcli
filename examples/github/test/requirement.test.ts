@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { auth, github, login } from "../github.ts";
+import { auth, github, login } from "../src/github.ts";
 import { fakeClock, fakeGitHub, OCTOCAT } from "./fake-github.ts";
 
 const User = z.object({ login: z.string() });
