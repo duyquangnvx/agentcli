@@ -152,6 +152,7 @@ A write names its Server, since a variable exported early in a session, the env 
 - A `--server` that names another server fails `SERVER_MISMATCH` (exit 2), with the same hint. To act on another server, set the variables to pick it, then name it.
 - A read and `status` may leave `--server` out, and check it when given. `login` and `logout` take none, as they change only the sign-in stored on the machine.
 - `--server` stays required with `tokenEnv` set: a token does not decide the server, and a prod token can be sent to staging.
+- Help prints `--server` as required on a `write` or `destructive` command, and `--schema` lists it under the input's `required` there.
 
 `serverName` is called with `env`'s values on each call, and the name never keys the store, so renaming a server keeps its sign-in. A CLI without it matches by origin only, and one whose `serverName` returns an empty string fails the call as `INTERNAL`. `login` and `status` print the name as `serverName`, beside `server`.
 
@@ -196,6 +197,7 @@ Every command that uses `auth` takes `--account`, naming an Account by its key o
 - A `--account` that names no Account signed in fails `ACCOUNT_NOT_FOUND` (exit 2), listing those that are, with the hint to name one of them or to run `login` to sign in another.
 - Any call when no Account is signed in fails `AUTH_REQUIRED`, with `--account` or without, with the hint to run `login`.
 - With `tokenEnv` set, the token decides the Account, so `--account` fails `ACCOUNT_WITH_TOKEN` (exit 2), and `ctx.auth.account` is unset.
+- Help prints `--account` as required on a `write` or `destructive` command, and `--schema` lists it under the input's `required` there, with `tokenEnv` set too, since the schema does not depend on the environment.
 
 Each Account refreshes, locks and handles a rejected token on its own. `status` and `logout` change as described [below](#status-and-logout).
 

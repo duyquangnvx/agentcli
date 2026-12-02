@@ -419,6 +419,7 @@ export function oauth<E extends z.ZodObject, F, T>({
   const auth = accounts
     ? defineResource({
         input: AccountFlag,
+        requiredOn: { account: ["write", "destructive"] },
         requires: ScopeRequirement,
         uses: authUses,
         errors: authErrors,

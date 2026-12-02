@@ -295,6 +295,12 @@ function embedded(
   return { $id: `${SCHEMA_ID_PREFIX}${words.join(":")}`, ...schema };
 }
 
+function inputSchema(command: Compiled): JsonSchema {
+  const required = command.fields.filter((field) => field.required).map((field) => field.key);
+  const schema = toJsonSchema(command.input, "input");
+  return required.length ? { ...schema, required } : schema;
+}
+
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
   return {
@@ -306,7 +312,7 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(command.shape.kind === "list" ? { list: { limit: command.shape.limit } } : {}),
     ...jobMark(command),
     ...(command.positionals.length ? { positionals: command.positionals } : {}),
-    input: embedded(cli, command, "input", toJsonSchema(command.input, "input")),
+    input: embedded(cli, command, "input", inputSchema(command)),
     ...(command.output
       ? { output: embedded(cli, command, "output", toJsonSchema(command.output, "output")) }
       : {}),

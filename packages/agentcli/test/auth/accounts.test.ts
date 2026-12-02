@@ -539,3 +539,22 @@ test("status lists each Account's scope as granted, and none for an Account gran
     ],
   });
 });
+
+test.each([["write"], ["remove"]])(
+  "%s's --schema lists --server and --account under required, and help prints them required",
+  async (command) => {
+    const schema = (await accountsCli.run([command, "--schema"])).data;
+    expect(schema).toHaveProperty("input.required", expect.arrayContaining(["server", "account"]));
+    const help = (await accountsCli.run([command, "--help"])).stdout;
+    expect(help).toMatch(/--server <string> .*\(required\)/);
+    expect(help).toMatch(/--account <string> .*\(required\)/);
+  },
+);
+
+test("a read's --schema and help keep --server and --account optional", async () => {
+  const schema = (await accountsCli.run(["read", "--schema"])).data;
+  expect(schema).not.toHaveProperty("input.required");
+  const help = (await accountsCli.run(["read", "--help"])).stdout;
+  expect(help).toMatch(/--server <string> .*\(optional\)/);
+  expect(help).toMatch(/--account <string> .*\(optional\)/);
+});
