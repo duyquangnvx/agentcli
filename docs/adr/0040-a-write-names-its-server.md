@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A write names its Server with `--server`, which checks and never picks

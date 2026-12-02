@@ -29,6 +29,7 @@ import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { missingScope, ScopeRequirement, scopeTokens } from "./scope.ts";
+import { joinedNames, serverFlag } from "./server-flag.ts";
 import { type PickedServer, serverOf } from "./server.ts";
 import {
   configFolder,
@@ -62,7 +63,12 @@ export interface OAuth<V = unknown> {
   readonly login: Command;
   readonly logout: Command;
   readonly status: Command;
-  readonly auth: Resource<Auth<V>, StoreEnv & V, AuthErrors, { account?: string | undefined }> &
+  readonly auth: Resource<
+    Auth<V>,
+    StoreEnv & V,
+    AuthErrors,
+    { account?: string | undefined; server?: string | undefined }
+  > &
     Requiring<ScopeRequirement>;
 }
 
@@ -160,9 +166,6 @@ type EnvToken =
 
 const ABSENT: EnvToken = { kind: "absent" };
 
-const joinedNames = (names: readonly string[]): string =>
-  names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
 const AccountFlag = z.object({
   account: z
     .string()
@@ -211,6 +214,8 @@ export function oauth<E extends z.ZodObject, F, T>({
       };
     },
   });
+  const serverVariables = Object.keys(env.shape);
+  const restated = serverFlag(server, serverVariables);
   const logout = logoutCommand({ server, accounts });
   const signOut = (
     ctx: Pick<ResourceContext, "commandLine">,
@@ -220,7 +225,7 @@ export function oauth<E extends z.ZodObject, F, T>({
   });
   const login = loginCommand({
     server,
-    serverVariables: Object.keys(env.shape),
+    serverVariables,
     logout,
   });
   const Env = z.object({
@@ -265,7 +270,7 @@ export function oauth<E extends z.ZodObject, F, T>({
   const auth = defineResource({
     input: accounts ? AccountFlag : z.object({}),
     requires: ScopeRequirement,
-    uses: { server, envToken },
+    uses: { restated, server, envToken },
     errors: authErrors,
     create: async (ctx): Promise<Auth<EnvOf<E>>> => {
       const picked = ctx.server;
@@ -407,7 +412,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           "List every Account signed in to the server the environment picks, or say the token comes from the environment, without calling the provider.",
         input: z.object({}),
         output: AccountsStatus,
-        uses: { server, envToken },
+        uses: { restated, server, envToken },
         errors: {
           TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
           TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
@@ -445,7 +450,7 @@ export function oauth<E extends z.ZodObject, F, T>({
           "Say whether this CLI is signed in to the server the environment picks, and whether its token comes from the environment or the store, without calling the provider.",
         input: z.object({}),
         output: Status,
-        uses: { server, envToken },
+        uses: { restated, server, envToken },
         errors: {
           TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
           TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,

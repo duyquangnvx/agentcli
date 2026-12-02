@@ -29,7 +29,7 @@ test("with tokenEnv set, ctx.auth.token() returns it, also when it is set only i
 
 test("signed out, a command using auth fails AUTH_REQUIRED, exit 5, before plan, with a hint running login by its real path", async () => {
   const home = await scratch();
-  const r = await cli.run(["change"], { env: { XDG_CONFIG_HOME: home } });
+  const r = await cli.run(["change", "--server", PROD], { env: { XDG_CONFIG_HOME: home } });
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
   expect(r.error?.hint).toContain("Run: acme auth login");
   expect(plans).toEqual([]);

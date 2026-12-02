@@ -96,7 +96,7 @@ test("two concurrent calls whose cached access token passes the margin in run se
 
 test("a refresh during a dry run succeeds, and the command's plan still cannot POST", async () => {
   const { provider, run, tokens } = await setUp(30_000);
-  const dry = await run(["update", "--dry-run"]);
+  const dry = await run(["update", "--server", PROD, "--dry-run"]);
   expect(dry.exitCode).toBe(0);
   expect(provider.refreshes()).toHaveLength(1);
   expect(provider.apiCalls().map((each) => [each.method, each.bearer])).toEqual([
@@ -104,20 +104,20 @@ test("a refresh during a dry run succeeds, and the command's plan still cannot P
   ]);
   expect(await tokens()).toMatchObject({ accessToken: refreshedAccessOf(1) });
 
-  const posting = await run(["update", "--dry-run", "--post-in-plan"]);
+  const posting = await run(["update", "--server", PROD, "--dry-run", "--post-in-plan"]);
   expect(posting.error?.code).toBe("UNSAFE_METHOD_IN_PLAN");
   expect(provider.apiCalls().map((each) => each.method)).toEqual(["GET"]);
 });
 
 test("ctx.auth.token() in plan past the margin sends the token it has, since plan may only read; apply then refreshes it", async () => {
   const { provider, run } = await setUp(120_000);
-  const dry = await run(["update", "--dry-run", "--plan-wait-s", "90"]);
+  const dry = await run(["update", "--server", PROD, "--dry-run", "--plan-wait-s", "90"]);
   expect(dry.exitCode).toBe(0);
   expect(provider.refreshes()).toEqual([]);
   expect(provider.apiCalls().map((each) => each.bearer)).toEqual(["secret-access-old"]);
 
   const { provider: later, run: runLater } = await setUp(120_000);
-  const r = await runLater(["update", "--wait-s", "90"]);
+  const r = await runLater(["update", "--server", PROD, "--wait-s", "90"]);
   expect([r.exitCode, r.data]).toEqual([0, { ok: true }]);
   expect(later.refreshes()).toHaveLength(1);
   expect(later.apiCalls().map((each) => [each.method, each.bearer])).toEqual([
@@ -259,7 +259,7 @@ test("a short-lived token is refreshed again once half its lifetime has passed",
 
 test("a set that expires while plan waits, with no refresh token, fails AUTH_REQUIRED in token() and the dry run leaves tokens.json in place", async () => {
   const { provider, run, tokens, stored } = await setUp(120_000, { refreshToken: false });
-  const r = await run(["update", "--dry-run", "--plan-wait-s", "130"]);
+  const r = await run(["update", "--server", PROD, "--dry-run", "--plan-wait-s", "130"]);
   expect([r.exitCode, r.error?.code]).toEqual([5, "AUTH_REQUIRED"]);
   expect(r.error?.hint).toContain("Run: acme auth login");
   expect(await tokens()).toEqual(stored);

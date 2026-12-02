@@ -91,7 +91,10 @@ test("a command whose scope the sign-in was granted runs; one needing a scope it
     cli.run(argv, { env: { XDG_CONFIG_HOME: home }, fetch: provider.fetch, clock: time.clock });
 
   expect((await run(["read"])).data).toEqual({ ran: true });
-  for (const argv of [["change"], ["change", "--dry-run"]]) {
+  for (const argv of [
+    ["change", "--server", PROD],
+    ["change", "--server", PROD, "--dry-run"],
+  ]) {
     const r = await run(argv);
     expect(r.exitCode).toBe(5);
     expect(r.error).toMatchObject({
@@ -122,7 +125,7 @@ test("a refresh that narrows the scope makes the call fail SCOPE_NOT_GRANTED", a
   const { cli } = acmeWith();
   const run = (argv: readonly string[]) =>
     cli.run(argv, { env: { XDG_CONFIG_HOME: home }, fetch: provider.fetch, clock: time.clock });
-  const r = await run(["change"]);
+  const r = await run(["change", "--server", PROD]);
   expect(provider.refreshes()).toHaveLength(1);
   expect(r.error).toMatchObject({ code: "SCOPE_NOT_GRANTED", details: { missing: ["write"] } });
   expect((await run(["read"])).exitCode).toBe(0);
@@ -132,10 +135,13 @@ test("a token from the environment, and a stored set with no scope, run unchecke
   const { home, time, provider } = await setUp();
   const { cli } = acmeWith();
   const options = { fetch: provider.fetch, clock: time.clock };
-  expect((await cli.run(["change"], { ...options, env: { XDG_CONFIG_HOME: home } })).data).toEqual({
+  expect(
+    (await cli.run(["change", "--server", PROD], { ...options, env: { XDG_CONFIG_HOME: home } }))
+      .data,
+  ).toEqual({
     ran: true,
   });
-  const fromEnv = await cli.run(["change"], {
+  const fromEnv = await cli.run(["change", "--server", PROD], {
     ...options,
     env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "secret-env-token" },
   });
@@ -149,7 +155,7 @@ test("oauth's scopeHint writes the hint from the missing scope-tokens", async ()
     given.push(missing);
     return `Set ACME_ACCESS=write, then run acme auth login.`;
   });
-  const r = await cli.run(["change"], {
+  const r = await cli.run(["change", "--server", PROD], {
     env: { XDG_CONFIG_HOME: home },
     fetch: provider.fetch,
     clock: time.clock,

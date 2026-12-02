@@ -12,9 +12,14 @@ const ONLY_WITH_IDENTIFY: ReadonlySet<string> = new Set([
   "ACCOUNT_WITH_TOKEN",
 ]);
 
-const cliWith = (identify: OAuthOptions<z.ZodObject, unknown, unknown>["identify"]) => {
+const ONLY_WITH_A_VARIABLE: ReadonlySet<string> = new Set(["SERVER_REQUIRED", "SERVER_MISMATCH"]);
+
+const cliWith = (
+  identify: OAuthOptions<z.ZodObject, unknown, unknown>["identify"],
+  env: z.ZodObject = z.object({ ACME_SERVER: z.string().optional().describe("Unused") }),
+) => {
   const { login, logout, status, auth } = oauth({
-    env: z.object({}),
+    env,
     grant: () =>
       rfc8628({
         clientId: "acme-cli",
@@ -48,7 +53,7 @@ const DECLARERS = [
 ] as const;
 
 test.each(DECLARERS)(
-  "the kernel's contract gives %s with identify exactly the codes and Exit Classes it declares",
+  "the kernel's contract gives %s with identify and a server variable exactly the codes and Exit Classes it declares",
   async (declarer, name) => {
     const cli = cliWith(async () => ({ key: "k", label: "K" }));
     const command = cli.schema().commands.find((each) => each.command === name);
@@ -67,6 +72,20 @@ test.each(DECLARERS)(
 
     expect(codesOf(command?.errors)).toEqual(
       new Map([...contract].filter(([code]) => !ONLY_WITH_IDENTIFY.has(code))),
+    );
+  },
+);
+
+test.each(DECLARERS)(
+  "without a server variable, %s declares the contract's codes but those only a variable adds",
+  async (declarer, name) => {
+    const command = cliWith(async () => ({ key: "k", label: "K" }), z.object({}))
+      .schema()
+      .commands.find((each) => each.command === name);
+    const contract = (await contractCodes()).get(declarer) ?? new Map<string, number>();
+
+    expect(codesOf(command?.errors)).toEqual(
+      new Map([...contract].filter(([code]) => !ONLY_WITH_A_VARIABLE.has(code))),
     );
   },
 );

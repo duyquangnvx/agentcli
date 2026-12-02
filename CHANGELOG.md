@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** A CLI whose `oauth({ env })` declares a variable gives every command that uses `auth`, and `status`, a `--server` flag that restates the origin of the Server the environment picks, such as `--server https://id.staging.example.com`; the variables still pick it. A `write` or `destructive` command must name it, even with `tokenEnv` set, and fails `SERVER_REQUIRED` (exit 2) without it; a `--server` naming another origin fails `SERVER_MISMATCH` (exit 2). Both fail before `plan`, so a dry run reports them, with a message naming the picked Server's origin and a hint naming the variables that pick it. A read and `status` check `--server` when given; `login` and `logout` take none. Callers add `--server <origin>` to every write. A CLI whose `env` declares no variable is unchanged. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-servers) and [ADR 0040](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0040-a-write-names-its-server.md).
+
 ## v0.13.1 (2026-12-02)
 
 ### Changed

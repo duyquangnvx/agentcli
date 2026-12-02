@@ -144,6 +144,15 @@ export const { login, logout, status, auth } = oauth({
 
 Each server keeps its own sign-in, so `ACME_SERVER=staging acme auth login` leaves prod as it was. Set the variable for the whole session (`export ACME_SERVER=staging`) rather than per command: `login`'s `next` repeats the command line only, and run without the variable it acts on the default server instead, starting a new flow there when that server has none. `login`, `logout` and `status` act on the server the environment picks. In a command, `ctx.auth.env` holds the same values, so the command calls that server's API.
 
+A write names its Server, since a variable exported early in a session, the env file or a default can pick another than the one meant. When `env` declares a variable, every command that uses `auth`, and `status`, takes `--server`, the origin of the server the environment picks, such as `--server https://id.staging.example.com`. It only restates that server and never picks one: the variables still do. Origins compare as the URL parser normalizes them, so `https://ID.example.com/` restates `https://id.example.com`. Each check runs before `plan`, so a dry run fails the same way, and before the token is read.
+
+- A `write` or `destructive` command without `--server` fails `SERVER_REQUIRED` (exit 2). The message names the origin of the server the environment picks, and the hint names the variables that pick it; neither gives a command to re-run, so the caller checks the server is the one meant before naming it.
+- A `--server` that names another origin fails `SERVER_MISMATCH` (exit 2), with the same hint. To act on another server, set the variables to pick it, then name it.
+- A read and `status` may leave `--server` out, and check it when given. `login` and `logout` take none, as they change only the sign-in stored on the machine.
+- `--server` stays required with `tokenEnv` set: a token does not decide the server, and a prod token can be sent to staging.
+
+A CLI whose `env` declares no variable has one server and no `--server`. [ADR 0040](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0040-a-write-names-its-server.md) holds the reasoning.
+
 ## Several Accounts
 
 A CLI that acts as several Accounts of one server, such as one YouTube Channel each, gives `identify`. It says which Account an access token signs in as, with a `key` that names it and a `label` a person reads:
@@ -215,7 +224,7 @@ Put `uses: { auth }` on each command that calls the API. Then `ctx.auth.env` hol
 - **`token()`** returns an access token to send. A stored token is refreshed with its refresh token, under the store's lock, when it is within 60 s of expiry. A token that lives for less than 2 minutes is refreshed halfway through its life instead. During `plan`, which may only read, `token()` returns the stored token as it is.
 - **`rejected(token)`** returns the error to throw when the API answered 401 to that token. If a refresh then stores a fresh token, the error is `TOKEN_REJECTED` (exit 4, retryable), and re-running the same call works. Otherwise it is `AUTH_REQUIRED` (exit 5), with the hint to run `login`. A token from `tokenEnv` always gives `AUTH_REQUIRED`, with a hint to fix the variable.
 
-To call a JSON API with the token, pass `bearer(ctx.auth)` as the credentials of an [API Client](http.md#credentials), which maps 403 and the other statuses to Error Codes; otherwise handle them yourself with your own. `auth` adds `AUTH_REQUIRED`, `SCOPE_NOT_GRANTED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, and `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS`, `ACCOUNT_NOT_FOUND` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts). They are described in the [Contract](contract.md#error-codes).
+To call a JSON API with the token, pass `bearer(ctx.auth)` as the credentials of an [API Client](http.md#credentials), which maps 403 and the other statuses to Error Codes; otherwise handle them yourself with your own. `auth` adds `AUTH_REQUIRED`, `SCOPE_NOT_GRANTED`, `TOKEN_REJECTED`, `TOKEN_STORE_UNREADABLE`, `TOKEN_STORE_BUSY`, `TOKEN_STORE_UNAVAILABLE` and `AUTH_PROVIDER_INVALID` to every command that uses it, `ACCOUNT_REQUIRED`, `ACCOUNT_AMBIGUOUS`, `ACCOUNT_NOT_FOUND` and `ACCOUNT_WITH_TOKEN` with [`identify`](#several-accounts), and `SERVER_REQUIRED` and `SERVER_MISMATCH`, which `status` adds too, when `env` declares a variable ([Several servers](#several-servers)). They are described in the [Contract](contract.md#error-codes).
 
 ## The scope a command needs
 
