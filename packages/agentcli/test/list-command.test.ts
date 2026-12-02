@@ -27,6 +27,15 @@ test("--limit below 1 or not an integer is a usage error", async () => {
   }
 });
 
+test.each(["--limit", "--cursor"])("%s given twice fails as REPEATED_FLAG", async (flag) => {
+  const r = await cli.run(["items", flag, "3", flag, "4"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: `${flag} is given more than once for "x items".`,
+  });
+});
+
 test("--cursor reaches run, and is undefined without it", async () => {
   expect((await cli.run(["items", "--cursor", "abc"])).data).toEqual([{ limit: 5, cursor: "abc" }]);
   expect((await cli.run(["items"])).data).toEqual([{ limit: 5 }]);

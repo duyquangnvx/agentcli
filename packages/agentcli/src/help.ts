@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { exampleCall, severalValues, spelledFlag, usage } from "./command-line.ts";
+import { exampleCall, spelledFlag, usage } from "./command-line.ts";
 import {
   CONFIRM,
   type Compiled,
@@ -11,6 +11,7 @@ import {
   type GlobalName,
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
+import { severalValues } from "./field-words.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import type { Docs } from "./package.ts";

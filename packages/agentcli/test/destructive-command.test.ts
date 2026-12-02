@@ -38,6 +38,17 @@ test("a destructive command runs when --confirm repeats its Target", async () =>
   expect(saved).toEqual([1, 2]);
 });
 
+test("--confirm of a scalar Target given twice fails as REPEATED_FLAG, and nothing is removed", async () => {
+  const { cli, saved } = notes();
+  const r = await cli.run(["remove", "3", "--confirm", "2", "--confirm", "3"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--confirm is given more than once for "x remove".',
+  });
+  expect(saved).toEqual([1, 2, 3]);
+});
+
 test("--confirm 03 does not confirm 3, since an integer is written in decimal digits", async () => {
   const { cli, saved } = notes();
   const r = await cli.run(["remove", "3", "--confirm", "03"]);

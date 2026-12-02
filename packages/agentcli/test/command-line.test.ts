@@ -72,9 +72,53 @@ test("--flag=value sets a flag", async () => {
 });
 
 test("--no-<flag> sets a boolean false, and --flag=false does too", async () => {
-  expect(await data(["add", "A", "--urgent", "--no-urgent"])).toMatchObject({ urgent: false });
   expect(await data(["list", "--all=false"])).toEqual({ all: false });
   expect(await data(["list", "--no-all"])).toEqual({ all: false });
+});
+
+test("a scalar flag given twice fails exit 2 as REPEATED_FLAG, naming the flag, and runs nothing", async () => {
+  const r = await cli.run(["add", "--title", "A", "--title", "B"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.data).toBeUndefined();
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--title is given more than once for "todo add".',
+  });
+});
+
+test.each([
+  ["--urgent", "--no-urgent"],
+  ["--urgent", "--urgent"],
+  ["--urgent=false", "--urgent"],
+])("a switch given twice (%s %s) fails as REPEATED_FLAG", async (first, second) => {
+  const r = await cli.run(["add", "A", first, second]);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--urgent is given more than once for "todo add".',
+  });
+});
+
+test("an object flag given twice fails, and the hint says to put every field in one JSON object", async () => {
+  const r = await cli.run(["add", "A", "--meta", '{"a":1}', "--meta", '{"a":2}']);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: '--meta is given more than once for "todo add".',
+    hint: "Give --meta once, with every field in one JSON object.",
+  });
+});
+
+test.each([
+  [["list", "--json", "--json"], "--json"],
+  [["--json", "list", "--json"], "--json"],
+  [["list", "--fields", "all", "--fields", "all"], "--fields"],
+  [["list", "--input", "{}", "--input", "{}"], "--input"],
+])("a global flag given twice fails as REPEATED_FLAG (%j)", async (argv, flag) => {
+  const r = await cli.run(argv);
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "REPEATED_FLAG",
+    message: `${flag} is given more than once for "todo list".`,
+  });
 });
 
 test("--json before the command name is accepted", async () => {

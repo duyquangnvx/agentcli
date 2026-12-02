@@ -1,8 +1,8 @@
 ---
-status: accepted, amended by ADR 0036
+status: accepted, amended by ADR 0036 and ADR 0042
 ---
 
-Amended by [ADR 0036](0036-commas-split-array-positionals.md): an array positional splits on commas too; a scalar positional does not.
+Amended by [ADR 0036](0036-commas-split-array-positionals.md): an array positional splits on commas too; a scalar positional does not. Amended by [ADR 0042](0042-a-record-flag-takes-key-value-pairs.md): a record flag takes `key=value` pairs, never split on commas.
 
 # Commas split an array flag
 
