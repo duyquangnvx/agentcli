@@ -68,7 +68,7 @@ const ACME_REGISTRY = "https://npm.acme.dev/";
 
 test("CLI_TOO_OLD's hint passes a scoped package's publishConfig.registry for its scope", async () => {
   const packageDir = await packageNamed("@acme/tool", ACME_REGISTRY);
-  const tool = createCli({ name: "tool", packageDir, commands: { me } });
+  const tool = createCli({ name: "tool", packageFrom: packageDir, commands: { me } });
   const r = await tool.run(["me"], { fetch: refusing });
   expect(r.error?.hint).toBe(
     "Update tool to 2.0.0 or later, then re-run: `tool update` where it was installed with setup, or `npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest` with the same arguments.",
@@ -77,7 +77,12 @@ test("CLI_TOO_OLD's hint passes a scoped package's publishConfig.registry for it
 
 test("CLI_TOO_OLD's hint passes createCli's registry over publishConfig.registry", async () => {
   const packageDir = await packageNamed("@acme/tool", "https://git.acme.dev/npm/");
-  const tool = createCli({ name: "tool", packageDir, registry: ACME_REGISTRY, commands: { me } });
+  const tool = createCli({
+    name: "tool",
+    packageFrom: packageDir,
+    registry: ACME_REGISTRY,
+    commands: { me },
+  });
   const r = await tool.run(["me"], { fetch: refusing });
   expect(r.error?.hint).toContain(
     "`npx -y --@acme:registry=https://npm.acme.dev/ @acme/tool@latest`",
@@ -86,14 +91,14 @@ test("CLI_TOO_OLD's hint passes createCli's registry over publishConfig.registry
 
 test("CLI_TOO_OLD's hint passes an unscoped package's registry as --registry", async () => {
   const packageDir = await packageNamed("tool", ACME_REGISTRY);
-  const tool = createCli({ name: "tool", packageDir, commands: { me } });
+  const tool = createCli({ name: "tool", packageFrom: packageDir, commands: { me } });
   const r = await tool.run(["me"], { fetch: refusing });
   expect(r.error?.hint).toContain("`npx -y --registry=https://npm.acme.dev/ tool@latest`");
 });
 
 test("CLI_TOO_OLD's hint runs npx on the package the manifest names, not the CLI's name", async () => {
   const packageDir = await packageNamed("@acme/tool");
-  const tool = createCli({ name: "tool", packageDir, commands: { me } });
+  const tool = createCli({ name: "tool", packageFrom: packageDir, commands: { me } });
   const r = await tool.run(["me"], { fetch: refusing });
   expect(r.error?.hint).toBe(
     "Update tool to 2.0.0 or later, then re-run: `tool update` where it was installed with setup, or `npx -y @acme/tool@latest` with the same arguments.",

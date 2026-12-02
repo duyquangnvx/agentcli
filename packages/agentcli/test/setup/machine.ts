@@ -192,7 +192,8 @@ export const cliOf = (
   m: Machine,
   options: GlobalSetupOptions = {},
   packageDir: string = m.packageDir,
-): Cli => createCli({ name: "tool", packageDir, commands: { ...globalSetup(options) } });
+): Cli =>
+  createCli({ name: "tool", packageFrom: packageDir, commands: { ...globalSetup(options) } });
 
 export const runOn = (
   m: Machine,

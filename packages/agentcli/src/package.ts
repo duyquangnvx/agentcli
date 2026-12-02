@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, posix, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
@@ -195,12 +196,51 @@ function checkChangelog(
   return { path, issues: placementIssues("Changelog", declared, path, packageDir, files) };
 }
 
+type Start =
+  | { readonly kind: "path"; readonly path: string }
+  | { readonly kind: "invalid"; readonly issue: string };
+
+const notAPath = (from: string | URL, reason?: string): Start => ({
+  kind: "invalid",
+  issue: `packageFrom must be a file: URL or an absolute path, got "${String(from)}"${reason === undefined ? "" : ` (${reason})`}.`,
+});
+
+const isRootedWithDrive = (path: string): boolean =>
+  isAbsolute(path) && (process.platform !== "win32" || parse(path).root.length > 1);
+
+function absolutePathOf(from: string | URL): Start {
+  if (typeof from === "string" && isRootedWithDrive(from))
+    return { kind: "path", path: resolve(from) };
+  const url = from instanceof URL ? from : URL.parse(from);
+  if (url?.protocol !== "file:") return notAPath(from);
+  try {
+    return { kind: "path", path: fileURLToPath(url) };
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return notAPath(from, error.message);
+  }
+}
+
+function packageDirAbove(folder: string): string | null {
+  if (isFile(join(folder, "package.json"))) return folder;
+  const parent = dirname(folder);
+  return parent === folder ? null : packageDirAbove(parent);
+}
+
 export function readPackage(
   name: string,
-  givenDir: string,
+  from: string | URL,
   registry: string | undefined,
 ): CliPackage {
-  const packageDir = resolve(givenDir);
+  const start = absolutePathOf(from);
+  if (start.kind === "invalid") return { kind: "invalid", issues: [start.issue] };
+  const packageDir = packageDirAbove(start.path);
+  return packageDir === null
+    ? { kind: "invalid", issues: [`No package.json in ${start.path} or any folder above it.`] }
+    : readPackageAt(name, packageDir, registry);
+}
+
+function readPackageAt(name: string, packageDir: string, registry: string | undefined): CliPackage {
   const path = join(packageDir, "package.json");
   const file = parseFile(path);
   if (file.kind === "invalid") return { kind: "invalid", issues: [file.issue] };

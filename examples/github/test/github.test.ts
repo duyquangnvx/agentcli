@@ -1,5 +1,3 @@
-import { fileURLToPath } from "node:url";
-
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import { expect, test } from "vitest";
 import { z } from "zod";
@@ -37,7 +35,7 @@ const show = defineCommand({
 
 const cli = createCli({
   name: "gh-test",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { comment, show },
 });
 

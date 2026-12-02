@@ -38,7 +38,7 @@ import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import { guardOutput } from "./stdio.ts";
 import { commandIssues } from "./validate.ts";
 
-/** A CLI's version, given as is, or read from the `package.json` in `packageDir` with its docs folder. */
+/** A CLI's version, given as is, or read with its docs folder from the nearest `package.json` above `packageFrom`, usually `import.meta.url`. */
 export type CliConfig = {
   readonly name: string;
   /** One line on what the CLI is for, after its name and version in root help and in `--schema`. */
@@ -47,8 +47,8 @@ export type CliConfig = {
   readonly commands: CommandTree;
   readonly onRunEnd?: OnRunEnd;
 } & (
-  | { readonly version: string; readonly packageDir?: never }
-  | { readonly packageDir: string; readonly version?: never }
+  | { readonly version: string; readonly packageFrom?: never }
+  | { readonly packageFrom: string | URL; readonly version?: never }
 );
 
 export interface RunOptions {
@@ -121,7 +121,7 @@ type Ended = Omit<RunResult, "stdout" | "stderr">;
 
 /** A CLI given a `version` has no package to read. */
 function knownPackage(config: CliConfig): CliPackage {
-  if (config.packageDir === undefined) {
+  if (config.packageFrom === undefined) {
     const info = {
       name: config.name,
       version: config.version,
@@ -133,7 +133,7 @@ function knownPackage(config: CliConfig): CliPackage {
     };
     return { kind: "read", info, docs: null };
   }
-  return readPackage(config.name, config.packageDir, config.registry);
+  return readPackage(config.name, config.packageFrom, config.registry);
 }
 
 const issueSection = (title: string, issues: readonly string[]): string[] =>

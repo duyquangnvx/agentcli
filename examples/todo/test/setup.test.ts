@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { replace } from "@duyquangnvx/agentcli";
 import {
@@ -15,7 +14,8 @@ import { expect, test } from "vitest";
 import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli } from "../src/cli.ts";
 
-const packageDir = fileURLToPath(new URL("..", import.meta.url));
+const { packageDir } = cli.info;
+if (packageDir === null) throw new Error("The example CLI must be created with packageFrom.");
 const LATEST = "0.2.0";
 
 const fakeNpm = (prefix: string): NpmRun => {
@@ -60,7 +60,7 @@ test("setup --dry-run plans the global install of todo and its Skill, changing n
 });
 
 test("the declared Skills have no issues", () => {
-  expect(skillIssues(packageDir)).toEqual([]);
+  expect(skillIssues(cli)).toEqual([]);
 });
 
 test("the README holds the Setup Line", async () => {

@@ -13,7 +13,6 @@ related: [define-command, contract, test-a-cli]
 
 ```ts
 // cli.ts
-import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
 import { add, list, remove } from "./commands.ts";
 import { deploy, status } from "./deploy.ts";
@@ -21,7 +20,7 @@ import { deploy, status } from "./deploy.ts";
 export const cli = createCli({
   name: "acme",
   description: "Manage Acme notes and deploys.",
-  packageDir: fileURLToPath(new URL(".", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { add, list, remove, deploy: { start: deploy, status } },
 });
 ```
@@ -42,9 +41,9 @@ await cli.main();
 - **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
 - **`onRunEnd`**: optional. Called once at the end of every run; see [Recording runs](#recording-runs).
 - **`registry`**: optional. The registry the CLI installs from, when it differs from `publishConfig.registry`, such as a mirror. Commands read it as `ctx.cli.registry`, which falls back to `publishConfig.registry`, then to `null` for the registry npm is configured with. [`setup` and `update`](setup.md) install from it, and the [`CLI_TOO_OLD`](define-command.md#ctxfetch) hint passes it to `npx`.
-- **`version`** or **`packageDir`**, exactly one of the two:
+- **`version`** or **`packageFrom`**, exactly one of the two:
   - `version: "1.2.0"` sets the version directly.
-  - `packageDir: <absolute folder>` reads `version` from that folder's `package.json`, along with `publishConfig.registry` and the docs folder and changelog it declares. A CLI that uses [`/setup`](setup.md) needs `packageDir`. The usual value is `fileURLToPath(new URL(".", import.meta.url))` in a file at the package root.
+  - `packageFrom: import.meta.url` reads `version` from the nearest `package.json` at or above that file, as Node finds a module's package, along with `publishConfig.registry` and the docs folder and changelog it declares. The same line works wherever the file sits, in source or in a bundle. It also takes an absolute path to a file or folder, as a test does for a scratch package; a relative path or a URL other than `file:` is an issue. A CLI that uses [`/setup`](setup.md) needs `packageFrom`.
 
 `createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`.
 

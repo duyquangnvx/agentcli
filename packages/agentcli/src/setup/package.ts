@@ -74,7 +74,7 @@ export const packageOf = (name: string, version: string, registry: string | null
 export function runningDir({ name, packageDir }: CliInfo, reader: string): string {
   if (packageDir === null) {
     throw new Error(
-      `${reader} reads the CLI's package: create "${name}" with createCli's packageDir option.`,
+      `${reader} reads the CLI's package: create "${name}" with createCli's packageFrom option.`,
     );
   }
   return packageDir;

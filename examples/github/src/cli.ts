@@ -1,5 +1,3 @@
-import { fileURLToPath } from "node:url";
-
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
 
@@ -13,7 +11,7 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "gh-agent",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: {
     auth: { login, logout, status },
     api: { get: apiGet, post, patch, put, delete: remove },

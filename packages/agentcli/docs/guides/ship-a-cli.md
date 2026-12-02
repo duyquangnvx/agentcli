@@ -33,7 +33,6 @@ notes/
 
 ```ts
 // src/cli.ts
-import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { add, list } from "./commands.ts";
@@ -42,7 +41,7 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "notes",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { add, list, setup, update },
 });
 ```
@@ -56,7 +55,7 @@ import { cli } from "./cli.ts";
 await cli.main();
 ```
 
-`packageDir` is the package root. From `src/cli.ts`, and from the bundled `dist/notes.mjs`, that is one folder up. `createCli` reads `version`, `agentcli.docs` and `agentcli.changelog` from the `package.json` there.
+`createCli` finds the package from `packageFrom`, the nearest `package.json` above `src/cli.ts` or, once bundled, above `dist/notes.mjs`, and reads `version`, `agentcli.docs` and `agentcli.changelog` from it.
 
 ## Build
 
@@ -142,16 +141,13 @@ npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `file
 ```ts
 // test/ship.test.ts
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { setupLineOf, skillHeaderOf, skillIssues } from "@duyquangnvx/agentcli/setup";
 import { expect, test } from "vitest";
 
 import { cli } from "../src/cli.ts";
 
-const packageDir = fileURLToPath(new URL("..", import.meta.url));
-
 test("the declared Skill can be installed", () => {
-  expect(skillIssues(packageDir)).toEqual([]);
+  expect(skillIssues(cli)).toEqual([]);
 });
 
 test("the README gives the Setup Line", async () => {

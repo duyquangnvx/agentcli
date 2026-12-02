@@ -85,7 +85,7 @@ test("createCli's registry makes update install from that registry instead of pu
   const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
   const cli = createCli({
     name: "tool",
-    packageDir: m.packageDir,
+    packageFrom: m.packageDir,
     registry: "https://npm.acme.dev/",
     commands: { ...globalSetup() },
   });

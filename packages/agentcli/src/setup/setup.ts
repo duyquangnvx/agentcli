@@ -15,7 +15,7 @@ import {
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { once } from "./once.ts";
 import { packageOf, readInstalled, runningDir, runningPackage, setupLineFor } from "./package.ts";
-import { installedSkills, skillIssues } from "./skill-issues.ts";
+import { installedSkills, skillIssuesAt } from "./skill-issues.ts";
 import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
 import { compareVersions, parseVersion } from "./version.ts";
 import { presentAt } from "./what-is-at.ts";
@@ -63,7 +63,7 @@ const registrySkills = async (calls: PackageNpm, name: string, version: string) 
 
 const assertRunningSkills = (cli: CliInfo): void => {
   const packageDir = runningDir(cli, READER);
-  const issues = skillIssues(packageDir);
+  const issues = skillIssuesAt(packageDir);
   if (issues.length > 0) throw skillInvalid(issues, `This CLI's ${packageDir}`);
 };
 

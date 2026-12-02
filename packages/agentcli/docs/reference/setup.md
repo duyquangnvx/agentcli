@@ -13,7 +13,6 @@ related: [ship-a-cli, create-cli, contract]
 
 ```ts
 // src/cli.ts, bundled into dist/notes.mjs
-import { fileURLToPath } from "node:url";
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
 import { add, list } from "./commands.ts";
@@ -22,12 +21,12 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "notes",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { add, list, setup, update },
 });
 ```
 
-`createCli` must get `packageDir`, because both commands read the running package's `package.json`. With `version` instead, they fail as `INTERNAL` with a message saying so.
+`createCli` must get `packageFrom`, because both commands read the running package's `package.json`. With `version` instead, they fail as `INTERNAL` with a message saying so.
 
 ## What package.json declares
 
@@ -100,7 +99,7 @@ A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>
 
 - **`setupLineOf(cli)`** returns the Setup Line for the `Cli` that `createCli` returned, such as `npx -y notes@latest setup`, with the registry `cli.info.registry` names. Test that your README shows it.
 - **`skillHeaderOf(cli, { start? })`** returns the [Skill Header](#skillheaderof) as `{ frontmatter, body }`.
-- **`skillIssues(packageDir)`** returns what is wrong with the Skills the package declares, as one sentence each. It is empty when nothing is wrong, and `setup` refuses to run otherwise. Assert it is empty in a test.
+- **`skillIssues(cli)`** returns what is wrong with the Skills the `Cli`'s package declares, as one sentence each. It is empty when nothing is wrong, and `setup` refuses to run otherwise. Assert it is empty in a test.
 - **`declaredSkillIssues(paths)`** and **`skillFileProblem(skill, kind)`** are the parts of `skillIssues` that need no filesystem, for tools that read a git tree.
 - **`npm`** is the Resource that runs npm. In tests, `replace(npm, fakeRun)`, where `fakeRun(args)` resolves to `{ code, stdout, stderr }`.
 
@@ -117,6 +116,6 @@ Options:
 
 The header calls the bin named after the CLI, `createCli`'s `name`, which `package.json` `bin` must declare; a `bin` given as a path is named after the package, without its scope. A package with several bins has one `createCli` per bin, and one header each. The Setup Line installs from the registry `cli.info.registry` names, as `setup` does.
 
-It throws on a CLI created with `version` instead of `packageDir`, a package with no `bin` or none named after the CLI, or no `agentcli.docs`. `setup` installs a Skill whether or not it holds the header, so paste it into `SKILL.md` and assert it in a test, as [Ship a CLI](../guides/ship-a-cli.md#test-it-before-publishing) shows.
+It throws on a CLI created with `version` instead of `packageFrom`, a package with no `bin` or none named after the CLI, or no `agentcli.docs`. `setup` installs a Skill whether or not it holds the header, so paste it into `SKILL.md` and assert it in a test, as [Ship a CLI](../guides/ship-a-cli.md#test-it-before-publishing) shows.
 
 The Error Codes of `setup` and `update` are in the [Contract](contract.md#error-codes).

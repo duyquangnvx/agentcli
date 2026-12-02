@@ -1,5 +1,3 @@
-import { fileURLToPath } from "node:url";
-
 import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup } from "@duyquangnvx/agentcli/setup";
 
@@ -13,6 +11,6 @@ const { setup, update } = globalSetup();
 
 export const cli = createCli({
   name: "todo",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { add, list, show, done, remove, setup, update },
 });

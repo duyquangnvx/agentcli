@@ -45,7 +45,7 @@ const realMachine = async (prefixName = "prefix", skills?: readonly string[]) =>
   const packageDir = join(root, "running");
   await writePackage(packageDir, { name: SCOPED.name, version: "1.0.0", registry: registry.url });
   vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
-  const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+  const cli = createCli({ name: "tool", packageFrom: packageDir, commands: { ...globalSetup() } });
   const env = scratchEnv(root);
   const run = (argv: readonly string[]): Promise<RunResult> => cli.run(argv, { env });
   const dryRun = (): Promise<RunResult> => run(["setup", "--dry-run"]);
@@ -109,7 +109,7 @@ test(
     await writePackage(m.globalDir, { name: SCOPED.name, version: "1.0.0", registry: m.registry });
     const cli = createCli({
       name: "tool",
-      packageDir: m.globalDir,
+      packageFrom: m.globalDir,
       commands: { ...globalSetup() },
     });
     const r = await cli.run(["update", "--dry-run"], { env: m.env });
@@ -230,7 +230,11 @@ test(
     });
     vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
     vi.stubEnv("npm_config_loglevel", "silent");
-    const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+    const cli = createCli({
+      name: "tool",
+      packageFrom: packageDir,
+      commands: { ...globalSetup() },
+    });
     const r = await cli.run(["setup", "--dry-run"], { env: scratchEnv(root) });
     expect(r.error).toMatchObject({
       code: "PACKAGE_NOT_FOUND",
@@ -301,7 +305,11 @@ test(
       await mkdir(projectDir);
       await writeFile(join(projectDir, "package.json"), JSON.stringify({ name: "project" }));
       await writeFile(join(projectDir, ".npmrc"), `registry=${project.url}\n`);
-      const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+      const cli = createCli({
+        name: "tool",
+        packageFrom: packageDir,
+        commands: { ...globalSetup() },
+      });
 
       const r = await runIn(projectDir, () =>
         cli.run(["setup", "--dry-run"], { env: scratchEnv(root) }),

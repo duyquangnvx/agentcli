@@ -96,7 +96,7 @@ export const deniedSync = <T>(path: string, step: () => T): T => {
 
 export const skillInvalid = (issues: readonly string[], where: string): CliError =>
   new CliError("SKILL_INVALID", `${where} declares Skills that cannot install.`, {
-    hint: "The package author must fix the issues in details.issues, which skillIssues(packageDir) reports, and publish again.",
+    hint: "The package author must fix the issues in details.issues, which skillIssues(cli) reports, and publish again.",
     details: { issues },
   });
 
