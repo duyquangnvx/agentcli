@@ -23,27 +23,31 @@ const textOf = (bytes: Buffer): string | null => {
   }
 };
 
-const nameInYaml = async (yaml: string): Promise<string | null> => {
-  const { isMap, isScalar, parseDocument, YAMLError } = await import("yaml");
-  const isStringKey = (node: unknown): node is Scalar<string> =>
-    isScalar(node) && node.tag === undefined && typeof node.value === "string";
-  const resolves = (document: Document): boolean => {
-    try {
-      document.toJS();
-      return true;
-    } catch (error) {
-      if (error instanceof ReferenceError || error instanceof YAMLError) return false;
-      throw error;
-    }
-  };
-  const document = parseDocument(yaml);
+type Yaml = typeof import("yaml");
+
+const isStringKey = (yaml: Yaml, node: unknown): node is Scalar<string> =>
+  yaml.isScalar(node) && node.tag === undefined && typeof node.value === "string";
+
+const resolves = (yaml: Yaml, document: Document): boolean => {
+  try {
+    document.toJS();
+    return true;
+  } catch (error) {
+    if (error instanceof ReferenceError || error instanceof yaml.YAMLError) return false;
+    throw error;
+  }
+};
+
+const nameInYaml = async (source: string): Promise<string | null> => {
+  const yaml = await import("yaml");
+  const document = yaml.parseDocument(source);
   if (document.errors.length > 0 || document.warnings.length > 0) return null;
-  if (!resolves(document)) return null;
+  if (!resolves(yaml, document)) return null;
   const top = document.contents;
-  if (!isMap(top) || !top.items.every(({ key }) => isStringKey(key))) return null;
-  const names = top.items.filter(({ key }) => isStringKey(key) && key.value === NAME_KEY);
+  if (!yaml.isMap(top) || !top.items.every(({ key }) => isStringKey(yaml, key))) return null;
+  const names = top.items.filter(({ key }) => isStringKey(yaml, key) && key.value === NAME_KEY);
   const value = names.length === 1 ? names[0]?.value : undefined;
-  return isScalar(value) && typeof value.value === "string" ? value.value : null;
+  return yaml.isScalar(value) && typeof value.value === "string" ? value.value : null;
 };
 
 const frontmatterNameOf = async (bytes: Buffer): Promise<string | null> => {
