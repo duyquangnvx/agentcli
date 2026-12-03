@@ -26,6 +26,8 @@ const EVAL_RUNS = [
   "packages/eval/test/worktrees.test.ts",
   "packages/eval/test/suite.test.ts",
 ];
+const PROPERTY_SUITES = ["**/*.property.test.ts"];
+const ABOVE_PROPERTY_TIME_LIMIT_MS = 30_000;
 const UNIT_GROUP = 0;
 const SPAWNED_GROUP = 1;
 const EVAL_RUNS_GROUP = 2;
@@ -42,7 +44,17 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          exclude: [...EXCLUDED, ...SPAWNED_SUITES, ...EVAL_RUNS],
+          exclude: [...EXCLUDED, ...SPAWNED_SUITES, ...EVAL_RUNS, ...PROPERTY_SUITES],
+          sequence: { groupOrder: UNIT_GROUP },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "property",
+          include: PROPERTY_SUITES,
+          setupFiles: ["scripts/property-time-limit.ts"],
+          testTimeout: ABOVE_PROPERTY_TIME_LIMIT_MS,
           sequence: { groupOrder: UNIT_GROUP },
         },
       },
