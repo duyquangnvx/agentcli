@@ -223,3 +223,45 @@ test("requiredOn takes only the resource's own input fields, each with effects",
     create: () => null,
   });
 });
+
+const adding = {
+  description: "Add.",
+  input: z.object({ name: z.string().optional().describe("Name") }),
+  output: z.object({}),
+  effect: "write",
+  uses: { tenant: requiredTenant },
+  plan: () => ({}),
+  apply: () => ({}),
+} as const;
+
+const addWith = (examples: readonly { readonly input: { readonly tenant?: string } }[]) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: { add: defineCommand({ ...adding, examples }) },
+  });
+
+test("an example names a resource's input field, and help and --schema print it", async () => {
+  const cli = addWith([{ input: { tenant: "acme" } }]);
+  expect((await cli.run(["add", "--help"])).stdout).toContain("x add --tenant acme");
+  expect((await cli.run(["add", "--schema"])).data).toMatchObject({
+    examples: [{ line: "x add --tenant acme" }],
+  });
+});
+
+test("an example's input is checked at compile time against the command's and its resources' fields", () => {
+  defineCommand({ ...adding, examples: [{ input: { name: "a", tenant: "acme" } }] });
+  defineCommand({ ...adding, input: z.object({}), examples: [{ input: { tenant: "acme" } }] });
+  // @ts-expect-error not a field of a command with no fields of its own, or of its resources
+  defineCommand({ ...adding, input: z.object({}), examples: [{ input: { tenat: "acme" } }] });
+  // @ts-expect-error not a field of the command or its resources
+  defineCommand({ ...adding, examples: [{ input: { tenat: "acme" } }] });
+  // @ts-expect-error a resource's field of the wrong type
+  defineCommand({ ...adding, examples: [{ input: { tenant: 7 } }] });
+});
+
+test("an example that leaves out a field its command's effect requires is a createCli issue", () => {
+  expect(() => addWith([{ input: { tenant: "acme" } }, { input: {} }])).toThrow(
+    "add: Example 2 leaves out --tenant, which a write command requires.",
+  );
+});

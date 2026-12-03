@@ -47,10 +47,18 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   commandLine<C extends Command>(command: C, input: CommandLineInput<C>): string;
 }
 
-export interface Example<I extends z.ZodObject> {
+type WithoutEmptyIndex<T> = {
+  [K in keyof T as string extends K ? (T[K] extends never ? never : K) : K]: T[K];
+};
+
+type ExampleInput<I extends z.ZodObject, N> = [keyof N] extends [never]
+  ? z.input<I>
+  : WithoutEmptyIndex<z.input<I>> & N;
+
+export interface Example<I extends z.ZodObject, N = unknown> {
   readonly description?: string;
-  /** Type-checked against the input schema and rendered as a Command Line. */
-  readonly input: z.input<I>;
+  /** Type-checked against the input schema and `N`, the used resources' input, and rendered as a Command Line. */
+  readonly input: ExampleInput<I, N>;
 }
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;
@@ -183,7 +191,7 @@ interface BaseDef<
   /** The resources the command needs, each put on its ctx under its key. */
   readonly uses?: U & NotReserved<U>;
   readonly requires?: readonly Requirement[];
-  readonly examples?: readonly Example<X>[];
+  readonly examples?: readonly Example<X, InputOfUses<U>>[];
   /** Text shown to a person on a TTY. Piped output is always JSON. */
   render?(data: z.output<O>): string;
 }

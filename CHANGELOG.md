@@ -4,6 +4,18 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `oauth({ grantEnv })` declares the variables signing in reads that do not pick the Server, such as a hostname sent to the provider; `grant` and `identify` get them beside `env`'s, and `serverName` does not. `env` holds only the Server Variables, so `SERVER_REQUIRED` and `SERVER_MISMATCH` name only those in their hint, and a CLI with one Server whose only variables are `grantEnv`'s declares no `--server`. A CLI that put such a variable in `env` moves it to `grantEnv`. A variable in both fails `oauth()`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#options) and [ADR 0045](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0045-oauth-env-holds-only-the-server-variables.md).
+
+### Changed
+
+- **Breaking:** A command's `examples` can name the input fields of the Resources it uses, such as `--server` and `--account` from `auth`, which failed to type-check, and help and `--schema` print them. An example that leaves out a field its command's effect requires, such as `--server` on a `write`, is a `createCli` issue, so help no longer offers a call that fails `SERVER_REQUIRED`. On a CLI whose `oauth({ env })` declares a variable, each example of a `write` or `destructive` command that uses `auth` adds `server` to its `input`, and with `identify`, `account`; otherwise `createCli` throws naming the example. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md).
+
+### Fixed
+
+- `--server`'s help no longer offers `prod` as a name, which `--server prod` fails `SERVER_MISMATCH` on a CLI whose `serverName` gives other names; it says the status command prints the name as `serverName`. The `serverName` output field's description drops `prod` too.
+
 ## v0.14.0 (2026-12-03)
 
 ### Changed

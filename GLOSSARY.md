@@ -109,8 +109,12 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Server**:
-The sign-in server one call acts on, such as a service's prod or staging, named by its origin and picked by the CLI's variables. A command that changes data on a Server names that Server as its Target.
+The sign-in server one call acts on, such as a service's prod or staging, named by its origin and picked by the CLI's Server Variables. A command that changes data on a Server names that Server as its Target.
 _Avoid_: environment, stage, profile, deployment
+
+**Server Variable**:
+A variable of the CLI that picks the Server one call acts on, such as `ACME_SERVER` or a URL. A variable that only shapes signing in, such as a hostname sent to the provider, is not one.
+_Avoid_: server env, config variable
 
 **Token Set**:
 What signing in leaves on the machine for one CLI, one Server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry, the scope it was granted, and the refresh token that gets a new one without signing in again. Its scope is the OAuth scope the provider granted, not a Target.

@@ -95,7 +95,7 @@ export const whereFields = (
     .string()
     .optional()
     .describe(
-      "What the CLI calls the server, such as prod, which --server matches too; absent when the CLI gives no name",
+      "What the CLI calls the server, which --server matches too; absent when the CLI gives no name",
     ),
 });
 

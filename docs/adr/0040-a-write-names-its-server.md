@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0045
 ---
+
+Amended by [ADR 0045](0045-oauth-env-holds-only-the-server-variables.md): `env` holds only the Server Variables; a variable signing in reads that does not pick the Server goes in `grantEnv`, which the hint does not name and which declares no `--server`.
 
 # A write names its Server with `--server`, which checks and never picks
 
