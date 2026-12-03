@@ -18,7 +18,9 @@ const serverFlagOf = (what: string) =>
   });
 
 const ByOrigin = serverFlagOf("The origin, such as https://id.example.com,");
-const ByName = serverFlagOf("The name, such as prod, or the origin");
+const ByName = serverFlagOf(
+  "The name, which the status command prints as serverName, or the origin",
+);
 
 const originOf = (url: string): string | undefined =>
   URL.canParse(url) ? new URL(url).origin : undefined;

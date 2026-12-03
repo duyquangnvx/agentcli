@@ -93,3 +93,13 @@ test("SERVER_REQUIRED and SERVER_MISMATCH name the picked Server by name and ori
     `--server names prod, but the environment picks staging (${STAGING}).`,
   );
 });
+
+test("help names no example Server name, pointing to serverName as status prints it", async () => {
+  const help = (await named.run(["change", "--help"])).stdout;
+  expect(help).toMatch(
+    /--server <string> +The name, which the status command prints as serverName, or the origin/,
+  );
+  expect(help).not.toContain("such as prod");
+  const status = await named.run(["auth", "status", "--schema"]);
+  expect(JSON.stringify(status.data)).not.toContain("such as prod");
+});
