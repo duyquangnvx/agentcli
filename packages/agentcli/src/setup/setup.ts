@@ -1,13 +1,21 @@
 import { stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 
 import { z } from "zod";
 
-import { type CliInfo, type Command, ConfigDirEnv, defineCommand } from "../index.ts";
-import { messageOf } from "../internal/message.ts";
 import {
+  type CliInfo,
+  type Command,
+  ConfigDirEnv,
+  defineCommand,
+  defineResource,
+} from "../index.ts";
+import { messageOf } from "../internal/message.ts";
+import { SURROUNDINGS } from "../internal/surroundings.ts";
+import {
+  foundEntry,
   UPDATE_CHECK,
+  UpdateCheckFound,
   type UpdateCheckMarked,
   updateCachePath,
   writeUpdateCache,
@@ -35,12 +43,6 @@ const SetupEnv = ConfigDirEnv.extend({
     .optional()
     .describe(
       "Claude Code's config folder, an absolute path, whose skills folder links each Skill (default: ~/.claude)",
-    ),
-  XDG_CACHE_HOME: z
-    .string()
-    .optional()
-    .describe(
-      "Where the CLI's cache folder is, which keeps the latest version for --version (default: ~/.cache)",
     ),
 });
 
@@ -203,18 +205,10 @@ const runningOrRegistrySkills =
       : await registrySkills(calls, target.package, target.latest),
   });
 
-const Found = z.object({
-  latest: z
-    .string()
-    .nullable()
-    .describe("The registry's latest version; null when not a global install"),
-  global: z.boolean().describe("Whether the running CLI is npm's global install"),
-});
-
 const updateCheckCommand = defineCommand({
   description: "Find the registry's latest version for --version, as an Update Check.",
   input: z.object({}),
-  output: Found,
+  output: UpdateCheckFound,
   uses: { npm },
   run: async (_input, ctx) => {
     const pkg = runningPackage(ctx.cli, READER);
@@ -227,27 +221,20 @@ const updateCheckCommand = defineCommand({
   },
 });
 
-interface FoundLatest {
-  readonly cli: CliInfo;
-  readonly env: z.infer<typeof SetupEnv>;
-  readonly now: number;
-  readonly log: (message: string) => void;
-}
-
-const recordLatest = (latest: string, { cli, env, now, log }: FoundLatest): void => {
-  const path = updateCachePath(cli.name, env, env.HOME || homedir());
-  if (path === undefined) return;
-  try {
-    writeUpdateCache(path, {
-      checkedAt: new Date(now).toISOString(),
-      latest,
-      global: true,
-      error: null,
-    });
-  } catch (error) {
-    log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
-  }
-};
+const updateCache = defineResource({
+  create: (ctx) => ({
+    recordLatest: (latest: string): void => {
+      const { env, fallbackHome } = ctx[SURROUNDINGS];
+      const path = updateCachePath(ctx.cli.name, env, fallbackHome);
+      if (path === undefined) return;
+      try {
+        writeUpdateCache(path, foundEntry(ctx.clock.now(), { latest, global: true }));
+      } catch (error) {
+        ctx.log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
+      }
+    },
+  }),
+});
 
 export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMarked<Command> {
   const update = defineCommand({
@@ -257,7 +244,7 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
     output: Updated,
     env: SetupEnv,
     errors: { ...SETUP_ERRORS, ...UPDATE_ONLY_ERRORS },
-    uses: { npm },
+    uses: { npm, updateCache },
     plan: async (_input, ctx) => {
       const pkg = runningPackage(ctx.cli, READER);
       const running = parseVersion(pkg.version);
@@ -268,7 +255,6 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }
       const latest = await calls.latestVersion();
-      recordLatest(latest, { cli: ctx.cli, env: ctx.env, now: ctx.clock.now(), log: ctx.log });
       const upToDate = compareVersions(running, parseVersion(latest)) >= 0;
       const target = {
         package: pkg.name,
@@ -281,6 +267,7 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
       const { skills } = await skillSync(ctx.cli, ctx.env, links, versionChanged(target)).preview(
         runningOrRegistrySkills(target, packageDir, calls),
       );
+      ctx.updateCache.recordLatest(latest);
       return { ...target, skills, changelog: null };
     },
     apply: async (plan, ctx) => {

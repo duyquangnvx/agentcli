@@ -10,4 +10,5 @@ export interface CallSurroundings {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly isTTY: boolean;
   readonly relaunch: Relaunch | undefined;
+  readonly fallbackHome: string | undefined;
 }

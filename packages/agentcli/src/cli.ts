@@ -260,7 +260,9 @@ export function createCli(config: CliConfig): Cli {
       cli,
       commands: checkTree,
       compiledAt: (path) =>
-        compiled.commands.find((each) => each.path.join(" ") === path.join(" ")),
+        path.length === 1 && path[0] === UPDATE_CHECK_PATH
+          ? compiled.of(checkSite.check)
+          : undefined,
       compiledOf: (definition) => compiled.of(definition),
       groupReply: () => ({ outcome: { kind: "help", text: "" } }),
       commandReply: () => undefined,
@@ -277,7 +279,13 @@ export function createCli(config: CliConfig): Cli {
         const { outcome } = await call(argv, checkCatalog, {
           ...host,
           signal,
-          surroundings: { argv, env: host.env, isTTY: false, relaunch: undefined },
+          surroundings: {
+            argv,
+            env: host.env,
+            isTTY: false,
+            relaunch: undefined,
+            fallbackHome: host.home,
+          },
           log: ignore,
           fetch: host.sendWith(ignore),
           deadline: watchDeadline(signal, host.waitClock),
@@ -288,7 +296,7 @@ export function createCli(config: CliConfig): Cli {
   }
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
-    if (site && isUpdateCheckCall(argv, host.env)) {
+    if (site && cli.packageDir !== null && isUpdateCheckCall(argv, host.env)) {
       await checkForUpdate(site, host);
       return { exitCode: 0 };
     }
@@ -304,7 +312,13 @@ export function createCli(config: CliConfig): Cli {
     const deadline = watchDeadline(host.signal, host.waitClock);
     const { outcome, path, command, render, wayBack, dryRun } = await call(argv, catalog, {
       ...host,
-      surroundings: { argv, env: host.env, isTTY: host.isTTY, relaunch: host.relaunch },
+      surroundings: {
+        argv,
+        env: host.env,
+        isTTY: host.isTTY,
+        relaunch: host.relaunch,
+        fallbackHome: host.home,
+      },
       log,
       fetch: host.sendWith(log),
       deadline,

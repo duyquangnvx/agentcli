@@ -5,11 +5,14 @@ import type { EnvSource } from "./config-dir.ts";
 import { messageOf } from "./internal/message.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import {
+  failedEntry,
+  foundEntry,
   isStale,
   readUpdateCache,
   UPDATE_CHECK,
   UPDATE_CHECK_VARIABLE,
   type UpdateCheckEntry,
+  UpdateCheckFound,
   type UpdateCheckMarked,
   updateCachePath,
   writeUpdateCache,
@@ -27,8 +30,11 @@ export interface UpdateCheckSite {
   readonly check: Command;
 }
 
-const isMarked = (command: Command): command is Command & UpdateCheckMarked<Command> =>
-  UPDATE_CHECK in command;
+const isMarked = (command: Command): command is Command & UpdateCheckMarked<Command> => {
+  if (!(UPDATE_CHECK in command)) return false;
+  const check: unknown = command[UPDATE_CHECK];
+  return typeof check === "object" && check !== null && "kind" in check && check.kind === "command";
+};
 
 export function updateCheckIn(
   tree: CommandTree,
@@ -58,7 +64,7 @@ interface UpdateCheckPlace {
   readonly home: string | undefined;
 }
 
-const switchedOn = (value: string | undefined): boolean => value !== undefined && value !== "";
+const isSet = (value: string | undefined): boolean => value !== undefined && value !== "";
 
 function cacheOf(
   cli: CliInfo,
@@ -66,7 +72,7 @@ function cacheOf(
   { env, home }: UpdateCheckPlace,
 ): string | undefined {
   if (site === undefined || cli.packageDir === null) return undefined;
-  if (switchedOn(env.CI) || switchedOn(env.NO_UPDATE_NOTIFIER)) return undefined;
+  if (isSet(env.CI) || isSet(env.NO_UPDATE_NOTIFIER)) return undefined;
   return updateCachePath(cli.name, env, home);
 }
 
@@ -110,38 +116,19 @@ function startInBackground(
     env: { ...env, [UPDATE_CHECK_VARIABLE]: "1" },
   });
   child.on("error", (error) => {
-    writeUpdateCache(path, failedEntry(previous, now, `Could not start: ${error.message}`));
+    const why = `Could not start the Update Check: ${error.message}`;
+    try {
+      writeUpdateCache(path, failedEntry(now, previous, why));
+    } catch (unwritten) {
+      process.emitWarning(`${why}; nor record that in ${path}: ${messageOf(unwritten)}`);
+    }
   });
   child.unref();
 }
 
 /** Whether this call is the background Update Check `--version` started. */
 export const isUpdateCheckCall = (argv: readonly string[], env: EnvSource): boolean =>
-  switchedOn(env[UPDATE_CHECK_VARIABLE]) && argv.length === 1 && argv[0] === "--version";
-
-const failedEntry = (
-  previous: UpdateCheckEntry | undefined,
-  now: number,
-  error: string,
-): UpdateCheckEntry => ({
-  checkedAt: new Date(now).toISOString(),
-  latest: previous?.latest ?? null,
-  global: previous?.global ?? null,
-  error,
-});
-
-interface Found {
-  readonly latest: string | null;
-  readonly global: boolean;
-}
-
-const isFound = (data: unknown): data is Found =>
-  typeof data === "object" &&
-  data !== null &&
-  "global" in data &&
-  typeof data.global === "boolean" &&
-  "latest" in data &&
-  (data.latest === null || typeof data.latest === "string");
+  isSet(env[UPDATE_CHECK_VARIABLE]) && argv.length === 1 && argv[0] === "--version";
 
 function entryOf(
   outcome: Outcome,
@@ -150,21 +137,15 @@ function entryOf(
   now: number,
 ): UpdateCheckEntry {
   if (late) {
-    return failedEntry(previous, now, `No answer within ${UPDATE_CHECK_DEADLINE_MS / 1000} s.`);
+    return failedEntry(now, previous, `No answer within ${UPDATE_CHECK_DEADLINE_MS / 1000} s.`);
   }
   switch (outcome.kind) {
     case "done":
-      if (!isFound(outcome.data)) throw new Error("The Update Check returned no latest version.");
-      return {
-        checkedAt: new Date(now).toISOString(),
-        latest: outcome.data.latest,
-        global: outcome.data.global,
-        error: null,
-      };
+      return foundEntry(now, UpdateCheckFound.parse(outcome.data));
     case "failed":
-      return failedEntry(previous, now, outcome.failure.message);
+      return failedEntry(now, previous, outcome.failure.message);
     case "cancelled":
-      return failedEntry(previous, now, `Stopped by ${outcome.signal}.`);
+      return failedEntry(now, previous, `Stopped by ${outcome.signal}.`);
     case "dryRun":
     case "help":
       throw new Error(`The Update Check ended as ${outcome.kind}, not with its result.`);
@@ -198,7 +179,7 @@ export async function runUpdateCheck(
     const outcome = await check.run(AbortSignal.any([check.signal, stop.signal]));
     writeUpdateCache(path, entryOf(outcome, late, previous, check.clock.now()));
   } catch (error) {
-    writeUpdateCache(path, failedEntry(previous, check.clock.now(), messageOf(error)));
+    writeUpdateCache(path, failedEntry(check.clock.now(), previous, messageOf(error)));
     throw error;
   } finally {
     stop.abort();

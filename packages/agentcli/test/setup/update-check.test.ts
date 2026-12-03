@@ -197,12 +197,38 @@ test.each([[["update", "--dry-run"]], [["update"]]])(
   },
 );
 
-test("a failed update records nothing", async () => {
+test("an update that fails before it has planned records nothing", async () => {
   const m = await machine({
     answer: (args) => (args[0] === "view" ? npmFailure("npm error code ETIMEDOUT") : undefined),
   });
   expect((await runOn(m, ["update", "--dry-run"])).exitCode).not.toBe(0);
   expect(existsSync(cachePath(m))).toBe(false);
+});
+
+test("an update whose latest declares a Skill it cannot install records nothing", async () => {
+  const m = await machine();
+  m.release("1.2.0", ["../outside"]);
+  expect((await runOn(m, ["update", "--dry-run"])).error?.code).toBe("SKILL_INVALID");
+  expect(existsSync(cachePath(m))).toBe(false);
+});
+
+test("update records the latest under the XDG_CACHE_HOME it is given", async () => {
+  const m = await machine();
+  const xdg = { XDG_CACHE_HOME: join(m.root, "xdg-cache") };
+  await runOn(m, ["update", "--dry-run"], {}, m.packageDir, { ...m.env, ...xdg });
+  expect(await latestOn(m)).toMatchObject(UNKNOWN);
+  expect(await latestOn(m, xdg)).toMatchObject({ latest: "1.1.0" });
+});
+
+test("--version of a CLI given a version gives both null and asks npm nothing", async () => {
+  const m = await machine();
+  const cli = createCli({ name: "tool", version: "1.0.0", commands: { ...globalSetup() } });
+  const r = await cli.run(["--version"], {
+    env: { ...m.env, ...CHECK },
+    resources: [replace(npm, m.npm)],
+  });
+  expect(r.data).toMatchObject(UNKNOWN);
+  expect(m.calls).toEqual([]);
 });
 
 test("a group's --version gives the latest as the CLI's does", async () => {

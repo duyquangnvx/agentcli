@@ -91,7 +91,7 @@ A run killed while replacing or removing a Skill can leave a `.<name>-old-<uuid>
 
 `update` also prints `changelog`: the absolute path of the [changelog](create-cli.md#the-changelog) the version now installed declares, or `null` when it declares none. An agent reads it to see what changed since `from`. `update --dry-run` prints `changelog: null`, since nothing new is on disk.
 
-`update` and `update --dry-run` record the `latest` they found in the [Update Check](#the-update-check)'s cache, so `--version` agrees with them at once. A failed `update` records nothing.
+`update` and `update --dry-run` record the `latest` they found in the [Update Check](#the-update-check)'s cache once they have planned the update, so `--version` agrees with them at once. One that fails before then, such as on npm or on a Skill it cannot install, records nothing; one that fails installing has still recorded the registry's latest, which is still true.
 
 ## The Update Check
 
@@ -99,7 +99,7 @@ A CLI that mounts the `update` command `globalSetup` makes tells its callers whe
 
 `--version` never waits on the network. It reads `update-check.json` under `$XDG_CACHE_HOME/<name>/`, else `$HOME/.cache/<name>/`, `<name>` being `createCli`'s `name`; empty variables count as unset. When that file is missing or more than a day old, `cli.main` runs the CLI's own bin again in the background, detached and with no window on Windows, and answers at once; the next `--version` reads what it found. The check asks npm through the calls `update` makes, so the package's registry, `publishConfig.registry` and the user's `.npmrc` apply alike, and it gives up after 30 s. It writes the file whether it succeeds or fails: a failure keeps the `latest` it last knew and records its message as `error`, and waits a day like a success. A file that is unreadable or not what the check writes counts as none. Deleting the folder loses nothing.
 
-`cli.run` never starts an Update Check. It reads the cache through the `env` it is given, and finds the cache folder only from `XDG_CACHE_HOME` or `HOME` there, where `cli.main` falls back to the user's home folder, so a test that passes neither sees both fields `null` on any machine.
+`cli.run` never starts an Update Check. It finds the cache folder only from `XDG_CACHE_HOME` or `HOME` in the `env` it is given, where `cli.main` falls back to the user's home folder, for `--version` and `update` alike: a test that passes neither sees both fields `null` on any machine, and its `update` records nothing.
 
 ## Options
 

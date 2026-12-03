@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import { createCli, defineCommand, type RunResult } from "../../src/index.ts";
-import { globalSetup, npm } from "../../src/setup/index.ts";
+import { createCli, defineCommand, type RunResult, replace } from "../../src/index.ts";
+import { globalSetup, type NpmRun, npm } from "../../src/setup/index.ts";
 import { SCOPED, scratch, writePackage } from "./machine.ts";
 import { type Registry, startRegistry, tarballOf } from "./registry.ts";
 
@@ -365,34 +365,79 @@ const versionOf = (env: Readonly<Record<string, string>>) =>
     child.on("close", (exitCode) => resolve({ exitCode, stdout }));
   });
 
+const mainEnv = (m: Awaited<ReturnType<typeof realMachine>>): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).flatMap(([key, value]) =>
+      value === undefined || UPDATE_CHECK_OFF.test(key) ? [] : [[key, value]],
+    ),
+  ),
+  ...m.env,
+  FIXTURE_PACKAGE_DIR: m.globalDir,
+  npm_config_cache: join(m.root, "npm-cache"),
+  npm_config_prefix: m.prefix,
+});
+
+const cacheOf = (m: Awaited<ReturnType<typeof realMachine>>): string =>
+  join(m.env.HOME ?? "", ".cache", "tool", "update-check.json");
+
+const untilCached = async (path: string, latest: string): Promise<void> => {
+  const deadline = Date.now() + REAL_NPM_TIMEOUT_MS / 2;
+  while (Date.now() < deadline) {
+    if (existsSync(path) && (await readFile(path, "utf8")).includes(`"${latest}"`)) return;
+    await new Promise((resolve) => setTimeout(resolve, CACHE_POLL_MS));
+  }
+};
+
 test(
   "cli.main's --version answers at once with no cache, and the Update Check it starts lets a later one name the latest",
   async () => {
     const m = await realMachine();
     await writePackage(m.globalDir, { name: SCOPED.name, version: "1.0.0", registry: m.registry });
-    const inherited = Object.fromEntries(
-      Object.entries(process.env).flatMap(([key, value]) =>
-        value === undefined || UPDATE_CHECK_OFF.test(key) ? [] : [[key, value]],
-      ),
-    );
-    const env = {
-      ...inherited,
-      ...m.env,
-      FIXTURE_PACKAGE_DIR: m.globalDir,
-      npm_config_cache: join(m.root, "npm-cache"),
-      npm_config_prefix: m.prefix,
-    };
-    const cache = join(m.env.HOME ?? "", ".cache", "tool", "update-check.json");
+    const env = mainEnv(m);
 
     const first = await versionOf(env);
     expect(first.exitCode).toBe(0);
     expect(JSON.parse(first.stdout)).toMatchObject({ latest: null, upToDate: null });
-    expect(existsSync(cache)).toBe(false);
+    expect(existsSync(cacheOf(m))).toBe(false);
 
-    const deadline = Date.now() + REAL_NPM_TIMEOUT_MS / 2;
-    while (!existsSync(cache) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, CACHE_POLL_MS));
-    }
+    await untilCached(cacheOf(m), "1.1.0");
+    const later = await versionOf(env);
+    expect(JSON.parse(later.stdout)).toMatchObject({ latest: "1.1.0", upToDate: false });
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+test(
+  "cli.main's --version answers from a stale cache at once, and the Update Check it starts replaces it",
+  async () => {
+    const m = await realMachine();
+    await writePackage(m.globalDir, { name: SCOPED.name, version: "1.0.0", registry: m.registry });
+    const older: NpmRun = async (args) => ({
+      code: 0,
+      stdout: args[0] === "exec" ? `${m.prefix}\n` : "1.0.5\n",
+      stderr: "",
+    });
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    await createCli({ name: "tool", packageFrom: m.globalDir, commands: { ...globalSetup() } }).run(
+      ["--version"],
+      {
+        env: { ...m.env, AGENTCLI_UPDATE_CHECK: "1" },
+        resources: [replace(npm, older)],
+        clock: {
+          now: () => twoDaysAgo,
+          sleep: (_ms, signal) =>
+            new Promise((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            ),
+        },
+      },
+    );
+    const env = mainEnv(m);
+
+    const stale = await versionOf(env);
+    expect(JSON.parse(stale.stdout)).toMatchObject({ latest: "1.0.5", upToDate: false });
+
+    await untilCached(cacheOf(m), "1.1.0");
     const later = await versionOf(env);
     expect(JSON.parse(later.stdout)).toMatchObject({ latest: "1.1.0", upToDate: false });
   },
