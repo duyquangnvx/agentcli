@@ -9,6 +9,7 @@ import {
   type Effect,
   GLOBAL_FLAGS,
   type GlobalName,
+  type InputField,
 } from "./compile.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { severalPairs, severalValues } from "./field-words.ts";
@@ -92,8 +93,8 @@ function typeLabel(field: FieldSpec): string {
   return ` <${scalar}>`;
 }
 
-function presence(field: FieldSpec): string {
-  if (field.required) return "required";
+function presence(field: FieldSpec, required: boolean): string {
+  if (required) return "required";
   if (field.default !== undefined) return `default: ${JSON.stringify(field.default)}`;
   return "optional";
 }
@@ -104,11 +105,11 @@ function severalNote(field: FieldSpec): string {
   return "";
 }
 
-function flagRow(field: FieldSpec, command: Compiled): [string, string] {
+function flagRow(field: InputField, command: Compiled): [string, string] {
   const target = field.key === CONFIRM ? command.confirm?.target : undefined;
   const at = command.positionals.indexOf(field.key);
   const notes = [
-    target ? "required without --dry-run" : presence(field),
+    target ? "required without --dry-run" : presence(field, field.shownRequired),
     ...(at === -1 ? [] : [`positional ${at + 1}`]),
   ];
   const several = severalNote(field);
@@ -192,7 +193,10 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
       command.fields.map((field) => flagRow(field, command)),
     ),
     environment(
-      command.env.variables.map((variable) => ({ variable, note: presence(variable) })),
+      command.env.variables.map((variable) => ({
+        variable,
+        note: presence(variable, variable.required),
+      })),
       cli.envFile,
     ),
     section(
@@ -296,7 +300,7 @@ function embedded(
 }
 
 function inputSchema(command: Compiled): JsonSchema {
-  const required = command.fields.filter((field) => field.required).map((field) => field.key);
+  const required = command.fields.filter((field) => field.shownRequired).map((field) => field.key);
   const schema = toJsonSchema(command.input, "input");
   return required.length ? { ...schema, required } : schema;
 }
