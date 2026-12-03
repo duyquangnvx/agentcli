@@ -28,7 +28,7 @@ const cliWith = async (
   );
   return createCli({
     name,
-    packageDir,
+    packageFrom: packageDir,
     commands: {},
     ...(registry === undefined ? {} : { registry }),
   });
@@ -161,6 +161,6 @@ test("a package with no bin or no docs folder, or a CLI given a version, has no 
   expect(() => skillHeaderOf(noBin)).toThrow(/declares no "bin"/);
   expect(() => skillHeaderOf(noDocs)).toThrow(/declares no "agentcli\.docs"/);
   expect(() => skillHeaderOf(versioned)).toThrow(
-    /create "acme" with createCli's packageDir option/,
+    /create "acme" with createCli's packageFrom option/,
   );
 });

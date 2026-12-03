@@ -1,5 +1,3 @@
-import { fileURLToPath } from "node:url";
-
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
@@ -26,7 +24,7 @@ const show = defineCommand({
 
 const unchecked = createCli({
   name: "gh-test",
-  packageDir: fileURLToPath(new URL("..", import.meta.url)),
+  packageFrom: import.meta.url,
   commands: { show },
 });
 

@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0044
 ---
 
 # A CLI declares its Skills and docs in `package.json`, and owns the Skills it installed
+
+Amended by [ADR 0044](0044-createcli-finds-its-package-from-the-calling-module.md): `createCli` finds the `package.json` from `packageFrom`, the calling module, in place of `packageDir`.
 
 Amends [ADR 0009](0009-setup-installs-with-the-npm-beside-node.md), which installed one Skill named by `globalSetup`. A CLI's `package.json` declares `"agentcli": { "skills": [...], "docs": "docs" }`: a list of folders, each holding `SKILL.md`, and one docs folder. `createCli` reads `docs` from it through `packageDir`, and setup and `checkDocs` read `skills`; it is the one place each is declared; `globalSetup()` takes no paths. It lives in `package.json` rather than on `createCli` because `update` runs the old version's code: the old process reads the new version's list from the registry (which keeps custom fields), so `update --dry-run` can name what will change, and ADR 0009's choice not to run the new install stands. A folder convention such as "every folder under `skills/`" would contradict the rule that a CLI is greppable with no file-system conventions. Setup checks that each Skill holds `SKILL.md`, that Skill names are unique, and that every Skill path is in `package.json` `files`; `createCli` checks the same for the docs path with the other issues of ADR 0002, so a path declared but not shipped fails on the first run.
 

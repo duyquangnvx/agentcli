@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { isShipped } from "../index.ts";
+import { type Cli, isShipped } from "../index.ts";
 import {
   declaredSkillIssues,
   pathIssue,
@@ -10,6 +10,7 @@ import {
   skillFileProblem,
 } from "./declared.ts";
 import { deniedSync, skillInvalid } from "./errors.ts";
+import { runningDir } from "./package.ts";
 import { isRegularFile, jsRealpathOf, type Present, presentAt } from "./what-is-at.ts";
 
 const presentOf = (path: string): Present | null => deniedSync(path, () => presentAt(path));
@@ -53,8 +54,11 @@ const fileIssues = (
   ];
 };
 
-/** What is wrong with the Skills `package.json` in `packageDir` declares in `agentcli.skills`; empty when nothing is. */
-export function skillIssues(packageDir: string): string[] {
+/** What is wrong with the Skills the `Cli`'s `package.json` declares in `agentcli.skills`; empty when nothing is. Throws on a `Cli` created with `version`. */
+export const skillIssues = ({ info }: Cli): string[] =>
+  skillIssuesAt(runningDir(info, "skillIssues"));
+
+export function skillIssuesAt(packageDir: string): string[] {
   const declaration = readDeclaration(packageDir);
   if (declaration.kind === "invalid") return [...declaration.issues];
   const { skills, files } = declaration;

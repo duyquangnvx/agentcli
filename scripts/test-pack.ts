@@ -78,7 +78,7 @@ import { createCli } from "@duyquangnvx/agentcli";
 import { globalSetup, skillHeaderOf } from "${SETUP_ENTRY}";
 
 const packageDir = join(import.meta.dirname, "tool");
-const cli = createCli({ name: "tool", packageDir, commands: { ...globalSetup() } });
+const cli = createCli({ name: "tool", packageFrom: packageDir, commands: { ...globalSetup() } });
 for (const command of ["setup", "update"]) {
   const help = await cli.run([command, "--help"]);
   if (help.exitCode !== 0 || !help.stdout.startsWith(\`Usage: tool \${command}\`)) {
@@ -87,7 +87,7 @@ for (const command of ["setup", "update"]) {
 }
 const headerCli = createCli({
   name: "header",
-  packageDir: join(import.meta.dirname, "header"),
+  packageFrom: join(import.meta.dirname, "header"),
   commands: {},
 });
 const header = skillHeaderOf(headerCli);

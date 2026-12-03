@@ -63,7 +63,7 @@ test("createCli's registry makes npm install from that registry instead of publi
   const m = await machine({ manifest: { registry: "https://git.acme.dev/npm/" } });
   const cli = createCli({
     name: "tool",
-    packageDir: m.packageDir,
+    packageFrom: m.packageDir,
     registry: "https://npm.acme.dev/",
     commands: { ...globalSetup() },
   });
@@ -178,13 +178,13 @@ test("npm denied a write to the prefix fails as WRITE_DENIED, exit 5, naming the
   expect(r.error?.hint).toContain("/usr/local/lib/node_modules/@acme");
 });
 
-test("without packageDir in createCli, setup fails as INTERNAL naming the missing option", async () => {
+test("without packageFrom in createCli, setup fails as INTERNAL naming the missing option", async () => {
   const m = await machine();
   const cli = createCli({ name: "tool", version: "1.0.0", commands: { ...globalSetup() } });
   const r = await cli.run(["setup", "--dry-run"], { env: m.env, resources: [replace(npm, m.npm)] });
   expect(r.exitCode).toBe(1);
   expect(r.error?.code).toBe("INTERNAL");
-  expect(r.error?.message).toContain("packageDir");
+  expect(r.error?.message).toContain("packageFrom");
   expect(m.calls).toEqual([]);
 });
 

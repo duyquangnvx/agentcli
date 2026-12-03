@@ -49,7 +49,7 @@ test("root --help ends with the docs folder and each top-level file's first head
     "docs/deep/nested.md": "# Nested\n",
     "docs/image.png": "",
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping } });
 
   const { stdout } = await cli.run(["--help"]);
 
@@ -62,7 +62,7 @@ test("root --help ends with the docs folder and each top-level file's first head
 
 test("root --help lists no file from a folder inside the docs folder", async () => {
   const dir = await packageWith({ "docs/deep/nested.md": "# Nested\n" });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping } });
 
   const { stdout } = await cli.run(["--help"]);
 
@@ -71,7 +71,7 @@ test("root --help lists no file from a folder inside the docs folder", async () 
 
 test("root --help names no Skills, and a group's help names no docs", async () => {
   const dir = await packageWith({ "docs/store.md": "# The store\n" });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping, admin: { status } } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping, admin: { status } } });
 
   const root = await cli.run(["--help"]);
   const group = await cli.run(["admin", "--help"]);
@@ -93,7 +93,7 @@ test("root --schema names the docs folder and its files' headings, and no Skills
     "docs/store.md": "# The store\n",
     "docs/notes.md": "no heading",
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping, admin: { status } } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping, admin: { status } } });
 
   const root = await cli.run(["--schema"]);
   const group = await cli.run(["admin", "--schema"]);
@@ -112,7 +112,7 @@ test("root --schema names the docs folder and its files' headings, and no Skills
   expect(group.data).not.toHaveProperty("docs");
 });
 
-test("root --schema of a CLI without packageDir has no docs", async () => {
+test("root --schema of a CLI without packageFrom has no docs", async () => {
   const cli = createCli({ name: "acme", version: "1.0.0", commands: { ping } });
 
   const { data } = await cli.run(["--schema"]);
@@ -127,7 +127,7 @@ test("a file's title skips headings inside fenced code blocks, and keeps a # tha
     "docs/csharp.md": "# Using C#\n",
     "docs/closed.md": "# Closed title ##\n",
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping } });
 
   const { data } = await cli.run(["--schema"]);
 
@@ -148,7 +148,7 @@ test("a fence line with text after it does not close the block it is in", async 
     "docs/nested.md": "```md\n```still code\n# Fake\n```\n# Real\n",
     "docs/tilde.md": "~~~~\n~~~\n# Fake\n~~~~ text\n# Fake too\n~~~~\n# Real\n",
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { ping } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { ping } });
 
   const { data } = await cli.run(["--schema"]);
 

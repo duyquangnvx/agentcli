@@ -1,5 +1,6 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
@@ -35,7 +36,7 @@ test("ctx.cli names the CLI, its version and package name from package.json, its
     manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
     files: { "docs/README.md": "# Guide\n" },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const { data } = await cli.run(["about"]);
 
@@ -50,11 +51,48 @@ test("ctx.cli names the CLI, its version and package name from package.json, its
   });
 });
 
+test("packageFrom finds the nearest package.json above a module's file URL", async () => {
+  const dir = await packageWith({ manifest: { version: "2.3.4" } });
+  const module = pathToFileURL(join(dir, "src", "cli.ts")).href;
+
+  const cli = createCli({ name: "acme", packageFrom: module, commands: { about } });
+
+  expect(cli.info).toMatchObject({ version: "2.3.4", packageDir: dir });
+});
+
+test.each([
+  ["at the package root", "cli.mjs"],
+  ["two folders below it", "src/commands/cli.ts"],
+])("packageFrom finds the package from a module %s", async (_where, file) => {
+  const dir = await packageWith({ manifest: { version: "2.3.4" } });
+
+  const cli = createCli({
+    name: "acme",
+    packageFrom: pathToFileURL(join(dir, file)),
+    commands: { about },
+  });
+
+  expect(cli.info.packageDir).toBe(dir);
+});
+
+test("packageFrom stops at the nearest package.json, even one that only sets type", async () => {
+  const dir = await packageWith({
+    manifest: { version: "2.3.4" },
+    files: { "dist/package.json": JSON.stringify({ type: "module" }) },
+  });
+
+  expect(createFrom(join(dir, "dist", "cli.mjs"))).toThrow(
+    invalidPackage(
+      `${join(dir, "dist", "package.json")}: version: Invalid input: expected string, received undefined`,
+    ),
+  );
+});
+
 test("cli.info is what every command gets as ctx.cli", async () => {
   const dir = await packageWith({
     manifest: { version: "2.3.4", publishConfig: { registry: "https://npm.acme.dev/" } },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   expect(cli.info).toEqual({
     name: "acme",
@@ -68,41 +106,53 @@ test("cli.info is what every command gets as ctx.cli", async () => {
   expect((await cli.run(["about"])).data).toEqual(cli.info);
 });
 
-test("ctx.cli holds absolute paths for a relative packageDir", async () => {
-  const dir = await packageWith({
-    manifest: { version: "1.0.0", files: ["docs"], agentcli: { docs: "docs" } },
-    files: { "docs/README.md": "" },
-  });
+test.each(["src/cli.ts", "https://acme.dev/cli.js"])(
+  "packageFrom %s fails createCli, as it is neither a file: URL nor an absolute path",
+  (from) => {
+    expect(createFrom(from)).toThrow(
+      invalidPackage(`packageFrom must be a file: URL or an absolute path, got "${from}".`),
+    );
+  },
+);
+
+test("a file: URL with no file path fails createCli, with Node's reason", () => {
+  expect(createFrom("file:///C:/a%2Fb/cli.js")).toThrow(
+    /got "file:\/\/\/C:\/a%2Fb\/cli\.js" \(File URL path must not include encoded /,
+  );
+});
+
+test.runIf(process.platform === "win32")(
+  "packageFrom without a drive on Windows fails createCli, since it would depend on the working directory's drive",
+  () => {
+    expect(createFrom("\\acme\\cli.ts")).toThrow(
+      invalidPackage(`packageFrom must be a file: URL or an absolute path, got "\\acme\\cli.ts".`),
+    );
+  },
+);
+
+test("packageFrom takes a file: URL whatever the case of its scheme", async () => {
+  const dir = await packageWith({ manifest: { version: "2.3.4" } });
+  const module = pathToFileURL(join(dir, "cli.mjs")).href.replace(/^file:/, "FILE:");
+
+  expect(createFrom(module)).not.toThrow();
+});
+
+test("packageFrom passes over a folder named package.json, as Node does", async () => {
+  const dir = await packageWith({ manifest: { version: "2.3.4" } });
+  await mkdir(join(dir, "src", "package.json"), { recursive: true });
+
   const cli = createCli({
     name: "acme",
-    packageDir: relative(process.cwd(), dir),
+    packageFrom: join(dir, "src", "cli.ts"),
     commands: { about },
   });
 
-  const { data } = await cli.run(["about"]);
-
-  expect(data).toMatchObject({ packageDir: dir, docs: join(dir, "docs") });
-});
-
-test("ctx.cli of a CLI given a version has no package folder and no docs", async () => {
-  const cli = createCli({ name: "acme", version: "1.0.0", commands: { about } });
-
-  const { data } = await cli.run(["about"]);
-
-  expect(data).toEqual({
-    name: "acme",
-    version: "1.0.0",
-    packageName: null,
-    packageDir: null,
-    registry: null,
-    docs: null,
-    changelog: null,
-  });
+  expect(cli.info.packageDir).toBe(dir);
 });
 
 test("ctx.cli of a package without agentcli.docs has no docs", async () => {
   const dir = await packageWith({ manifest: { version: "1.0.0" } });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const { data } = await cli.run(["about"]);
 
@@ -119,7 +169,7 @@ test("ctx.cli of a package without agentcli.docs has no docs", async () => {
 
 test("ctx.cli of a package whose manifest names no package has no package name", async () => {
   const dir = await packageWith({ manifest: { name: undefined, version: "1.0.0" } });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const { data } = await cli.run(["about"]);
 
@@ -130,10 +180,10 @@ test("ctx.cli's registry is publishConfig.registry, unless createCli names one",
   const dir = await packageWith({
     manifest: { version: "1.0.0", publishConfig: { registry: "https://npm.acme.dev/" } },
   });
-  const read = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const read = createCli({ name: "acme", packageFrom: dir, commands: { about } });
   const given = createCli({
     name: "acme",
-    packageDir: dir,
+    packageFrom: dir,
     registry: "https://mirror.acme.dev/",
     commands: { about },
   });
@@ -153,7 +203,7 @@ test("ctx.cli's registry is publishConfig.registry, unless createCli names one",
 
 test("--version prints the version package.json declares, with no docs or changelog when none is declared", async () => {
   const dir = await packageWith({ manifest: { version: "2.3.4" } });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   expect((await cli.run(["--version"])).data).toEqual({
     version: "2.3.4",
@@ -168,7 +218,7 @@ test("--version names the docs folder's absolute path, as JSON piped and as a se
     manifest: { version: "2.3.4", files: ["docs"], agentcli: { docs: "docs" } },
     files: { "docs/README.md": "# Acme\n" },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const piped = await cli.run(["--version"]);
   const tty = await cli.run(["--version"], { isTTY: true });
@@ -188,7 +238,7 @@ test("--version names the changelog's absolute path, as JSON piped and as a line
     },
     files: { "docs/README.md": "# Acme\n", "CHANGELOG.md": "# Changelog\n" },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const piped = await cli.run(["--version"]);
   const tty = await cli.run(["--version"], { isTTY: true });
@@ -212,7 +262,7 @@ test("--version on a TTY names a changelog declared without a docs folder", asyn
     manifest: { version: "2.3.4", agentcli: { changelog: "CHANGES.md" } },
     files: { "CHANGES.md": "anything at all" },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const tty = await cli.run(["--version"], { isTTY: true });
 
@@ -220,23 +270,23 @@ test("--version on a TTY names a changelog declared without a docs folder", asyn
 });
 
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
-test("createCli takes a name and exactly one of version or packageDir", () => {
+test("createCli takes a name and exactly one of version or packageFrom", () => {
   const options = (config: Parameters<typeof createCli>[0]) => config;
 
-  // @ts-expect-error the version comes from package.json when packageDir is given
-  options({ name: "acme", version: "1.0.0", packageDir: ".", commands: { about } });
-  // @ts-expect-error a CLI needs a version or a packageDir
+  // @ts-expect-error the version comes from package.json when packageFrom is given
+  options({ name: "acme", version: "1.0.0", packageFrom: ".", commands: { about } });
+  // @ts-expect-error a CLI needs a version or a packageFrom
   options({ name: "acme", commands: { about } });
-  // @ts-expect-error a CLI needs a name with packageDir
-  options({ packageDir: ".", commands: { about } });
+  // @ts-expect-error a CLI needs a name with packageFrom
+  options({ packageFrom: ".", commands: { about } });
   // @ts-expect-error a CLI needs a name with version
   options({ version: "1.0.0", commands: { about } });
 
-  expect(options({ name: "acme", packageDir: ".", commands: { about } }).packageDir).toBe(".");
+  expect(options({ name: "acme", packageFrom: ".", commands: { about } }).packageFrom).toBe(".");
 });
 
 const createFrom = (dir: string) => () =>
-  createCli({ name: "acme", packageDir: dir, commands: { about } });
+  createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
 const invalidPackage = (...lines: readonly string[]) =>
   new Error(["Invalid package.json:", ...lines.map((line) => `  ${line}`)].join("\n"));
@@ -312,7 +362,7 @@ test.each([
     manifest: { version: "1.0.0", files: ["docs"], agentcli: { skills, docs: "docs" } },
     files: { "docs/README.md": "" },
   });
-  const cli = createCli({ name: "acme", packageDir: dir, commands: { about } });
+  const cli = createCli({ name: "acme", packageFrom: dir, commands: { about } });
 
   const { data } = await cli.run(["about"]);
 
@@ -336,7 +386,7 @@ test("command issues and package.json issues are reported together", async () =>
     run: () => null,
   });
 
-  expect(() => createCli({ name: "acme", packageDir: dir, commands: { bare } })).toThrow(
+  expect(() => createCli({ name: "acme", packageFrom: dir, commands: { bare } })).toThrow(
     new Error(
       [
         "Invalid command definitions:",
@@ -356,11 +406,11 @@ test("a package.json without a version fails createCli, naming the file and the 
   );
 });
 
-test("a packageDir without package.json fails createCli, naming the file", async () => {
+test("a packageFrom with no package.json above it fails createCli, naming where the search started", async () => {
   const dir = await tempDir("agentcli-package-");
 
   expect(createFrom(dir)).toThrow(
-    invalidPackage(`${join(dir, "package.json")} cannot be read: it does not exist.`),
+    invalidPackage(`No package.json in ${dir} or any folder above it.`),
   );
 });
 
