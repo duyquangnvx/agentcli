@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { jsonOrUndefined } from "../internal/json.ts";
 import { CONFIRM, carriesDryRun, confirmsWithValue } from "./argv-flags.ts";
 import type { Exited } from "./call.ts";
@@ -7,7 +9,7 @@ import { commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
 import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
 import { shellWords } from "./shell-words.ts";
 
-type OwnCheck = Extract<CheckId, "help" | "usage-exit" | "stdout-json" | "no-ansi">;
+type OwnCheck = Extract<CheckId, "help" | "version" | "usage-exit" | "stdout-json" | "no-ansi">;
 type PublishedCheck = Extract<
   CheckId,
   | "error-line"
@@ -26,6 +28,8 @@ export function judge(check: PureCheck, exited: Exited, published?: Published): 
   switch (check) {
     case "help":
       return help(exited);
+    case "version":
+      return versionReply(exited);
     case "usage-exit":
       return usageExit(exited);
     case "stdout-json":
@@ -202,6 +206,28 @@ function help(c: Exited): Finding[] {
     {
       check: "help",
       expected: "exit code 0 and text on stdout",
+      actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
+    },
+  ];
+}
+
+const VersionReply = z
+  .object({
+    version: z.string(),
+    docs: z.string().nullable(),
+    changelog: z.string().nullable(),
+    latest: z.string().nullable(),
+    upToDate: z.boolean().nullable(),
+  })
+  .refine(({ latest, upToDate }) => (latest === null) === (upToDate === null));
+
+function versionReply(c: Exited): Finding[] {
+  if (c.exitCode === 0 && VersionReply.safeParse(jsonOrUndefined(c.stdout)).success) return [];
+  return [
+    {
+      check: "version",
+      expected:
+        "exit code 0 and { version, docs, changelog, latest, upToDate } on stdout, with latest and upToDate both null or both set",
       actual: `exit code ${c.exitCode}, stdout ${JSON.stringify(c.stdout)}`,
     },
   ];

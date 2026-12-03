@@ -7,10 +7,10 @@ import { z } from "zod";
 import { CliError, defineResource, type Resource } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { messageOf } from "../internal/message.ts";
+import { SEMVER } from "../internal/version.ts";
 import { AgentcliField } from "./declared.ts";
 import { packageNotFound, skillInvalid, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
-import { SEMVER } from "./version.ts";
 
 export interface NpmOutcome {
   /** npm's exit code, or null when a signal ended it. */

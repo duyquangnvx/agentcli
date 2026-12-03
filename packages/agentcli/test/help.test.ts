@@ -286,8 +286,8 @@ test("--version of a CLI given a version prints it with no docs folder or change
   const piped = await cli.run(["--version"]);
   expect(piped).toMatchObject({
     exitCode: 0,
-    stdout: '{"version":"1.2.3","docs":null,"changelog":null}',
-    data: { version: "1.2.3", docs: null, changelog: null },
+    stdout: '{"version":"1.2.3","docs":null,"changelog":null,"latest":null,"upToDate":null}',
+    data: { version: "1.2.3", docs: null, changelog: null, latest: null, upToDate: null },
   });
   expect((await cli.run(["--version"], { isTTY: true })).stdout).toBe("1.2.3");
 });
@@ -374,6 +374,8 @@ test("--version is taken at the root or a group, not with a command", async () =
     version: "1.0.0",
     docs: null,
     changelog: null,
+    latest: null,
+    upToDate: null,
   });
   for (const argv of [
     ["list", "--version"],

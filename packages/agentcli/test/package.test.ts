@@ -209,6 +209,8 @@ test("--version prints the version package.json declares, with no docs or change
     version: "2.3.4",
     docs: null,
     changelog: null,
+    latest: null,
+    upToDate: null,
   });
   expect((await cli.run(["--version"], { isTTY: true })).stdout).toBe("2.3.4");
 });
@@ -224,7 +226,13 @@ test("--version names the docs folder's absolute path, as JSON piped and as a se
   const tty = await cli.run(["--version"], { isTTY: true });
 
   expect(piped.stdout).toBe(
-    JSON.stringify({ version: "2.3.4", docs: join(dir, "docs"), changelog: null }),
+    JSON.stringify({
+      version: "2.3.4",
+      docs: join(dir, "docs"),
+      changelog: null,
+      latest: null,
+      upToDate: null,
+    }),
   );
   expect(tty.stdout).toBe(`2.3.4\ndocs ${join(dir, "docs")}`);
 });
@@ -249,6 +257,8 @@ test("--version names the changelog's absolute path, as JSON piped and as a line
       version: "2.3.4",
       docs: join(dir, "docs"),
       changelog: join(dir, "CHANGELOG.md"),
+      latest: null,
+      upToDate: null,
     }),
   );
   expect(tty.stdout).toBe(

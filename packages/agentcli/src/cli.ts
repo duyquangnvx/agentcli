@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
@@ -36,6 +37,14 @@ import { signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
 import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import { guardOutput } from "./stdio.ts";
+import {
+  isUpdateCheckCall,
+  type LatestKnown,
+  latestForVersion,
+  runUpdateCheck,
+  type UpdateCheckSite,
+  updateCheckIn,
+} from "./update-check.ts";
 import { commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read with its docs folder from the nearest `package.json` above `packageFrom`, usually `import.meta.url`. */
@@ -114,6 +123,7 @@ interface Host extends Pick<
 > {
   readonly isTTY: boolean;
   readonly relaunch: Relaunch | undefined;
+  readonly home: string | undefined;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
 }
 
@@ -142,15 +152,24 @@ const issueSection = (title: string, issues: readonly string[]): string[] =>
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
-const versionReply = ({ version, docs, changelog }: CliInfo): Reply => ({
-  outcome: { kind: "done", data: { version, docs, changelog } },
+const versionReply = (
+  { name, version, docs, changelog }: CliInfo,
+  known: LatestKnown,
+  site: UpdateCheckSite | undefined,
+): Reply => ({
+  outcome: { kind: "done", data: { version, docs, changelog, ...known } },
   render: () =>
     [
       version,
       ...(docs === null ? [] : [`docs ${docs}`]),
       ...(changelog === null ? [] : [`changelog ${changelog}`]),
+      ...(known.upToDate === false && site
+        ? [`latest ${known.latest} — run \`${[name, ...site.path].join(" ")}\``]
+        : []),
     ].join("\n"),
 });
+
+const UPDATE_CHECK_PATH = "check";
 
 export function createCli(config: CliConfig): Cli {
   const known = knownPackage(config);
@@ -176,30 +195,39 @@ export function createCli(config: CliConfig): Cli {
   const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
   const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
   const helpAlias = hasHelpAlias(config.commands);
+  const site = updateCheckIn(config.commands);
   const under = (path: readonly string[]): Compiled[] =>
     commands.filter((command) => path.every((name, i) => command.path[i] === name));
 
   /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
-  function groupReply(
-    path: readonly string[],
-    switches: ReadonlySet<SwitchName>,
-    envFile: string | undefined,
-  ): Reply {
-    if (switches.has("version")) {
-      return versionReply(cli);
-    }
-    if (switches.has("schema")) {
+  const groupReplyFor =
+    (host: Host) =>
+    (
+      path: readonly string[],
+      switches: ReadonlySet<SwitchName>,
+      envFile: string | undefined,
+    ): Reply => {
+      if (switches.has("version")) {
+        const known = latestForVersion(cli, site, {
+          env: host.env,
+          home: host.home,
+          now: () => host.clock.now(),
+          relaunch: host.relaunch,
+        });
+        return versionReply(cli, known, site);
+      }
+      if (switches.has("schema")) {
+        return {
+          outcome: { kind: "done", data: describeGroup(groupMeta(path), under(path)) },
+        };
+      }
       return {
-        outcome: { kind: "done", data: describeGroup(groupMeta(path), under(path)) },
+        outcome: {
+          kind: "help",
+          text: groupHelp({ ...groupMeta(path), helpAlias, envFile }, path, under(path)),
+        },
       };
-    }
-    return {
-      outcome: {
-        kind: "help",
-        text: groupHelp({ ...groupMeta(path), helpAlias, envFile }, path, under(path)),
-      },
     };
-  }
 
   /** `--schema` and `--help` on a command, answered from the Compiled command without a call. */
   function commandReply(
@@ -216,16 +244,55 @@ export function createCli(config: CliConfig): Cli {
     return undefined;
   }
 
-  const catalog: Catalog = {
+  const catalogFor = (host: Host): Catalog => ({
     cli,
     commands: config.commands,
     compiledAt,
     compiledOf: (definition) => tree.of(definition),
-    groupReply,
+    groupReply: groupReplyFor(host),
     commandReply,
-  };
+  });
+
+  async function checkForUpdate(checkSite: UpdateCheckSite, host: Host): Promise<void> {
+    const checkTree = { [UPDATE_CHECK_PATH]: checkSite.check };
+    const compiled = compileTree(checkTree);
+    const checkCatalog: Catalog = {
+      cli,
+      commands: checkTree,
+      compiledAt: (path) =>
+        compiled.commands.find((each) => each.path.join(" ") === path.join(" ")),
+      compiledOf: (definition) => compiled.of(definition),
+      groupReply: () => ({ outcome: { kind: "help", text: "" } }),
+      commandReply: () => undefined,
+    };
+    const ignore = () => undefined;
+    await runUpdateCheck(cli, checkSite, {
+      env: host.env,
+      home: host.home,
+      signal: host.signal,
+      clock: host.clock,
+      waitClock: host.waitClock,
+      run: async (signal) => {
+        const argv = [UPDATE_CHECK_PATH];
+        const { outcome } = await call(argv, checkCatalog, {
+          ...host,
+          signal,
+          surroundings: { argv, env: host.env, isTTY: false, relaunch: undefined },
+          log: ignore,
+          fetch: host.sendWith(ignore),
+          deadline: watchDeadline(signal, host.waitClock),
+        });
+        return outcome;
+      },
+    });
+  }
 
   async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
+    if (site && isUpdateCheckCall(argv, host.env)) {
+      await checkForUpdate(site, host);
+      return { exitCode: 0 };
+    }
+    const catalog = catalogFor(host);
     const { onRunEnd } = config;
     const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
     const json = !host.isTTY || switchedOn(config.commands, argv, compiledAt, "json");
@@ -302,6 +369,7 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: options.isTTY ?? false,
           relaunch: undefined,
+          home: options.env?.HOME || undefined,
           readStdin: stdinOf(options.stdin),
           env: options.env ?? {},
           envFile: options.envFile,
@@ -351,6 +419,7 @@ export function createCli(config: CliConfig): Cli {
           {
             isTTY: isatty(process.stdout.fd),
             relaunch: relaunchOf(process.argv[1]),
+            home: process.env.HOME || homedir(),
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),

@@ -1,6 +1,8 @@
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -342,6 +344,57 @@ test(
     const r = await runIn(root, () => cli.run(["args"]));
     expect(r.error).toBeUndefined();
     expect(r.data).toEqual(["only"]);
+  },
+  REAL_NPM_TIMEOUT_MS,
+);
+
+const fixture = fileURLToPath(new URL("./fixtures/setup-cli.ts", import.meta.url));
+const UPDATE_CHECK_OFF = /^(?:CI|NO_UPDATE_NOTIFIER|npm_config_.*)$/i;
+const CACHE_POLL_MS = 100;
+
+const versionOf = (env: Readonly<Record<string, string>>) =>
+  new Promise<{ readonly exitCode: number | null; readonly stdout: string }>((resolve) => {
+    const child = spawn(process.execPath, ["--conditions=source", fixture, "--version"], {
+      stdio: ["ignore", "pipe", "ignore"],
+      env,
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.on("close", (exitCode) => resolve({ exitCode, stdout }));
+  });
+
+test(
+  "cli.main's --version answers at once with no cache, and the Update Check it starts lets a later one name the latest",
+  async () => {
+    const m = await realMachine();
+    await writePackage(m.globalDir, { name: SCOPED.name, version: "1.0.0", registry: m.registry });
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).flatMap(([key, value]) =>
+        value === undefined || UPDATE_CHECK_OFF.test(key) ? [] : [[key, value]],
+      ),
+    );
+    const env = {
+      ...inherited,
+      ...m.env,
+      FIXTURE_PACKAGE_DIR: m.globalDir,
+      npm_config_cache: join(m.root, "npm-cache"),
+      npm_config_prefix: m.prefix,
+    };
+    const cache = join(m.env.HOME ?? "", ".cache", "tool", "update-check.json");
+
+    const first = await versionOf(env);
+    expect(first.exitCode).toBe(0);
+    expect(JSON.parse(first.stdout)).toMatchObject({ latest: null, upToDate: null });
+    expect(existsSync(cache)).toBe(false);
+
+    const deadline = Date.now() + REAL_NPM_TIMEOUT_MS / 2;
+    while (!existsSync(cache) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, CACHE_POLL_MS));
+    }
+    const later = await versionOf(env);
+    expect(JSON.parse(later.stdout)).toMatchObject({ latest: "1.1.0", upToDate: false });
   },
   REAL_NPM_TIMEOUT_MS,
 );

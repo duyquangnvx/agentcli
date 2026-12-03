@@ -453,7 +453,7 @@ test("update without skills.json installs the CLI and touches no Skill folder", 
   expect(r.data).toMatchObject({ skills: NO_SKILL_CHANGES });
   expect(m.calls).toContainEqual(["install", "-g", "@acme/tool@1.1.0", REGISTRY_FLAG]);
   expect(await skillText(m.copyOf("tool"))).toBe("someone else's tool");
-  expect(await readdir(m.home)).toEqual([".agents"]);
+  expect(await readdir(m.home)).toEqual([".agents", ".cache"]);
 });
 
 const V1 = ["skills/tracker", "skills/tracker-old"];

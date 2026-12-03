@@ -20,6 +20,7 @@ testWithTestkit(
       "output-limit",
       "schema",
       "help",
+      "version",
       "stdout-json",
       "error-line",
       "internal-error",

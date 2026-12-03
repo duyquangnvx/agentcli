@@ -101,6 +101,14 @@ test("the header tells an agent that sees the line unrun to run --version itself
   expect(skillHeaderOf(cli).body).toContain("run `acme --version` yourself");
 });
 
+test("the header tells an agent that sees upToDate false to tell the user and name update, not run it", async () => {
+  const cli = await cliWith({ name: "acme", bin: "./acme.js", agentcli: { docs: "docs" } });
+
+  expect(skillHeaderOf(cli).body).toContain(
+    "If it shows `upToDate: false`, tell the user that the version in its `latest` field is out and that `acme update` installs it; do not run `acme update` yourself.",
+  );
+});
+
 test("the header gives the Setup Line with the registry createCli names, or else publishConfig's", async () => {
   const manifest = {
     name: "@acme/cli",

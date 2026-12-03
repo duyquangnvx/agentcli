@@ -1,9 +1,18 @@
 import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 
 import { z } from "zod";
 
 import { type CliInfo, type Command, ConfigDirEnv, defineCommand } from "../index.ts";
+import { messageOf } from "../internal/message.ts";
+import {
+  UPDATE_CHECK,
+  type UpdateCheckMarked,
+  updateCachePath,
+  writeUpdateCache,
+} from "../internal/update-check.ts";
+import { compareVersions, parseVersion } from "../internal/version.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
   deniedSync,
@@ -17,7 +26,6 @@ import { once } from "./once.ts";
 import { packageOf, readInstalled, runningDir, runningPackage, setupLineFor } from "./package.ts";
 import { installedSkills, skillIssuesAt } from "./skill-issues.ts";
 import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
-import { compareVersions, parseVersion } from "./version.ts";
 import { presentAt } from "./what-is-at.ts";
 
 const SetupEnv = ConfigDirEnv.extend({
@@ -27,6 +35,12 @@ const SetupEnv = ConfigDirEnv.extend({
     .optional()
     .describe(
       "Claude Code's config folder, an absolute path, whose skills folder links each Skill (default: ~/.claude)",
+    ),
+  XDG_CACHE_HOME: z
+    .string()
+    .optional()
+    .describe(
+      "Where the CLI's cache folder is, which keeps the latest version for --version (default: ~/.cache)",
     ),
 });
 
@@ -189,8 +203,54 @@ const runningOrRegistrySkills =
       : await registrySkills(calls, target.package, target.latest),
   });
 
-export function updateCommand({ links }: SetupOptions): Command {
-  return defineCommand({
+const Found = z.object({
+  latest: z
+    .string()
+    .nullable()
+    .describe("The registry's latest version; null when not a global install"),
+  global: z.boolean().describe("Whether the running CLI is npm's global install"),
+});
+
+const updateCheckCommand = defineCommand({
+  description: "Find the registry's latest version for --version, as an Update Check.",
+  input: z.object({}),
+  output: Found,
+  uses: { npm },
+  run: async (_input, ctx) => {
+    const pkg = runningPackage(ctx.cli, READER);
+    const calls = packageNpm({ run: ctx.npm, pkg, signal: ctx.signal, cliName: ctx.cli.name });
+    const prefix = await calls.globalPrefix();
+    if (!(await isGlobalInstall(pkg.packageDir, globalDirOf(prefix, pkg.name)))) {
+      return { latest: null, global: false };
+    }
+    return { latest: await calls.latestVersion(), global: true };
+  },
+});
+
+interface FoundLatest {
+  readonly cli: CliInfo;
+  readonly env: z.infer<typeof SetupEnv>;
+  readonly now: number;
+  readonly log: (message: string) => void;
+}
+
+const recordLatest = (latest: string, { cli, env, now, log }: FoundLatest): void => {
+  const path = updateCachePath(cli.name, env, env.HOME || homedir());
+  if (path === undefined) return;
+  try {
+    writeUpdateCache(path, {
+      checkedAt: new Date(now).toISOString(),
+      latest,
+      global: true,
+      error: null,
+    });
+  } catch (error) {
+    log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
+  }
+};
+
+export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMarked<Command> {
+  const update = defineCommand({
     description: "Upgrade this global install to its latest version.",
     effect: "write",
     input: z.object({}),
@@ -208,6 +268,7 @@ export function updateCommand({ links }: SetupOptions): Command {
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }
       const latest = await calls.latestVersion();
+      recordLatest(latest, { cli: ctx.cli, env: ctx.env, now: ctx.clock.now(), log: ctx.log });
       const upToDate = compareVersions(running, parseVersion(latest)) >= 0;
       const target = {
         package: pkg.name,
@@ -235,4 +296,5 @@ export function updateCommand({ links }: SetupOptions): Command {
       return { ...plan, skills, changelog: readInstalled(installedDir).changelog };
     },
   });
+  return { ...update, [UPDATE_CHECK]: updateCheckCommand };
 }

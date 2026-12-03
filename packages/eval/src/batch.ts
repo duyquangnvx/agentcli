@@ -12,7 +12,13 @@ import { NO_TOKENS, type Tokens } from "./tokens.ts";
 
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const RUN_FOLDER_PREFIX = "agentcli-eval-";
-const RESERVED_ENV: ReadonlySet<string> = new Set(["PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN"]);
+export const NO_UPDATE_CHECK_ENV = { NO_UPDATE_NOTIFIER: "1" } as const;
+const RESERVED_ENV: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  ...Object.keys(NO_UPDATE_CHECK_ENV),
+]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const TaskEnv = z.record(
   z
@@ -215,6 +221,7 @@ export function runOne(spec: RunSpec, context: RunContext): Promise<RunRecord> {
       cwd: work,
       env: {
         ...taskEnv,
+        ...NO_UPDATE_CHECK_ENV,
         PATH: runPath(folder),
         HOME: home,
         CLAUDE_CODE_OAUTH_TOKEN: context.token,

@@ -1,7 +1,7 @@
 import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
-import { inRunFolder, runPath, SYSTEM_PATH, WITHOUT_SKILL } from "./batch.ts";
+import { inRunFolder, NO_UPDATE_CHECK_ENV, runPath, SYSTEM_PATH, WITHOUT_SKILL } from "./batch.ts";
 import { claudeArgs, DEFAULT_MODEL, type StopReason, spawnClaude, versionOf } from "./claude.ts";
 import { tableRow } from "./markdown.ts";
 import {
@@ -179,7 +179,12 @@ export const probe = defineCommand({
         claude,
         args: claudeArgs(plan.model, PROMPT),
         cwd: folder.work,
-        env: { PATH: runPath(folder), HOME: folder.home, CLAUDE_CODE_OAUTH_TOKEN: token },
+        env: {
+          ...NO_UPDATE_CHECK_ENV,
+          PATH: runPath(folder),
+          HOME: folder.home,
+          CLAUDE_CODE_OAUTH_TOKEN: token,
+        },
         clock: ctx.clock,
         signal: ctx.signal,
         watch: initProblemOfLine(WITHOUT_SKILL, NO_SKILLS),

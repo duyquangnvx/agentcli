@@ -48,6 +48,10 @@ export const SCHEMA = {
 
 const UNGUARDED_USAGE = `
 if (argv[0] === "--help") { out("Usage: fake <command>"); process.exit(0); }
+if (argv[0] === "--version") {
+  out(JSON.stringify({ version: "1.0.0", docs: null, changelog: null, latest: null, upToDate: null }));
+  process.exit(0);
+}
 if (argv[0]?.startsWith("--") || !commands.includes(argv[0])) {
   fail("UNKNOWN_COMMAND", 2);
   process.exit();
@@ -188,6 +192,7 @@ export const PASSING = [
   "output-limit",
   "schema",
   "help",
+  "version",
   "stdout-json",
   "no-ansi",
   "usage-exit",
