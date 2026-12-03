@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.14.0 (2026-12-03)
+
 ### Changed
 
 - **Breaking:** `createCli` takes `packageFrom` in place of `packageDir`, usually `import.meta.url`, and reads the nearest `package.json` at or above it, as Node finds a module's package. One line now works wherever the file sits, in source and in a bundled bin alike, where `packageDir`'s `new URL("..", import.meta.url)` had to match both. `packageFrom` takes a `file:` URL or an absolute path to a file or folder; a relative path, another URL scheme, or no `package.json` up to the filesystem root is a `createCli` issue under `Invalid package.json:`. `ctx.cli.packageDir` is still the package folder. `skillIssues` from `/setup` takes the `Cli`, as `setupLineOf` and `skillHeaderOf` do, and throws on a CLI created with `version`. To upgrade, replace `packageDir: fileURLToPath(new URL("..", import.meta.url))` with `packageFrom: import.meta.url`, and `skillIssues(packageDir)` with `skillIssues(cli)`. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#config) and [ADR 0044](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0044-createcli-finds-its-package-from-the-calling-module.md).
