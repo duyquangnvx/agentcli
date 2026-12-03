@@ -47,10 +47,18 @@ export interface Context<R extends ErrorCodes = NoErrors, V = EnvOf<NoEnv>> {
   commandLine<C extends Command>(command: C, input: CommandLineInput<C>): string;
 }
 
+type WithoutEmptyIndex<T> = {
+  [K in keyof T as string extends K ? (T[K] extends never ? never : K) : K]: T[K];
+};
+
+type ExampleInput<I extends z.ZodObject, N> = [keyof N] extends [never]
+  ? z.input<I>
+  : WithoutEmptyIndex<z.input<I>> & N;
+
 export interface Example<I extends z.ZodObject, N = unknown> {
   readonly description?: string;
   /** Type-checked against the input schema and `N`, the used resources' input, and rendered as a Command Line. */
-  readonly input: z.input<I> & N;
+  readonly input: ExampleInput<I, N>;
 }
 
 type Result<O extends z.ZodType> = z.input<O> | Promise<z.input<O>>;

@@ -1,12 +1,29 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type OAuth, oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { fakeClock, PROD, scratch, SERVER_ENV, TOKEN_ENV } from "./fixture.ts";
 import { fakeProvider } from "./provider.ts";
 
 const HOST_ENV = "ACME_SEND_HOSTNAME";
+
+const prodGrant = () =>
+  rfc8628({
+    clientId: "acme-cli",
+    metadata: { tokenEndpoint: `${PROD}/token`, deviceAuthorizationEndpoint: `${PROD}/device` },
+  });
+
+const change = (auth: OAuth["auth"]) =>
+  defineCommand({
+    description: "Change something.",
+    input: z.object({}),
+    output: z.object({ planned: z.boolean() }),
+    effect: "write",
+    uses: { auth },
+    plan: () => ({ planned: true }),
+    apply: (planned) => planned,
+  });
 
 const grantCli = (seen: unknown[] = []) => {
   const { login, logout, status, auth } = oauth({
@@ -40,23 +57,18 @@ const grantCli = (seen: unknown[] = []) => {
     version: "1.0.0",
     commands: {
       auth: { login, logout, status },
-      change: defineCommand({
-        description: "Change something.",
-        input: z.object({}),
-        output: z.object({ planned: z.boolean() }),
-        effect: "write",
-        uses: { auth },
-        plan: () => ({ planned: true }),
-        apply: (planned) => planned,
-      }),
+      change: change(auth),
     },
   });
 };
 
-test("SERVER_REQUIRED's hint names the Server Variables, not grantEnv's", async () => {
+test.each([
+  [[], "SERVER_REQUIRED"],
+  [["--server", "https://id.staging.example.com"], "SERVER_MISMATCH"],
+])("%j fails %s with a hint naming the Server Variables, not grantEnv's", async (flags, code) => {
   const env = { XDG_CONFIG_HOME: await scratch(), [HOST_ENV]: "box-1" };
-  const r = await grantCli().run(["change"], { env });
-  expect(r.error?.code).toBe("SERVER_REQUIRED");
+  const r = await grantCli().run(["change", ...flags], { env });
+  expect(r.error?.code).toBe(code);
   expect(r.error?.hint).toContain(SERVER_ENV);
   expect(r.error?.hint).not.toContain(HOST_ENV);
 });
@@ -84,11 +96,7 @@ const singleServer = (grantEnv: z.ZodObject) =>
   oauth({
     env: z.object({}),
     grantEnv,
-    grant: () =>
-      rfc8628({
-        clientId: "acme-cli",
-        metadata: { tokenEndpoint: `${PROD}/token`, deviceAuthorizationEndpoint: `${PROD}/device` },
-      }),
+    grant: prodGrant,
     tokenEnv: TOKEN_ENV,
     tokenStore: "file",
   });
@@ -101,15 +109,7 @@ test("a CLI whose only variables are grantEnv's declares no --server", async () 
     name: "acme",
     version: "1.0.0",
     commands: {
-      change: defineCommand({
-        description: "Change something.",
-        input: z.object({}),
-        output: z.object({ planned: z.boolean() }),
-        effect: "write",
-        uses: { auth },
-        plan: () => ({ planned: true }),
-        apply: (planned) => planned,
-      }),
+      change: change(auth),
     },
   });
   expect((await cli.run(["change", "--help"])).stdout).not.toContain("--server");
@@ -123,14 +123,7 @@ test("a variable in both env and grantEnv, or one auth reads itself in grantEnv,
     oauth({
       env: z.object({ [SERVER_ENV]: variable }),
       grantEnv: z.object({ [SERVER_ENV]: variable }),
-      grant: () =>
-        rfc8628({
-          clientId: "acme-cli",
-          metadata: {
-            tokenEndpoint: `${PROD}/token`,
-            deviceAuthorizationEndpoint: `${PROD}/device`,
-          },
-        }),
+      grant: prodGrant,
       tokenEnv: TOKEN_ENV,
     }),
   ).toThrow(

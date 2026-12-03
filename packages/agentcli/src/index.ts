@@ -38,6 +38,7 @@ export type {
   Effect,
   EnvOf,
   InputOf,
+  NoEnv,
   Replacement,
   RequiredOn,
   Requirement,
