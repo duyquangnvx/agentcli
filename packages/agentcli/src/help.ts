@@ -93,9 +93,9 @@ function typeLabel(field: FieldSpec): string {
   return ` <${scalar}>`;
 }
 
-function presence(field: FieldSpec, required: boolean): string {
+function presence(required: boolean, fallback: FieldSpec["default"]): string {
   if (required) return "required";
-  if (field.default !== undefined) return `default: ${JSON.stringify(field.default)}`;
+  if (fallback !== undefined) return `default: ${JSON.stringify(fallback)}`;
   return "optional";
 }
 
@@ -109,7 +109,7 @@ function flagRow(field: InputField, command: Compiled): [string, string] {
   const target = field.key === CONFIRM ? command.confirm?.target : undefined;
   const at = command.positionals.indexOf(field.key);
   const notes = [
-    target ? "required without --dry-run" : presence(field, field.shownRequired),
+    target ? "required without --dry-run" : presence(field.shownRequired, field.default),
     ...(at === -1 ? [] : [`positional ${at + 1}`]),
   ];
   const several = severalNote(field);
@@ -195,7 +195,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
     environment(
       command.env.variables.map((variable) => ({
         variable,
-        note: presence(variable, variable.required),
+        note: presence(variable.required, variable.default),
       })),
       cli.envFile,
     ),
