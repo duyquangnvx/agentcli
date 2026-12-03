@@ -59,7 +59,11 @@ await cli.main();
 
 ## Build
 
-Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Bundle it with [tsdown](https://tsdown.dev), installed as a dev dependency, into one file with agentcli, zod and the CLI's own modules inlined:
+Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Bundle it with [tsdown](https://tsdown.dev) into one file with agentcli, zod and the CLI's own modules inlined. Install agentcli, zod and tsdown as dev dependencies; [Declare it in package.json](#declare-it-in-packagejson) says why:
+
+```sh
+npm install --save-dev @duyquangnvx/agentcli zod@^4 tsdown
+```
 
 ```ts
 // tsdown.config.ts
@@ -129,12 +133,11 @@ When the Skill loads, Claude Code runs the `!` line, so the agent sees the insta
   "files": ["dist", "skills", "docs", "CHANGELOG.md"],
   "agentcli": { "skills": ["skills/notes"], "docs": "docs", "changelog": "CHANGELOG.md" },
   "engines": { "node": ">=22" },
-  "scripts": { "prepack": "tsdown" },
-  "devDependencies": { "@duyquangnvx/agentcli": "^0.3.0", "tsdown": "^0.23.7", "zod": "^4.0.0" }
+  "scripts": { "prepack": "tsdown" }
 }
 ```
 
-npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). agentcli and `zod` are dev dependencies because the bundle inlines them: an install of the CLI then fetches nothing else. `zod` is listed because it is a peer dependency of agentcli. A package that cannot be inlined, such as a native addon or one that reads its own files at runtime, goes in `dependencies`, which tsdown leaves out of the bundle for npm to install.
+npm ships `README.md` whatever `files` says, but not `CHANGELOG.md` unless `files` names it. `agentcli.changelog` lets `--version`, `update` and the Skill Header name it, so an agent reads the changelog of the version installed; its rules are in the [createCli reference](../reference/create-cli.md#the-changelog). The rules for `agentcli.skills`, and for `publishConfig.registry` when the package publishes to a registry other than npm's default, are in the [setup reference](../reference/setup.md#what-packagejson-declares). The install in [Build](#build) put agentcli, `zod` and tsdown under `devDependencies`. agentcli and `zod` are dev dependencies because the bundle inlines them: an install of the CLI then fetches nothing else. `zod` is listed because it is a peer dependency of agentcli. A package that cannot be inlined, such as a native addon or one that reads its own files at runtime, goes in `dependencies`, which tsdown leaves out of the bundle for npm to install.
 
 ## Test it before publishing
 

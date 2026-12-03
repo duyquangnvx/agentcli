@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0047
 ---
 
 # One package with setup, auth and testkit as subpaths, built by tsdown
