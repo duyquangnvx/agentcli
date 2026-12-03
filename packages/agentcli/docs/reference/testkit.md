@@ -9,7 +9,7 @@ related: [contract, test-a-cli, auth]
 
 # testkit
 
-`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
+`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, `--version`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
 
 ```ts
 // test/conformance.test.ts
@@ -45,7 +45,7 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 ## checkConformance options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
-- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
+- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, `NO_UPDATE_NOTIFIER=1` so no call starts an [Update Check](setup.md#the-update-check) that outlives the run, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
 - **`cwd`**: where calls run. The default is the temporary folder.
 - **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
 
@@ -70,6 +70,7 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `output-limit` | A call writes more than 4 MiB to a stream. |
 | `schema` | `--schema` is not a valid description, or an example does not run its own command. |
 | `help` | `--help` does not exit 0 with text on stdout. |
+| `version` | `--version` does not exit 0 with `{ version, docs, changelog, latest, upToDate }` on stdout, `latest` and `upToDate` both `null` or both set. |
 | `stdout-json` | A successful call's stdout is not one JSON value. |
 | `error-line` | A failed call does not end stderr with a valid Error Line, or its exit code does not match the code's Exit Class. |
 | `internal-error` | A call fails as `INTERNAL`. |

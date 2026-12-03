@@ -178,7 +178,13 @@ test(
       expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
       // macOS adds __CF_USER_TEXT_ENCODING to every process's environment.
       const keys = Object.keys(run.env).filter((key) => !key.startsWith("__CF_"));
-      expect(keys.toSorted()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH", "TODO_FILE"]);
+      expect(keys.toSorted()).toEqual([
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "HOME",
+        "NO_UPDATE_NOTIFIER",
+        "PATH",
+        "TODO_FILE",
+      ]);
     }
     expect(result.stdout).not.toContain(TOKEN);
     expect(result.stderr).not.toContain(TOKEN);

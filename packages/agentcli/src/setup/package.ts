@@ -162,6 +162,7 @@ export function skillHeaderOf({ info }: Cli, options: SkillHeaderOptions = {}): 
     body: [
       `!\`${bin} --version 2>&1 || echo "${bin}: not installed"\``,
       `Before any other \`${bin}\` command, read the folder the \`docs\` field above names, starting with its \`${start}\`: it holds the steps to follow and what to do on each error. If the line above shows as a command rather than its output, run \`${bin} --version\` yourself.`,
+      `If it shows \`upToDate: false\`, tell the user that the version in its \`latest\` field is out and that \`${bin} update\` installs it; do not run \`${bin} update\` yourself.`,
       `If that says ${bin} is not installed, or names no docs folder, run \`${setupLine}\`, which installs the CLI and this Skill; a bare \`npx ${bin}\` runs whatever npm package holds the name. When a sandbox refuses it, ask the user to type that line with \`!\`. Under nvm each Node has its own global packages, so when the user says it is installed, ask which Node their terminal runs.`,
       ...(changelog === null
         ? []

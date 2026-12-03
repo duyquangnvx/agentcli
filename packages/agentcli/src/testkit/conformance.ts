@@ -79,7 +79,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
   }
   const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
   try {
-    const minimal = { HOME: home, XDG_CONFIG_HOME: home };
+    const minimal = { HOME: home, XDG_CONFIG_HOME: home, NO_UPDATE_NOTIFIER: "1" };
     const env = {
       ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
       ...minimal,
@@ -121,6 +121,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     const judged = await runAll(
       [
         async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
+        async () => judgeWithLimits("version", await call(spawner, ["--version"]), version),
         ...usage.map(
           (argv) => async () => judgeWithLimits("usage-exit", await call(spawner, argv), usageExit),
         ),
@@ -185,6 +186,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
 }
 
 const help = (c: Exited): Finding[] => judge("help", c);
+const version = (c: Exited): Finding[] => judge("version", c);
 const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
 
 function afterExample(spawner: Spawner, example: Example, c: Exited): Item[] {

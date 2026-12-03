@@ -53,7 +53,12 @@ test(
     expect(run?.env.HOME).toBe(join(dirname(run?.cwd ?? ""), "home"));
     // macOS adds __CF_USER_TEXT_ENCODING to every process's environment.
     const keys = Object.keys(run?.env ?? {}).filter((key) => !key.startsWith("__CF_"));
-    expect(keys.toSorted()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH"]);
+    expect(keys.toSorted()).toEqual([
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "HOME",
+      "NO_UPDATE_NOTIFIER",
+      "PATH",
+    ]);
     expect(existsSync(run?.cwd ?? "")).toBe(false);
     expect(report).toContain("# Probe report");
     expect(report).toContain(`- Claude Code: ${FAKE_VERSION}`);

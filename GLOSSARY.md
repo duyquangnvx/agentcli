@@ -159,3 +159,7 @@ _Avoid_: install check, preamble
 **Setup Line**:
 The one command, `npx -y <registry flag> <name>@latest setup`, that takes a machine with nothing installed to a working CLI with its skill.
 _Avoid_: install command, bootstrap
+
+**Update Check**:
+A CLI asking its registry, at most once a day and without making its caller wait, whether a newer version than its global install is out; `--version` reports what the last one found.
+_Avoid_: update notifier, version check, Dry Run

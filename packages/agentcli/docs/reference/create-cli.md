@@ -53,7 +53,7 @@ await cli.main();
 
 - Root `--help` ends with `Docs: <absolute path>`, followed by one line per `.md` file directly in the folder, with the file's first heading.
 - Root `--schema` adds `docs: { path, files: [{ path, title }] }`.
-- `--version` prints `{ "version", "docs", "changelog" }` piped, with `docs` the absolute path, or `null` when no folder is declared. On a terminal it prints the version, then `docs <path>` on a second line when there is a folder.
+- `--version` prints `{ "version", "docs", "changelog", "latest", "upToDate" }` piped, with `docs` the absolute path, or `null` when no folder is declared. On a terminal it prints the version, then `docs <path>` on a second line when there is a folder. `latest` and `upToDate` say whether a newer version is out, from the [Update Check](setup.md#the-update-check) of a CLI that mounts `update`; both are `null` otherwise.
 - `ctx.cli.docs` holds the absolute path.
 
 Put the CLI's workflows and what to do on each error in `README.md`, and reference material, such as a file format or the meaning of a field, in the files it links. The Skill carries only the description and the Skill Header.
