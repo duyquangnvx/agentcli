@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Fixed
+
+- A command's `examples` can name the input fields of the Resources it uses, such as `--server` and `--account` from `auth`, which failed to type-check, and help and `--schema` print them. An example that leaves out a field its command's effect requires, such as `--server` on a `write`, is a `createCli` issue, so help no longer offers a call that fails `SERVER_REQUIRED`. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md).
+
 ## v0.14.0 (2026-12-03)
 
 ### Changed

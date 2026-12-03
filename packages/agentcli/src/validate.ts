@@ -5,6 +5,7 @@ import { z } from "zod";
 import { commandLineIssue } from "./command-line.ts";
 import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
+import { joinedNames } from "./internal/sentence.ts";
 import {
   dereferenced,
   type FieldSpec,
@@ -214,8 +215,17 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
 }
 
 function exampleIssues(command: Compiled, label: string): string[] {
+  const requiredByEffect = command.fields.filter((field) => field.shownRequired && !field.required);
   return (command.examples ?? []).flatMap((example, index) => {
     const issue = commandLineIssue(command, example.input, label);
-    return issue ? [`Example ${index + 1} ${issue}`] : [];
+    if (issue) return [`Example ${index + 1} ${issue}`];
+    const missing = requiredByEffect
+      .filter((field) => example.input[field.key] === undefined)
+      .map((field) => field.flag);
+    return missing.length
+      ? [
+          `Example ${index + 1} leaves out ${joinedNames(missing)}, which a ${command.effect} command requires.`,
+        ]
+      : [];
   });
 }
