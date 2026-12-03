@@ -59,7 +59,11 @@ await cli.main();
 
 ## Build
 
-Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Bundle it with [tsdown](https://tsdown.dev), installed as a dev dependency, into one file with agentcli, zod and the CLI's own modules inlined:
+Node does not strip types from `.ts` files inside `node_modules`, so the published bin must be JavaScript. Bundle it with [tsdown](https://tsdown.dev) into one file with agentcli, zod and the CLI's own modules inlined. Install agentcli, zod and tsdown as dev dependencies; [Declare it in package.json](#declare-it-in-packagejson) says why:
+
+```sh
+npm install --save-dev @duyquangnvx/agentcli zod@^4 tsdown
+```
 
 ```ts
 // tsdown.config.ts
@@ -129,8 +133,7 @@ When the Skill loads, Claude Code runs the `!` line, so the agent sees the insta
   "files": ["dist", "skills", "docs", "CHANGELOG.md"],
   "agentcli": { "skills": ["skills/notes"], "docs": "docs", "changelog": "CHANGELOG.md" },
   "engines": { "node": ">=22" },
-  "scripts": { "prepack": "tsdown" },
-  "devDependencies": { "@duyquangnvx/agentcli": "^0.3.0", "tsdown": "^0.23.7", "zod": "^4.0.0" }
+  "scripts": { "prepack": "tsdown" }
 }
 ```
 
