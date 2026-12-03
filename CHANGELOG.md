@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.15.0 (2026-12-03)
+
 ### Added
 
 - `--version` says whether a newer version is out: beside `version`, `docs` and `changelog` it gives `latest` and `upToDate`, as `update --dry-run` names them, and on a terminal a line `` latest <version> — run `<bin> update` `` when the running version is behind. A CLI that mounts `globalSetup`'s `update` gets this with no change: `--version` reads a cache under `$XDG_CACHE_HOME/<name>/`, else `~/.cache/<name>/`, and when it is missing or a day old starts an Update Check in the background and answers at once. The check runs only for npm's global install, never when `CI` or `NO_UPDATE_NOTIFIER` is set, and `cli.run` never starts one. Both fields are `null` when there is no answer. The Skill Header tells an agent that sees `upToDate: false` to tell the user and name `<bin> update`, not to run it. `checkConformance` calls `--version` and checks the two fields, and gives each call `NO_UPDATE_NOTIFIER=1`. See the [setup reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/setup.md#the-update-check) and [ADR 0046](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0046-version-reads-a-cached-latest-version.md).
