@@ -500,7 +500,7 @@ export function usage(cliName: string, command: Compiled): string {
   const args = command.positionals.map((key) => {
     const field = byKey.get(key);
     const name = field?.kind === "array" ? `${key}...` : key;
-    return field?.required ? `<${name}>` : `[${name}]`;
+    return field?.shownRequired ? `<${name}>` : `[${name}]`;
   });
   return [cliName, ...command.path, ...args, "[flags]"].join(" ");
 }

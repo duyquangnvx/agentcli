@@ -140,6 +140,7 @@ export const WAIT = "wait";
 
 /** An input field, and who adds it: the command's author, the framework, as `list` adds `limit` and `cursor`, or a resource the command uses. */
 export interface InputField extends FieldSpec {
+  readonly shownRequired: boolean;
   readonly owner: "author" | "framework" | "resource";
 }
 
@@ -407,7 +408,7 @@ function inputFields(
   own: z.ZodObject,
   called: z.ZodObject,
   added: ReadonlySet<string>,
-  shownRequired: ReadonlySet<string>,
+  requiredByEffect: ReadonlySet<string>,
 ): InputField[] {
   const ownerOf = (key: string): InputField["owner"] => {
     if (Object.hasOwn(own.shape, key)) return "author";
@@ -415,7 +416,7 @@ function inputFields(
   };
   return fieldsFrom(called).map((field) => ({
     ...field,
-    required: field.required || shownRequired.has(field.key),
+    shownRequired: field.required || requiredByEffect.has(field.key),
     owner: ownerOf(field.key),
   }));
 }
