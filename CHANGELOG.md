@@ -4,6 +4,8 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+## v0.16.0 (2026-12-04)
+
 ### Added
 
 - `oauth({ tokenEnv })` takes a Token Variable per Server besides one name: `tokenEnv: { variables: { ACME_PROD_TOKEN: "prod", ACME_STAGING_TOKEN: "staging" }, pick: (env) => ... }`. `pick`, given the Server Variables' values, returns the variable for the Server they pick, or `undefined` for a Server that takes no token. Only that variable is read, so a prod token is never sent to staging. Help and `--schema` list every variable, each described with its Server's name; errors and `status` name the one picked. `oauth()` throws when `variables` is empty or `env` or `grantEnv` declares one of its names, and a `pick` that returns a name outside `variables` fails the call as `INTERNAL`. `/auth` exports the type `TokenVariables`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#a-token-variable-per-server) and [ADR 0048](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0048-a-token-variable-per-server.md).
