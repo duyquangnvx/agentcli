@@ -14,6 +14,7 @@ import {
   placeNew,
   removeFile,
 } from "./internal/atomic-file.ts";
+import { OUTPUT_DIR_ENV, OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
 import type { Clock } from "./job.ts";
 
 /** An Output File as a command's `output` declares it, such as `z.object({ image: outputFile })`. */
@@ -27,7 +28,34 @@ export const outputFile: z.ZodObject<{
     size: z.number().int().min(0).describe("The file's size in bytes"),
     type: z.string().describe('The MIME type of its content, or "" when unknown'),
   })
-  .describe("A file the command wrote on this machine, for content too large or binary to print");
+  .describe("A file the command wrote on this machine, for content too large or binary to print")
+  .meta({ id: OUTPUT_FILE_ID });
+
+function claimsOutputFileId(schema: z.ZodType): boolean {
+  let claimed = false;
+  z.toJSONSchema(schema, {
+    io: "output",
+    unrepresentable: "any",
+    metadata: z.registry(),
+    override: ({ zodSchema }) => {
+      if (zodSchema !== outputFile && z.globalRegistry.get(zodSchema)?.id === OUTPUT_FILE_ID) {
+        claimed = true;
+      }
+    },
+  });
+  return claimed;
+}
+
+/** An issue for each of a command's schemas, by role, that gives `outputFile`'s id to a schema of its own. */
+export const outputFileIdIssues = (
+  schemas: Readonly<Record<string, z.ZodType | undefined>>,
+): string[] =>
+  Object.entries(schemas)
+    .filter(([, schema]) => schema !== undefined && claimsOutputFileId(schema))
+    .map(
+      ([role]) =>
+        `The schema id "${OUTPUT_FILE_ID}" is outputFile's, but ${role} gives it to another schema; rename that schema's id.`,
+    );
 
 /** A file `ctx.saveFile` wrote into the Output Folder, which prints as it is. */
 export type OutputFile = z.output<typeof outputFile>;
@@ -45,8 +73,6 @@ export interface SaveFileOptions {
 export interface SaveFileContext {
   saveFile(data: SaveData, options?: SaveFileOptions): Promise<OutputFile>;
 }
-
-export const OUTPUT_DIR_ENV = "AGENTCLI_OUTPUT_DIR";
 
 /** The variable every CLI on agentcli reads for the Output Folder. */
 export const OutputDirEnv: z.ZodObject<{ AGENTCLI_OUTPUT_DIR: z.ZodOptional<z.ZodString> }> =

@@ -19,7 +19,7 @@ import { EXPORT, exportShape, listShape, OUTPUT_DIR_HINT, strayOutputDir } from 
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
-import { OUTPUT_DIR, OutputDirEnv, outputDirShape } from "./output-file.ts";
+import { OUTPUT_DIR, OutputDirEnv, outputDirShape, outputFileIdIssues } from "./output-file.ts";
 import { statedRequirements } from "./requirement.ts";
 import {
   type DisposeContext,
@@ -635,6 +635,11 @@ function definitionIssues(
   return [
     ...inputIssues(definition.input),
     ...savesFilesIssues(definition),
+    ...outputFileIdIssues({
+      input: definition.input,
+      output: definition.output,
+      env: definition.env,
+    }),
     ...(definition.list
       ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
       : effectIssues(definition, job)),

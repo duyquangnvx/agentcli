@@ -183,7 +183,7 @@ const withParentEnv = async (vars: Record<string, string>, body: () => Promise<u
 };
 
 test(
-  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME, NO_UPDATE_NOTIFIER, AGENTCLI_READY_SOCKET and the caller's env, and destructive-guard's not even that",
+  "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME, NO_UPDATE_NOTIFIER, AGENTCLI_OUTPUT_DIR, AGENTCLI_READY_SOCKET and the caller's env, and destructive-guard's not even that",
   async ({ at }) => {
     await withParentEnv({ TESTKIT_LEAK: "secret" }, async () =>
       conform({ command: await at.fake('out("{}")'), env: { MINE: "1" } }),
@@ -196,18 +196,15 @@ test(
         Object.keys(env)
           .filter((key) => !NODE_ADDED.has(key))
           .toSorted(),
-      ).toEqual(
-        guard
-          ? ["AGENTCLI_READY_SOCKET", "HOME", "NO_UPDATE_NOTIFIER", "PATH", "XDG_CONFIG_HOME"]
-          : [
-              "AGENTCLI_READY_SOCKET",
-              "HOME",
-              "MINE",
-              "NO_UPDATE_NOTIFIER",
-              "PATH",
-              "XDG_CONFIG_HOME",
-            ],
-      );
+      ).toEqual([
+        "AGENTCLI_OUTPUT_DIR",
+        "AGENTCLI_READY_SOCKET",
+        "HOME",
+        ...(guard ? [] : ["MINE"]),
+        "NO_UPDATE_NOTIFIER",
+        "PATH",
+        "XDG_CONFIG_HOME",
+      ]);
       expect(isAbsolute(env.AGENTCLI_READY_SOCKET ?? "")).toBe(true);
       expect(env.HOME).not.toBe(homedir());
       expect(env.PATH).toBe(process.env.PATH);
