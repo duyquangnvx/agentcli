@@ -180,6 +180,8 @@ Every List Command also takes `--export` and `--output-dir`, and reads `AGENTCLI
 - **Reaching `--limit`** with items left is a success: exit 0, and `next` is the same export from where it stopped, `--cursor` included, which writes a new file. `acme items --export --limit 100` prints `{"count":100,"file":{...}}` and ends stderr with `{"next":{"command":"acme items --limit 100 --cursor 100 --export","cursor":"100"}}`.
 - **A page that fails** ends the call with its own error and Exit Class, so a `429` stays a retryable `UNAVAILABLE`. Its `details` gain `export: { count, path, cursor }`, the lines written, the file, and the cursor of the page that failed (none when it was the first), beside the error's own details, and its `hint` ends with `Resume the export with: <the export from that cursor>`. Every line already in the file is whole JSON.
 - **Resuming writes a new file**, never appends; files of one export join with `cat`.
+- **A cursor that does not move**: a page that returns the cursor it was called with stops the export as `OUTPUT_INVALID`, a bug in the command, with `details.export` and no resume line, since resuming would loop again. Its items are not written. An empty page with a new cursor is fine.
+- **`--output-dir` without `--export`** fails as `INVALID_INPUT` (exit 2), `details: { flag: "--output-dir" }`, on a List Command that does not declare `savesFiles`, and `createCli` rejects an example that gives `outputDir` without `export`. `AGENTCLI_OUTPUT_DIR` set without `--export` is ignored.
 
 ## Output Files
 

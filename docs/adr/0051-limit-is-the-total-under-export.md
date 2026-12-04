@@ -10,6 +10,8 @@ JSON Schema holds one `default`, so `--limit`'s stays `list.limit`, the page siz
 
 Reaching the total with items left is a success with `next`, the same export from the cursor where it stopped, into a new file: the total is a chosen bound, not a failure. A page that fails ends the call with that page's error and Exit Class, its `details` naming how far the export got and its `hint` the call that resumes from the cursor. A resumed export never appends, since appending would need a flag naming the old file and a rule for one changed between calls, while JSONL files join with `cat`.
 
+A page that returns the cursor it was called with would make the export loop, so it stops as `OUTPUT_INVALID` with no resume line. Only that case is caught: a cycle through several cursors, such as A, B, A, is not; with items it ends at the total, and with empty pages it runs until the call is cancelled. Empty pages with a new cursor are legitimate and keep going.
+
 ## Considered Options
 
 - `--limit` stays the page size, with `--max-items` for the total: rejected, two flags for "how many", and `--max`, which the unknown-flag hint sends to `--limit`, would then set the page size of an export.
