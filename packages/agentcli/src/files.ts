@@ -61,17 +61,20 @@ function openFailure(path: string, error: unknown): unknown {
   return error;
 }
 
-/** A file read from disk only as `fetch` sends it, checked first so a bad path fails before anything is sent. */
-export async function openFile(path: string): Promise<File> {
+/** A file read from disk only as `fetch` sends it, a relative `path` counting from `cwd`, checked first so a bad path fails before anything is sent. */
+export async function openFile(path: string, cwd: string): Promise<File> {
+  const absolute = resolve(cwd, path);
   try {
-    if (!(await stat(path)).isFile()) {
+    if (!(await stat(absolute)).isFile()) {
       throw frameworkError("NOT_A_FILE", `${path} is not a file.`, {
         hint: "Pass the path of a file, not a directory.",
       });
     }
-    await access(path, constants.R_OK);
-    const file = new File([await openAsBlob(path)], basename(path), { type: typeOf(path) });
-    openedAt.set(file, resolve(path));
+    await access(absolute, constants.R_OK);
+    const file = new File([await openAsBlob(absolute)], basename(absolute), {
+      type: typeOf(absolute),
+    });
+    openedAt.set(file, absolute);
     return file;
   } catch (error) {
     if (error instanceof CliError) throw error;

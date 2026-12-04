@@ -530,7 +530,7 @@ async function invoke(
   // A dry run prints the changes, which no schema describes.
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
   const { given, parsed: parsedInput } = await beforeSignal(
-    inputOf(command, parsed, label, runtime.readStdin),
+    inputOf(command, parsed, label, { readStdin: runtime.readStdin, cwd: runtime.cwd }),
     runtime.signal,
   );
   const { own, resources: resourceInput } = splitResourceInput(command, parsedInput);
@@ -592,6 +592,7 @@ async function invoke(
       input: resourceInput,
       effect: command.effect,
       surroundings: runtime.surroundings,
+      cwd: runtime.cwd,
       shared: {
         log: runtime.log,
         fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),
