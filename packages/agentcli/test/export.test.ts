@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
+import { BUG_HINT } from "../src/errors.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const scratch = (): Promise<string> => tempDir("agentcli-export-");
@@ -161,6 +162,58 @@ test("a page that fails ends the export with its own error and Exit Class, how f
   expect(r.stdout).toBe("");
 });
 
+test("a page that returns the cursor it was called with stops the export as OUTPUT_INVALID, keeping the lines written before it", async () => {
+  const cwd = await scratch();
+  const calls: (string | undefined)[] = [];
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 2 },
+    examples: [{ input: {} }],
+    run: ({ cursor }, ctx) => {
+      calls.push(cursor);
+      return cursor === undefined ? ctx.page([1, 2], "a") : ctx.page([3, 4], "a");
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await cli.run(["items", "--export"], { cwd });
+  expect(r.exitCode).toBe(1);
+  const { path } = Failed.parse(r.error?.details).export;
+  expect(r.error).toEqual({
+    code: "OUTPUT_INVALID",
+    message:
+      '"x items" returned the cursor it was called with, "a", so its export would never end.',
+    hint: BUG_HINT,
+    details: { export: { count: 2, path, cursor: "a" } },
+    retryable: false,
+  });
+  expect(await linesOf(path)).toEqual([1, 2]);
+  expect(calls).toEqual([undefined, "a"]);
+});
+
+test("empty pages that move the cursor on keep the export going", async () => {
+  const cwd = await scratch();
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 2 },
+    examples: [{ input: {} }],
+    run: ({ cursor }, ctx) => {
+      const at = Number(cursor ?? 0);
+      if (at === 3) return [7];
+      return ctx.page([], String(at + 1));
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await cli.run(["items", "--export"], { cwd });
+  expect(r.exitCode).toBe(0);
+  const { count, file } = Exported.parse(r.data);
+  expect(count).toBe(1);
+  expect(await linesOf(file.path)).toEqual([7]);
+});
+
 test("a first page that fails resumes with the same call and names the empty file", async () => {
   const cwd = await scratch();
   const r = await flaky(undefined).run(["items", "--export", "--limit", "7"], { cwd });
@@ -229,6 +282,56 @@ test("a List Command without --export writes no file and makes no Output Folder"
   const r = await itemsCli(2).run(["items"], { cwd, env: { AGENTCLI_OUTPUT_DIR: "shared" } });
   expect(r.exitCode).toBe(0);
   expect(await readdir(cwd)).toEqual([]);
+});
+
+test.each([
+  ["--output-dir", ["items", "--output-dir", "out"]],
+  ["--no-export", ["items", "--output-dir", "out", "--no-export"]],
+  ["--input", ["items", "--input", '{"outputDir":"out"}']],
+])("--output-dir without --export on a List Command is a usage error (%s)", async (_how, argv) => {
+  const cwd = await scratch();
+  const calls: { limit: number }[] = [];
+  const r = await itemsCli(2, calls).run(argv, { cwd });
+  expect(r.exitCode).toBe(2);
+  expect(r.error).toMatchObject({
+    code: "INVALID_INPUT",
+    hint: "--output-dir names where --export writes; add --export",
+    details: { flag: "--output-dir" },
+  });
+  expect(calls).toEqual([]);
+  expect(await readdir(cwd)).toEqual([]);
+});
+
+test("a List Command that declares savesFiles takes --output-dir without --export", async () => {
+  const cwd = await scratch();
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: PAGE },
+    savesFiles: true,
+    examples: [{ input: {} }],
+    run: () => [1],
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await cli.run(["items", "--output-dir", "out"], { cwd });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toEqual([1]);
+});
+
+test("createCli rejects a List Command's example that gives outputDir without export", () => {
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: PAGE },
+    // @ts-expect-error a List Command's example input has no outputDir in its type; a definition from JavaScript can still give one
+    examples: [{ input: { outputDir: "out" } }],
+    run: () => [],
+  });
+  expect(() => createCli({ name: "x", version: "1.0.0", commands: { items } })).toThrow(
+    "--output-dir names where --export writes",
+  );
 });
 
 test("help and --schema list --export, --output-dir and AGENTCLI_OUTPUT_DIR on every List Command", async () => {

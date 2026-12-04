@@ -4,10 +4,10 @@ import { z } from "zod";
 
 import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
-import type { Failure } from "./errors.ts";
+import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
 import { createNew } from "./internal/atomic-file.ts";
 import type { Clock } from "./job.ts";
-import { type OutputFile, outputNameOf } from "./output-file.ts";
+import { OUTPUT_DIR, type OutputFile, outputNameOf } from "./output-file.ts";
 import { serialized } from "./output.ts";
 
 /** The field the framework adds to a List Command's input: write every page into one JSONL Output File. */
@@ -17,6 +17,14 @@ export const EXPORT = "export";
 export const EXPORT_LIMIT = 10_000;
 
 const EXPORT_TYPE = "application/jsonl";
+
+export const OUTPUT_DIR_HINT = "--output-dir names where --export writes; add --export";
+
+/** Whether a List Command's input names an Output Folder that nothing would write to. */
+export const strayOutputDir = (
+  input: Readonly<Record<string, unknown>>,
+  savesFiles: boolean,
+): boolean => !savesFiles && input[OUTPUT_DIR] !== undefined && input[EXPORT] !== true;
 const EXPORT_EXTENSION = "jsonl";
 
 /** The fields `list` adds to a List Command's input, `limit` defaulting to `limit`. */
@@ -64,14 +72,16 @@ export interface Exported {
   readonly cursor: string | undefined;
 }
 
-/** A page that failed during an export, with the error it failed with as `cause`; the file keeps every line written before it. */
+/** A page that failed during an export, with the error it failed with as `cause`; the file keeps every line written before it. `resumable` is false for a bug in the command, which resuming would repeat. */
 export class ExportFailed extends Error {
   readonly progress: ExportProgress;
+  readonly resumable: boolean;
 
-  constructor(progress: ExportProgress, cause: unknown) {
+  constructor(progress: ExportProgress, cause: unknown, resumable: boolean) {
     super(`The export stopped after ${progress.count} items.`, { cause });
     this.name = "ExportFailed";
     this.progress = progress;
+    this.resumable = resumable;
   }
 }
 
@@ -95,17 +105,26 @@ function withProgress(details: unknown, where: object): object {
   return isRecord(details) ? { ...details, ...where } : { error: details, ...where };
 }
 
-/** A failed page's failure as the export's: its details carry how far the export got, and its hint the call that resumes it. */
-export function exportFailure(failure: Failure, progress: ExportProgress, resume: string): Failure {
+/** A failed page's failure as the export's: its details carry how far the export got, and its hint the call that resumes it, when there is one. */
+export function exportFailure(
+  failure: Failure,
+  progress: ExportProgress,
+  resume: string | undefined,
+): Failure {
   const { count, path, cursor } = progress;
   const where = { export: { count, path, ...(cursor === undefined ? {} : { cursor }) } };
+  const details = withProgress(failure.details, where);
+  if (resume === undefined) return { ...failure, details };
   const back = `Resume the export with: ${resume}`;
-  return {
-    ...failure,
-    details: withProgress(failure.details, where),
-    hint: failure.hint ? `${failure.hint} ${back}` : back,
-  };
+  return { ...failure, details, hint: failure.hint ? `${failure.hint} ${back}` : back };
 }
+
+const stuckCursor = (label: string, cursor: string): CliError =>
+  frameworkError(
+    "OUTPUT_INVALID",
+    `"${label}" returned the cursor it was called with, ${JSON.stringify(cursor)}, so its export would never end.`,
+    { hint: BUG_HINT },
+  );
 
 const linesOf = (items: readonly unknown[], label: string): string =>
   items.map((item) => `${serialized(item, label)}\n`).join("");
@@ -121,16 +140,25 @@ export async function exportPages(exporting: Exporting): Promise<Exported> {
   let count = 0;
   let cursor = exporting.cursor;
   try {
+    const failed = (error: unknown): unknown =>
+      error instanceof Cancelled ? error : new ExportFailed({ count, path, cursor }, error, true);
     for (;;) {
+      let page: ExportPage;
       try {
-        const page = await exporting.page(Math.min(pageSize, total - count), cursor);
-        await file.writeFile(linesOf(page.items, label));
-        count += page.items.length;
-        cursor = page.cursor;
+        page = await exporting.page(Math.min(pageSize, total - count), cursor);
       } catch (error) {
-        if (error instanceof Cancelled) throw error;
-        throw new ExportFailed({ count, path, cursor }, error);
+        throw failed(error);
       }
+      if (cursor !== undefined && page.cursor === cursor) {
+        throw new ExportFailed({ count, path, cursor }, stuckCursor(label, cursor), false);
+      }
+      try {
+        await file.writeFile(linesOf(page.items, label));
+      } catch (error) {
+        throw failed(error);
+      }
+      count += page.items.length;
+      cursor = page.cursor;
       if (cursor === undefined || count >= total) break;
       if (signal.aborted) throw new Cancelled(signalOf(signal));
     }

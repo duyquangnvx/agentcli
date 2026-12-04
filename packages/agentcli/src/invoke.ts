@@ -38,6 +38,8 @@ import {
   EXPORT_LIMIT,
   type Exported,
   ExportFailed,
+  OUTPUT_DIR_HINT,
+  strayOutputDir,
   exportFailure,
   type ExportPage,
   exportPages,
@@ -488,14 +490,16 @@ async function runExport(call: Call, shape: ShapeOf<"list">, folder: string): Pr
   } catch (error) {
     if (!(error instanceof ExportFailed)) throw error;
     const { cursor } = error.progress;
-    const resume = lineOf(
-      handBack(
-        command,
-        cursor === undefined ? call.given : { ...call.given, cursor },
-        { kind: "next" },
-        call.carried,
-      ),
-    );
+    const resume = error.resumable
+      ? lineOf(
+          handBack(
+            command,
+            cursor === undefined ? call.given : { ...call.given, cursor },
+            { kind: "next" },
+            call.carried,
+          ),
+        )
+      : undefined;
     const failure = classify(error.cause, command.errors, label);
     return { kind: "failed", failure: exportFailure(failure, error.progress, resume) };
   }
@@ -532,6 +536,12 @@ async function invoke(
   const { own, resources: resourceInput } = splitResourceInput(command, parsedInput);
   const input = without(without(own, OUTPUT_DIR), EXPORT);
   const exporting = command.shape.kind === "list" && own[EXPORT] === true;
+  if (command.shape.kind === "list" && strayOutputDir(own, command.savesFiles)) {
+    throw frameworkError("INVALID_INPUT", `"${label}" got --output-dir without --export.`, {
+      hint: OUTPUT_DIR_HINT,
+      details: { flag: "--output-dir" },
+    });
+  }
   const carried: Carried = {
     cliName: runtime.cli.name,
     fields: paths?.join(","),

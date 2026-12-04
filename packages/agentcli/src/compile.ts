@@ -15,7 +15,7 @@ import type {
 } from "./command.ts";
 import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
-import { EXPORT, exportShape, listShape } from "./export.ts";
+import { EXPORT, exportShape, listShape, OUTPUT_DIR_HINT, strayOutputDir } from "./export.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
@@ -249,6 +249,11 @@ function listIssues(definition: Command, limit: number): string[] {
       ? []
       : ["A List Command's output must be a z.array()."]),
     ...added.map((key) => `Input field "${key}" is added by list; remove it from input.`),
+    ...((definition.examples ?? []).some((example) =>
+      strayOutputDir(example.input, definition.savesFiles === true),
+    )
+      ? [`An example gives outputDir without export: ${OUTPUT_DIR_HINT}.`]
+      : []),
     ...(Number.isInteger(limit) && limit >= 1
       ? []
       : [`list.limit must be an integer of at least 1, got ${limit}.`]),
