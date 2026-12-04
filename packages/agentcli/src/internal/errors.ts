@@ -41,7 +41,8 @@ export type FrameworkCode =
   | "UNSAFE_METHOD_IN_PLAN"
   | "FILE_NOT_FOUND"
   | "NOT_A_FILE"
-  | "FILE_ACCESS_DENIED";
+  | "FILE_ACCESS_DENIED"
+  | "OUTPUT_NOT_WRITABLE";
 
 export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   INTERNAL: { exit: "failure", description: "The command crashed; a bug in the CLI." },
@@ -117,6 +118,11 @@ export const FRAMEWORK_ERRORS: Readonly<Record<FrameworkCode, ErrorCodeDef>> = {
   FILE_NOT_FOUND: { exit: "usage", description: "No file at the given path." },
   NOT_A_FILE: { exit: "usage", description: "The given path is a directory or another non-file." },
   FILE_ACCESS_DENIED: { exit: "permission", description: "The file exists but cannot be read." },
+  OUTPUT_NOT_WRITABLE: {
+    exit: "permission",
+    description:
+      "The Output Folder cannot be created or written, such as in a read-only sandbox; the message names it, and the hint names AGENTCLI_OUTPUT_DIR and --output-dir.",
+  },
 };
 
 export interface CliErrorOptions {

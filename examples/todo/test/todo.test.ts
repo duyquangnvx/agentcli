@@ -1,8 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { outputFile } from "@duyquangnvx/agentcli";
 import { beforeEach, expect, test } from "vitest";
+import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli as todo } from "../src/cli.ts";
@@ -203,4 +205,19 @@ test("root --schema names the docs folder and the store guide", async () => {
       ],
     },
   });
+});
+
+const Reported = z.object({ report: outputFile, todos: z.number() });
+
+test("report writes the todos as a Markdown checklist into .todo/output/ and prints its path", async () => {
+  const cwd = await tempDir("todo-report-");
+  const r = await todo.run(["report"], { env, cwd });
+  expect(r.exitCode).toBe(0);
+  const { report, todos: count } = Reported.parse(r.data);
+  expect(count).toBe(2);
+  expect(dirname(report.path)).toBe(join(cwd, ".todo", "output"));
+  expect(report.type).toBe("text/markdown");
+  expect(await readFile(report.path, "utf8")).toBe(
+    "# Todos\n\n- [ ] #1 Buy milk (medium)\n- [x] #2 File taxes (high)\n",
+  );
 });

@@ -33,7 +33,15 @@ const TYPE_BY_EXTENSION = new Map([
   [".gz", "application/gzip"],
 ]);
 
-const typeOf = (path: string): string => TYPE_BY_EXTENSION.get(extname(path).toLowerCase()) ?? "";
+/** The MIME type the table gives `extension`, written without its dot, or "". */
+export const typeOfExtension = (extension: string): string =>
+  TYPE_BY_EXTENSION.get(`.${extension.toLowerCase()}`) ?? "";
+
+const typeOf = (path: string): string => typeOfExtension(extname(path).slice(1));
+
+/** The first extension the table gives `type`, without its dot. */
+export const extensionOf = (type: string): string | undefined =>
+  [...TYPE_BY_EXTENSION].find(([, each]) => each === type.toLowerCase())?.[0].slice(1);
 
 /** The failure a caller can act on, or the error unchanged. */
 function openFailure(path: string, error: unknown): unknown {

@@ -9,14 +9,15 @@ import {
   envOf,
   type Used,
 } from "./compile.ts";
-import { type CallDeadline, type Grace, signalOf } from "./deadline.ts";
+import { type CallDeadline, Cancelled, type Grace, signalOf } from "./deadline.ts";
 import type { EnvOrigin } from "./env.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
 import { messageOf } from "./internal/message.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
-import type { Outcome, SignalName } from "./output.ts";
+import type { SaveFileContext } from "./output-file.ts";
+import type { Outcome } from "./output.ts";
 import type { Effect, Resource, ResourceContext } from "./resource.ts";
 
 /** The resources a call creates: those its command uses, except replaced ones and those only they use. */
@@ -59,13 +60,14 @@ export interface ScopeOptions {
   readonly surroundings: CallSurroundings;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
+  readonly saveFile: SaveFileContext["saveFile"];
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
 }
 
 /** What the command's runner gets from the scope. */
 export interface Scope {
   /** The Context of a command with these `uses`, their values among its fields. */
-  context(uses: readonly Used[]): Context<ErrorCodes, EnvValues>;
+  context(uses: readonly Used[]): Context<ErrorCodes, EnvValues> & SaveFileContext;
   /** Runs `plan`, with every `fetch` of the call read-only meanwhile. */
   planning<T>(plan: () => Promise<T>): Promise<T>;
   /** Throws `Cancelled` once the call is cancelled or the scope is closing; called right before `run`, `plan`, `apply` or the first check starts. */
@@ -144,17 +146,6 @@ async function disposeAll(
   return released;
 }
 
-/** Thrown to stop a call that a signal cancelled before its command started. */
-export class Cancelled extends Error {
-  readonly signal: SignalName;
-
-  constructor(signal: SignalName) {
-    super(`The call was cancelled by ${signal}.`);
-    this.name = "Cancelled";
-    this.signal = signal;
-  }
-}
-
 /** `work`, unless the signal comes first, as when reading a stdin that never ends. */
 export function beforeSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Cancelled(signalOf(signal)));
@@ -190,6 +181,7 @@ export async function inScope(
       ...shared,
       env: [...options.env.values()].reduce<EnvValues>((all, one) => ({ ...all, ...one }), {}),
       openFile,
+      saveFile: options.saveFile,
     }),
     proceed() {
       if (signal.aborted || closing) throw new Cancelled(signalOf(signal));

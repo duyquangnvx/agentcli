@@ -19,6 +19,7 @@ import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
+import { OUTPUT_DIR, OutputDirEnv, outputDirShape } from "./output-file.ts";
 import { statedRequirements } from "./requirement.ts";
 import {
   type DisposeContext,
@@ -208,6 +209,7 @@ export interface Compiled {
   /** The paths `--fields` can name in the result. */
   readonly selectable: Selectable;
   readonly render: ((data: unknown) => string) | undefined;
+  readonly savesFiles: boolean;
   /** The global flags the command takes besides its input. */
   readonly globals: readonly GlobalName[];
   readonly refused: readonly Refusal[];
@@ -605,6 +607,29 @@ function inputIssues(input: z.ZodObject): string[] {
       ];
 }
 
+function savesFilesIssues(definition: Command): string[] {
+  const savesFiles: unknown = definition.savesFiles;
+  if (savesFiles === undefined || savesFiles === false) return [];
+  if (savesFiles !== true)
+    return [`savesFiles must be true or false, got ${JSON.stringify(savesFiles)}.`];
+  return Object.hasOwn(definition.input.shape, OUTPUT_DIR)
+    ? [`Input field "${OUTPUT_DIR}" is added by savesFiles; remove it from input.`]
+    : [];
+}
+
+const savesFilesOf = (definition: Command, status: Compiled | undefined): boolean =>
+  definition.savesFiles === true || status?.savesFiles === true;
+
+const ownEnvOf = (
+  definition: Command,
+  status: Compiled | undefined,
+  savesFiles: boolean,
+): z.ZodObject[] => [
+  ...(definition.env ? [definition.env] : []),
+  ...(status?.ownEnv ?? []),
+  ...(savesFiles ? [OutputDirEnv] : []),
+];
+
 function definitionIssues(
   definition: Command,
   job: JobDecl,
@@ -612,6 +637,7 @@ function definitionIssues(
 ): string[] {
   return [
     ...inputIssues(definition.input),
+    ...savesFilesIssues(definition),
     ...(definition.list
       ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
       : effectIssues(definition, job)),
@@ -649,11 +675,13 @@ function compile(
     ...stated.issues,
   ];
   if (issues.length) return { ok: false, issues };
-  const { shape, input: ownInput } = shapeOf(definition, job, status);
+  const { shape, input: shapedInput } = shapeOf(definition, job, status);
+  const savesFiles = savesFilesOf(definition, status);
+  const ownInput = savesFiles ? shapedInput.extend(outputDirShape) : shapedInput;
   const added = resourceInput(joined.resources, ownInput);
   if (added.issues.length) return { ok: false, issues: added.issues };
   const input = ownInput.extend(added.shape);
-  const ownEnv = [...(definition.env ? [definition.env] : []), ...(status?.ownEnv ?? [])];
+  const ownEnv = ownEnvOf(definition, status, savesFiles);
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
@@ -691,6 +719,7 @@ function compile(
       output,
       selectable: output ? selectableOf(toJsonSchema(output, "output")) : ANY_FIELD,
       render: status ? status.render : definition.render,
+      savesFiles,
       globals: [
         "help",
         "schema",

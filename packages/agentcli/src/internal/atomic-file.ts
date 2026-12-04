@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 export const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
+export const FILE_MODE = 0o600;
 const TRANSIENT_DEADLINE_MS = 5000;
 const FIRST_BACKOFF_MS = 1;
 const MAX_BACKOFF_MS = 50;
+const CLAIM_ATTEMPTS = 5;
 const TRANSIENT_ERRORS: ReadonlySet<string> =
   process.platform === "win32" ? new Set(["EPERM", "EACCES", "EBUSY"]) : new Set();
 
@@ -65,8 +66,16 @@ export const removeFile = (path: string): Promise<void> =>
 export const moveFile = (from: string, to: string): Promise<void> =>
   retryTransient([from, to], () => rename(from, to));
 
-/** A new file in `dir` holding `text` at mode 0600, under a name no other write uses. */
-const writeTemporary = async (dir: string, name: string, text: string): Promise<string> => {
+/** What a file is written from: text, bytes, or chunks as a stream yields them. */
+export type FileContent = string | Uint8Array | AsyncIterable<Uint8Array>;
+
+/** A new file in `dir` holding `content` at mode 0600, under a name no other write uses; removed again when the write fails or `signal` aborts it. */
+const writeTemporary = async (
+  dir: string,
+  name: string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<{ readonly path: string; readonly size: number }> => {
   for (;;) {
     const path = join(dir, `.${name}.${randomUUID()}.tmp`);
     let file: Awaited<ReturnType<typeof open>>;
@@ -76,32 +85,77 @@ const writeTemporary = async (dir: string, name: string, text: string): Promise<
       if (errnoOf(error) === "EEXIST") continue;
       throw error;
     }
+    let size: number;
     try {
       await file.chmod(FILE_MODE);
-      await file.writeFile(text);
+      await file.writeFile(content, signal ? { signal } : {});
+      ({ size } = await file.stat());
     } catch (error) {
       await file.close();
       await removeFile(path);
       throw error;
     }
     await file.close();
-    return path;
+    return { path, size };
   }
 };
 
-export const replaceWith = async (dir: string, name: string, text: string): Promise<void> => {
-  const temporary = await writeTemporary(dir, name, text);
+/** Makes `name` hold `content`, replacing what is there all at once; returns the bytes written. */
+export const replaceWith = async (
+  dir: string,
+  name: string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<number> => {
+  const temporary = await writeTemporary(dir, name, content, signal);
   try {
-    await moveFile(temporary, join(dir, name));
+    await moveFile(temporary.path, join(dir, name));
   } catch (error) {
-    await removeFile(temporary);
+    await removeFile(temporary.path);
+    throw error;
+  }
+  return temporary.size;
+};
+
+const claim = async (dir: string, nameOf: () => string): Promise<string> => {
+  const tried: string[] = [];
+  while (tried.length < CLAIM_ATTEMPTS) {
+    const name = nameOf();
+    tried.push(name);
+    let file: Awaited<ReturnType<typeof open>>;
+    try {
+      file = await retryTransient([join(dir, name)], () => open(join(dir, name), "wx", FILE_MODE));
+    } catch (error) {
+      if (errnoOf(error) === "EEXIST") continue;
+      throw error;
+    }
+    await file.close();
+    return name;
+  }
+  throw new Error(
+    `Expected a free name in ${dir} within ${CLAIM_ATTEMPTS} tries, but each was taken: ${tried.join(", ")}.`,
+  );
+};
+
+/** Writes `content` under a new name `nameOf` gives, never replacing a file, and renames it into place once whole; returns the name and the bytes written. */
+export const placeNew = async (
+  dir: string,
+  nameOf: () => string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<{ readonly name: string; readonly size: number }> => {
+  const name = await claim(dir, nameOf);
+  try {
+    return { name, size: await replaceWith(dir, name, content, signal) };
+  } catch (error) {
+    await removeFile(join(dir, name));
     throw error;
   }
 };
 
 /** Makes `name` hold `text` only if nothing is there, all at once, so it is never seen empty; false when something is. */
 export const publish = async (dir: string, name: string, text: string): Promise<boolean> => {
-  const temporary = await writeTemporary(dir, name, text);
+  const { path: temporary } = await writeTemporary(dir, name, text);
   try {
     await link(temporary, join(dir, name));
     return true;

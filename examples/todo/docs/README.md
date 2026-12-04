@@ -7,5 +7,6 @@
 - `todo add`, `todo done` and `todo remove` take `--dry-run` to show the change without making it. `todo remove` also needs `--confirm` repeating the id it removes; its dry run hands back that call.
 - Before removing a todo, run `todo remove <id> --dry-run`, check that the todo it names is the one meant, then run the `dryRun.command` it hands back.
 - `todo list` returns open todos, at most `--limit` of them. When more remain, run the command in its `next.command`.
+- `todo report` writes every todo as a Markdown checklist into a new file in `.todo/output/` in the working directory, or the folder `--output-dir` or `AGENTCLI_OUTPUT_DIR` names, and prints `report.path`; read the file there. It never removes an old report.
 
 [store.md](store.md) describes the store file.

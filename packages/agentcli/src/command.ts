@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { Clock } from "./job.ts";
+import type { SaveFileContext } from "./output-file.ts";
 import type { CliInfo } from "./package.ts";
 import type {
   EnvOf,
@@ -101,18 +102,22 @@ type ListInputSchema<I extends z.ZodObject> = z.ZodObject<
   I["_zod"]["config"]
 >;
 
-/** The Context of a command that declares errors `R`, env `E` and uses `U`: the resources' errors and env joined in. */
-type ContextOf<R extends ErrorCodes, E extends z.ZodObject, U extends Uses> = Context<
-  R & ErrorsOfUses<U>,
-  EnvOf<E> & EnvOfUses<U>
-> &
-  UsedValues<U>;
+type SavesOf<W extends boolean> = [W] extends [true] ? SaveFileContext : unknown;
 
-type ListContextOf<R extends ErrorCodes, E extends z.ZodObject, U extends Uses> = ListContext<
-  R & ErrorsOfUses<U>,
-  EnvOf<E> & EnvOfUses<U>
-> &
-  UsedValues<U>;
+/** The Context of a command that declares errors `R`, env `E`, uses `U` and `savesFiles` `W`: the resources' errors and env joined in. */
+type ContextOf<
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  U extends Uses,
+  W extends boolean = false,
+> = Context<R & ErrorsOfUses<U>, EnvOf<E> & EnvOfUses<U>> & UsedValues<U> & SavesOf<W>;
+
+type ListContextOf<
+  R extends ErrorCodes,
+  E extends z.ZodObject,
+  U extends Uses,
+  W extends boolean,
+> = ListContext<R & ErrorsOfUses<U>, EnvOf<E> & EnvOfUses<U>> & UsedValues<U> & SavesOf<W>;
 
 /** The field a Job Command adds to its input. */
 export interface JobShape {
@@ -196,6 +201,10 @@ interface BaseDef<
   render?(data: z.output<O>): string;
 }
 
+interface SavesFiles<W extends boolean> {
+  readonly savesFiles?: W;
+}
+
 /** The input fields a Target can name: required and not nullable. `createCli` also rules out object and JSON fields. */
 export type TargetOf<I extends z.ZodObject> = {
   [K in keyof z.input<I>]-?: undefined extends z.input<I>[K]
@@ -217,7 +226,9 @@ export interface ReadDef<
   R extends ErrorCodes,
   E extends z.ZodObject,
   U extends Uses = NoUses,
-> extends BaseDef<I, O, R, E, U> {
+  W extends boolean = false,
+>
+  extends BaseDef<I, O, R, E, U>, SavesFiles<W> {
   readonly effect?: "read";
   readonly list?: never;
   readonly target?: never;
@@ -226,7 +237,7 @@ export interface ReadDef<
    * again with backoff, under `--wait`, until `done` says the status is final. A read job declares `output`.
    */
   readonly job?: JobDone<O>;
-  run(input: z.output<I>, ctx: ContextOf<R, E, U>): Result<O>;
+  run(input: z.output<I>, ctx: ContextOf<R, E, U, W>): Result<O>;
 }
 
 /** A read command bounded by `--limit`, which the framework adds to its input with `--cursor`. */
@@ -236,7 +247,9 @@ export interface ListDef<
   R extends ErrorCodes,
   E extends z.ZodObject,
   U extends Uses = NoUses,
-> extends BaseDef<I, O, R, E, U, ListInputSchema<I>> {
+  W extends boolean = false,
+>
+  extends BaseDef<I, O, R, E, U, ListInputSchema<I>>, SavesFiles<W> {
   readonly effect?: "read";
   /** `limit` is the default of `--limit`, the most items one call returns. */
   readonly list: { readonly limit: number };
@@ -245,7 +258,7 @@ export interface ListDef<
   readonly output: O;
   run(
     input: z.output<I> & ListInput,
-    ctx: ListContextOf<R, E, U>,
+    ctx: ListContextOf<R, E, U, W>,
   ): MaybePage<O> | Promise<MaybePage<O>>;
 }
 
@@ -256,11 +269,13 @@ interface ChangeBase<
   E extends z.ZodObject,
   C,
   U extends Uses,
-> extends Omit<BaseDef<I, z.ZodType, R, E, U>, "output" | "render"> {
+  W extends boolean,
+>
+  extends Omit<BaseDef<I, z.ZodType, R, E, U>, "output" | "render">, SavesFiles<W> {
   readonly list?: never;
   readonly run?: never;
   /** Reads state and returns everything `apply` will do, without changing anything. */
-  plan(input: z.output<I>, ctx: ContextOf<R, E, U>): C | Promise<C>;
+  plan(input: z.output<I>, ctx: ContextOf<R, E, U, W>): C | Promise<C>;
 }
 
 /** Whether a change is a write job, by its status command's input `S`: `never` for a command that is not a job. */
@@ -301,11 +316,12 @@ interface Apply<
   U extends Uses,
   S extends z.ZodObject,
   F extends ChangeEffect,
+  W extends boolean,
 > {
   /** A property, not a method, so its parameter is checked strictly against `plan`'s changes. */
   readonly apply: (
     changes: NoInfer<C>,
-    ctx: ContextOf<R, E, U> &
+    ctx: ContextOf<R, E, U, W> &
       (IsJob<S> extends true
         ? ResumeContext<S>
         : CanAgain<F, S> extends true
@@ -334,7 +350,11 @@ export type WriteDef<
   F extends ChangeEffect = ChangeEffect,
   U extends Uses = NoUses,
   S extends z.ZodObject = never,
-> = ChangeBase<I, R, E, C, U> & Apply<O, R, E, C, U, S, F> & ChangeResult<O, S> & EffectOf<I, F>;
+  W extends boolean = false,
+> = ChangeBase<I, R, E, C, U, W> &
+  Apply<O, R, E, C, U, S, F, W> &
+  ChangeResult<O, S> &
+  EffectOf<I, F>;
 
 /** Distributes over `F`, so an effect that may be destructive must name its target. */
 type EffectOf<I extends z.ZodObject, F extends ChangeEffect> = F extends "destructive"
@@ -349,7 +369,7 @@ interface ChangeCommand<
   E extends z.ZodObject,
   F extends ChangeEffect,
   U extends Uses,
-> extends ChangeBase<I, R, E, unknown, U> {
+> extends ChangeBase<I, R, E, unknown, U, boolean> {
   readonly effect: F;
   readonly target?: string;
   readonly job?: never;
@@ -365,7 +385,7 @@ interface StartCommand<
   E extends z.ZodObject,
   F extends ChangeEffect,
   U extends Uses,
-> extends ChangeBase<I, R, E, unknown, U> {
+> extends ChangeBase<I, R, E, unknown, U, boolean> {
   readonly effect: F;
   readonly target?: string;
   readonly job: { readonly resume: StatusCommand<z.ZodObject> };
@@ -384,8 +404,8 @@ export type Command<
   E extends z.ZodObject = z.ZodObject,
   U extends Uses = Uses,
 > = (
-  | ReadDef<I, O, R, E, U>
-  | ListDef<I, O, R, E, U>
+  | ReadDef<I, O, R, E, U, boolean>
+  | ListDef<I, O, R, E, U, boolean>
   | ChangeCommand<I, O, R, E, "write", U>
   | ChangeCommand<I, O, R, E, "destructive", U>
   | StartCommand<I, R, E, "write", U>
@@ -408,28 +428,35 @@ export function defineCommand<
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
   S extends z.ZodObject = never,
+  W extends boolean = false,
 >(
-  def: WriteDef<I, O, R, E, C, F, U, S>,
+  def: WriteDef<I, O, R, E, C, F, U, S, W>,
   // NoInfer: `S` would otherwise be inferred from a tree's write jobs where the result is placed, making every write a job.
-): WriteDef<I, O, R, E, C, F, U, NoInfer<S>> & { readonly kind: "command" };
+): WriteDef<I, O, R, E, C, F, U, NoInfer<S>, NoInfer<W>> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
->(def: ListDef<I, O, R, E, U>): ListDef<I, O, R, E, U> & { readonly kind: "command" };
+  W extends boolean = false,
+>(
+  def: ListDef<I, O, R, E, U, W>,
+): ListDef<I, O, R, E, U, NoInfer<W>> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodType = z.ZodUnknown,
   R extends ErrorCodes = NoErrors,
   E extends z.ZodObject = NoEnv,
   U extends Uses = NoUses,
->(def: ReadDef<I, O, R, E, U>): ReadDef<I, O, R, E, U> & { readonly kind: "command" };
+  W extends boolean = false,
+>(
+  def: ReadDef<I, O, R, E, U, W>,
+): ReadDef<I, O, R, E, U, NoInfer<W>> & { readonly kind: "command" };
 export function defineCommand(
   def:
-    | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
-    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses>
+    | ReadDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses, boolean>
+    | ListDef<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, Uses, boolean>
     | ChangeCommand<z.ZodObject, z.ZodType, ErrorCodes, z.ZodObject, ChangeEffect, Uses>
     | StartCommand<z.ZodObject, ErrorCodes, z.ZodObject, ChangeEffect, Uses>,
 ): Command {

@@ -69,7 +69,7 @@ This section holds on POSIX only. On Windows, `child.kill()` ends the process at
 
 ## Environment
 
-A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file). The framework itself reads `HOME`, `XDG_CONFIG_HOME`, and, under `main()`, the proxy variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, from the process environment only; see [cli.main](create-cli.md#climain).
+A command reads only the variables it declares. Help, `--schema` and the `MISSING_ENV` and `ENV_INVALID` errors name those variables, never their values. An empty value counts as unset. Under `main()`, the variables are also read from `<config folder>/.env`, and the environment wins. See [createCli](create-cli.md#the-env-file). The framework itself reads `HOME`, `XDG_CONFIG_HOME`, and, under `main()`, the proxy variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, from the process environment only; see [cli.main](create-cli.md#climain). A command that [saves files](define-command.md#output-files) also reads `AGENTCLI_OUTPUT_DIR`, which its help and `--schema` list.
 
 ## Error Codes
 
@@ -102,6 +102,7 @@ These are the codes the framework raises for every command, and the codes the su
 | `FILE_NOT_FOUND` | 2 | framework | No file at the given path. |
 | `NOT_A_FILE` | 2 | framework | The given path is a directory or another non-file. |
 | `FILE_ACCESS_DENIED` | 5 | framework | The file exists but cannot be read. |
+| `OUTPUT_NOT_WRITABLE` | 5 | framework | The Output Folder cannot be created or written, such as in a read-only sandbox; the message names it, and the hint names AGENTCLI_OUTPUT_DIR and --output-dir. |
 | `AUTH_REQUIRED` | 5 | `auth` | No token: the Operator is not signed in, or the API rejected the token twice; the hint is the call that signs in. |
 | `SCOPE_NOT_GRANTED` | 5 | `auth` | The stored sign-in was not granted a scope the command needs, so the call was not sent; details.needed lists what the command needs, details.missing what the sign-in lacks and details.granted what it holds, and the hint is how to sign in with them. |
 | `TOKEN_REJECTED` | 4 | `auth` | The API rejected the access token and a fresh one is stored; re-running the same call is safe. |
