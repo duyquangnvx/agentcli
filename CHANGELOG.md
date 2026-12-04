@@ -10,7 +10,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Changed
 
-- `status` prints `variable`, the Token Variable its token comes from, beside `source: "env"`, and `AUTH_REQUIRED`'s hint names the Token Variable beside `login`, as in `Run: acme auth login, or set ACME_TOKEN.`
+- `status` prints `variable`, the Token Variable its token comes from, beside `source: "env"`, and `AUTH_REQUIRED`'s hint names the Token Variable beside `login`, as in `Run: acme auth login, or set ACME_TOKEN.`, unless the call names `--account`.
 
 ## v0.15.0 (2026-12-03)
 

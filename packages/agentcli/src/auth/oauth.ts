@@ -204,7 +204,7 @@ type EnvToken =
 
 const NONE: EnvToken = { kind: "none" };
 
-const TOKEN_USE = "instead of signing in, such as a personal access token";
+const TOKEN_VARIABLE_PURPOSE = "instead of signing in, such as a personal access token";
 
 interface TokenVariable {
   readonly name: string;
@@ -239,10 +239,18 @@ export function oauth<
 }: OAuthOptions<E, F, T, G, V>): OAuth<SigningInEnv<E, G>> {
   const declaredIn = (schema: z.ZodObject, names: readonly string[]): string[] =>
     names.filter((name) => Object.hasOwn(schema.shape, name));
-  const tokenVariables: readonly TokenVariable[] =
+  const { tokenVariables, pickVariable } =
     typeof tokenEnv === "string"
-      ? [{ name: tokenEnv, server: undefined }]
-      : Object.entries<string>(tokenEnv.variables).map(([name, server]) => ({ name, server }));
+      ? {
+          tokenVariables: [{ name: tokenEnv, server: undefined }],
+          pickVariable: (): string => tokenEnv,
+        }
+      : {
+          tokenVariables: Object.entries<string>(tokenEnv.variables).map(
+            ([name, server]): TokenVariable => ({ name, server }),
+          ),
+          pickVariable: tokenEnv.pick,
+        };
   if (tokenVariables.length === 0) {
     throw new Error(
       "oauth: tokenEnv.variables names no Token Variable; name one for each Server that takes a token, or pass tokenEnv as one name.",
@@ -250,8 +258,7 @@ export function oauth<
   }
   const tokenNames = tokenVariables.map(({ name }) => name);
   const tokenVariableFor = (values: EnvOf<E>): string | undefined => {
-    if (typeof tokenEnv === "string") return tokenEnv;
-    const picked = tokenEnv.pick(values);
+    const picked = pickVariable(values);
     if (picked !== undefined && !tokenNames.includes(picked)) {
       throw new Error(
         `oauth: tokenEnv.pick returned ${picked}, which tokenEnv.variables does not name; return one of ${tokenNames.join(", ")}, or undefined for a Server with no Token Variable.`,
@@ -325,7 +332,7 @@ export function oauth<
     serverVariables,
     logout,
   });
-  const TokenEnv = z.object(
+  const TokenVariablesEnv = z.object(
     Object.fromEntries(
       tokenVariables.map(({ name, server }) => [
         name,
@@ -334,8 +341,8 @@ export function oauth<
           .optional()
           .describe(
             server === undefined
-              ? `A token to send ${TOKEN_USE}`
-              : `A token to send to ${server} ${TOKEN_USE}`,
+              ? `A token to send ${TOKEN_VARIABLE_PURPOSE}`
+              : `A token to send to ${server} ${TOKEN_VARIABLE_PURPOSE}`,
           ),
       ]),
     ),
@@ -346,7 +353,7 @@ export function oauth<
   });
 
   const envToken = defineResource({
-    env: TokenEnv,
+    env: TokenVariablesEnv,
     uses: { server, tokenVariable },
     create: (ctx): EnvToken => {
       const variable = ctx.tokenVariable;
@@ -390,7 +397,8 @@ export function oauth<
   ): Promise<Auth<SigningInEnv<E, G>>> => {
     const picked = ctx.server;
     const tokenInEnv = ctx.envToken;
-    const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, tokenInEnv) });
+    const offered = named !== undefined && tokenInEnv.kind === "absent" ? NONE : tokenInEnv;
+    const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, offered) });
     if (tokenInEnv.kind === "used") {
       const { token: fromEnv, variable } = tokenInEnv;
       if (named !== undefined) {
@@ -437,7 +445,7 @@ export function oauth<
         }
         const { message, hint, details } = notFound(named, picked.origin, signedIn);
         throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
-          hint: signInHint(ctx, tokenInEnv, hint),
+          hint: signInHint(ctx, offered, hint),
           details,
         });
       }

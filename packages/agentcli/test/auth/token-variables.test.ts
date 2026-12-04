@@ -7,7 +7,7 @@ import { z } from "zod";
 import { oauth, rfc8628 } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
-import { scratch } from "./fixture.ts";
+import { scratch, storeTokens } from "./fixture.ts";
 
 const API = "https://api.example.com/me";
 const ORIGINS = {
@@ -19,46 +19,53 @@ const DEV_TOKEN = "ACME_DEV_TOKEN";
 const PROD_TOKEN = "ACME_PROD_TOKEN";
 const UNAUTHORIZED = 401;
 
-const servers = oauth({
-  env: z.object({
-    ACME_SERVER: z.enum(["dev", "prod", "local"]).default("dev").describe("The Server to act on"),
-  }),
-  grant: (env) =>
-    rfc8628({
-      clientId: "acme-cli",
-      metadata: {
-        tokenEndpoint: `${ORIGINS[env.ACME_SERVER]}/token`,
-        deviceAuthorizationEndpoint: `${ORIGINS[env.ACME_SERVER]}/device`,
-      },
+const acmeAuth = (accounts: boolean) =>
+  oauth({
+    env: z.object({
+      ACME_SERVER: z.enum(["dev", "prod", "local"]).default("dev").describe("The Server to act on"),
     }),
-  serverName: (env) => env.ACME_SERVER,
-  tokenEnv: {
-    variables: { [DEV_TOKEN]: "dev", [PROD_TOKEN]: "prod" },
-    pick: (env) => {
-      if (env.ACME_SERVER === "local") return undefined;
-      return env.ACME_SERVER === "prod" ? PROD_TOKEN : DEV_TOKEN;
+    grant: (env) =>
+      rfc8628({
+        clientId: "acme-cli",
+        metadata: {
+          tokenEndpoint: `${ORIGINS[env.ACME_SERVER]}/token`,
+          deviceAuthorizationEndpoint: `${ORIGINS[env.ACME_SERVER]}/device`,
+        },
+      }),
+    serverName: (env) => env.ACME_SERVER,
+    tokenEnv: {
+      variables: { [DEV_TOKEN]: "dev", [PROD_TOKEN]: "prod" },
+      pick: (env) => {
+        if (env.ACME_SERVER === "local") return undefined;
+        return env.ACME_SERVER === "prod" ? PROD_TOKEN : DEV_TOKEN;
+      },
     },
-  },
-  tokenStore: "file",
-});
+    tokenStore: "file",
+    ...(accounts ? { identify: async () => ({ key: "alice", label: "Alice" }) } : {}),
+  });
+
+const servers = acmeAuth(false);
+
+const meCommand = (auth: typeof servers.auth) =>
+  defineCommand({
+    description: "Read the caller's profile from the API.",
+    input: z.object({}),
+    output: z.object({ ok: z.boolean() }),
+    uses: { auth },
+    run: async (_input, ctx) => {
+      const sent = await ctx.auth.token();
+      const response = await ctx.fetch(API, { headers: { authorization: `Bearer ${sent}` } });
+      if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected(sent);
+      return { ok: response.ok };
+    },
+  });
 
 const acme = createCli({
   name: "acme",
   version: "1.0.0",
   commands: {
     auth: { login: servers.login, status: servers.status },
-    me: defineCommand({
-      description: "Read the caller's profile from the API.",
-      input: z.object({}),
-      output: z.object({ ok: z.boolean() }),
-      uses: { auth: servers.auth },
-      run: async (_input, ctx) => {
-        const sent = await ctx.auth.token();
-        const response = await ctx.fetch(API, { headers: { authorization: `Bearer ${sent}` } });
-        if (response.status === UNAUTHORIZED) throw await ctx.auth.rejected(sent);
-        return { ok: response.ok };
-      },
-    }),
+    me: meCommand(servers.auth),
   },
 });
 
@@ -242,15 +249,57 @@ test("createCli checks each Token Variable's name as it checks any declared vari
 });
 
 test("pick may return only a name tokenEnv.variables holds", () => {
-  const options = () =>
-    oauth({
-      env: ServerEnv,
-      grant: prodGrant,
-      tokenEnv: {
-        variables: { [PROD_TOKEN]: "prod" },
-        // @ts-expect-error ACME_TYPO is not among tokenEnv.variables
-        pick: () => "ACME_TYPO",
-      },
-    });
-  expect(options).toBeTypeOf("function");
+  oauth({
+    env: ServerEnv,
+    grant: prodGrant,
+    tokenEnv: {
+      variables: { [PROD_TOKEN]: "prod" },
+      // @ts-expect-error ACME_TYPO is not among tokenEnv.variables
+      pick: () => "ACME_TYPO",
+    },
+  });
+});
+
+test("a Server pick gives no Token Variable sends its stored token, with every Token Variable set", async () => {
+  const { home, sent, run } = await setUp();
+  await storeTokens(
+    home,
+    {
+      accessToken: "stored-local",
+      id: "set-1",
+      afterRejection: false,
+      server: ORIGINS.local,
+      data: { tokenEndpoint: `${ORIGINS.local}/token` },
+    },
+    "http_127.0.0.1_8080",
+  );
+  expect((await run(["me"], { ...BOTH, ACME_SERVER: "local" })).data).toEqual({ ok: true });
+  expect(sent).toEqual(["Bearer stored-local"]);
+});
+
+const withAccounts = acmeAuth(true);
+const acmeAccounts = createCli({
+  name: "acme",
+  version: "1.0.0",
+  commands: { auth: { login: withAccounts.login }, me: meCommand(withAccounts.auth) },
+});
+
+test("--account with the picked Token Variable set fails ACCOUNT_WITH_TOKEN naming that variable only", async () => {
+  const r = await acmeAccounts.run(["me", "--account", "alice"], {
+    env: { XDG_CONFIG_HOME: await scratch(), ...BOTH, ACME_SERVER: "prod" },
+  });
+  expect([r.exitCode, r.error?.code]).toEqual([2, "ACCOUNT_WITH_TOKEN"]);
+  expect(r.error?.message).toContain(PROD_TOKEN);
+  expect(`${r.error?.message} ${r.error?.hint}`).not.toContain(DEV_TOKEN);
+});
+
+test("signed out with --account, AUTH_REQUIRED's hint runs login and does not offer the Token Variable, which --account refuses", async () => {
+  const r = await acmeAccounts.run(["me", "--account", "alice"], {
+    env: { XDG_CONFIG_HOME: await scratch() },
+  });
+  expect([r.exitCode, r.error?.code, r.error?.hint]).toEqual([
+    5,
+    "AUTH_REQUIRED",
+    "Run: acme auth login",
+  ]);
 });
