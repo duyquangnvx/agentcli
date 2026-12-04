@@ -135,7 +135,7 @@ const prodGrant = deviceGrant({ clientId: "acme-cli", metadata: endpointsAt(PROD
 export const prodStoreAt = (dir: string) => ({
   dir,
   root: dirname(dir),
-  origin: PROD,
+  server: PROD,
   flowData: prodGrant.flowData,
   tokenData: prodGrant.tokenData,
   refreshTokens: {

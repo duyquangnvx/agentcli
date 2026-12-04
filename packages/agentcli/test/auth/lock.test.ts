@@ -17,7 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, test } from "vitest";
 
-import type { RecordedEndpoints } from "../../src/auth/device-grant.ts";
+import type { RecordedEndpoints } from "../../src/auth/endpoints.ts";
 import type { TokenSet } from "../../src/auth/grant.ts";
 import {
   LOCK_POLL_MS,

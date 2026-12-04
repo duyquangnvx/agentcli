@@ -98,7 +98,7 @@ test("SERVER_REQUIRED and SERVER_MISMATCH name the picked Server by name and ori
 test("help names no example Server name, pointing to serverName as status prints it", async () => {
   const help = (await named.run(["change", "--help"])).stdout;
   expect(help).toMatch(
-    /--server <string> +The name, which the status command prints as serverName, or the origin/,
+    /--server <string> +The name, which the status command prints as serverName, or the URL it prints as server/,
   );
   expect(help).not.toContain("such as prod");
   const status = await named.run(["auth", "status", "--schema"]);

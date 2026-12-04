@@ -9,8 +9,11 @@ export interface Account {
   readonly label: string;
 }
 
-/** What `identify` calls the provider or its API with: `ctx.fetch`, the errors a Device Grant throws, and the values of `oauth()`'s `env` that picked the server. */
-export interface IdentifyContext<V> extends ProviderCall {
+/** What `identify` calls the provider or its API with: `ctx.fetch`, the provider errors a Grant throws, and the values of `oauth()`'s `env` that picked the server. */
+export interface IdentifyContext<V> extends Pick<
+  ProviderCall,
+  "fetch" | "invalid" | "unavailable"
+> {
   readonly env: V;
 }
 

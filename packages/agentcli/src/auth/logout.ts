@@ -120,7 +120,7 @@ function accountKey<F, T>(
         const signedIn = await readAccounts(at, failures(ctx, at));
         throw ctx.fail(
           "ACCOUNT_REQUIRED",
-          `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.origin)}.`,
+          `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.url)}.`,
           { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
         );
       }
@@ -131,7 +131,7 @@ function accountKey<F, T>(
         case "found":
           return named.account.key;
         case "ambiguous": {
-          const { message, ...options } = ambiguous(value, ctx.server.origin, named.candidates);
+          const { message, ...options } = ambiguous(value, ctx.server.url, named.candidates);
           throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
         }
         case "none":
@@ -185,6 +185,7 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
     const call = providerCall(
       ctx.fetch,
       (message, options) => new CliError("AUTH_PROVIDER_INVALID", message, options),
+      () => new CliError("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE),
     );
     try {
       await revocation(call);

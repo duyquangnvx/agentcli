@@ -175,22 +175,17 @@ export function loginCommand<F, T>({
         problem,
         cause,
       );
-    const tokenStore = openStore(
-      ctx.server.store,
-      {
-        unreadable: (): CliError =>
-          identify === undefined
-            ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut())
-            : ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-                hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
-              }),
-        busy,
-        unavailable,
-      },
-      ctx,
-    );
-    const call = providerCall(ctx.fetch, (message, options) =>
-      ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+    const unreadable = (): CliError =>
+      identify === undefined
+        ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut())
+        : ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
+            hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
+          });
+    const tokenStore = openStore(ctx.server.store, { unreadable, busy, unavailable }, ctx);
+    const call = providerCall(
+      ctx.fetch,
+      (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+      unreadable,
     );
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;

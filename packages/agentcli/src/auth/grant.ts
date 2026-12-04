@@ -32,11 +32,12 @@ export interface ProviderUnavailable {
   readonly details?: ProviderDetails | undefined;
 }
 
-/** What a Device Grant calls the provider with: `ctx.fetch`, the `AUTH_PROVIDER_INVALID` error for an answer it cannot use, and the `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as for a rate limit. */
+/** What a Grant calls the provider with: `ctx.fetch`, the `AUTH_PROVIDER_INVALID` error for an answer it cannot use, the `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as for a rate limit, and the `TOKEN_STORE_UNREADABLE` error for its own data read back from the store that it cannot trust. */
 export interface ProviderCall {
   readonly fetch: CtxFetch;
   readonly invalid: (problem?: ProviderProblem) => CliError;
   readonly unavailable: (problem?: ProviderUnavailable) => CliError;
+  readonly unreadable: () => CliError;
 }
 
 /** A flow the provider started, with its lifetime in seconds from now, how many seconds apart to poll, and the Device Grant's own data, such as the device code. */
@@ -178,8 +179,10 @@ export interface CheckedLoopback<T> extends CheckedRefresh<T> {
 export const providerCall = (
   fetch: CtxFetch,
   invalid: (message: string, options: CliErrorOptions) => CliError,
+  unreadable: () => CliError,
 ): ProviderCall => ({
   fetch,
+  unreadable,
   invalid: ({ error, hint, details } = {}) =>
     invalid(PROVIDER_INVALID, {
       ...detailsOwning(details, "error", error),
