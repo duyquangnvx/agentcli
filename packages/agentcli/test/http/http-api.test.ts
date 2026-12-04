@@ -279,6 +279,20 @@ test("a body is sent as application/json whatever case the API's headers name Co
   expect(api.sent[0]?.headers.get("content-type")).toBe("application/json");
 });
 
+test("a body's content-type replaces one the credentials' headers give", async () => {
+  const api = fakeApi();
+  const cli = cliOn(
+    { credentials: { headers: async () => ({ "content-type": "text/plain", "x-api-key": "k1" }) } },
+    { method: "POST", body: { title: "x" } },
+  );
+
+  await cli.run(["get", "/issues"], { fetch: api.fetch });
+
+  expect([api.sent[0]?.headers.get("content-type"), api.sent[0]?.headers.get("x-api-key")]).toEqual(
+    ["application/json", "k1"],
+  );
+});
+
 const BAD_GATEWAY = 502;
 
 test.each([

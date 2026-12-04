@@ -83,11 +83,13 @@ export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 export type Json = z.output<z.ZodJSONSchema>;
 
+export type RequestBody = Json | FormData | Blob;
+
 type Sending =
   | { readonly method?: "GET"; readonly body?: never }
-  | { readonly method: Exclude<Method, "GET">; readonly body?: Json };
+  | { readonly method: Exclude<Method, "GET">; readonly body?: RequestBody };
 
-/** `body` is sent as JSON; `idempotent` tells `ctx.fetch` whether a lost answer may be re-sent, by default as `ctx.fetch` decides by method. */
+/** `body` is sent as JSON, or as it is when a `FormData` or `Blob`; `idempotent` tells `ctx.fetch` whether a lost answer may be re-sent, by default as `ctx.fetch` decides by method. */
 export type ApiRequest<S extends z.ZodType> = Sending & {
   readonly path: `/${string}`;
   readonly query?: Query;
@@ -150,7 +152,7 @@ const MAX_REDIRECTS = 5;
 interface Resend {
   readonly method: Method;
   readonly headers: Headers;
-  readonly body?: string;
+  readonly body?: Sendable;
   readonly idempotent?: boolean;
 }
 
@@ -174,7 +176,28 @@ const resentAsFetchDoes = (status: number, resend: Resend): Resend => {
   return { method: "GET", headers };
 };
 
-const JSON_CONTENT = { "content-type": "application/json" };
+type Sendable = string | FormData | Blob;
+
+type Encoded =
+  | { readonly kind: "typed"; readonly body: string | Blob; readonly type: string }
+  | { readonly kind: "multipart"; readonly body: FormData };
+
+const UNKNOWN_TYPE = "application/octet-stream";
+
+const encoded = (body: RequestBody): Encoded => {
+  if (body instanceof FormData) return { kind: "multipart", body };
+  if (body instanceof Blob) {
+    return { kind: "typed", body, type: body.type === "" ? UNKNOWN_TYPE : body.type };
+  }
+  return { kind: "typed", body: JSON.stringify(body), type: "application/json" };
+};
+
+const withBodyType = (headers: Headers, sending: Encoded): Headers => {
+  const sent = new Headers(headers);
+  if (sending.kind === "multipart") sent.delete("content-type");
+  else sent.set("content-type", sending.type);
+  return sent;
+};
 
 const mergedHeaders = (...layers: readonly Readonly<Record<string, string>>[]): Headers => {
   const merged = new Headers();
@@ -258,10 +281,12 @@ export function httpApi(options: HttpApiOptions): HttpApi {
   }: ApiRequest<z.ZodType>): Promise<Answer> => {
     let url = withQuery(urlOf(path), query);
     const signed = (await credentials?.headers()) ?? {};
+    const sending = body === undefined ? undefined : encoded(body);
+    const merged = mergedHeaders(headers, signed);
     let resend: Resend = {
       method,
-      headers: mergedHeaders(headers, body === undefined ? {} : JSON_CONTENT, signed),
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: sending === undefined ? merged : withBodyType(merged, sending),
+      ...(sending === undefined ? {} : { body: sending.body }),
       ...(idempotent === undefined ? {} : { idempotent }),
     };
     let response = await fetch(url, { ...resend, redirect: "manual" });
