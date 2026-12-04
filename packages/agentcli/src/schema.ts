@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { BUG_HINT, frameworkError } from "./errors.ts";
+import { isRecord } from "./internal/guards.ts";
+import { tokenKey } from "./internal/json-pointer.ts";
 import { isNumberKind } from "./number-word.ts";
 
 export type Kind =
@@ -30,8 +32,7 @@ export interface FieldSpec {
 
 export type JsonSchema = Readonly<Record<string, unknown>>;
 
-export const isSchema = (value: unknown): value is JsonSchema =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+export const isSchema: (value: unknown) => value is JsonSchema = isRecord;
 
 const schemasIn = (value: unknown): JsonSchema[] =>
   Array.isArray(value) ? value.filter(isSchema) : [];
@@ -61,7 +62,7 @@ function definitionNamed(ref: string, root: JsonSchema): JsonSchema | undefined 
   if (!ref.startsWith(DEFS_POINTER) || !isSchema(root.$defs)) return undefined;
   const segment = ref.slice(DEFS_POINTER.length);
   if (segment.includes("/")) return undefined;
-  const name = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+  const name = tokenKey(segment);
   const definition = Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined;
   return isSchema(definition) ? definition : undefined;
 }

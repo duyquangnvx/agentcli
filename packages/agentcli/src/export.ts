@@ -6,6 +6,7 @@ import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
 import { createNew } from "./internal/atomic-file.ts";
+import { isRecord } from "./internal/guards.ts";
 import type { Clock } from "./job.ts";
 import { OUTPUT_DIR, type OutputFile, outputNameOf } from "./output-file.ts";
 import { serialized } from "./output.ts";
@@ -96,9 +97,6 @@ export interface Exporting {
   readonly cursor: string | undefined;
   readonly page: (limit: number, cursor: string | undefined) => Promise<ExportPage>;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function withProgress(details: unknown, where: object): object {
   if (details === undefined) return where;

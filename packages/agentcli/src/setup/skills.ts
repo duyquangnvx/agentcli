@@ -15,6 +15,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
+import { errnoOf } from "../internal/guards.ts";
 import { messageOf } from "../internal/message.ts";
 import { skillNameOf } from "./declared.ts";
 import {
@@ -23,7 +24,6 @@ import {
   claudeConfigUnresolvable,
   deniedAsWriteDenied,
   deniedSync,
-  errnoOf,
   folderInTheWay,
   skillConflict,
   skillMissing,

@@ -3,11 +3,12 @@ import { isAbsolute } from "node:path";
 
 import { z } from "zod";
 
+import { errnoOf, isRecord } from "../internal/guards.ts";
+import { type AtPointer, childPointer, pointerText, tokenKey } from "../internal/json-pointer.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { OUTPUT_FILE_ID } from "../internal/output-file-names.ts";
 import type { Exited } from "./call.ts";
 import type { Finding } from "./findings.ts";
-import { childPointer, pointerText } from "./json-pointer.ts";
 
 const OUTPUT_FILE_REF = `#/$defs/${OUTPUT_FILE_ID}`;
 const DEFS_POINTER = "#/$defs/";
@@ -20,47 +21,34 @@ const PrintedFile = z.object({
 
 type JsonSchema = Readonly<Record<string, unknown>>;
 
-interface Placed {
-  readonly pointer: string;
-  readonly value: unknown;
-}
-
-const isSchema = (value: unknown): value is JsonSchema =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-
 function refersToOutputFile(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(refersToOutputFile);
-  if (!isSchema(value)) return false;
+  if (!isRecord(value)) return false;
   return value.$ref === OUTPUT_FILE_REF || Object.values(value).some(refersToOutputFile);
 }
 
 /** Whether `output`, a command's published output schema, places an Output File anywhere. */
 export const placesOutputFiles = (output: unknown): output is JsonSchema =>
-  isSchema(output) && refersToOutputFile(output);
+  isRecord(output) && refersToOutputFile(output);
 
 function definition(ref: string, root: JsonSchema): JsonSchema | undefined {
   if (ref === "#") return root;
-  if (!ref.startsWith(DEFS_POINTER) || !isSchema(root.$defs)) return undefined;
-  const name = ref.slice(DEFS_POINTER.length).replaceAll("~1", "/").replaceAll("~0", "~");
+  if (!ref.startsWith(DEFS_POINTER) || !isRecord(root.$defs)) return undefined;
+  const name = tokenKey(ref.slice(DEFS_POINTER.length));
   const found = Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined;
-  return isSchema(found) ? found : undefined;
+  return isRecord(found) ? found : undefined;
 }
 
 const schemasIn = (value: unknown): JsonSchema[] =>
-  Array.isArray(value) ? value.filter(isSchema) : [];
+  Array.isArray(value) ? value.filter(isRecord) : [];
 
-function outputFilesIn(root: JsonSchema, data: unknown): Placed[] {
+function outputFilesIn(root: JsonSchema, data: unknown): AtPointer[] {
   const walk = (
     node: JsonSchema,
     value: unknown,
     pointer: string,
     followed: ReadonlySet<string>,
-  ): Placed[] => {
+  ): AtPointer[] => {
     if (value === undefined) return [];
     const ref = node.$ref;
     if (ref === OUTPUT_FILE_REF) return [{ pointer, value }];
@@ -69,8 +57,8 @@ function outputFilesIn(root: JsonSchema, data: unknown): Placed[] {
       if (target === undefined || followed.has(ref)) return [];
       return walk(target, value, pointer, new Set([...followed, ref]));
     }
-    const inside = (child: unknown, item: unknown, key: string | number): Placed[] =>
-      isSchema(child) ? walk(child, item, childPointer(pointer, key), new Set()) : [];
+    const inside = (child: unknown, item: unknown, key: string | number): AtPointer[] =>
+      isRecord(child) ? walk(child, item, childPointer(pointer, key), new Set()) : [];
     const variants = [...schemasIn(node.anyOf), ...schemasIn(node.oneOf)].filter(
       (variant) => variant.type !== "null",
     );
@@ -84,10 +72,10 @@ function outputFilesIn(root: JsonSchema, data: unknown): Placed[] {
             inside(schemasIn(node.prefixItems)[i] ?? node.items, item, i),
           )
         : []),
-      ...(isSchema(value)
+      ...(isRecord(value)
         ? Object.entries(value).flatMap(([key, item]) =>
             inside(
-              isSchema(node.properties) && Object.hasOwn(node.properties, key)
+              isRecord(node.properties) && Object.hasOwn(node.properties, key)
                 ? node.properties[key]
                 : node.additionalProperties,
               item,
