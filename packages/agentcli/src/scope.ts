@@ -58,6 +58,7 @@ export interface ScopeOptions {
   readonly input: EnvValues;
   readonly effect: Effect;
   readonly surroundings: CallSurroundings;
+  readonly cwd: string;
   /** Its `fetch` is read-only while `plan` runs, for the command and its resources alike. */
   readonly shared: Shared;
   readonly saveFile: SaveFileContext["saveFile"];
@@ -180,7 +181,7 @@ export async function inScope(
       ...valuesOf(uses),
       ...shared,
       env: [...options.env.values()].reduce<EnvValues>((all, one) => ({ ...all, ...one }), {}),
-      openFile,
+      openFile: (path: string) => openFile(path, options.cwd),
       saveFile: options.saveFile,
     }),
     proceed() {
