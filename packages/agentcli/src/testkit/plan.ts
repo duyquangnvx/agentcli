@@ -3,8 +3,8 @@ import { z } from "zod";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { RequirementFields } from "../internal/requirement-fields.ts";
 import { CONFIRM, carriesConfirm, carriesDryRun, DRY_RUN, withFlags } from "./argv-flags.ts";
-import { CALL_DEADLINE_MS } from "./call.ts";
 import type { CheckId, Failure } from "./findings.ts";
+import type { Limits } from "./limits.ts";
 
 export type PublishedErrors = Readonly<Record<string, { readonly exitCode: number }>>;
 
@@ -77,9 +77,10 @@ export interface Deadline {
   readonly ms: number;
 }
 
-const JOB_WAIT_DEADLINE_MS = 40_000;
-export const CALL: Deadline = { check: "deadline", ms: CALL_DEADLINE_MS };
-const JOB: Deadline = { check: "job-wait", ms: JOB_WAIT_DEADLINE_MS };
+export const callDeadline = (limits: Pick<Limits, "callDeadlineMs">): Deadline => ({
+  check: "deadline",
+  ms: limits.callDeadlineMs,
+});
 
 const UNKNOWN_COMMAND = "agentcli-testkit-unknown-command";
 const UNKNOWN_FLAG = "--agentcli-testkit-unknown-flag";
@@ -107,7 +108,12 @@ export interface Plan {
 }
 
 /** The calls to make from a parsed `--schema`, leaving out the commands in `skip`. */
-export function plan(schema: CliSchema, skip: ReadonlySet<string>): Plan {
+export function plan(
+  schema: CliSchema,
+  skip: ReadonlySet<string>,
+  limits: Pick<Limits, "callDeadlineMs" | "jobWaitMs">,
+): Plan {
+  const jobDeadline: Deadline = { check: "job-wait", ms: limits.jobWaitMs };
   const authored = schema.commands
     .filter((command) => !skip.has(command.command))
     .flatMap((command) =>
@@ -141,7 +147,7 @@ export function plan(schema: CliSchema, skip: ReadonlySet<string>): Plan {
             : undefined,
         unconfirmed:
           command.effect === "destructive" ? withFlags(command, argv, noWait) : undefined,
-        deadline: command.job === undefined ? CALL : JOB,
+        deadline: command.job === undefined ? callDeadline(limits) : jobDeadline,
       };
     }),
     problems: [

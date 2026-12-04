@@ -10,10 +10,9 @@ import { promisify } from "node:util";
 
 import { READY_SOCKET_VARIABLE } from "../internal/ready.ts";
 import { withCleanup } from "./cleanup.ts";
+import { DEFAULT_LIMITS } from "./limits.ts";
 import { listenForReady, type ReadySocket } from "./ready-socket.ts";
 
-export const CALL_DEADLINE_MS = 10_000;
-const KILL_GRACE_MS = 5_000;
 export const OUTPUT_LIMIT_BYTES: number = 4 * 1024 * 1024;
 const SETTLE_AFTER_KILL_MS = 2_000;
 const GROUP_POLL_MS = 25;
@@ -33,6 +32,7 @@ type Condition = "stdin-open" | "stdout-closed" | "stderr-closed" | "merged";
 export interface CallOptions {
   readonly condition?: Condition;
   readonly deadlineMs?: number;
+  readonly killGraceMs?: number;
   readonly sigtermAfterMs?: number;
   readonly killAfterSigtermMs?: number;
 }
@@ -104,9 +104,10 @@ export async function call(
   argv: readonly string[],
   {
     condition,
-    deadlineMs = CALL_DEADLINE_MS,
+    deadlineMs = DEFAULT_LIMITS.callDeadlineMs,
+    killGraceMs = DEFAULT_LIMITS.killGraceMs,
     sigtermAfterMs,
-    killAfterSigtermMs = KILL_GRACE_MS,
+    killAfterSigtermMs = killGraceMs,
   }: CallOptions = {},
 ): Promise<Call> {
   const readySocket = await listenForReady();
@@ -115,6 +116,7 @@ export async function call(
       callListening(spawner, argv, readySocket, {
         condition,
         deadlineMs,
+        killGraceMs,
         sigtermAfterMs,
         killAfterSigtermMs,
       }),
@@ -129,9 +131,10 @@ async function callListening(
   {
     condition,
     deadlineMs,
+    killGraceMs,
     sigtermAfterMs,
     killAfterSigtermMs,
-  }: Required<Pick<CallOptions, "deadlineMs" | "killAfterSigtermMs">> & CallOptions,
+  }: Required<Pick<CallOptions, "deadlineMs" | "killGraceMs" | "killAfterSigtermMs">> & CallOptions,
 ): Promise<Call> {
   const [file = "", ...args] = spawner.command;
   const cannotRun = (error: unknown): Error =>
@@ -248,7 +251,7 @@ async function callListening(
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
-        if (!(await until(gone, KILL_GRACE_MS))) await stopGroup(group, gone);
+        if (!(await until(gone, killGraceMs))) await stopGroup(group, gone);
         return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
       case "deadline-after-sigterm":
         await stopGroup(group, gone);

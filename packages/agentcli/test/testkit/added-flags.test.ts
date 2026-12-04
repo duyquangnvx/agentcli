@@ -4,8 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
-import { SPAWN_TEST_MS, test } from "./fake.ts";
+import { conform, SPAWN_TEST_MS, test } from "./fake.ts";
 
 test(
   "a binary found through a relative PATH in cwd runs in every call, the guard's in the temporary folder too",
@@ -18,7 +17,7 @@ test(
       `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(script).href)});\n`,
     );
     await chmod(bin, 0o755);
-    const { failures } = await checkConformance({
+    const { failures } = await conform({
       command: ["fake"],
       cwd: at.dir,
       env: { PATH: `./bin:${process.env.PATH ?? ""}` },
@@ -36,7 +35,7 @@ test(
   async ({ at }) => {
     const given = { PWD: "/caller/pwd", OLDPWD: "/caller/old", SHLVL: "7" };
     const dryRunLine = `if (argv[0] === "make") err(${JSON.stringify(JSON.stringify({ dryRun: { command: "fake make" } }))});`;
-    const { failures } = await checkConformance({
+    const { failures } = await conform({
       command: await at.fake(`${dryRunLine} out("{}");`),
       env: given,
     });

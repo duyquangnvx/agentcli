@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { DEFAULT_LIMITS } from "../../src/testkit/limits.ts";
 import {
   type CliSchema,
   cliSchemaOf,
@@ -36,7 +37,7 @@ const SCHEMA: CliSchema = {
 const NO_SKIP: ReadonlySet<string> = new Set();
 
 const argvsOf = (schema: CliSchema, skip = NO_SKIP) =>
-  plan(schema, skip).examples.map(({ argv, unconfirmed, limited }) => ({
+  plan(schema, skip, DEFAULT_LIMITS).examples.map(({ argv, unconfirmed, limited }) => ({
     argv,
     unconfirmed,
     limited,
@@ -49,7 +50,7 @@ describe("the calls an example gets", () => {
       { argv: ["make", "--dry-run"], unconfirmed: undefined, limited: undefined },
       { argv: ["wipe", "--dry-run", "x"], unconfirmed: ["wipe", "x"], limited: undefined },
     ]);
-    expect(plan(SCHEMA, NO_SKIP).problems).toEqual([]);
+    expect(plan(SCHEMA, NO_SKIP, DEFAULT_LIMITS).problems).toEqual([]);
   });
 
   test("a command without examples gets one bare call, with --dry-run for a write", () => {
@@ -60,14 +61,14 @@ describe("the calls an example gets", () => {
         { command: "tidy up", effect: "write" },
       ],
     };
-    expect(plan(schema, NO_SKIP).examples.map((e) => e.argv)).toEqual([
+    expect(plan(schema, NO_SKIP, DEFAULT_LIMITS).examples.map((e) => e.argv)).toEqual([
       ["ping"],
       ["tidy", "up", "--dry-run"],
     ]);
   });
 
   test("a command in skip gets no call", () => {
-    expect(plan(SCHEMA, new Set(["make"])).examples.map((e) => e.argv)).toEqual([
+    expect(plan(SCHEMA, new Set(["make"]), DEFAULT_LIMITS).examples.map((e) => e.argv)).toEqual([
       ["show", "a b"],
       ["wipe", "--dry-run", "x"],
     ]);
@@ -78,13 +79,13 @@ describe("the calls an example gets", () => {
       ...WIPE,
       examples: [{ line: "fake wipe x --note", argv: ["wipe", "x", "--note"] }],
     };
-    expect(plan({ ...SCHEMA, commands: [wipe] }, NO_SKIP).examples.map((e) => e.argv)).toEqual([
-      ["wipe", "--dry-run", "x", "--note"],
-    ]);
+    expect(
+      plan({ ...SCHEMA, commands: [wipe] }, NO_SKIP, DEFAULT_LIMITS).examples.map((e) => e.argv),
+    ).toEqual([["wipe", "--dry-run", "x", "--note"]]);
   });
 
   test("a read example gets the closed-pipe calls and a write or destructive one does not", () => {
-    expect(plan(SCHEMA, NO_SKIP).examples.map((e) => [e.argv[0], e.read])).toEqual([
+    expect(plan(SCHEMA, NO_SKIP, DEFAULT_LIMITS).examples.map((e) => [e.argv[0], e.read])).toEqual([
       ["show", true],
       ["make", false],
       ["wipe", false],
@@ -119,6 +120,7 @@ describe("--limit 1", () => {
     const { examples } = plan(
       { ...SCHEMA, commands: [listing("archive", "write"), listing("purge", "destructive")] },
       NO_SKIP,
+      DEFAULT_LIMITS,
     );
     expect(examples.flatMap((e) => [e.argv, e.limited, e.unconfirmed]).flat()).not.toContain(
       "--limit",
@@ -141,7 +143,11 @@ const START: PublishedCommand = {
 
 describe("jobs", () => {
   test("every Job Command call gets --wait 0 right after its path and the job deadline", () => {
-    const { examples } = plan({ ...SCHEMA, commands: [STATUS, START, SHOW] }, NO_SKIP);
+    const { examples } = plan(
+      { ...SCHEMA, commands: [STATUS, START, SHOW] },
+      NO_SKIP,
+      DEFAULT_LIMITS,
+    );
     expect(examples.map((e) => [e.argv, e.deadline])).toEqual([
       [["status", "--wait", "0", "d-1"], { check: "job-wait", ms: 40_000 }],
       [["start", "--dry-run", "--wait", "0", "web"], { check: "job-wait", ms: 40_000 }],
@@ -190,6 +196,7 @@ describe("problems", () => {
     const { examples, problems } = plan(
       withExamples(SHOW, [{ line: "fake show 'a b'", argv: ["make"] }]),
       new Set(["make"]),
+      DEFAULT_LIMITS,
     );
     expect(problems).toEqual([
       {
@@ -214,7 +221,7 @@ describe("problems", () => {
         { command: "item delete", effect: "write" },
       ],
     };
-    const { examples, problems } = plan(schema, new Set(["item delete"]));
+    const { examples, problems } = plan(schema, new Set(["item delete"]), DEFAULT_LIMITS);
     expect(problems).toEqual([
       {
         check: "schema",
@@ -241,7 +248,7 @@ describe("problems", () => {
         { ...WIPE, examples: [wipe] },
       ],
     };
-    const { examples, problems } = plan(schema, NO_SKIP);
+    const { examples, problems } = plan(schema, NO_SKIP, DEFAULT_LIMITS);
     expect(problems).toEqual(
       [...turnsOff, wipe].map(({ line, argv }) => ({
         check: "schema",
@@ -260,7 +267,11 @@ describe("problems", () => {
       { line: "fake wipe --name --confirm", argv: ["wipe", "--name", "--confirm"] },
     ];
     const afterEnd = { line: "fake wipe -- --confirm", argv: ["wipe", "--", "--confirm"] };
-    const { examples, problems } = plan(withExamples(WIPE, [...confirming, afterEnd]), NO_SKIP);
+    const { examples, problems } = plan(
+      withExamples(WIPE, [...confirming, afterEnd]),
+      NO_SKIP,
+      DEFAULT_LIMITS,
+    );
     expect(problems).toEqual(
       confirming.map(({ line, argv }) => ({
         check: "destructive-guard",
@@ -288,7 +299,7 @@ describe("usage calls", () => {
       globalFlags: { [flag]: "Taken." },
       commands: [...SCHEMA.commands, { command: `${word} sub`, effect: "read" }],
     };
-    const usage = plan(schema, NO_SKIP).usage.flat();
+    const usage = plan(schema, NO_SKIP, DEFAULT_LIMITS).usage.flat();
     expect(usage).toHaveLength(2);
     expect(usage).not.toContain(word);
     expect(usage).not.toContain(flag);

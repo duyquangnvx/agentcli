@@ -4,13 +4,12 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
-import { SPAWN_TEST_MS, test } from "./fake.ts";
+import { conform, SPAWN_TEST_MS, test } from "./fake.ts";
 
 test(
   "destructive-guard runs the example in the temporary folder without the caller's env",
   async ({ at }) => {
-    const { ran, failures } = await checkConformance({
+    const { ran, failures } = await conform({
       command: await at.fake('out("{}")'),
       env: { FAKE_TOKEN: "secret" },
       cwd: at.dir,
@@ -35,7 +34,7 @@ const quotingCli = fileURLToPath(new URL("./fixtures/quoting-cli.ts", import.met
 test(
   "a next.command and a dryRun.command the kernel quotes parse back to their command",
   async () => {
-    const { ran, failures } = await checkConformance({
+    const { ran, failures } = await conform({
       command: [process.execPath, "--conditions=source", quotingCli],
     });
     expect(failures).toEqual([]);
@@ -51,7 +50,7 @@ test(
     await mkdir(bin);
     await symlink(process.execPath, join(bin, "testkit-node"));
     const [, script = ""] = await at.fake('out("{}")');
-    const { failures } = await checkConformance({
+    const { failures } = await conform({
       command: ["testkit-node", script],
       env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
     });
