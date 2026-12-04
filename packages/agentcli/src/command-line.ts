@@ -14,6 +14,7 @@ import {
   type SwitchName,
 } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
+import { EXPORT } from "./export.ts";
 import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
 import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
@@ -260,13 +261,31 @@ function lookalikes(
   return close && (!synonym || valid.includes(synonym.flag)) ? [close] : [];
 }
 
+const PAGE_SIZE_FLAGS: readonly string[] = ["--per-page", "--page-size"];
+
+const asksForExport = (tokens: readonly Token[], { fields }: Grammar): boolean =>
+  fields.some((field) => field.key === EXPORT && field.owner === "framework") &&
+  tokens
+    .filter(
+      (token): token is Extract<Token, { type: "flag" }> =>
+        token.type === "flag" && token.field.key === EXPORT,
+    )
+    .at(-1)?.value === true;
+
 function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
   grammar: Grammar,
   label: string,
+  exporting: boolean,
 ): CliError {
   const valid = validFlags(grammar);
   const typed = token.type === "short" ? token.raw : `--${token.name}`;
+  if (exporting && PAGE_SIZE_FLAGS.includes(typed)) {
+    return frameworkError("UNKNOWN_FLAG", `Unknown flag ${typed} for "${label}".`, {
+      hint: `Under --${EXPORT}, --limit is the total number of items to write, and each page is the command's own size; drop ${typed}.`,
+      details: { valid },
+    });
+  }
   const synonym = synonymOf(typed);
   const taken = synonym && valid.includes(synonym.flag) ? synonym : undefined;
   const spelled = lookalikes(token, typed, valid, synonym);
@@ -359,7 +378,8 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       once(flag, `Give ${flag} once.`);
     };
 
-    for (const token of tokenize(rest, grammar)) {
+    const tokens = tokenize(rest, grammar);
+    for (const token of tokens) {
       switch (token.type) {
         case "loose":
           loose.push(token.raw);
@@ -406,7 +426,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           });
         case "short":
         case "unknown":
-          throw rejectFlag(token, grammar, label);
+          throw rejectFlag(token, grammar, label, asksForExport(tokens, grammar));
       }
     }
 

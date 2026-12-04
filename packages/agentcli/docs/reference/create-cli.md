@@ -91,6 +91,7 @@ Put the CLI's workflows and what to do on each error in `README.md`, and referen
 | `resources` | `[]` | `[replace(resource, fake)]` swaps Resources for fakes. See [defineResource](define-resource.md#replace-in-tests). |
 | `clock` | the system clock | `{ now(), sleep(ms, signal) }`. A fake clock makes a Job Command's wait finish instantly. |
 | `signal` | never aborts | Cancels the call as `main` does on a signal. Abort it with `"SIGINT"` or `"SIGTERM"` as the reason. |
+| `cwd` | `process.cwd()` | The working folder the call runs in. Every relative path of the call counts from it: `ctx.openFile(path)`, `--input @file`, `--output-dir` and `AGENTCLI_OUTPUT_DIR`, and the default [Output Folder](define-command.md#output-files) goes in it. |
 
 ```ts
 import { cli } from "./cli.ts";

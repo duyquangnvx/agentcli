@@ -23,8 +23,8 @@ import {
 } from "./command.ts";
 import { type Compiled, type EnvValues, type Shape, type SwitchName, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
-import type { CallDeadline } from "./deadline.ts";
-import { readEnv } from "./env.ts";
+import { type CallDeadline, Cancelled } from "./deadline.ts";
+import { type ReadEnv, readEnv } from "./env.ts";
 import {
   BUG_HINT,
   CliError,
@@ -33,22 +33,35 @@ import {
   frameworkError,
   type WayBack,
 } from "./errors.ts";
+import {
+  EXPORT,
+  EXPORT_LIMIT,
+  type Exported,
+  ExportFailed,
+  OUTPUT_DIR_HINT,
+  strayOutputDir,
+  exportFailure,
+  type ExportPage,
+  exportPages,
+} from "./export.ts";
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
+import { OUTPUT_DIR_ENV } from "./internal/output-file-names.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
 import { type Clock, poll } from "./job.ts";
+import {
+  OUTPUT_DIR,
+  OutputDirEnv,
+  outputFolder,
+  type SaveFileContext,
+  saverOf,
+  undeclaredSaver,
+} from "./output-file.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
-import {
-  activeEnv,
-  activeResources,
-  beforeSignal,
-  Cancelled,
-  inScope,
-  type Scope,
-} from "./scope.ts";
+import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
 
 /** What surrounds one call: the process under `main`, the options under `cli.run`. */
 export interface CallHost {
@@ -69,6 +82,7 @@ export interface CallHost {
   readonly waitClock: Clock;
   readonly failedBeforeCall?: CliError | undefined;
   readonly surroundings: CallSurroundings;
+  readonly cwd: string;
 }
 
 /** An answer to the words, with the text a person sees on a TTY in place of the JSON. */
@@ -129,8 +143,15 @@ function conform(command: Compiled, data: unknown, label: string): unknown {
   });
 }
 
-function checkLimit(data: unknown, limit: number, label: string): void {
-  if (!Array.isArray(data) || data.length <= limit) return;
+function itemsWithin(data: unknown, limit: number, label: string): readonly unknown[] {
+  if (!Array.isArray(data)) {
+    throw frameworkError(
+      "OUTPUT_INVALID",
+      `"${label}" is a List Command, so it must return an array of items, got ${inspect(data)}.`,
+      { hint: BUG_HINT },
+    );
+  }
+  if (data.length <= limit) return data;
   throw frameworkError(
     "OUTPUT_INVALID",
     `"${label}" returned ${data.length} items, more than its limit of ${limit}.`,
@@ -151,15 +172,18 @@ function nextOf(
   label: string,
   carried: Carried,
 ): Next {
-  if (typeof cursor !== "string" || cursor === "") {
-    throw frameworkError(
-      "OUTPUT_INVALID",
-      `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
-      { hint: BUG_HINT },
-    );
-  }
-  const line = lineOf(handBack(command, { ...given, cursor }, { kind: "next" }, carried));
-  return { command: line, cursor };
+  const checked = cursorOf(cursor, label);
+  const line = lineOf(handBack(command, { ...given, cursor: checked }, { kind: "next" }, carried));
+  return { command: line, cursor: checked };
+}
+
+function cursorOf(cursor: unknown, label: string): string {
+  if (typeof cursor === "string" && cursor !== "") return cursor;
+  throw frameworkError(
+    "OUTPUT_INVALID",
+    `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
+    { hint: BUG_HINT },
+  );
 }
 
 const without = (
@@ -192,6 +216,45 @@ function listInput(input: z.output<z.ZodObject>): z.output<z.ZodObject> & ListIn
   return { ...input, limit, ...(cursor === undefined ? {} : { cursor }) };
 }
 
+const outputDirOf = (
+  values: Readonly<Record<string, unknown>>,
+): { readonly [OUTPUT_DIR]?: string } => {
+  const dir = values[OUTPUT_DIR];
+  return typeof dir === "string" ? { [OUTPUT_DIR]: dir } : {};
+};
+
+async function folderFor(
+  flag: string | undefined,
+  env: ReadEnv,
+  runtime: Runtime,
+): Promise<string> {
+  const fromEnv = env.values.get(OutputDirEnv)?.[OUTPUT_DIR_ENV];
+  return beforeSignal(
+    outputFolder({
+      flag,
+      env: typeof fromEnv === "string" ? fromEnv : undefined,
+      cwd: runtime.cwd,
+      bin: runtime.cli.name,
+    }),
+    runtime.signal,
+  );
+}
+
+function saverFor(
+  command: Compiled,
+  folder: string | undefined,
+  label: string,
+  runtime: Runtime,
+): SaveFileContext["saveFile"] {
+  if (!command.savesFiles || folder === undefined) return undeclaredSaver(label);
+  return saverOf({
+    folder,
+    commandPath: command.path,
+    clock: runtime.clock,
+    signal: runtime.signal,
+  });
+}
+
 /** A call with its input and environment read, which each runner finishes. */
 interface Call {
   readonly command: Compiled;
@@ -202,7 +265,7 @@ interface Call {
   /** The input as the caller gave it, before the schema transformed it. */
   readonly given: Readonly<Record<string, unknown>>;
   readonly input: z.output<z.ZodObject>;
-  readonly ctx: Context<ErrorCodes, EnvValues>;
+  readonly ctx: Context<ErrorCodes, EnvValues> & SaveFileContext;
   readonly paths: readonly string[] | undefined;
   readonly switches: Parsed["switches"];
   readonly scope: Scope;
@@ -333,7 +396,8 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
       resourceKeys(status).has(key),
     ),
   );
-  const given = { ...carriedFlags, ...without(resumed.input, WAIT) };
+  const outputDir = status.savesFiles ? outputDirOf(call.given) : {};
+  const given = { ...carriedFlags, ...outputDir, ...without(resumed.input, WAIT) };
   const line = lineOf(handBack(status, given, { kind: "resume", by: label }, call.carried));
   call.runtime.started({ kind: "line", line });
   return follow(call, {
@@ -389,14 +453,76 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
   });
   const page = data instanceof Page ? data : undefined;
   const conformed = conform(command, page ? page.items : data, label);
-  checkLimit(conformed, limit, label);
+  const items = itemsWithin(conformed, limit, label);
   return {
     kind: "done",
-    data: projected(conformed, paths),
+    data: projected(items, paths),
     continued: page && {
       by: "page",
       next: nextOf(command, call.given, page.cursor, label, call.carried),
     },
+  };
+}
+
+async function runExport(call: Call, shape: ShapeOf<"list">, folder: string): Promise<Outcome> {
+  const { command, label, paths, runtime } = call;
+  const called = listInput(call.input);
+  const ctx = { ...call.ctx, page: <T>(items: T, cursor: string) => new Page(items, cursor) };
+  const page = async (limit: number, cursor: string | undefined): Promise<ExportPage> => {
+    const data: unknown = await shape.run(
+      { ...without(called, "cursor"), limit, ...(cursor === undefined ? {} : { cursor }) },
+      ctx,
+    );
+    const paged = data instanceof Page ? data : undefined;
+    const conformed = conform(command, paged ? paged.items : data, label);
+    const items = itemsWithin(conformed, limit, label);
+    return {
+      items: items.map((item) => projected(item, paths)),
+      cursor: paged && cursorOf(paged.cursor, label),
+    };
+  };
+  call.scope.proceed();
+  let exported: Exported;
+  try {
+    exported = await exportPages({
+      folder,
+      commandPath: command.path,
+      label,
+      clock: runtime.clock,
+      signal: runtime.signal,
+      total: call.given.limit === undefined ? EXPORT_LIMIT : called.limit,
+      pageSize: shape.limit,
+      cursor: called.cursor,
+      page,
+    });
+  } catch (error) {
+    if (!(error instanceof ExportFailed)) throw error;
+    const { cursor } = error.progress;
+    const failure = classify(error.cause, command.errors, label);
+    const resume =
+      error.resumable && failure.code !== "INTERNAL"
+        ? lineOf(
+            handBack(
+              command,
+              cursor === undefined ? call.given : { ...call.given, cursor },
+              { kind: "next" },
+              call.carried,
+            ),
+          )
+        : undefined;
+    return { kind: "failed", failure: exportFailure(failure, error.progress, resume) };
+  }
+  const { count, file, cursor } = exported;
+  return {
+    kind: "done",
+    data: { count, file },
+    continued:
+      cursor === undefined
+        ? undefined
+        : {
+            by: "page",
+            next: nextOf(command, call.given, cursor, label, call.carried),
+          },
   };
 }
 
@@ -406,17 +532,25 @@ async function invoke(
   parsed: Parsed,
   label: string,
   runtime: Runtime,
-): Promise<Outcome> {
+): Promise<Reply> {
   const { options, switches } = parsed;
   const startedAt = runtime.waitClock.now();
   const paths = options.fields === undefined ? undefined : pathsOf(options.fields);
   // A dry run prints the changes, which no schema describes.
   if (paths && !switches.has("dryRun")) checkPaths(command.selectable, paths, label);
   const { given, parsed: parsedInput } = await beforeSignal(
-    inputOf(command, parsed, label, runtime.readStdin),
+    inputOf(command, parsed, label, { readStdin: runtime.readStdin, cwd: runtime.cwd }),
     runtime.signal,
   );
-  const { own: input, resources: resourceInput } = splitResourceInput(command, parsedInput);
+  const { own, resources: resourceInput } = splitResourceInput(command, parsedInput);
+  const input = without(without(own, OUTPUT_DIR), EXPORT);
+  const exporting = command.shape.kind === "list" && own[EXPORT] === true;
+  if (command.shape.kind === "list" && strayOutputDir(own, command.savesFiles)) {
+    throw frameworkError("INVALID_INPUT", `"${label}" got --output-dir without --export.`, {
+      hint: OUTPUT_DIR_HINT,
+      details: { flag: "--output-dir" },
+    });
+  }
   const carried: Carried = {
     cliName: runtime.cli.name,
     fields: paths?.join(","),
@@ -428,6 +562,11 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
     runtime.signal,
   );
+  const folder =
+    command.savesFiles || exporting
+      ? await folderFor(outputDirOf(own)[OUTPUT_DIR], env, runtime)
+      : undefined;
+  const saveFile = saverFor(command, folder, label, runtime);
   const fail: Context<ErrorCodes, EnvValues>["fail"] = (code, message, options) =>
     new CliError(code, message, options);
   const commandLine = (definition: Command, called: Readonly<Record<string, unknown>>): string => {
@@ -452,15 +591,17 @@ async function invoke(
     if ("failure" in handed) throw handed.failure;
     return handed.line;
   };
-  return inScope(
+  const outcome = await inScope(
     {
       resources,
       replaced: runtime.replaced,
-      env: env.values,
+      env: new Map([...env.values].filter(([schema]) => schema !== OutputDirEnv)),
       envFrom: env.from,
+      saveFile,
       input: resourceInput,
       effect: command.effect,
       surroundings: runtime.surroundings,
+      cwd: runtime.cwd,
       shared: {
         log: runtime.log,
         fetch: createFetch(runtime.fetch, runtime.signal, runtime.cli),
@@ -491,7 +632,9 @@ async function invoke(
         case "read":
           return runRead(call, command.shape);
         case "list":
-          return runList(call, command.shape);
+          return exporting && folder !== undefined
+            ? runExport(call, command.shape, folder)
+            : runList(call, command.shape);
         case "readJob":
           return runReadJob(call);
         case "write":
@@ -501,6 +644,7 @@ async function invoke(
       }
     },
   );
+  return { outcome, render: paths || exporting ? undefined : command.render };
 }
 
 export const labelOf = (cli: CliInfo, path: readonly string[]): string =>
@@ -532,13 +676,12 @@ async function answer(
     if (!command) return catalog.groupReply(path, switches, host.envFile);
     const reply = catalog.commandReply(command, switches, host.envFile);
     if (reply) return reply;
-    const outcome = await invoke(command, parsed, label, {
+    return await invoke(command, parsed, label, {
       ...host,
       cli,
       compiledOf: catalog.compiledOf,
       started: (wayBack) => learn({ wayBack }),
     });
-    return { outcome, render: parsed.options.fields === undefined ? command.render : undefined };
   } catch (error) {
     if (error instanceof Cancelled) return { outcome: { kind: "cancelled", signal: error.signal } };
     const failure = classify(error, command?.errors ?? {}, labelOf(cli, path));

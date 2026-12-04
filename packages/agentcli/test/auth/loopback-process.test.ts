@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
 
 import { formOf } from "../fetch-input.ts";
 import { withServer } from "../local-server.ts";
@@ -77,6 +78,42 @@ test(
         expect(tokens).toMatchObject({ accessToken: "process-access" });
         expect(exchanged).toHaveLength(1);
         await expect(fetch(redirect)).rejects.toThrow();
+      },
+    );
+  },
+  SPAWNED_TEST_MS,
+);
+
+test(
+  "login fails with the error the spawned listener met building the authorization URL, such as an issuer with no metadata",
+  async () => {
+    const home = await scratch();
+    await withServer(
+      (_request, response) => {
+        response.writeHead(404);
+        response.end();
+      },
+      async (provider) => {
+        const failed = await promisify(execFile)(
+          process.execPath,
+          ["--conditions=source", bin, ...LOGIN],
+          {
+            env: {
+              ...process.env,
+              XDG_CONFIG_HOME: home,
+              ACME_PROVIDER: provider,
+              ACME_DISCOVER: "1",
+            },
+          },
+        ).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+        const { stderr } = z.object({ stderr: z.string() }).parse(failed);
+        expect(JSON.parse(stderr)).toMatchObject({
+          error: { code: "AUTH_PROVIDER_INVALID", hint: expect.stringContaining(provider) },
+        });
       },
     );
   },

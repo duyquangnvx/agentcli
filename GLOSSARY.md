@@ -121,7 +121,7 @@ One version of agentcli, named by a git ref, whose Eval Task results are compare
 _Avoid_: flag, experiment, arm
 
 **Server**:
-The sign-in server one call acts on, such as a service's prod or staging, named by its origin and picked by the CLI's Server Variables. A command that changes data on a Server names that Server as its Target.
+The sign-in server one call acts on, such as a service's prod or staging, named by its origin, or by its issuer when its Grant discovers its endpoints, and picked by the CLI's Server Variables. A command that changes data on a Server names that Server as its Target.
 _Avoid_: environment, stage, profile, deployment
 
 **Server Variable**:

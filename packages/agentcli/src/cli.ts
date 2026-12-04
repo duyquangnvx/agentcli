@@ -77,6 +77,7 @@ export interface RunOptions {
   readonly resources?: readonly Replacement[];
   /** What `ctx.clock` and a Job Command's wait read the time and sleep with, to run a long wait instantly. Default the system clock. */
   readonly clock?: Clock;
+  readonly cwd?: string;
 }
 
 export interface RunResult {
@@ -120,6 +121,7 @@ interface Host extends Pick<
   | "clock"
   | "waitClock"
   | "failedBeforeCall"
+  | "cwd"
 > {
   readonly isTTY: boolean;
   readonly relaunch: Relaunch | undefined;
@@ -394,6 +396,7 @@ export function createCli(config: CliConfig): Cli {
           ),
           clock: options.clock ?? systemClock,
           waitClock: options.clock ?? monotonicClock,
+          cwd: options.cwd ?? process.cwd(),
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -442,6 +445,7 @@ export function createCli(config: CliConfig): Cli {
             replaced: new Map(),
             clock: systemClock,
             waitClock: monotonicClock,
+            cwd: process.cwd(),
             ...(notReady && { failedBeforeCall: notReady }),
           },
         );

@@ -128,17 +128,25 @@ if (failures.length > 0 || !ran.includes("stdout-json")) {
 }
 `;
 
+const INSTALLED_SMALL = { name: "@acme/small", version: "1.0.0", bin: { small: "small-cli.ts" } };
+
+const INSTALL_CHECK = `import { join } from "node:path";
+import { checkInstall } from "${TESTKIT_ENTRY}";
+
+checkInstall(join(import.meta.dirname, "small"));
+`;
+
 const AUTH_ENTRY = "@duyquangnvx/agentcli/auth";
 
 const AUTH_CLI = `import { join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { oauth, rfc8628 } from "${AUTH_ENTRY}";
+import { oauth, deviceGrant } from "${AUTH_ENTRY}";
 import { z } from "zod";
 
 const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: "https://id.example.com/token",
@@ -309,6 +317,10 @@ const testPack = (packages: readonly Publishable[]): void => {
     if (entries.has(TESTKIT_ENTRY)) {
       writeFileSync(join(work, "small-cli.ts"), SMALL_CLI);
       writeFileSync(join(work, "testkit-check.ts"), TESTKIT_CHECK);
+      mkdirSync(join(work, "small"));
+      writeFileSync(join(work, "small", "package.json"), JSON.stringify(INSTALLED_SMALL));
+      writeFileSync(join(work, "small", "small-cli.ts"), SMALL_CLI);
+      writeFileSync(join(work, "install-check.ts"), INSTALL_CHECK);
     }
     if (entries.has(AUTH_ENTRY)) writeFileSync(join(work, "auth-cli.ts"), AUTH_CLI);
     if (entries.has(HTTP_ENTRY)) writeFileSync(join(work, "http-cli.ts"), HTTP_CLI);
@@ -328,6 +340,7 @@ const testPack = (packages: readonly Publishable[]): void => {
     execFileSync(process.execPath, [tsc, "-p", "."], { cwd: work, stdio: "inherit" });
     run(process.execPath, ["consumer.ts"], work);
     if (entries.has(SETUP_ENTRY)) run(process.execPath, ["setup-cli.ts"], work);
+    if (entries.has(TESTKIT_ENTRY)) run(process.execPath, ["install-check.ts"], work);
     if (entries.has(TESTKIT_ENTRY) && process.platform !== "win32")
       run(process.execPath, ["testkit-check.ts"], work);
     if (entries.has(AUTH_ENTRY)) run(process.execPath, ["auth-cli.ts"], work);

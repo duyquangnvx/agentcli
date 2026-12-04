@@ -195,6 +195,8 @@ export const PASSING = [
   "help",
   "version",
   "stdout-json",
+  "stdout-binary",
+  "content-in-data",
   "no-ansi",
   "usage-exit",
   "stdin-closed",

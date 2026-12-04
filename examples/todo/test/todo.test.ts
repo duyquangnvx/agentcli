@@ -1,8 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { outputFile } from "@duyquangnvx/agentcli";
 import { beforeEach, expect, test } from "vitest";
+import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
 import { cli as todo } from "../src/cli.ts";
@@ -74,7 +76,7 @@ test("--schema publishes show's NOT_FOUND with exit code 3", async () => {
 
 test("TODO_FILE is a declared variable: help lists it, and the env file can set it", async () => {
   expect((await cli.run(["list", "--help"])).stdout).toMatch(
-    /Environment:\n {2}TODO_FILE {2}Path to the JSON store \(default: "\.todos\.json"\)/,
+    /Environment:\n {2}TODO_FILE {12}Path to the JSON store \(default: "\.todos\.json"\)\n {2}AGENTCLI_OUTPUT_DIR {2}Folder to write Output Files into, instead of \.<bin>\/output\/ in the working folder; a relative one counts from the working folder \(optional\)\n/,
   );
   const envFile = join(await tempDir("todo-"), ".env");
   await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);
@@ -203,4 +205,34 @@ test("root --schema names the docs folder and the store guide", async () => {
       ],
     },
   });
+});
+
+const Reported = z.object({ report: outputFile, todos: z.number() });
+
+test("report writes the todos as a Markdown checklist into .todo/output/ and prints its path", async () => {
+  const cwd = await tempDir("todo-report-");
+  const r = await todo.run(["report"], { env, cwd });
+  expect(r.exitCode).toBe(0);
+  const { report, todos: count } = Reported.parse(r.data);
+  expect(count).toBe(2);
+  expect(dirname(report.path)).toBe(join(cwd, ".todo", "output"));
+  expect(report.type).toBe("text/markdown");
+  expect(await readFile(report.path, "utf8")).toBe(
+    "# Todos\n\n- [ ] #1 Buy milk (medium)\n- [x] #2 File taxes (high)\n",
+  );
+});
+
+const Exported = z.object({ count: z.number(), file: outputFile });
+
+test("list --export writes every todo as one JSONL line into .todo/output/", async () => {
+  const cwd = await tempDir("todo-export-");
+  const r = await todo.run(["list", "--all", "--export", "--fields", "id,title"], { env, cwd });
+  expect(r.exitCode).toBe(0);
+  const { count, file } = Exported.parse(r.data);
+  expect(count).toBe(2);
+  expect(dirname(file.path)).toBe(join(cwd, ".todo", "output"));
+  expect(file.type).toBe("application/jsonl");
+  expect(await readFile(file.path, "utf8")).toBe(
+    '{"id":1,"title":"Buy milk"}\n{"id":2,"title":"File taxes"}\n',
+  );
 });

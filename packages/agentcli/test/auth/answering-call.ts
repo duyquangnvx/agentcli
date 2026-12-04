@@ -26,6 +26,7 @@ export const callAnswering = (status: number, body: unknown): Answering => {
         hint: problem?.hint,
       }),
     unavailable: () => new CliError("UNAVAILABLE", "unavailable"),
+    unreadable: () => new CliError("TOKEN_STORE_UNREADABLE", "unreadable"),
   };
   return { call, sent };
 };

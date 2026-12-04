@@ -6,7 +6,8 @@ import type { z } from "zod";
 
 import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
-import { errnoOf, frameworkError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
+import { errnoOf } from "./internal/guards.ts";
 import { agreeing } from "./internal/sentence.ts";
 
 const ENV_FILE = ".env";

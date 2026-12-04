@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { CLI_NAME, EPOCH_MS, fakeClock, scratch, storeTokens } from "./fixture.ts";
 import { DEVICE_ENDPOINT, fakeProvider, TOKEN_ENDPOINT } from "./provider.ts";
@@ -16,7 +16,7 @@ const { login, logout, status, auth } = oauth({
     ACME_REGION: z.string().describe("The region, required"),
   }),
   grant: ({ ACME_STAGE }) =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: `${ACME_STAGE.origin}/token`,

@@ -62,7 +62,7 @@ export const storeAt = <F, T>(
 ): StoreAt<F, T> => ({
   dir: join(folder, "auth", server.folder),
   root: join(folder, "auth"),
-  origin: server.origin,
+  server: server.url,
   flowData: grant.kind === "device" ? grant.flowData : NO_DEVICE_FLOW,
   tokenData: grant.tokenData,
   refreshTokens: { kind, credentials, item: { service, account: server.folder } },

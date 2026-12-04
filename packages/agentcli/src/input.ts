@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { z } from "zod";
@@ -6,6 +7,7 @@ import type { z } from "zod";
 import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
+import { errnoOf, isRecord } from "./internal/guards.ts";
 import { parseJson } from "./internal/json.ts";
 import { asWritten, NotANumber } from "./number-word.ts";
 import type { Kind } from "./schema.ts";
@@ -14,14 +16,15 @@ import { fieldSchema } from "./shape.ts";
 /** Reads piped stdin for `--input -`; undefined when stdin is a terminal, so the call fails instead of waiting. */
 export type ReadStdin = (() => Promise<string>) | undefined;
 
-const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
+/** Where `--input` reads from: piped stdin for `-`, and the call's working folder for a relative `@file`. */
+export interface InputSources {
+  readonly readStdin: ReadStdin;
+  readonly cwd: string;
+}
 
-async function fileText(path: string): Promise<string> {
+async function fileText(path: string, cwd: string): Promise<string> {
   try {
-    return await readFile(path, "utf8");
+    return await readFile(resolve(cwd, path), "utf8");
   } catch (error) {
     const code = errnoOf(error);
     const reason = code === "ENOENT" ? "not found" : `unreadable (${code ?? String(error)})`;
@@ -29,7 +32,7 @@ async function fileText(path: string): Promise<string> {
   }
 }
 
-async function textOf(spec: string, readStdin: ReadStdin): Promise<string> {
+async function textOf(spec: string, { readStdin, cwd }: InputSources): Promise<string> {
   if (spec === "-") {
     if (!readStdin) {
       throw frameworkError(
@@ -42,15 +45,12 @@ async function textOf(spec: string, readStdin: ReadStdin): Promise<string> {
     }
     return readStdin();
   }
-  return spec.startsWith("@") ? fileText(spec.slice(1)) : spec;
+  return spec.startsWith("@") ? fileText(spec.slice(1), cwd) : spec;
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** The fields `--input` names: inline JSON, `@file` or `-` for stdin. */
-async function readInput(spec: string, readStdin: ReadStdin): Promise<Record<string, unknown>> {
-  const text = await textOf(spec, readStdin);
+async function readInput(spec: string, from: InputSources): Promise<Record<string, unknown>> {
+  const text = await textOf(spec, from);
   const json = parseJson(text);
   if (json.kind === "not-json") {
     throw frameworkError("INVALID_JSON", "--input is not valid JSON.", {
@@ -172,13 +172,13 @@ export async function inputOf(
   command: Compiled,
   call: Parsed,
   label: string,
-  readStdin: ReadStdin,
+  from: InputSources,
 ): Promise<Input> {
   const { confirm } = command;
   if (confirm) requireConfirm(confirm, call, label);
   const { [CONFIRM]: restated, ...flags } = call.values;
   refuseNotANumbers(command, flags);
-  const input = await merged(command, confirm ? flags : call.values, call.options.input, readStdin);
+  const input = await merged(command, confirm ? flags : call.values, call.options.input, from);
   if (confirm) checkConfirm(command, confirm, asWritten(restated), input);
   return input;
 }
@@ -187,9 +187,9 @@ async function merged(
   command: Compiled,
   values: Readonly<Record<string, unknown>>,
   spec: string | undefined,
-  readStdin: ReadStdin,
+  from: InputSources,
 ): Promise<Input> {
-  const fromInput = spec === undefined ? {} : await readInput(spec, readStdin);
+  const fromInput = spec === undefined ? {} : await readInput(spec, from);
   const flagOnly = command.flagOnly.filter((key) => Object.hasOwn(fromInput, key));
   if (flagOnly.length) {
     const flags = flagOnly.map((key) => command.fields.find((f) => f.key === key)?.flag ?? key);

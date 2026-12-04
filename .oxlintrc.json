@@ -38,6 +38,7 @@
     "eslint/max-lines": ["error", { "max": 800 }],
     "eslint/complexity": "error",
     "eslint/no-console": "error",
+    "import/no-cycle": "error",
     "vitest/no-disabled-tests": "error",
     "vitest/no-standalone-expect": [
       "error",
@@ -105,8 +106,28 @@
       }
     },
     {
-      // main, and the testkit passing PATH to the CLI it spawns.
-      "files": ["packages/agentcli/src/cli.ts", "packages/agentcli/src/testkit/conformance.ts"],
+      "files": ["packages/agentcli/src/*.ts", "lint/canary/kernel/eslint.no-restricted-imports.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["./auth/**", "./http/**", "./setup/**", "./testkit/**"],
+                "message": "The kernel imports none of its subpaths: each subpath builds on the kernel, never the reverse. A helper both need goes in src/internal/ (ADRs 0016, 0018)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // main, and the testkit passing its environment to the CLI it spawns.
+      "files": [
+        "packages/agentcli/src/cli.ts",
+        "packages/agentcli/src/testkit/conformance.ts",
+        "packages/agentcli/src/testkit/check-install.ts"
+      ],
       "rules": { "local/no-process-env": "off" }
     },
     {

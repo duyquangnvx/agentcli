@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants as fsConstants } from "node:fs";
@@ -8,6 +9,7 @@ import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { errnoOf } from "../internal/guards.ts";
 import { READY_SOCKET_VARIABLE } from "../internal/ready.ts";
 import { withCleanup } from "./cleanup.ts";
 import { DEFAULT_LIMITS } from "./limits.ts";
@@ -43,6 +45,7 @@ export type Call =
       readonly argv: readonly string[];
       readonly exitCode: number;
       readonly stdout: string;
+      readonly stdoutUtf8: boolean;
       readonly stderr: string;
       /** The signal that ended the process, whose `exitCode` is then 128 plus its number; absent when it exited on its own. */
       readonly signal?: NodeJS.Signals;
@@ -70,7 +73,7 @@ export interface Spawner {
 }
 
 interface Captured {
-  readonly text: () => string;
+  readonly bytes: () => Buffer;
   readonly overflowed: Promise<Stream>;
 }
 
@@ -84,7 +87,7 @@ function capture(stream: Readable, name: Stream): Captured {
       else chunks.push(chunk);
     });
   });
-  return { text: () => Buffer.concat(chunks).toString("utf8"), overflowed };
+  return { bytes: () => Buffer.concat(chunks), overflowed };
 }
 
 interface Exit {
@@ -247,7 +250,7 @@ async function callListening(
         await stopGroup(group, gone);
         // A ChildProcess emits `exit` before `close`.
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
-        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentToChildAt());
+        return exited(argv, exit, stdout.bytes(), stderr.bytes(), readyAt, sigterm.sentToChildAt());
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
@@ -303,8 +306,8 @@ const exitCodeOf = ({ code, signal }: Exit): number =>
 function exited(
   argv: readonly string[],
   { code, signal, at }: Exit,
-  stdout: string,
-  stderr: string,
+  stdout: Buffer,
+  stderr: Buffer,
   readyAt: number | undefined,
   sigtermAt: number | undefined,
 ): Exited {
@@ -312,8 +315,9 @@ function exited(
     kind: "exited",
     argv,
     exitCode: exitCodeOf({ code, signal, at }),
-    stdout,
-    stderr,
+    stdout: stdout.toString("utf8"),
+    stdoutUtf8: isUtf8(stdout),
+    stderr: stderr.toString("utf8"),
     ...(signal === null ? {} : { signal }),
     // Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.
     ...(readyAt === undefined ? {} : { readyMs: Math.max(0, at - readyAt) }),
@@ -373,7 +377,11 @@ async function isExecutableFile(path: string): Promise<boolean> {
     await access(path, fsConstants.X_OK);
     return (await stat(path)).isFile();
   } catch (error) {
-    if (codeOf(error) === "ENOENT" || codeOf(error) === "EACCES" || codeOf(error) === "ENOTDIR") {
+    if (
+      errnoOf(error) === "ENOENT" ||
+      errnoOf(error) === "EACCES" ||
+      errnoOf(error) === "ENOTDIR"
+    ) {
       return false;
     }
     throw error;
@@ -403,9 +411,6 @@ async function until(done: Probe, ms: number): Promise<boolean> {
 const signalNumber = (signal: NodeJS.Signals | null): number =>
   signal === null ? 0 : constants.signals[signal];
 
-const codeOf = (error: unknown): unknown =>
-  error instanceof Error && "code" in error ? error.code : undefined;
-
 const signalGroup = (group: number, signal: NodeJS.Signals): boolean =>
   signalProcess(-group, signal);
 
@@ -414,7 +419,7 @@ function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
     process.kill(pid, signal);
     return true;
   } catch (error) {
-    if (codeOf(error) !== "ESRCH") throw error;
+    if (errnoOf(error) !== "ESRCH") throw error;
     return false;
   }
 }
@@ -426,8 +431,8 @@ async function groupAlive(group: number, budgetMs: number): Promise<boolean> {
   try {
     process.kill(-group, 0);
   } catch (error) {
-    if (codeOf(error) === "ESRCH") return false;
-    if (codeOf(error) !== "EPERM") throw error;
+    if (errnoOf(error) === "ESRCH") return false;
+    if (errnoOf(error) !== "EPERM") throw error;
   }
   let stdout: string;
   try {

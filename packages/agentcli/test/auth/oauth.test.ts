@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type OAuthMetadata, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type DeviceMetadata, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { ConfigDirEnv, createCli } from "../../src/index.ts";
 import { noServer, scratch } from "./fixture.ts";
 
@@ -11,10 +11,10 @@ const secure = {
   revocationEndpoint: "https://id.example.com/revoke",
 };
 
-const runWith = async (endpoints: OAuthMetadata) => {
+const runWith = async (endpoints: DeviceMetadata) => {
   const { login, logout, status } = oauth({
     env: z.object({}),
-    grant: () => rfc8628({ clientId: "c", metadata: endpoints }),
+    grant: () => deviceGrant({ clientId: "c", metadata: endpoints }),
     tokenEnv: "T",
     tokenStore: "file",
   });
@@ -89,6 +89,6 @@ test.each([
   ["T", z.object({ T: z.string().optional(), STAGE: z.string().optional() })],
   ["AGENTCLI_TOKEN_STORE", z.object({ AGENTCLI_TOKEN_STORE: z.string().optional() })],
 ])("oauth() refuses an env that declares %s, which auth reads itself", (name, env) => {
-  const grant = () => rfc8628({ clientId: "c", metadata: secure });
+  const grant = () => deviceGrant({ clientId: "c", metadata: secure });
   expect(() => oauth({ env, grant, tokenEnv: "T" })).toThrow(`oauth: env declares ${name}`);
 });

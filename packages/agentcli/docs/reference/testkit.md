@@ -1,6 +1,6 @@
 ---
 title: testkit
-description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance, and sign in through a Loopback Grant's login in a test with signIn.
+description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance, check a CLI installed from its tarball with checkInstall, and sign in through a Loopback Grant's login in a test with signIn.
 type: reference
 version: 0.3.x
 prerequisites: [index]
@@ -9,7 +9,7 @@ related: [contract, test-a-cli, auth]
 
 # testkit
 
-`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, `--version`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
+`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, `--version`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`checkInstall(installed)`](#checkinstall) checks a CLI installed from its tarball, as a release's smoke test. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
 
 ```ts
 // test/conformance.test.ts
@@ -45,7 +45,7 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 ## checkConformance options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
-- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, `NO_UPDATE_NOTIFIER=1` so no call starts an [Update Check](setup.md#the-update-check) that outlives the run, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
+- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, `NO_UPDATE_NOTIFIER=1` so no call starts an [Update Check](setup.md#the-update-check) that outlives the run, `AGENTCLI_OUTPUT_DIR` set to a folder inside the temporary one, so [Output Files](define-command.md#output-files) land there and never in `cwd`, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
 - **`cwd`**: where calls run. The default is the temporary folder.
 - **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
 
@@ -72,6 +72,9 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `help` | `--help` does not exit 0 with text on stdout. |
 | `version` | `--version` does not exit 0 with `{ version, docs, changelog, latest, upToDate }` on stdout, `latest` and `upToDate` both `null` or both set. |
 | `stdout-json` | A successful call's stdout is not one JSON value. |
+| `stdout-binary` | A successful call's stdout holds a NUL byte or bytes that are not UTF-8. |
+| `content-in-data` | A string in a successful call's data is 30,000 characters or longer, the smallest limit an agent harness reads, or is a base64 `data:` URL at any length. Each string counts on its own, whatever the data's total size, and other text is never guessed to be base64. Write such content with [`ctx.saveFile`](define-command.md#output-files). |
+| `output-file` | An Output File that the command's `output` places in a successful call's data, as `{"$ref":"#/$defs/OutputFile"}` under a property, an array's items, or a nullable union, names no file, one the testkit cannot read, or one whose size is not its `size`. A `{ path, size, type }` that `output` does not place there, or one inside a union of several non-null variants, is not checked. |
 | `error-line` | A failed call does not end stderr with a valid Error Line, or its exit code does not match the code's Exit Class. |
 | `internal-error` | A call fails as `INTERNAL`. |
 | `undeclared-code` | A call fails with a code that neither the framework nor the command publishes. |
@@ -85,9 +88,26 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
 | `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before, and sends it to the command's own process only, as `docker stop` and `kill <pid>` do. A launcher in `command` that forwards it delivers it once; a wrapper, such as `sh -c`, must `exec` the CLI or forward signals for the CLI's shutdown to be what is checked, since otherwise the wrapper's own handling of SIGTERM is judged. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when its 10 s deadline, which restarts when it signals ready, passes first, as never ready if it had not signalled ready by then. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |
 
+## checkInstall
+
+`checkInstall(installed)` from `@duyquangnvx/agentcli/testkit` checks that a CLI installed from its tarball starts. `installed` is the installed package's folder, such as `node_modules/@acme/notes` after `npm install ./acme-notes-1.2.3.tgz`.
+
+```ts
+import { join } from "node:path";
+import { checkInstall } from "@duyquangnvx/agentcli/testkit";
+
+checkInstall(join(scratch, "node_modules", "@acme", "notes"));
+```
+
+- It reads the installed `package.json` and picks the bin named after the package without its scope, `notes` for `@acme/notes`, else the only bin. A `bin` given as one path is the package's own.
+- It runs `node <bin file> --version` with the running Node, `process.execPath`, not the shim npm puts on `PATH`, since Node cannot spawn a Windows `.cmd` without a shell. The call gets this process's environment with `NO_UPDATE_NOTIFIER=1`, so it starts no [Update Check](setup.md#the-update-check), and closed stdin.
+- It passes when the call exits 0 within 30 s and prints JSON whose `version` equals the installed `package.json`'s.
+- It is synchronous, returns nothing, and throws an `Error` naming what is wrong: a `package.json` it cannot read or that lacks a `name` or a `version`, no bin, several bins with none named after the package, a bin file missing from the package, a call that fails, is killed or times out (with its stderr), stdout that is not such JSON, or another version.
+- It spawns no process group and sends no signal, so it runs on Windows too.
+
 ## signIn
 
-`signIn(cli, options)` from `@duyquangnvx/agentcli/testkit` signs in through a [Loopback Grant](auth.md#rfc8252options)'s `login` in a test. Under `cli.run` such a `login` fails `LOGIN_LISTENER_FAILED` at once, since only `main()` has an entry to run again as the listener; `signIn` runs the listener in-process instead and lets the test play the provider and the browser.
+`signIn(cli, options)` from `@duyquangnvx/agentcli/testkit` signs in through a [Loopback Grant](auth.md#loopbackgrantoptions)'s `login` in a test. Under `cli.run` such a `login` fails `LOGIN_LISTENER_FAILED` at once, since only `main()` has an entry to run again as the listener; `signIn` runs the listener in-process instead and lets the test play the provider and the browser.
 
 ```ts
 import { signIn } from "@duyquangnvx/agentcli/testkit";

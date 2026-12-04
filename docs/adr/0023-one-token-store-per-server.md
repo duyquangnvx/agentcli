@@ -1,10 +1,12 @@
 ---
-status: accepted, amended by ADR 0026, ADR 0027 and ADR 0040
+status: accepted, amended by ADR 0026, ADR 0027, ADR 0040 and ADR 0052
 ---
 
 Amended by [ADR 0026](0026-the-device-sign-in-is-a-device-grant.md): the store folder is named from the Device Grant's server, which each file records.
 
 Amended by [ADR 0027](0027-one-token-set-per-account.md): a CLI that gives `identify` keeps one Token Set per Account in the server's folder, named with `--account`.
+
+Amended by [ADR 0052](0052-an-issuer-grant-discovers-its-endpoints-and-is-its-own-server.md): a Grant may discover its endpoints from an issuer, which is then its Server, path included; its refresh and revocation discover again and check the recorded endpoints instead of the origin rule.
 
 Amended by [ADR 0040](0040-a-write-names-its-server.md): when `env` declares a variable, a call takes `--server`, required on a write, which restates the Server the environment picks and never picks one.
 

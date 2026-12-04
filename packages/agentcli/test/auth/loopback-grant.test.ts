@@ -1,4 +1,4 @@
-import { rfc8252 } from "@duyquangnvx/agentcli/auth";
+import { loopbackGrant } from "@duyquangnvx/agentcli/auth";
 import { describe, expect, it } from "vitest";
 
 import { callAnswering } from "./answering-call.ts";
@@ -9,25 +9,25 @@ const metadata = {
   revocationEndpoint: "https://id.example.com/revoke",
 };
 
-const grant = rfc8252({ clientId: "desktop", clientSecret: "shipped", metadata });
+const grant = loopbackGrant({ clientId: "desktop", clientSecret: "shipped", metadata });
 const tokens = {
   tokenEndpoint: metadata.tokenEndpoint,
   revocationEndpoint: metadata.revocationEndpoint,
 };
 
-describe("rfc8252", () => {
+describe("loopbackGrant", () => {
   it("throws when an endpoint is not https", () => {
     expect(() =>
-      rfc8252({
+      loopbackGrant({
         clientId: "desktop",
         metadata: { ...metadata, tokenEndpoint: "http://id.example.com/token" },
       }),
-    ).toThrow("rfc8252: metadata's tokenEndpoint must be an https:// URL");
+    ).toThrow("loopbackGrant: metadata's tokenEndpoint must be an https:// URL");
   });
 
   it("throws when authorizationParameters names a parameter it sends itself", () => {
     expect(() =>
-      rfc8252({ clientId: "desktop", metadata, authorizationParameters: { state: "fixed" } }),
+      loopbackGrant({ clientId: "desktop", metadata, authorizationParameters: { state: "fixed" } }),
     ).toThrow("authorizationParameters names state");
   });
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
@@ -152,7 +152,7 @@ const split = oauth({
     ACME_TOKEN_PATH: z.string().default("/token").describe("The token endpoint's path"),
   }),
   grant: (env) =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: `${PROD}${env.ACME_TOKEN_PATH}`,
@@ -330,4 +330,42 @@ test("a pending login names its server and says to re-run with the same environm
   expect(r.data).toHaveProperty("hint", expect.stringContaining(SERVER_ENV));
   expect(r.next).toEqual({ command: "acme auth login" });
   expect(r.stdout + r.stderr).not.toContain(`${SERVER_ENV}=`);
+});
+
+const customStatus = (grant: { readonly server: string; readonly issuer?: string }) => {
+  const base = deviceGrant({
+    clientId: "acme-cli",
+    metadata: {
+      tokenEndpoint: `${PROD}/token`,
+      deviceAuthorizationEndpoint: `${PROD}/device`,
+    },
+  });
+  const { status } = oauth({
+    env: z.object({}),
+    grant: () => ({ ...base, ...grant }),
+    tokenEnv: "ACME_TOKEN",
+    tokenStore: "file",
+  });
+  return createCli({ name: "acme", version: "1.0.0", commands: { auth: { status } } });
+};
+
+test("a Grant without an issuer is its server's origin, whatever path its server has", async () => {
+  const home = await scratch();
+  await storeTokens(home, { accessToken: "stored-1", id: "set-1", afterRejection: false });
+
+  const r = await customStatus({ server: `${PROD}/oauth/token` }).run(["auth", "status"], {
+    env: { XDG_CONFIG_HOME: home },
+  });
+
+  expect(r.data).toMatchObject({ signedIn: true, server: PROD });
+});
+
+test("a Grant with an issuer is that issuer, path included, in place of its server", async () => {
+  const issuer = `${PROD}/realms/a`;
+
+  const r = await customStatus({ server: PROD, issuer }).run(["auth", "status"], {
+    env: { XDG_CONFIG_HOME: await scratch() },
+  });
+
+  expect(r.data).toEqual({ signedIn: false, server: issuer });
 });

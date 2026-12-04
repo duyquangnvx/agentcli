@@ -126,3 +126,14 @@ export function watchDeadline(signal: AbortSignal, clock: Pick<Clock, "now">): C
     },
   };
 }
+
+/** Thrown to stop a call that a signal cancelled before its command started, or while the framework wrote for it. */
+export class Cancelled extends Error {
+  readonly signal: SignalName;
+
+  constructor(signal: SignalName) {
+    super(`The call was cancelled by ${signal}.`);
+    this.name = "Cancelled";
+    this.signal = signal;
+  }
+}

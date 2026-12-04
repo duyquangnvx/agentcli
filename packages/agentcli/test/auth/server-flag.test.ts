@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { cli, plans, PROD, scratch, SERVER_ENV, TOKEN_ENV } from "./fixture.ts";
 
@@ -130,7 +130,7 @@ test("help and --schema show --server, and SERVER_REQUIRED and SERVER_MISMATCH j
 const onePlace = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: `${PROD}/token`,

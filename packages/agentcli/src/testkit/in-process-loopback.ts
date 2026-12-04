@@ -44,9 +44,13 @@ export function inProcessLoopback(cli: Cli, options: InProcessLoopbackOptions): 
   const launch = (flowId: string): Promise<Listening> =>
     new Promise((resolve, reject) => {
       const stopping = new AbortController();
+      let reported = false;
       const listenerHost: LoopbackHost = {
         launch: () => Promise.reject(new Error("A listener launches no listener of its own.")),
-        report: (listening) => setTimeout(() => resolve(listening), reportDelayMs),
+        report: (listening) => {
+          reported = true;
+          setTimeout(() => resolve(listening), reportDelayMs);
+        },
         openBrowser,
       };
       const run = cli.run(login, {
@@ -58,10 +62,9 @@ export function inProcessLoopback(cli: Cli, options: InProcessLoopbackOptions): 
       });
       stoppers.push(stopping);
       listeners.push(run);
-      run.then(
-        (result) => reject(new Error(`The listener ended before it listened: ${result.stderr}`)),
-        reject,
-      );
+      run.then((result) => {
+        if (!reported) reject(new Error(`The listener ended before it listened: ${result.stderr}`));
+      }, reject);
     });
 
   const callerHost: LoopbackHost = {

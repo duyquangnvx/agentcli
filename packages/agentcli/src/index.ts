@@ -30,6 +30,8 @@ export type { CliDescription, CommandDescription } from "./help.ts";
 export type { Clock } from "./job.ts";
 export { DEFAULT_WAIT_S } from "./job.ts";
 export type { DryRun, ErrorBody, Next } from "./output.ts";
+export type { OutputFile, SaveData, SaveFileContext, SaveFileOptions } from "./output-file.ts";
+export { outputFile } from "./output-file.ts";
 export type { CliInfo } from "./package.ts";
 export type { OnRunEnd, RunEnd, RunEndContext, RunEndOutcome } from "./run-end.ts";
 export { AgentcliFields, DOCS_ENTRY, isShipped, normalizePackagePath } from "./package.ts";

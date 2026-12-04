@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { ALICE, setUpAccounts } from "./accounts-fixture.ts";
 import {
@@ -24,7 +24,7 @@ const acmeWith = (scopeHint?: (missing: readonly string[]) => string) => {
       [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
     }),
     grant: (env) =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         scope: "read write",
         metadata: {
@@ -171,7 +171,7 @@ test("createCli refuses a scope Requirement that is empty, names a token twice, 
   const { auth } = oauth({
     env: z.object({}),
     grant: () =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         metadata: {
           tokenEndpoint: `${PROD}/token`,

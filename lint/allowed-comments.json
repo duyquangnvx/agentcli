@@ -10,7 +10,7 @@
     "reason": "Platform and dependency: Node's synchronous stdio pipes on Windows force reaching into its internals."
   },
   {
-    "file": "packages/agentcli/src/auth/files.ts",
+    "file": "packages/agentcli/src/internal/atomic-file.ts",
     "comment": "Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.",
     "reason": "Platform: Windows file semantics (MoveFileExW, delete-pending names) force retrying store operations."
   },
@@ -50,7 +50,7 @@
     "reason": "Platform: cmd parses `&` in an argument Node passes unquoted, and an authorization URL always holds several."
   },
   {
-    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "file": "packages/agentcli/src/auth/device-grant.ts",
     "comment": "GitHub answers a refresh token already rotated away with `incorrect_client_credentials`, not `invalid_grant` (measured 2026-11-22).",
     "reason": "Vendor: GitHub answers a rotated refresh token this way, as measured."
   },

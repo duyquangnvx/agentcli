@@ -1,4 +1,5 @@
 import { type CliError, frameworkError } from "./errors.ts";
+import { isRecord } from "./internal/guards.ts";
 import { jsonOrUndefined, parseJson } from "./internal/json.ts";
 import { numberOf } from "./number-word.ts";
 import type { FieldSpec, Kind } from "./schema.ts";
@@ -48,14 +49,11 @@ export function repeated(flag: string, label: string, hint: string, key?: string
   });
 }
 
-const isMap = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 function pairsOf(field: FieldSpec, raw: string): Readonly<Record<string, unknown>> {
   const { flag } = field;
   if (raw.startsWith("{")) {
     const parsed = parseJson(raw);
-    if (parsed.kind === "json" && isMap(parsed.value)) return parsed.value;
+    if (parsed.kind === "json" && isRecord(parsed.value)) return parsed.value;
     throw frameworkError("INVALID_JSON", `${flag} expects a JSON object, got: ${raw}`, {
       cause: parsed.kind === "not-json" ? parsed.error : undefined,
     });
@@ -77,7 +75,7 @@ function withPairs(
   earlier: unknown,
   label: string,
 ): Readonly<Record<string, unknown>> {
-  const map = isMap(earlier) ? earlier : {};
+  const map = isRecord(earlier) ? earlier : {};
   const pairs = pairsOf(field, raw);
   const again = Object.keys(pairs).find((key) => Object.hasOwn(map, key));
   if (again !== undefined) {
@@ -132,7 +130,7 @@ function spellPairs(field: FieldSpec, map: Readonly<Record<string, unknown>>): s
  * A record is one JSON word when a key would not split back from its pair, or when it is empty.
  */
 export function spell(field: FieldSpec, value: unknown): string[] {
-  if (field.kind === "record" && isMap(value)) return spellPairs(field, value);
+  if (field.kind === "record" && isRecord(value)) return spellPairs(field, value);
   if (field.kind !== "array" || !Array.isArray(value)) return [text(field.kind, value)];
   const items = value.map((item) => text(field.itemKind, item));
   const survivesSplit = (item: string) =>

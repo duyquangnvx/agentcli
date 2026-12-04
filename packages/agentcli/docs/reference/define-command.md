@@ -53,6 +53,7 @@ Piped, `acme greet Ada --loud` prints `{"greeting":"HELLO, ADA!"}` and exits 0. 
 - **`examples`**: optional, and recommended. Each is `{ description?, input }`, with `input` typed against the schema and the `input` of the Resources the command uses, such as `server`. `createCli` checks that every example renders to a Command Line that parses back to the same input, and that it names each field the command's effect requires, such as `--server` on a `write`. Help and `--schema` show each one as a call; a destructive command's examples are shown as `--dry-run` calls.
 - **`render(data)`**: text for a person on a terminal. Piped output is always JSON. `--fields` turns `render` off.
 - **`env`**, **`errors`**, **`uses`**: see [Environment](#environment), [Errors](#errors) and [defineResource](define-resource.md).
+- **`savesFiles: true`**: the command writes [Output Files](#output-files) with `ctx.saveFile`, and takes `--output-dir`.
 - **`requires`**: what the command asks of the Resources it uses, each made by a Resource's `requiring`, such as the OAuth scope its call needs; see [defineResource](define-resource.md#what-a-resource-declares).
 
 ### How flags parse
@@ -70,7 +71,7 @@ The framework reads each field's kind from its JSON Schema. It does not coerce t
 | `z.record(z.string(), z.string())` | `--set a=1 --set 'b=x, y'` | One `key=value` pair per flag, split at the first `=`; the value is taken whole, commas and spaces included. `'{"a":"1"}'` passes a JSON object, and the forms merge. A key given twice fails `REPEATED_FLAG`. Values are read by their schema, as a flag of that type is; a record of objects, arrays or JSON takes only JSON. It cannot be a positional. |
 | `z.object({...})` | `--filter '{"a":1}'` | JSON, given once. A value that does not parse fails as `INVALID_JSON`. |
 
-`--input '{"name":"Ada"}'`, `--input @file.json` and `--input -` (stdin) give the whole input as JSON, and flags given beside it override its fields. The global flags (`help`, `schema`, `json`, `input`, `fields`, `dryRun`, `version`) cannot be field names, and neither can the fields the framework adds (`confirm`, `limit`, `cursor`, `wait`). A field whose name looks like a credential, such as `password`, `apiKey` or `accessToken`, is rejected: read it from [`env`](#environment) instead, so that it stays out of shell history.
+`--input '{"name":"Ada"}'`, `--input @file.json` and `--input -` (stdin) give the whole input as JSON, and flags given beside it override its fields. The global flags (`help`, `schema`, `json`, `input`, `fields`, `dryRun`, `version`) cannot be field names, and neither can the fields the framework adds (`confirm`, `limit`, `cursor`, `export`, `outputDir`, `wait`). A field whose name looks like a credential, such as `password`, `apiKey` or `accessToken`, is rejected: read it from [`env`](#environment) instead, so that it stays out of shell history.
 
 ## Read commands
 
@@ -170,6 +171,54 @@ export const items = defineCommand({
 ```
 
 `acme items --limit 2` prints `[{"id":1},{"id":2}]`, and its last stderr line is `{"next":{"command":"acme items --limit 2 --cursor 2","cursor":"2"}}`. On the last page there is no `next` line. `--schema` marks the command with `list: { limit: 50 }`.
+
+### Export
+
+Every List Command also takes `--export` and `--output-dir`, and reads `AGENTCLI_OUTPUT_DIR`, with no code of its own and without `savesFiles`. `--export` calls `run` page by page through the cursor and writes each item, after `--fields`, as one JSON line into a new [Output File](#output-files) named `<command path>-<UTC time>-<4 random characters>.jsonl`, in the Output Folder chosen and checked as for `ctx.saveFile`, `OUTPUT_NOT_WRITABLE` before the first page included. Instead of the items it prints `{"count","file":{"path","size","type":"application/jsonl"}}`. Each page is written as it arrives into a hidden temporary file in the same folder, which takes the Output File's name only when the export ends, holding whole pages only: a call cancelled before then, or a rename that fails, leaves nothing at that name, and the rename's error replaces a failed page's.
+
+- **Size**: under `--export`, `--limit` is the total number of items to write, 10000 by default, and each page asks `run` for the command's own `list.limit`, or fewer for the last one; the caller does not set the page size. `--per-page` and `--page-size` fail as `UNKNOWN_FLAG` (exit 2), with a hint saying so. `--limit`'s JSON Schema `default` stays `list.limit`, and its description in help and `--schema` states the total. See [ADR 0051](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0051-limit-is-the-total-under-export.md).
+- **Reaching `--limit`** with items left is a success: exit 0, and `next` is the same export from where it stopped, `--cursor` included, which writes a new file. `acme items --export --limit 100` prints `{"count":100,"file":{...}}` and ends stderr with `{"next":{"command":"acme items --limit 100 --cursor 100 --export","cursor":"100"}}`.
+- **A page that fails** ends the call with its own error and Exit Class, so a `429` stays a retryable `UNAVAILABLE`. Its `details` gain `export: { count, path, cursor }`, the lines written, the file, and the cursor of the page that failed (none when it was the first), beside the error's own details, and its `hint` ends with `Resume the export with: <the export from that cursor>`, unless the failure is `INTERNAL`, a bug that resuming would repeat. Every line already in the file is whole JSON: a disk write that fails part way through a page drops that page's lines.
+- **Resuming writes a new file**, never appends; files of one export join with `cat`.
+- **A cursor that does not move**: a page that returns the cursor it was called with stops the export as `OUTPUT_INVALID`, a bug in the command, with `details.export` and no resume line, since resuming would loop again. Its items are not written. An empty page with a new cursor is fine.
+- **`--output-dir` without `--export`** fails as `INVALID_INPUT` (exit 2), `details: { flag: "--output-dir" }`, on a List Command that does not declare `savesFiles`, and `createCli` rejects an example that gives `outputDir` without `export`. `AGENTCLI_OUTPUT_DIR` set without `--export` is ignored.
+
+## Output Files
+
+A command whose result is too large or too binary to print, such as an image or an export, declares `savesFiles: true` and hands the content to `ctx.saveFile(data, options?)`. It writes the content as a new Output File and returns an `OutputFile`, `{ path, size, type }`, to put in the data: `path` is absolute and native, `size` is in bytes, and `type` is a MIME type or `""`. Declare it in `output` with the exported schema `outputFile`.
+
+```ts
+import { defineCommand, outputFile } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+export const chart = defineCommand({
+  description: "Draw a chart of the week's sales as an SVG file.",
+  input: z.object({ title: z.string().describe("The chart's title") }),
+  output: z.object({ chart: outputFile }),
+  savesFiles: true,
+  run: async ({ title }, ctx) => ({
+    chart: await ctx.saveFile(`<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`, {
+      type: "image/svg+xml",
+    }),
+  }),
+});
+```
+
+Piped, `acme chart --title Sales` prints `{"chart":{"path":"/home/ada/project/.acme/output/chart-20261204T153012Z-a1b2.svg","size":66,"type":"image/svg+xml"}}`.
+
+`--schema` publishes each `outputFile` as `{"$ref":"#/$defs/OutputFile"}`, so an agent, and the [testkit's `output-file` check](testkit.md#checks), tell an Output File from other data. The id `OutputFile` is `outputFile`'s: a command whose input, output or env gives it to a schema of its own is a `createCli` issue.
+
+- **`data`**: a `Blob`, a `Uint8Array`, a `string` (written as UTF-8) or a `ReadableStream<Uint8Array>`, such as a `ctx.fetch` response's `body`, which goes to disk as it arrives.
+- **`options.type`**: the MIME type, by default the `Blob`'s `type`, else the one `extension` names in [`openFile`'s table](#the-ctx), else `""`.
+- **`options.extension`**: the file name's extension, with or without its dot, by default the one `type` names in that table, else none. It is letters and digits, with `.`, `+` or `-` between them; any other fails the call as `INTERNAL`.
+- **The folder**, the Output Folder, is the first of: `--output-dir <dir>`, which `savesFiles` adds to the command and every List Command takes for [`--export`](#export); `AGENTCLI_OUTPUT_DIR`, which every CLI on agentcli reads; and `.<bin>/output/` in the working folder, which holds a `.gitignore` of `*` so git leaves it out. A relative `--output-dir` or `AGENTCLI_OUTPUT_DIR` counts from the working folder. The first two write straight into the folder, with no `.<bin>/` and no `.gitignore`. Help and `--schema` list both. Folders the call makes are `0700`. See [ADR 0050](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0050-the-output-folder-is-in-the-working-folder.md).
+- **The name** is `<command path>-<UTC time>-<4 random characters>.<extension>`, such as `chart-20261204T153012Z-a1b2.svg`. The file is `0600`. The name is claimed first, as an empty file created only if nothing holds it, so a save never replaces a file: a taken name gets new random characters, and after 5 taken names the call fails as `INTERNAL`. The content is written under a temporary name in the same folder and renamed over the claim once whole, so a caller never sees part of it.
+- **Before the work**, a Dry Run included, the call makes the folder and opens a new file in it once. A refusal there (`EPERM`, `EROFS`, `EACCES`), or a file where a folder should be, fails as `OUTPUT_NOT_WRITABLE` (exit 5), naming the folder, with a hint to set `AGENTCLI_OUTPUT_DIR` or pass `--output-dir`. Nothing falls back to the system's temporary folder, which an agent's sandbox may not let it read.
+- **A stream that fails**, or a call cancelled while `saveFile` writes, leaves no file behind, the temporary one included. The call fails with the stream's error, or ends as a cancelled call does.
+- **Saving changes nothing else**: a command that downloads a file stays a read, with no `plan`, `apply` or `--confirm`.
+- The CLI never removes an Output File, so a printed path stays valid for the next command; the Output Folder is safe to delete. Pick a bin name that differs from well-known tools such as `aws`, since a call from the home folder writes to `~/.<bin>/output/`.
+
+`ctx.saveFile` is on `ctx` only when the definition declares `savesFiles: true`; reaching it otherwise, past the type, fails the call as `INTERNAL`.
 
 ## Job Commands
 
@@ -271,12 +320,13 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `env` | The declared variables, parsed. |
 | `log(message)` | Progress and diagnostics. It goes to stderr, before the Framework Line, and never into the data. |
 | `fetch(url, init)` | `fetch` with a deadline and failure classification. See [ctx.fetch](#ctxfetch). |
-| `openFile(path)` | A `File` for the path, read only when `fetch` sends it as a body or `FormData` part. Its `type` comes from the extension, ignoring case, for common upload types (images, PDF, text, JSON, audio, video, zip, gzip), and is `""` for any other; override it with `new File([file], file.name, { type })`, which stays unread too. A missing path fails as `FILE_NOT_FOUND` (exit 2), a folder as `NOT_A_FILE` (2), and an unreadable file as `FILE_ACCESS_DENIED` (5). Printed data, a Dry Run's changes included, shows a `File` as `{ name, size, type }`, a `Blob` as `{ size, type }`, and a `FormData` as its parts in order, `[{ name, value }]`, a file part's `value` shown as a `File` is. |
+| `openFile(path)` | A `File` for the path, a relative one counting from the call's working folder (`cli.run`'s `cwd`), read only when `fetch` sends it as a body or `FormData` part. Its `type` comes from the extension, ignoring case, for common upload types (images, PDF, text, JSON, audio, video, zip, gzip), and is `""` for any other; override it with `new File([file], file.name, { type })`, which stays unread too. A missing path fails as `FILE_NOT_FOUND` (exit 2), a folder as `NOT_A_FILE` (2), and an unreadable file as `FILE_ACCESS_DENIED` (5). Printed data, error details and a Dry Run's changes show a `File` from `openFile` as `{ path, size, type }`, `path` being the absolute, native path the given one resolves to in the working folder, so the next command can take it; any other `File` as `{ name, size, type }`, a rewrapped one included; a `Blob` as `{ size, type }`; and a `FormData` as its parts in order, `[{ name, value }]`, a file part's `value` shown as a `File` is. |
 | `signal` | An `AbortSignal` that aborts when SIGINT or SIGTERM cancels the call. `ctx.fetch` already follows it; pass it to anything else that can be cancelled. |
 | `cli` | `{ name, version, packageName, packageDir, registry, docs, changelog }`. `packageDir` is the folder of the `package.json` that `packageFrom` found. `packageName` is the npm package's `name` from `package.json`. `registry` is the one the CLI installs from: [`createCli`'s `registry`](create-cli.md#config), else `publishConfig.registry`, else `null` for the one npm is configured with. `packageName` and the paths are `null` when `createCli` got `version` instead of `packageFrom`, and the paths are absolute otherwise; `packageName` is also `null` when `package.json` names no package, and `docs` and `changelog` are `null` when `package.json` declares none. |
 | `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
 | `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
 | `commandLine(command, input)` | The Command Line that calls another command of this CLI. See [Errors](#errors). |
+| `saveFile(data, options)` | Only in a command that declares `savesFiles: true`. Writes an Output File; see [Output Files](#output-files). |
 | `page(items, cursor)` | List Commands only. |
 | `again(data)` | Only in `apply` of a `write` command that is not a job. |
 | `resume(input)` | Only in `apply` of a write job. |

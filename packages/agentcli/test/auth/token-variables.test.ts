@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { scratch, storeTokens } from "./fixture.ts";
@@ -25,7 +25,7 @@ const acmeAuth = (accounts: boolean) =>
       ACME_SERVER: z.enum(["dev", "prod", "local"]).default("dev").describe("The Server to act on"),
     }),
     grant: (env) =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         metadata: {
           tokenEndpoint: `${ORIGINS[env.ACME_SERVER]}/token`,
@@ -186,7 +186,7 @@ test("a Token Variable set only in the env file is ignored when the environment 
 
 const ServerEnv = z.object({ ACME_SERVER: z.string().default("prod").describe("The Server") });
 const prodGrant = () =>
-  rfc8628({
+  deviceGrant({
     clientId: "acme-cli",
     metadata: {
       tokenEndpoint: `${ORIGINS.prod}/token`,

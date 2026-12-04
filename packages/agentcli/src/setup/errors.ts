@@ -1,5 +1,6 @@
 import { CliError } from "../index.ts";
 import { frameworkError } from "../internal/errors.ts";
+import { errnoOf } from "../internal/guards.ts";
 import type { InTheWay } from "./paths.ts";
 
 export const SETUP_ERRORS = {
@@ -62,11 +63,6 @@ export const packageNotFound = (name: string, registry: string | null): CliError
       details: { package: name, registry },
     },
   );
-
-export const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
 
 export const isDenied = (error: unknown): boolean =>
   errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";

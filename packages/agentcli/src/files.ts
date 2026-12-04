@@ -1,10 +1,13 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename, extname, resolve } from "node:path";
 
-import { CliError, errnoOf, frameworkError } from "./errors.ts";
+import { CliError, frameworkError } from "./errors.ts";
+import { errnoOf } from "./internal/guards.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
+
+const openedAt = new WeakMap<File, string>();
 
 const TYPE_BY_EXTENSION = new Map([
   [".png", "image/png"],
@@ -31,7 +34,15 @@ const TYPE_BY_EXTENSION = new Map([
   [".gz", "application/gzip"],
 ]);
 
-const typeOf = (path: string): string => TYPE_BY_EXTENSION.get(extname(path).toLowerCase()) ?? "";
+/** The MIME type the table gives `extension`, written without its dot, or "". */
+export const typeOfExtension = (extension: string): string =>
+  TYPE_BY_EXTENSION.get(`.${extension.toLowerCase()}`) ?? "";
+
+const typeOf = (path: string): string => typeOfExtension(extname(path).slice(1));
+
+/** The first extension the table gives `type`, without its dot. */
+export const extensionOf = (type: string): string | undefined =>
+  [...TYPE_BY_EXTENSION].find(([, each]) => each === type.toLowerCase())?.[0].slice(1);
 
 /** The failure a caller can act on, or the error unchanged. */
 function openFailure(path: string, error: unknown): unknown {
@@ -51,18 +62,25 @@ function openFailure(path: string, error: unknown): unknown {
   return error;
 }
 
-/** A file read from disk only as `fetch` sends it, checked first so a bad path fails before anything is sent. */
-export async function openFile(path: string): Promise<File> {
+/** A file read from disk only as `fetch` sends it, a relative `path` counting from `cwd`, checked first so a bad path fails before anything is sent. */
+export async function openFile(path: string, cwd: string): Promise<File> {
+  const absolute = resolve(cwd, path);
   try {
-    if (!(await stat(path)).isFile()) {
+    if (!(await stat(absolute)).isFile()) {
       throw frameworkError("NOT_A_FILE", `${path} is not a file.`, {
         hint: "Pass the path of a file, not a directory.",
       });
     }
-    await access(path, constants.R_OK);
-    return new File([await openAsBlob(path)], basename(path), { type: typeOf(path) });
+    await access(absolute, constants.R_OK);
+    const file = new File([await openAsBlob(absolute)], basename(absolute), {
+      type: typeOf(absolute),
+    });
+    openedAt.set(file, absolute);
+    return file;
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw openFailure(path, error);
   }
 }
+
+export const openedPath = (file: File): string | undefined => openedAt.get(file);

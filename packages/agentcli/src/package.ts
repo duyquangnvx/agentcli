@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { errnoOf } from "./errors.ts";
+import { errnoOf } from "./internal/guards.ts";
 import { parseJson } from "./internal/json.ts";
 
 /** What a CLI knows about itself, on every command's `ctx.cli`. */
