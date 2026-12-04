@@ -143,6 +143,12 @@ const randomPart = (): string =>
     () => NAME_ALPHABET[randomInt(NAME_ALPHABET.length)],
   ).join("");
 
+/** Names for a new Output File of the command at `commandPath`: the path, the time and random characters, then `extension` when there is one. */
+export const outputNameOf =
+  (commandPath: readonly string[], clock: Clock, extension: string): (() => string) =>
+  () =>
+    `${[...commandPath, stampOf(clock.now()), randomPart()].join("-")}${extension === "" ? "" : `.${extension}`}`;
+
 const givenExtension = (options: SaveFileOptions): string | undefined =>
   options.extension?.replace(/^\./, "");
 
@@ -177,9 +183,7 @@ export const saverOf =
   async (data, options = {}) => {
     const type = typeFor(data, options);
     const extension = extensionFor(options, type);
-    const suffix = extension === "" ? "" : `.${extension}`;
-    const nameOf = (): string =>
-      `${[...commandPath, stampOf(clock.now()), randomPart()].join("-")}${suffix}`;
+    const nameOf = outputNameOf(commandPath, clock, extension);
     if (signal.aborted) throw new Cancelled(signalOf(signal));
     try {
       const { name, size } = await placeNew(folder, nameOf, contentOf(data), signal);

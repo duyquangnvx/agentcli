@@ -10,12 +10,12 @@ import type {
   JobShape,
   ListContext,
   ListInput,
-  ListShape,
   Resume,
   ResumeContext,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
+import { EXPORT, exportShape, listShape } from "./export.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
@@ -222,14 +222,6 @@ export function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
   return { schemas, variables: [...byName.values()] };
 }
 
-const listShape = (limit: number): ListShape => ({
-  limit: z.number().int().min(1).default(limit).describe("The maximum number of items to return"),
-  cursor: z
-    .string()
-    .optional()
-    .describe("Where to continue, taken from a previous call's next.cursor"),
-});
-
 const jobShape = (): JobShape => ({
   [WAIT]: z
     .number()
@@ -246,7 +238,7 @@ type Compilation =
   | { readonly ok: false; readonly issues: readonly string[] };
 
 function listIssues(definition: Command, limit: number): string[] {
-  const added = Object.keys(listShape(limit)).filter((key) =>
+  const added = [...Object.keys(listShape(limit)), EXPORT, OUTPUT_DIR].filter((key) =>
     Object.hasOwn(definition.input.shape, key),
   );
   return [
@@ -478,7 +470,7 @@ function shapeOf(
     const { limit } = definition.list;
     return {
       shape: { kind: "list", limit, run: definition.run },
-      input: definition.input.extend(listShape(limit)),
+      input: definition.input.extend(listShape(limit)).extend(exportShape),
     };
   }
   if (definition.effect === "write" || definition.effect === "destructive") {
@@ -623,11 +615,11 @@ const savesFilesOf = (definition: Command, status: Compiled | undefined): boolea
 const ownEnvOf = (
   definition: Command,
   status: Compiled | undefined,
-  savesFiles: boolean,
+  writesFiles: boolean,
 ): z.ZodObject[] => [
   ...(definition.env ? [definition.env] : []),
   ...(status?.ownEnv ?? []),
-  ...(savesFiles ? [OutputDirEnv] : []),
+  ...(writesFiles ? [OutputDirEnv] : []),
 ];
 
 function definitionIssues(
@@ -677,11 +669,12 @@ function compile(
   if (issues.length) return { ok: false, issues };
   const { shape, input: shapedInput } = shapeOf(definition, job, status);
   const savesFiles = savesFilesOf(definition, status);
-  const ownInput = savesFiles ? shapedInput.extend(outputDirShape) : shapedInput;
+  const writesFiles = savesFiles || shape.kind === "list";
+  const ownInput = writesFiles ? shapedInput.extend(outputDirShape) : shapedInput;
   const added = resourceInput(joined.resources, ownInput);
   if (added.issues.length) return { ok: false, issues: added.issues };
   const input = ownInput.extend(added.shape);
-  const ownEnv = ownEnvOf(definition, status, savesFiles);
+  const ownEnv = ownEnvOf(definition, status, writesFiles);
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
