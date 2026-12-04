@@ -1,0 +1,73 @@
+# Can oauth4webapi carry agentcli's OAuth wire
+
+Researched 2026-12-04 against `oauth4webapi@3.8.9` (latest on npm, published 2026-11-20) and agentcli `origin/main` at `06798cc9` (v0.16.0). Question: [duyquangnvx/issues#465](https://github.com/duyquangnvx/issues/issues/465).
+
+## Answer
+
+Yes, for every standard part of the wire, and no blocker: device authorization and polling, the authorization code exchange with PKCE S256, refresh, revocation, `client_secret_post` and public clients, extra request parameters, discovery from an `issuer` (RFC 8414 and OIDC), and hand-written endpoints with no discovery. It does not cover GitHub's 200-status errors. It does not build the authorization URL, run the polling loop, or allow `http://` only on loopback. Each of those needs agentcli code. That code is a `customFetch` adapter over `ctx.fetch`, which rewrites GitHub's 200 errors, keeps the CLI's User-Agent and passes the deadline, plus the error mapping agentcli already has. The library is small (0 dependencies, about 21 KB minified for the functions agentcli would import), ESM, and needs Node 20 or later.
+
+It would replace about a third of the roughly 480 lines in `oauth-wire.ts`, `rfc8628.ts` and `rfc8252.ts`: building the forms, POSTing them and checking the shape of the answers. What it adds that agentcli lacks is discovery. Whether that is worth agentcli's second runtime dependency (today it has only `yaml`) is a question for the interface ticket.
+
+Line references `index.js:N` and `index.d.ts:N` are to `build/` in the npm tarball <https://registry.npmjs.org/oauth4webapi/-/oauth4webapi-3.8.9.tgz>. agentcli paths are relative to `packages/agentcli/src/auth/`.
+
+## Behaviour by behaviour
+
+| agentcli behaviour (where) | oauth4webapi | Evidence |
+|---|---|---|
+| Device authorization request with `client_id`, `scope` and extra parameters (`rfc8628.ts:119-142`) | Covered | `deviceAuthorizationRequest(as, client, clientAuth, parameters)` sends any `parameters` and then sets `client_id` itself (`index.js:2160-2168`). agentcli keeps `assertNoOwnParameters`, because the library silently overwrites `client_id` instead of rejecting it. |
+| Device answer checked: `device_code`, `user_code`, `verification_uri`, `expires_in`, optional `verification_uri_complete` and `interval` (`rfc8628.ts:61-68`) | Covered | `processDeviceAuthorizationResponse` asserts each one (`index.js:2170-2199`). The default interval of 5 s stays with the caller (upstream example `examples/device_authorization_grant.ts:37`). |
+| Polling: `authorization_pending`, `slow_down`, `access_denied`, `expired_token` (`rfc8628.ts:143-173`) | Partly | `deviceCodeGrantRequest` and `processDeviceCodeResponse` (`index.js:2201-2211`) throw `ResponseBodyError` with `.error` set to the code (`index.js:759-777`). There is no polling loop: the upstream example switches on `err.error` itself and adds 5 s on `slow_down` (`examples/device_authorization_grant.ts:58-73`). agentcli already polls in two calls with its own clock, so `poll` stays a switch over `err.error`. |
+| Authorization URL with `response_type`, `client_id`, `redirect_uri`, `scope`, `state`, PKCE `S256` and extra parameters (`rfc8252.ts:102-116`) | Not covered | The library has no function that builds an authorization URL. The upstream example sets each search parameter by hand on `as.authorization_endpoint` (`examples/oauth.ts:39-55`). `rfc8252.authorizationUrl` stays as it is. |
+| PKCE verifier and challenge (`loopback-login.ts:364-366`) | Covered, no gain | `generateRandomCodeVerifier` takes 32 random bytes as base64url and `calculatePKCECodeChallenge` hashes it with SHA-256 (`index.js:336-349`). That is the same as agentcli's three lines with `SECRET_BYTES = 32`. |
+| Code exchange: `code`, `redirect_uri`, `code_verifier` (`rfc8252.ts:117-134`) | Covered, with a seam mismatch | `authorizationCodeGrantRequest` takes only `callbackParameters` branded by `validateAuthResponse` (`index.js:1339-1357`). The Loopback Grant gets a bare `code` today (`grant.ts:115-120`), because the listener has already checked `state` (`loopback-login.ts:381`). To use the library, the grant would call `validateAuthResponse(as, client, new URLSearchParams({ code }), expectNoState)` or receive the redirect's parameters, which affects #467. `validateAuthResponse` also rejects an `iss` that differs from `as.issuer` (`index.js:2086-2096`). |
+| Refresh with `refresh_token` and client fields (`rfc8628.ts:174-190`, `rfc8252.ts:135-147`) | Covered | `refreshTokenGrantRequest` and `processRefreshTokenResponse` (`index.js:1188-1195`, `1288-1290`). Keeping the old refresh token when none comes back stays in agentcli's kernel (`grant.ts:227`). |
+| Token answer: `access_token`, `token_type` Bearer, `expires_in`, `refresh_token`, `scope` (`oauth-wire.ts:36-42`, `99-110`) | Covered, looser | `processGenericAccessTokenResponse` asserts the types and lower-cases `token_type` (`index.js:1222-1280`). It also accepts `dpop` (`index.js:1276-1279`) and `expires_in: 0` (`assertNumber(..., true, ...)`), so agentcli's Bearer-only check and its kernel invariants in `Issued` (`grant.ts:146-151`) stay. |
+| `id_token` in a token answer | New behaviour | If the answer carries an `id_token`, the library checks `iss`, `aud`, `exp`, `iat` and `sub`, and checks `alg` against the metadata or RS256 by default (`index.js:1253-1272`, `1394-1400`, `1322-1330`, `2028-2050`). agentcli ignores `id_token` today. With Google and the `openid` scope, hand-written metadata must then carry Google's real `issuer`, or the sign-in fails. |
+| Revocation (RFC 7009): refresh token, else access token, with `token_type_hint` (`oauth-wire.ts:113-131`) | Covered | `revocationRequest(as, client, clientAuth, token, { additionalParameters })` and `processRevocationResponse`, which requires 200 (`index.js:1541-1557`). |
+| `client_secret_post` for an installed app, and a public client (`rfc8252.ts:94`, `rfc8628.ts:152`) | Covered | `ClientSecretPost(secret)` and `None()` (`index.js:471-476`, `527-530`). `ClientSecretBasic` exists too (`index.js:478-485`), if a provider ever needs it (ADR 0029). |
+| Discovery from an `issuer` | Covered (agentcli has none today) | `discoveryRequest(issuer, { algorithm })`: `'oidc'` appends `/.well-known/openid-configuration`, `'oauth2'` inserts `/.well-known/oauth-authorization-server` as RFC 8414 says (`index.js:206-251`). `processDiscoveryResponse` requires status 200 and an `issuer` exactly equal to the one asked for (`index.js:290-308`). The library does not cache the metadata, so when and where to discover is for agentcli to decide. |
+| No discovery: hand-written endpoints, as GitHub needs (`rfc8628.ts:18-22`, `rfc8252.ts:18-22`) | Covered | Every function takes an `AuthorizationServer` object. Only `issuer` must be a non-empty string (`index.js:439-444`), and each endpoint is read from it when used (`resolveEndpoint`, `index.js:641-654`). A missing endpoint is `OAUTH_MISSING_SERVER_METADATA`. |
+| `http://` allowed only on a loopback host, with no user info (`server.ts:53-57`) | Not covered | `allowInsecureRequests` turns off the HTTPS check for every URL of a call (`checkProtocol`, `index.js:633-640`), and the typings mark it `@deprecated`, "possibly only for local development and testing" (`index.d.ts:218-225`, `1092-1097`). agentcli keeps `assertServerUrl` and sets the flag only for endpoints it has already found on loopback. Tests against a local `http://127.0.0.1` server therefore work. |
+| Injected `ctx.fetch` for tests with fakes (`grant.ts:36-40`) | Covered, through an adapter | Every request goes through `options[customFetch](url, { body, headers, method, redirect: 'manual', signal?, duplex? })` (`index.js:1164-1173`, `index.d.ts:1033-1059`, `1085-1092`). `CtxFetch`'s init leaves out `signal` and adds `timeoutMs` (`../fetch.ts:8-14`), so the adapter must drop `signal` and `duplex` and pass the poll's `timeoutMs` from its closure. |
+| The CLI's User-Agent (`../fetch.ts:263`) | Conflicts | The library sets `user-agent: oauth4webapi/v3.8.9` unless a header already exists (`index.js:1-5`, `186-188`). In Node, `navigator.userAgent` does not start with `Mozilla/5.0`, so the header is always sent. `ctx.fetch` only adds its own when none is set, so the adapter must delete the library's. |
+
+## GitHub's departures
+
+| Departure | oauth4webapi | What agentcli would keep |
+|---|---|---|
+| An OAuth error answered with HTTP 200 (`oauth-wire.ts:45-46`), on polling, refresh and device authorization | Not handled. `checkOAuthBodyError` reads an error body only on 4xx (`index.js:912-938`). A 200 goes on to `assertString(json.access_token)`, which throws `OperationProcessingError` with code `OAUTH_INVALID_RESPONSE` and the body in `cause.body` (`index.js:1231`). In `processDeviceAuthorizationResponse`, it fails on `device_code` instead. | The `customFetch` adapter turns a 200 JSON answer that has `error` and no `access_token` into a 400 `Response` with the same body, so the library throws `ResponseBodyError`. This is the same rule as `ErrorAnswerWith200`. |
+| Form-encoded or JSON answer | Equal to agentcli today. The library sends `accept: application/json` on device authorization and token requests (`index.js:1179`, `2167`), which makes GitHub answer in JSON. Any other body fails `getResponseJsonBody` with `OAUTH_PARSE_ERROR` or `OAUTH_RESPONSE_IS_NOT_JSON` (`index.js:2513-2525`). A 4xx error body must be `application/json`, or the call fails with `OAUTH_RESPONSE_IS_NOT_JSON` and no `.error` (`index.js:912-916`). | Nothing new. |
+| Non-standard codes: `bad_refresh_token`, `token_expired`, `incorrect_device_code`, `bad_verification_code` (`oauth-wire.ts:29-34`), `device_flow_disabled`, `incorrect_client_credentials`, and a rotated refresh token answered with `incorrect_client_credentials` (`rfc8628.ts:50-59`) | Passed through unchanged as `ResponseBodyError.error`. | The alias table and the hint, applied to `err.error`. |
+| No RFC 7009 revocation endpoint | Nothing to do. | `revocationEndpoint` stays optional. |
+
+## Errors, mapped onto `CliError`
+
+| oauth4webapi throws | When | agentcli code |
+|---|---|---|
+| `ResponseBodyError` (`.error`, `.error_description`, `.status`, `.response`; `index.js:759-777`) | A 4xx JSON body with `error` | Today's switch: pending, slow-down, denied, expired, `invalid-grant`, otherwise `AUTH_PROVIDER_INVALID`. `details.error` is set only for a registered code (`oauth-wire.ts:12-26`, `96-97`). `error_description` and `cause` hold the provider's text, which may carry a secret, so they are never surfaced. |
+| `WWWAuthenticateChallengeError` (`index.js:793-808`) | Any non-200 answer with a `WWW-Authenticate` header. It is checked before the body (`index.js:928`), so a 401 `invalid_client` carrying `WWW-Authenticate: Basic` loses `.error`. | `AUTH_PROVIDER_INVALID`. Keeping the `invalid_client` client-setup hint (`rfc8252.ts:57-60`) means reading the body from `err.response`, which is non-enumerable but present. |
+| `OperationProcessingError` with code `OAUTH_RESPONSE_IS_NOT_CONFORM`, `OAUTH_RESPONSE_IS_NOT_JSON`, `OAUTH_PARSE_ERROR` or `OAUTH_INVALID_RESPONSE` (`index.js:104-117`, `1498-1515`) | Wrong status (3xx, because `redirect: 'manual'`), wrong content type, or wrong shape | `AUTH_PROVIDER_INVALID` |
+| `UnsupportedOperationError` (`index.js:95-103`) | `token_type` other than `bearer` or `dpop` | `AUTH_PROVIDER_INVALID` |
+| `OperationProcessingError` `OAUTH_HTTP_REQUEST_FORBIDDEN`, `OAUTH_MISSING_SERVER_METADATA` or `OAUTH_INVALID_SERVER_METADATA`, and `TypeError` with `code` `ERR_INVALID_ARG_*` (`index.js:20-25`) | Configuration or programming errors | A bug. agentcli's own checks at construction still run first. |
+| Whatever `ctx.fetch` throws | Connection failure, deadline, 429/503 (`UNAVAILABLE`) and 5xx (`../fetch.ts:236-243`) | Passed through unchanged, because `customFetch` rethrows it. "Provider unavailable" therefore stays `ctx.fetch`'s, as it is today. |
+
+`AUTH_REQUIRED` is not a wire outcome. The kernel raises it from the store (`errors.ts:2-6`), so the library does not touch it.
+
+## Cost
+
+- **Install:** one package with 0 dependencies (`package.json` has no `dependencies`; README section "Dependencies: 0"). Unpacked it is 326,550 bytes: `index.js` 99,908 B, `index.d.ts` 119,415 B, plus the source map. MIT licence.
+- **Bundle:** agentcli bins inline agentcli with tsdown (ADR 0047), so what counts is the tree-shaken size. Bundling only the 22 exports listed above with esbuild 0.25 (`--bundle --minify --format=esm --platform=node`) gives 21,424 B minified, 7,091 B gzipped. The whole module is 49,233 B minified, 14,444 B gzipped. `"sideEffects": false`.
+- **Runtime:** ESM only (`"type": "module"`, a single `exports` entry). It uses only Web APIs: `fetch`, `crypto.subtle`, `URL`, `Response`. The README gives "Node.js v20.x as baseline", so Node 22 (agentcli's `engines`) is supported. `require` works on Node 22.12 or later through `require(esm)`, which agentcli does not need.
+- **Maintenance:** a single maintainer (panva), OpenID-certified RP profiles, v3.x actively released. A breaking v4 would be a deliberate upgrade.
+- **Code that stays agentcli's on the wire:** the `customFetch` adapter (200 errors, User-Agent, deadline, dropping `signal`), the `err.error` switch and the GitHub alias table, the registered-code filter, the Bearer-only check, `assertServerUrl` with the loopback rule and the `allowInsecureRequests` decision, `assertNoOwnParameters`, `authorizationUrl`, and the endpoints recorded in token data that are checked against `server`.
+
+## What would stay agentcli's in any case
+
+The library holds no state and runs no flow, so everything above the wire stays: the token store and its file format, the lock, Accounts, the Server and token variables, when to refresh and what a 401 does, the pending flow and the two-call `login`, the loopback listener, its `state` check, heartbeat and expiry (ADR 0029), `identify`, and the kernel's invariant checks on each Grant answer (`grant.ts:136-151`, ADR 0026).
+
+## Blockers
+
+None. Two points to settle in [#467](https://github.com/duyquangnvx/issues/issues/467), "The interface of agentcli/auth", before adopting it:
+
+1. **Discovery:** if `rfc8628` and `rfc8252` should take an `issuer` instead of, or as well as, `metadata`, agentcli must decide when discovery runs (at each call, or recorded with the token set as the endpoints are now) and that `issuer` becomes the expected `iss`.
+2. **Exchange:** whether `LoopbackGrant.exchange` receives the redirect's parameters (so a library can validate `iss` and `error`) or keeps a bare `code`.
