@@ -69,6 +69,23 @@ export const moveFile = (from: string, to: string): Promise<void> =>
 /** What a file is written from: text, bytes, or chunks as a stream yields them. */
 export type FileContent = string | Uint8Array | AsyncIterable<Uint8Array>;
 
+/** A new empty file in `dir` created at mode 0600, hidden beside `name` under a name no other write uses, open for writing; the caller closes and removes or moves it. */
+export const openTemporary = async (
+  dir: string,
+  name: string,
+): Promise<{ readonly path: string; readonly file: FileHandle }> => {
+  for (;;) {
+    const path = join(dir, `.${name}.${randomUUID()}.tmp`);
+    try {
+      const file = await retryTransient([path], () => open(path, "wx", FILE_MODE));
+      return { path, file };
+    } catch (error) {
+      if (errnoOf(error) === "EEXIST") continue;
+      throw error;
+    }
+  }
+};
+
 /** A new file in `dir` holding `content` at mode 0600, under a name no other write uses; removed again when the write fails or `signal` aborts it. */
 const writeTemporary = async (
   dir: string,
@@ -76,28 +93,19 @@ const writeTemporary = async (
   content: FileContent,
   signal?: AbortSignal,
 ): Promise<{ readonly path: string; readonly size: number }> => {
-  for (;;) {
-    const path = join(dir, `.${name}.${randomUUID()}.tmp`);
-    let file: Awaited<ReturnType<typeof open>>;
-    try {
-      file = await retryTransient([path], () => open(path, "wx", FILE_MODE));
-    } catch (error) {
-      if (errnoOf(error) === "EEXIST") continue;
-      throw error;
-    }
-    let size: number;
-    try {
-      await file.chmod(FILE_MODE);
-      await file.writeFile(content, signal ? { signal } : {});
-      ({ size } = await file.stat());
-    } catch (error) {
-      await file.close();
-      await removeFile(path);
-      throw error;
-    }
+  const { path, file } = await openTemporary(dir, name);
+  let size: number;
+  try {
+    await file.chmod(FILE_MODE);
+    await file.writeFile(content, signal ? { signal } : {});
+    ({ size } = await file.stat());
+  } catch (error) {
     await file.close();
-    return { path, size };
+    await removeFile(path);
+    throw error;
   }
+  await file.close();
+  return { path, size };
 };
 
 /** Makes `name` hold `content`, replacing what is there all at once; returns the bytes written. */
