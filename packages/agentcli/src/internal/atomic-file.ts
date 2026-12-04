@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, lstat, open, rename, rm } from "node:fs/promises";
+import { type FileHandle, link, lstat, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -117,20 +117,24 @@ export const replaceWith = async (
   return temporary.size;
 };
 
-const claim = async (dir: string, nameOf: () => string): Promise<string> => {
+/** A new empty file in `dir` at mode 0600, under a name `nameOf` gives that no file had, open for writing; the caller closes it. */
+export const createNew = async (
+  dir: string,
+  nameOf: () => string,
+): Promise<{ readonly name: string; readonly file: FileHandle }> => {
   const tried: string[] = [];
   while (tried.length < CLAIM_ATTEMPTS) {
     const name = nameOf();
     tried.push(name);
-    let file: Awaited<ReturnType<typeof open>>;
     try {
-      file = await retryTransient([join(dir, name)], () => open(join(dir, name), "wx", FILE_MODE));
+      const file = await retryTransient([join(dir, name)], () =>
+        open(join(dir, name), "wx", FILE_MODE),
+      );
+      return { name, file };
     } catch (error) {
       if (errnoOf(error) === "EEXIST") continue;
       throw error;
     }
-    await file.close();
-    return name;
   }
   throw new Error(
     `Expected a free name in ${dir} within ${CLAIM_ATTEMPTS} tries, but each was taken: ${tried.join(", ")}.`,
@@ -144,7 +148,8 @@ export const placeNew = async (
   content: FileContent,
   signal?: AbortSignal,
 ): Promise<{ readonly name: string; readonly size: number }> => {
-  const name = await claim(dir, nameOf);
+  const { name, file } = await createNew(dir, nameOf);
+  await file.close();
   try {
     return { name, size: await replaceWith(dir, name, content, signal) };
   } catch (error) {

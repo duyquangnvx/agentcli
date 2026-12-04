@@ -178,7 +178,7 @@ function printFailure(failure: Failure, json: boolean): Printed {
 }
 
 /** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */
-function serialized(data: unknown, label: string, indent?: number): string {
+export function serialized(data: unknown, label: string, indent?: number): string {
   try {
     return JSON.stringify(data, describeBlob, indent) ?? "null";
   } catch (error) {

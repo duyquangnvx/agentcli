@@ -33,6 +33,17 @@ import {
   frameworkError,
   type WayBack,
 } from "./errors.ts";
+import {
+  EXPORT,
+  EXPORT_LIMIT,
+  type Exported,
+  ExportFailed,
+  OUTPUT_DIR_HINT,
+  strayOutputDir,
+  exportFailure,
+  type ExportPage,
+  exportPages,
+} from "./export.ts";
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
@@ -154,15 +165,18 @@ function nextOf(
   label: string,
   carried: Carried,
 ): Next {
-  if (typeof cursor !== "string" || cursor === "") {
-    throw frameworkError(
-      "OUTPUT_INVALID",
-      `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
-      { hint: BUG_HINT },
-    );
-  }
-  const line = lineOf(handBack(command, { ...given, cursor }, { kind: "next" }, carried));
-  return { command: line, cursor };
+  const checked = cursorOf(cursor, label);
+  const line = lineOf(handBack(command, { ...given, cursor: checked }, { kind: "next" }, carried));
+  return { command: line, cursor: checked };
+}
+
+function cursorOf(cursor: unknown, label: string): string {
+  if (typeof cursor === "string" && cursor !== "") return cursor;
+  throw frameworkError(
+    "OUTPUT_INVALID",
+    `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
+    { hint: BUG_HINT },
+  );
 }
 
 const without = (
@@ -202,16 +216,13 @@ const outputDirOf = (
   return typeof dir === "string" ? { [OUTPUT_DIR]: dir } : {};
 };
 
-async function saverFor(
-  command: Compiled,
+async function folderFor(
   flag: string | undefined,
   env: ReadEnv,
-  label: string,
   runtime: Runtime,
-): Promise<SaveFileContext["saveFile"]> {
-  if (!command.savesFiles) return undeclaredSaver(label);
+): Promise<string> {
   const fromEnv = env.values.get(OutputDirEnv)?.[OUTPUT_DIR_ENV];
-  const folder = await beforeSignal(
+  return beforeSignal(
     outputFolder({
       flag,
       env: typeof fromEnv === "string" ? fromEnv : undefined,
@@ -220,6 +231,15 @@ async function saverFor(
     }),
     runtime.signal,
   );
+}
+
+function saverFor(
+  command: Compiled,
+  folder: string | undefined,
+  label: string,
+  runtime: Runtime,
+): SaveFileContext["saveFile"] {
+  if (!command.savesFiles || folder === undefined) return undeclaredSaver(label);
   return saverOf({
     folder,
     commandPath: command.path,
@@ -437,13 +457,73 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
   };
 }
 
+async function runExport(call: Call, shape: ShapeOf<"list">, folder: string): Promise<Outcome> {
+  const { command, label, paths, runtime } = call;
+  const called = listInput(call.input);
+  const ctx = { ...call.ctx, page: <T>(items: T, cursor: string) => new Page(items, cursor) };
+  const page = async (limit: number, cursor: string | undefined): Promise<ExportPage> => {
+    const data: unknown = await shape.run(
+      { ...without(called, "cursor"), limit, ...(cursor === undefined ? {} : { cursor }) },
+      ctx,
+    );
+    const paged = data instanceof Page ? data : undefined;
+    const conformed = conform(command, paged ? paged.items : data, label);
+    checkLimit(conformed, limit, label);
+    const items = projected(conformed, paths);
+    if (!Array.isArray(items)) throw new Error("A List Command's items were not an array.");
+    return { items, cursor: paged && cursorOf(paged.cursor, label) };
+  };
+  call.scope.proceed();
+  let exported: Exported;
+  try {
+    exported = await exportPages({
+      folder,
+      commandPath: command.path,
+      label,
+      clock: runtime.clock,
+      signal: runtime.signal,
+      total: call.given.limit === undefined ? EXPORT_LIMIT : called.limit,
+      pageSize: shape.limit,
+      cursor: called.cursor,
+      page,
+    });
+  } catch (error) {
+    if (!(error instanceof ExportFailed)) throw error;
+    const { cursor } = error.progress;
+    const resume = error.resumable
+      ? lineOf(
+          handBack(
+            command,
+            cursor === undefined ? call.given : { ...call.given, cursor },
+            { kind: "next" },
+            call.carried,
+          ),
+        )
+      : undefined;
+    const failure = classify(error.cause, command.errors, label);
+    return { kind: "failed", failure: exportFailure(failure, error.progress, resume) };
+  }
+  const { count, file, cursor } = exported;
+  return {
+    kind: "done",
+    data: { count, file },
+    continued:
+      cursor === undefined
+        ? undefined
+        : {
+            by: "page",
+            next: nextOf(command, call.given, cursor, label, call.carried),
+          },
+  };
+}
+
 /** One call of a resolved command, from its parsed values to how it ended. Throws what it cannot finish. */
 async function invoke(
   command: Compiled,
   parsed: Parsed,
   label: string,
   runtime: Runtime,
-): Promise<Outcome> {
+): Promise<Reply> {
   const { options, switches } = parsed;
   const startedAt = runtime.waitClock.now();
   const paths = options.fields === undefined ? undefined : pathsOf(options.fields);
@@ -454,7 +534,14 @@ async function invoke(
     runtime.signal,
   );
   const { own, resources: resourceInput } = splitResourceInput(command, parsedInput);
-  const input = without(own, OUTPUT_DIR);
+  const input = without(without(own, OUTPUT_DIR), EXPORT);
+  const exporting = command.shape.kind === "list" && own[EXPORT] === true;
+  if (command.shape.kind === "list" && strayOutputDir(own, command.savesFiles)) {
+    throw frameworkError("INVALID_INPUT", `"${label}" got --output-dir without --export.`, {
+      hint: OUTPUT_DIR_HINT,
+      details: { flag: "--output-dir" },
+    });
+  }
   const carried: Carried = {
     cliName: runtime.cli.name,
     fields: paths?.join(","),
@@ -466,7 +553,11 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
     runtime.signal,
   );
-  const saveFile = await saverFor(command, outputDirOf(own)[OUTPUT_DIR], env, label, runtime);
+  const folder =
+    command.savesFiles || exporting
+      ? await folderFor(outputDirOf(own)[OUTPUT_DIR], env, runtime)
+      : undefined;
+  const saveFile = saverFor(command, folder, label, runtime);
   const fail: Context<ErrorCodes, EnvValues>["fail"] = (code, message, options) =>
     new CliError(code, message, options);
   const commandLine = (definition: Command, called: Readonly<Record<string, unknown>>): string => {
@@ -491,7 +582,7 @@ async function invoke(
     if ("failure" in handed) throw handed.failure;
     return handed.line;
   };
-  return inScope(
+  const outcome = await inScope(
     {
       resources,
       replaced: runtime.replaced,
@@ -531,7 +622,9 @@ async function invoke(
         case "read":
           return runRead(call, command.shape);
         case "list":
-          return runList(call, command.shape);
+          return exporting && folder !== undefined
+            ? runExport(call, command.shape, folder)
+            : runList(call, command.shape);
         case "readJob":
           return runReadJob(call);
         case "write":
@@ -541,6 +634,7 @@ async function invoke(
       }
     },
   );
+  return { outcome, render: paths || exporting ? undefined : command.render };
 }
 
 export const labelOf = (cli: CliInfo, path: readonly string[]): string =>
@@ -572,13 +666,12 @@ async function answer(
     if (!command) return catalog.groupReply(path, switches, host.envFile);
     const reply = catalog.commandReply(command, switches, host.envFile);
     if (reply) return reply;
-    const outcome = await invoke(command, parsed, label, {
+    return await invoke(command, parsed, label, {
       ...host,
       cli,
       compiledOf: catalog.compiledOf,
       started: (wayBack) => learn({ wayBack }),
     });
-    return { outcome, render: parsed.options.fields === undefined ? command.render : undefined };
   } catch (error) {
     if (error instanceof Cancelled) return { outcome: { kind: "cancelled", signal: error.signal } };
     const failure = classify(error, command?.errors ?? {}, labelOf(cli, path));
