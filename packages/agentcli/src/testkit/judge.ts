@@ -6,10 +6,20 @@ import type { Exited } from "./call.ts";
 import { CONFIRMATION_REQUIRED, FAILURE_CLASS_CODES, USAGE_EXIT_CODE } from "./contract.ts";
 import type { CheckId, Finding } from "./findings.ts";
 import { commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
+import { childPointer, pointerText } from "./json-pointer.ts";
 import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
 import { shellWords } from "./shell-words.ts";
 
-type OwnCheck = Extract<CheckId, "help" | "version" | "usage-exit" | "stdout-json" | "no-ansi">;
+type OwnCheck = Extract<
+  CheckId,
+  | "help"
+  | "version"
+  | "usage-exit"
+  | "stdout-json"
+  | "stdout-binary"
+  | "content-in-data"
+  | "no-ansi"
+>;
 type PublishedCheck = Extract<
   CheckId,
   | "error-line"
@@ -34,6 +44,10 @@ export function judge(check: PureCheck, exited: Exited, published?: Published): 
       return usageExit(exited);
     case "stdout-json":
       return stdoutJson(exited);
+    case "stdout-binary":
+      return stdoutBinary(exited);
+    case "content-in-data":
+      return contentInData(exited);
     case "no-ansi":
       return noAnsi(exited);
     default:
@@ -193,6 +207,65 @@ function noAnsi(c: Exited): Finding[] {
   return [
     { check: "no-ansi", expected: "no ANSI escape when piped", actual: JSON.stringify(line) },
   ];
+}
+
+const TEXT_ON_STDOUT = "UTF-8 text with no NUL byte on stdout";
+
+function stdoutBinary(c: Exited): Finding[] {
+  const fail = (actual: string): Finding[] => [
+    { check: "stdout-binary", expected: TEXT_ON_STDOUT, actual },
+  ];
+  if (!c.stdoutUtf8) return fail("bytes that are not UTF-8");
+  const nul = c.stdout.indexOf("\u0000");
+  return nul === -1 ? [] : fail(`a NUL byte at character ${nul}`);
+}
+
+const CONTENT_LIMIT_CHARS = 30_000;
+const SAVE_IT = "write such content with ctx.saveFile and print its Output File";
+const DATA_SCHEME = "data:";
+const BASE64_PARAMETER = ";base64";
+
+interface Located {
+  readonly pointer: string;
+  readonly value: string;
+}
+
+function stringsIn(value: unknown, pointer = ""): Located[] {
+  if (typeof value === "string") return [{ pointer, value }];
+  if (Array.isArray(value)) {
+    return value.flatMap((item: unknown, i) => stringsIn(item, childPointer(pointer, i)));
+  }
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    stringsIn(item, childPointer(pointer, key)),
+  );
+}
+
+function isBase64DataUrl(text: string): boolean {
+  if (text.slice(0, DATA_SCHEME.length).toLowerCase() !== DATA_SCHEME) return false;
+  const comma = text.indexOf(",");
+  return comma !== -1 && text.slice(0, comma).toLowerCase().endsWith(BASE64_PARAMETER);
+}
+
+function contentInData(c: Exited): Finding[] {
+  const fail = (expected: string, actual: string): Finding => ({
+    check: "content-in-data",
+    expected: `${expected}; ${SAVE_IT}`,
+    actual,
+  });
+  return stringsIn(jsonOrUndefined(c.stdout)).flatMap(({ pointer, value }) => [
+    ...(value.length >= CONTENT_LIMIT_CHARS
+      ? [
+          fail(
+            `every string in the data under ${CONTENT_LIMIT_CHARS} characters`,
+            `a string of ${value.length} characters at ${pointerText(pointer)}`,
+          ),
+        ]
+      : []),
+    ...(isBase64DataUrl(value)
+      ? [fail("no base64 data: URL in the data", `a base64 data: URL at ${pointerText(pointer)}`)]
+      : []),
+  ]);
 }
 
 function stdoutJson(c: Exited): Finding[] {

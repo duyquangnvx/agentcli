@@ -22,6 +22,8 @@ testWithTestkit(
       "help",
       "version",
       "stdout-json",
+      "stdout-binary",
+      "content-in-data",
       "error-line",
       "internal-error",
       "undeclared-code",

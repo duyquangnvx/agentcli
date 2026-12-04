@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { constants as fsConstants } from "node:fs";
@@ -43,6 +44,7 @@ export type Call =
       readonly argv: readonly string[];
       readonly exitCode: number;
       readonly stdout: string;
+      readonly stdoutUtf8: boolean;
       readonly stderr: string;
       /** The signal that ended the process, whose `exitCode` is then 128 plus its number; absent when it exited on its own. */
       readonly signal?: NodeJS.Signals;
@@ -70,7 +72,7 @@ export interface Spawner {
 }
 
 interface Captured {
-  readonly text: () => string;
+  readonly bytes: () => Buffer;
   readonly overflowed: Promise<Stream>;
 }
 
@@ -84,7 +86,7 @@ function capture(stream: Readable, name: Stream): Captured {
       else chunks.push(chunk);
     });
   });
-  return { text: () => Buffer.concat(chunks).toString("utf8"), overflowed };
+  return { bytes: () => Buffer.concat(chunks), overflowed };
 }
 
 interface Exit {
@@ -247,7 +249,7 @@ async function callListening(
         await stopGroup(group, gone);
         // A ChildProcess emits `exit` before `close`.
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
-        return exited(argv, exit, stdout.text(), stderr.text(), readyAt, sigterm.sentToChildAt());
+        return exited(argv, exit, stdout.bytes(), stderr.bytes(), readyAt, sigterm.sentToChildAt());
       }
       case "deadline":
         signalGroup(group, "SIGTERM");
@@ -303,8 +305,8 @@ const exitCodeOf = ({ code, signal }: Exit): number =>
 function exited(
   argv: readonly string[],
   { code, signal, at }: Exit,
-  stdout: string,
-  stderr: string,
+  stdout: Buffer,
+  stderr: Buffer,
   readyAt: number | undefined,
   sigtermAt: number | undefined,
 ): Exited {
@@ -312,8 +314,9 @@ function exited(
     kind: "exited",
     argv,
     exitCode: exitCodeOf({ code, signal, at }),
-    stdout,
-    stderr,
+    stdout: stdout.toString("utf8"),
+    stdoutUtf8: isUtf8(stdout),
+    stderr: stderr.toString("utf8"),
     ...(signal === null ? {} : { signal }),
     // Node can emit `exit` before the readiness byte's `data`, though the child wrote the byte first.
     ...(readyAt === undefined ? {} : { readyMs: Math.max(0, at - readyAt) }),

@@ -33,6 +33,7 @@ const exited = (fields: Partial<Exited> = {}): Exited => ({
   argv: ["show", "a b"],
   exitCode: 0,
   stdout: "",
+  stdoutUtf8: true,
   stderr: "",
   ...fields,
 });
@@ -98,6 +99,68 @@ describe("stdout-json", () => {
         ? []
         : [{ check: "stdout-json", expected: "exactly one JSON value on stdout", actual: stdout }],
     );
+  });
+});
+
+const TEXT_ON_STDOUT = "UTF-8 text with no NUL byte on stdout";
+
+describe("stdout-binary", () => {
+  test.each<Row>([
+    ["text", exited({ stdout: '{"name":"café ✓"}\n' }), []],
+    ["an escaped NUL in a JSON string", exited({ stdout: '"a\\u0000b"\n' }), []],
+    [
+      "a NUL byte",
+      exited({ stdout: '{"a":"x\u0000y"}\n' }),
+      [{ check: "stdout-binary", expected: TEXT_ON_STDOUT, actual: "a NUL byte at character 7" }],
+    ],
+    [
+      "bytes that are not UTF-8",
+      exited({ stdout: '"�"\n', stdoutUtf8: false }),
+      [{ check: "stdout-binary", expected: TEXT_ON_STDOUT, actual: "bytes that are not UTF-8" }],
+    ],
+  ])("a call with %s on stdout", (_, c, findings) => {
+    expect(judge("stdout-binary", c)).toEqual(findings);
+  });
+});
+
+const BIG = 30_000;
+const SAVE_IT = "write such content with ctx.saveFile and print its Output File";
+
+describe("content-in-data", () => {
+  test.each<Row>([
+    ["short strings", exited({ stdout: JSON.stringify({ a: "x", b: [1, "y"] }) }), []],
+    ["a string just under the limit", exited({ stdout: JSON.stringify("x".repeat(BIG - 1)) }), []],
+    [
+      "many strings that together pass the limit",
+      exited({ stdout: JSON.stringify(Array.from({ length: 3 }, () => "x".repeat(BIG / 2))) }),
+      [],
+    ],
+    ["a key that names a data URL", exited({ stdout: '{"data:x;base64,":1}' }), []],
+    ["stdout that is not JSON", exited({ stdout: "data:x;base64,AAAA" }), []],
+    [
+      "a string at the limit",
+      exited({ stdout: JSON.stringify({ body: ["x".repeat(BIG)] }) }),
+      [
+        {
+          check: "content-in-data",
+          expected: `every string in the data under ${BIG} characters; ${SAVE_IT}`,
+          actual: `a string of ${BIG} characters at /body/0`,
+        },
+      ],
+    ],
+    [
+      "a short base64 data URL",
+      exited({ stdout: JSON.stringify({ "a/b": "DATA:image/png;BASE64,iVBO" }) }),
+      [
+        {
+          check: "content-in-data",
+          expected: `no base64 data: URL in the data; ${SAVE_IT}`,
+          actual: "a base64 data: URL at /a~1b",
+        },
+      ],
+    ],
+  ])("a call with %s", (_, c, findings) => {
+    expect(judge("content-in-data", c)).toEqual(findings);
   });
 });
 

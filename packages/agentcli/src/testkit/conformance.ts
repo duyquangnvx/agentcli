@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { jsonOrUndefined } from "../internal/json.ts";
+import { OUTPUT_DIR_ENV } from "../internal/output-file-names.ts";
 import {
   type Call,
   type CallOptions,
@@ -19,6 +20,7 @@ import { CHECKS, type CheckId, type Failure, type Finding } from "./findings.ts"
 import { hasKey, lastJson } from "./framework-line.ts";
 import { judge, type PureCheck } from "./judge.ts";
 import { DEFAULT_LIMITS, type Limits } from "./limits.ts";
+import { judgeOutputFiles, placesOutputFiles } from "./output-files.ts";
 import {
   callDeadline,
   type CliSchema,
@@ -68,7 +70,13 @@ type Settled = { readonly judged: readonly Judged[] } | { readonly error: unknow
 type Caller = (argv: readonly string[], options?: CallOptions) => Promise<Call>;
 
 const STACK_FRAME = /^\s+at \S/m;
-const SUCCEEDED: readonly PureCheck[] = ["stdout-json", "no-ansi"];
+const SUCCEEDED: readonly PureCheck[] = [
+  "stdout-json",
+  "stdout-binary",
+  "content-in-data",
+  "no-ansi",
+];
+const OUTPUT_FOLDER = "output";
 const FAILED: readonly PureCheck[] = ["error-line", "internal-error", "undeclared-code", "no-ansi"];
 
 /** Spawns the binary for each call and judges what it does against the agentcli Contract. */
@@ -87,7 +95,12 @@ export async function checkConformanceWithin(
   }
   const home = await mkdtemp(join(tmpdir(), "agentcli-testkit-"));
   try {
-    const minimal = { HOME: home, XDG_CONFIG_HOME: home, NO_UPDATE_NOTIFIER: "1" };
+    const minimal = {
+      HOME: home,
+      XDG_CONFIG_HOME: home,
+      NO_UPDATE_NOTIFIER: "1",
+      [OUTPUT_DIR_ENV]: join(home, OUTPUT_FOLDER),
+    };
     const env = {
       ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
       ...minimal,
@@ -226,8 +239,21 @@ function afterExample(run: Caller, example: Example, c: Exited, limits: Limits):
       ? []
       : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published), deadline)]),
     ...frameworkLineFirst(run, c, deadline),
+    ...outputFiles(published.command.output, c),
     ...(example.read ? pipesClosed(run, c, deadline) : []),
     ...(outlivesSigterm(c) ? [async () => [await sigtermGrace(run, c, limits)]] : []),
+  ];
+}
+
+function outputFiles(output: unknown, c: Exited): Task[] {
+  if (c.exitCode !== 0 || !placesOutputFiles(output)) return [];
+  return [
+    async () => [
+      {
+        ran: ["output-file"],
+        failures: (await judgeOutputFiles(output, c)).map((f) => ({ ...f, argv: c.argv })),
+      },
+    ],
   ];
 }
 

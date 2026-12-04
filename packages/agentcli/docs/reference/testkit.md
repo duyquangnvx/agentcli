@@ -45,7 +45,7 @@ It resolves to `{ ran, failures }`. `ran` lists each check that judged at least 
 ## checkConformance options
 
 - **`command`**: the argv prefix that starts the CLI, used as given. A script path in it must be absolute.
-- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, `NO_UPDATE_NOTIFIER=1` so no call starts an [Update Check](setup.md#the-update-check) that outlives the run, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
+- **`env`**: added to each call's minimal environment, which holds only `PATH`, a temporary `HOME` and `XDG_CONFIG_HOME`, `NO_UPDATE_NOTIFIER=1` so no call starts an [Update Check](setup.md#the-update-check) that outlives the run, `AGENTCLI_OUTPUT_DIR` set to a folder inside the temporary one, so [Output Files](define-command.md#output-files) land there and never in `cwd`, and `AGENTCLI_READY_SOCKET` (see [Readiness](#readiness)). Give it what your examples need, such as a scratch store.
 - **`cwd`**: where calls run. The default is the temporary folder.
 - **`skip`**: command paths, as `--schema` names them (`"deploy status"`), that get no call. Skip commands that reach the network or the machine, such as `setup` and `update`.
 
@@ -72,6 +72,9 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `help` | `--help` does not exit 0 with text on stdout. |
 | `version` | `--version` does not exit 0 with `{ version, docs, changelog, latest, upToDate }` on stdout, `latest` and `upToDate` both `null` or both set. |
 | `stdout-json` | A successful call's stdout is not one JSON value. |
+| `stdout-binary` | A successful call's stdout holds a NUL byte or bytes that are not UTF-8. |
+| `content-in-data` | A string in a successful call's data is 30,000 characters or longer, the smallest limit an agent harness reads, or is a base64 `data:` URL at any length. Each string counts on its own, whatever the data's total size, and other text is never guessed to be base64. Write such content with [`ctx.saveFile`](define-command.md#output-files). |
+| `output-file` | An Output File that the command's `output` places in a successful call's data, as `{"$ref":"#/$defs/OutputFile"}` under a property, an array's items, or a nullable union, names no file, one the testkit cannot read, or one whose size is not its `size`. A `{ path, size, type }` that `output` does not place there, or one inside a union of several non-null variants, is not checked. |
 | `error-line` | A failed call does not end stderr with a valid Error Line, or its exit code does not match the code's Exit Class. |
 | `internal-error` | A call fails as `INTERNAL`. |
 | `undeclared-code` | A call fails with a code that neither the framework nor the command publishes. |

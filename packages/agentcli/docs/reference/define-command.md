@@ -206,6 +206,8 @@ export const chart = defineCommand({
 
 Piped, `acme chart --title Sales` prints `{"chart":{"path":"/home/ada/project/.acme/output/chart-20261204T153012Z-a1b2.svg","size":66,"type":"image/svg+xml"}}`.
 
+`--schema` publishes each `outputFile` as `{"$ref":"#/$defs/OutputFile"}`, so an agent, and the [testkit's `output-file` check](testkit.md#checks), tell an Output File from other data. The id `OutputFile` is `outputFile`'s: a command whose input, output or env gives it to a schema of its own is a `createCli` issue.
+
 - **`data`**: a `Blob`, a `Uint8Array`, a `string` (written as UTF-8) or a `ReadableStream<Uint8Array>`, such as a `ctx.fetch` response's `body`, which goes to disk as it arrives.
 - **`options.type`**: the MIME type, by default the `Blob`'s `type`, else the one `extension` names in [`openFile`'s table](#the-ctx), else `""`.
 - **`options.extension`**: the file name's extension, with or without its dot, by default the one `type` names in that table, else none. It is letters and digits, with `.`, `+` or `-` between them; any other fails the call as `INTERNAL`.

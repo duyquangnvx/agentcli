@@ -47,12 +47,12 @@ import {
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
+import { OUTPUT_DIR_ENV } from "./internal/output-file-names.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
 import { type Clock, poll } from "./job.ts";
 import {
   OUTPUT_DIR,
   OutputDirEnv,
-  OUTPUT_DIR_ENV,
   outputFolder,
   type SaveFileContext,
   saverOf,

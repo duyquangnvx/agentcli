@@ -155,6 +155,82 @@ test("a List Command that saves files has both page and saveFile on ctx", async 
   expect(await readdir(join(cwd, "out"))).toHaveLength(1);
 });
 
+test("--schema publishes each outputFile as a $ref to the OutputFile definition, a described or nullable one included", async () => {
+  const many = defineCommand({
+    description: "Save several.",
+    input: z.object({}),
+    output: z.object({
+      main: outputFile.describe("The main file"),
+      extra: outputFile.nullable(),
+      all: z.array(outputFile),
+    }),
+    savesFiles: true,
+    run: () => {
+      throw new Error("--schema runs no command");
+    },
+  });
+  const other = createCli({ name: "notes", version: "1.0.0", commands: { many } });
+  const r = await other.run(["many", "--schema"]);
+  const ref = { $ref: "#/$defs/OutputFile" };
+  expect(r.data).toMatchObject({
+    output: {
+      properties: {
+        main: { ...ref, description: "The main file" },
+        extra: { anyOf: [ref, { type: "null" }] },
+        all: { items: ref },
+      },
+      $defs: { OutputFile: { required: ["path", "size", "type"] } },
+    },
+  });
+});
+
+const refused = (): never => {
+  throw new Error("createCli refuses the command");
+};
+const lookalike = () => z.object({ x: z.string() }).meta({ id: "OutputFile" });
+
+test.each([
+  [
+    "output",
+    defineCommand({
+      description: "Clash.",
+      input: z.object({}),
+      output: z.object({ file: lookalike() }),
+      run: refused,
+    }),
+  ],
+  [
+    "output beside outputFile",
+    defineCommand({
+      description: "Clash.",
+      input: z.object({}),
+      output: z.object({ file: outputFile, other: lookalike() }),
+      run: refused,
+    }),
+  ],
+  [
+    "input",
+    defineCommand({
+      description: "Clash.",
+      input: z.object({ spec: z.json().meta({ id: "OutputFile" }) }),
+      run: refused,
+    }),
+  ],
+  [
+    "env",
+    defineCommand({
+      description: "Clash.",
+      input: z.object({}),
+      env: z.object({ SPEC: z.string().meta({ id: "OutputFile" }) }),
+      run: refused,
+    }),
+  ],
+])("a schema of its own with the id OutputFile in %s is a createCli issue", (role, clash) => {
+  expect(() => createCli({ name: "notes", version: "1.0.0", commands: { clash } })).toThrow(
+    `The schema id "OutputFile" is outputFile's, but ${role.split(" ")[0] ?? ""} gives it`,
+  );
+});
+
 test("an input field named outputDir on a command that saves files is a createCli issue", () => {
   const clash = defineCommand({
     description: "Clash.",

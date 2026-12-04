@@ -22,6 +22,7 @@ export interface PublishedCommand {
   readonly errors?: PublishedErrors | undefined;
   readonly examples?: readonly PublishedExample[] | undefined;
   readonly requires?: unknown;
+  readonly output?: unknown;
 }
 
 export interface CliSchema {
@@ -41,6 +42,7 @@ const PublishedCommand = z.object({
   errors: PublishedErrors.optional(),
   examples: z.array(z.object({ line: z.string(), argv: z.array(z.string()) })).optional(),
   requires: z.unknown().optional(),
+  output: z.unknown().optional(),
 });
 
 const requiresProblems = (commands: readonly PublishedCommand[]): Failure[] =>
