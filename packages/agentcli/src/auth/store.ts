@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
+import { errnoOf, FileBusy, replaceWith } from "../internal/atomic-file.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import { type Account, AccountSchema, accountFolder, mayBeAccountFolder } from "./account.ts";
@@ -16,14 +17,11 @@ import {
 import {
   type DirFailures,
   ensureDir,
-  errnoOf,
   isEntryAbsent,
   isStoreDir,
   type Regular,
   readRegular,
   removeEntry,
-  replaceWith,
-  StoreFileBusy,
   type StoreFolder,
   storeFolder,
   strayFolder,
@@ -223,7 +221,7 @@ const inspectFile = async <T>(
   try {
     read = await readRegular(join(dir, name));
   } catch (error) {
-    if (error instanceof StoreFileBusy) throw error;
+    if (error instanceof FileBusy) throw error;
     return DAMAGED;
   }
   if (read.kind !== "file") return read.kind === "absent" ? ABSENT : DAMAGED;
@@ -298,7 +296,7 @@ const unlessBusy = async <T>(busy: () => CliError, read: () => Promise<T>): Prom
   try {
     return await read();
   } catch (error) {
-    if (error instanceof StoreFileBusy) throw Object.assign(busy(), { cause: error });
+    if (error instanceof FileBusy) throw Object.assign(busy(), { cause: error });
     throw error;
   }
 };

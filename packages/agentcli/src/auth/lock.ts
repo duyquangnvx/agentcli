@@ -5,18 +5,15 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
+import { errnoOf, moveFile, publish, removeFile } from "../internal/atomic-file.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type DirFailures,
   ensureDir,
-  errnoOf,
   isDamagedEntry,
   isEntryAbsent,
-  moveFile,
-  publish,
   readRegular,
   removeEntry,
-  removeFile,
 } from "./files.ts";
 
 export const LOCK_STALE_MS = 60_000;
