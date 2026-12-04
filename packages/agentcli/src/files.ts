@@ -1,10 +1,12 @@
 import { constants, openAsBlob } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename, extname, resolve } from "node:path";
 
 import { CliError, errnoOf, frameworkError } from "./errors.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
+
+const openedAt = new WeakMap<File, string>();
 
 const TYPE_BY_EXTENSION = new Map([
   [".png", "image/png"],
@@ -60,9 +62,13 @@ export async function openFile(path: string): Promise<File> {
       });
     }
     await access(path, constants.R_OK);
-    return new File([await openAsBlob(path)], basename(path), { type: typeOf(path) });
+    const file = new File([await openAsBlob(path)], basename(path), { type: typeOf(path) });
+    openedAt.set(file, resolve(path));
+    return file;
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw openFailure(path, error);
   }
 }
+
+export const openedPath = (file: File): string | undefined => openedAt.get(file);
