@@ -2,8 +2,8 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
 import {
+  conform,
   check,
   exampleCalls,
   isRunning,
@@ -11,6 +11,7 @@ import {
   PASSING,
   pidsIn,
   SCHEMA,
+  SHORT_LIMITS,
   SPAWN_TEST_MS,
   test,
 } from "./fake.ts";
@@ -26,7 +27,7 @@ test.concurrent(
 }
 process.stdin.resume();
 process.stdin.on("end", () => out("{}"));`;
-    const { ran, failures } = await check(at, body);
+    const { ran, failures } = await check(at, body, undefined, SHORT_LIMITS);
     const grandchildren = await pidsIn(pids);
     try {
       expect(ran).toEqual(PASSING);
@@ -125,7 +126,7 @@ test(
       fake,
     ];
     for (let run = 0; run < GATE_RUNS; run++) {
-      const { failures } = await checkConformance({ command });
+      const { failures } = await conform({ command });
       expect(failures).toContainEqual({
         check: "pipe-closed",
         argv: ["show", "a b"],

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test as base } from "vitest";
 import { z } from "zod";
 
-import { checkConformance } from "../../src/testkit/index.ts";
+import { type ConformanceOptions, checkConformanceWithin } from "../../src/testkit/conformance.ts";
+import { DEFAULT_LIMITS, type Limits } from "../../src/testkit/limits.ts";
 
 export const SCHEMA = {
   name: "fake",
@@ -201,8 +202,27 @@ export const PASSING = [
   "destructive-guard",
 ];
 
-export const check = async (at: Scratch, body: string, options?: FakeOptions) =>
-  checkConformance({ command: await at.fake(body, options) });
+const MAX_PARALLEL_CALLS = 4;
+
+export const SHORT_LIMITS = {
+  callDeadlineMs: 3_000,
+  jobWaitMs: 6_000,
+  killGraceMs: 1_000,
+} as const satisfies Partial<Limits>;
+
+export const conform = (options: ConformanceOptions, limits: Partial<Limits> = {}) =>
+  checkConformanceWithin(options, {
+    ...DEFAULT_LIMITS,
+    maxParallelCalls: MAX_PARALLEL_CALLS,
+    ...limits,
+  });
+
+export const check = async (
+  at: Scratch,
+  body: string,
+  options?: FakeOptions,
+  limits: Partial<Limits> = {},
+) => conform({ command: await at.fake(body, options) }, limits);
 
 const EXAMPLE_COMMANDS = new Set(SCHEMA.commands.map((c) => c.command));
 

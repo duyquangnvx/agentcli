@@ -5,8 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
-import { KILLED_BY_SIGTERM, SPAWN_TEST_MS, test } from "./fake.ts";
+import { conform, KILLED_BY_SIGTERM, SPAWN_TEST_MS, test } from "./fake.ts";
 import { CANCEL_GRACE_MS, SLOW_DISPOSE_MS, signalledRun, slowCli } from "./slow-cli-trace.ts";
 
 const forwardingLauncher = fileURLToPath(
@@ -19,7 +18,7 @@ test(
     const dir = await mkdtemp(join(tmpdir(), "testkit-launcher-"));
     try {
       const traceFile = join(dir, "trace.ndjson");
-      const { ran, failures } = await checkConformance({
+      const { ran, failures } = await conform({
         command: [
           process.execPath,
           forwardingLauncher,
@@ -48,7 +47,7 @@ test(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "testkit-tsx-"));
     try {
-      const { ran, failures } = await checkConformance({
+      const { ran, failures } = await conform({
         command: [tsx, slowCli],
         env: { SLOW_CLI_TRACE: join(dir, "trace.ndjson") },
       });
@@ -64,7 +63,7 @@ test(
 test(
   "a CLI run by a shell that does not exec it fails sigterm-grace, saying the command's own process died from the signal",
   async () => {
-    const { failures } = await checkConformance({
+    const { failures } = await conform({
       command: [
         "/bin/sh",
         "-c",

@@ -2,8 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
-import { check, SCHEMA, SPAWN_TEST_MS, test } from "./fake.ts";
+import { check, conform, SCHEMA, SHORT_LIMITS, SPAWN_TEST_MS, test } from "./fake.ts";
 
 const JOB_SCHEMA = {
   ...SCHEMA,
@@ -31,9 +30,7 @@ const JOB_SCHEMA = {
 
 const STATUS = ["status", "--wait", "0", "d-1"];
 const START = ["start", "--dry-run", "--wait", "0", "web"];
-const JOB_WAIT_DEADLINE_MS = 40_000;
-const KILL_GRACE_MS = 5_000;
-const SLOWER_THAN_A_CALL_MS = 12_000;
+const SLOWER_THAN_A_CALL_MS = SHORT_LIMITS.callDeadlineMs + 1_000;
 
 const line = (value: unknown): string => JSON.stringify(JSON.stringify(value));
 
@@ -61,39 +58,39 @@ test(
 );
 
 test.concurrent(
-  "a Job Command call past JOB_WAIT_DEADLINE_MS fails job-wait",
+  "a Job Command call past the job-wait limit fails job-wait",
   async ({ at }) => {
     const body = `${DRY_RUN_LINE}
 if (argv[0] === "status" && stdin === "eof") setInterval(() => {}, 1000);
 else out("{}");`;
     const started = Date.now();
-    const { ran, failures } = await check(at, body, { schema: JOB_SCHEMA });
+    const { ran, failures } = await check(at, body, { schema: JOB_SCHEMA }, SHORT_LIMITS);
     expect(failures).toEqual([
       {
         check: "job-wait",
         argv: STATUS,
-        expected: `exits within ${JOB_WAIT_DEADLINE_MS} ms`,
+        expected: `exits within ${SHORT_LIMITS.jobWaitMs} ms`,
         actual: "still running; killed",
       },
     ]);
     expect(ran).toContain("job-wait");
-    expect(Date.now() - started).toBeGreaterThanOrEqual(JOB_WAIT_DEADLINE_MS);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(SHORT_LIMITS.jobWaitMs);
   },
-  JOB_WAIT_DEADLINE_MS + KILL_GRACE_MS + SPAWN_TEST_MS,
+  SPAWN_TEST_MS,
 );
 
 test.concurrent(
-  "a Job Command call may run past the 10 s deadline of other calls",
+  "a Job Command call may run past the deadline of other calls",
   async ({ at }) => {
     const body = `process.on("SIGTERM", () => process.exit(143));
 if (argv[0] === "start" && stdin === "eof") setTimeout(() => out("{}"), ${SLOWER_THAN_A_CALL_MS});
 else out("{}");`;
     const started = Date.now();
-    const { failures } = await check(at, body, { schema: JOB_SCHEMA });
+    const { failures } = await check(at, body, { schema: JOB_SCHEMA }, SHORT_LIMITS);
     expect(failures).toEqual([]);
     expect(Date.now() - started).toBeGreaterThanOrEqual(SLOWER_THAN_A_CALL_MS);
   },
-  SLOWER_THAN_A_CALL_MS + SPAWN_TEST_MS,
+  SPAWN_TEST_MS,
 );
 
 test(
@@ -165,7 +162,7 @@ const jobCli = fileURLToPath(new URL("./fixtures/job-cli.ts", import.meta.url));
 test(
   "a CLI on the kernel with a read job and a write job passes job-wait and framework-line-first",
   async () => {
-    const { ran, failures } = await checkConformance({
+    const { ran, failures } = await conform({
       command: [process.execPath, "--conditions=source", jobCli],
     });
     expect(failures).toEqual([]);

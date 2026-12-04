@@ -5,8 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
-import { checkConformance } from "../../src/testkit/index.ts";
-import { SPAWN_TEST_MS, test } from "./fake.ts";
+import { conform, SPAWN_TEST_MS, test } from "./fake.ts";
 import { CANCEL_GRACE_MS, SLOW_DISPOSE_MS, signalledRun, slowCli } from "./slow-cli-trace.ts";
 
 const SIGTERM_AFTER_READY_MS = 2_000;
@@ -20,7 +19,7 @@ test.each([
     const dir = await mkdtemp(join(tmpdir(), "testkit-slow-"));
     try {
       const traceFile = join(dir, "trace.ndjson");
-      const { ran, failures } = await checkConformance({
+      const { ran, failures } = await conform({
         command: [process.execPath, "--conditions=source", slowCli],
         env: { SLOW_CLI_TRACE: traceFile, SLOW_CLI_DISPOSE_MS: String(disposeMs) },
       });
@@ -43,7 +42,7 @@ const slowStartCli = fileURLToPath(new URL("./fixtures/slow-start-cli.ts", impor
 test(
   "a CLI on the kernel that starts slowly, then ends at once, is not picked for sigterm-grace",
   async () => {
-    const { ran, failures } = await checkConformance({
+    const { ran, failures } = await conform({
       command: [process.execPath, "--conditions=source", slowStartCli],
     });
     expect(failures).toEqual([]);

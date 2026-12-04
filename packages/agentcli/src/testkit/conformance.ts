@@ -1,11 +1,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type Call,
-  CALL_DEADLINE_MS,
+  type CallOptions,
   call,
   type Exited,
   type Killed,
@@ -18,8 +18,9 @@ import { LINES_BEFORE_DATA } from "./contract.ts";
 import { CHECKS, type CheckId, type Failure, type Finding } from "./findings.ts";
 import { hasKey, lastJson } from "./framework-line.ts";
 import { judge, type PureCheck } from "./judge.ts";
+import { DEFAULT_LIMITS, type Limits } from "./limits.ts";
 import {
-  CALL,
+  callDeadline,
   type CliSchema,
   cliSchemaOf,
   type Deadline,
@@ -64,14 +65,21 @@ interface Judged {
 type Item = Judged | Task;
 type Task = () => Promise<readonly Item[]>;
 type Settled = { readonly judged: readonly Judged[] } | { readonly error: unknown };
+type Caller = (argv: readonly string[], options?: CallOptions) => Promise<Call>;
 
-const MAX_PARALLEL_CALLS = availableParallelism();
 const STACK_FRAME = /^\s+at \S/m;
 const SUCCEEDED: readonly PureCheck[] = ["stdout-json", "no-ansi"];
 const FAILED: readonly PureCheck[] = ["error-line", "internal-error", "undeclared-code", "no-ansi"];
 
 /** Spawns the binary for each call and judges what it does against the agentcli Contract. */
-export async function checkConformance(options: ConformanceOptions): Promise<Conformance> {
+export function checkConformance(options: ConformanceOptions): Promise<Conformance> {
+  return checkConformanceWithin(options, DEFAULT_LIMITS);
+}
+
+export async function checkConformanceWithin(
+  options: ConformanceOptions,
+  limits: Limits,
+): Promise<Conformance> {
   if (process.platform === "win32") {
     throw new Error(
       `checkConformance needs POSIX process groups and signals, which ${process.platform} lacks.`,
@@ -95,7 +103,18 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
       env: { ...(path === undefined ? {} : { PATH: path }), ...minimal },
       cwd: home,
     };
-    const schemaCall = await call(spawner, ["--schema"]);
+    const callerFor =
+      (on: Spawner): Caller =>
+      (argv, callOptions) =>
+        call(on, argv, {
+          deadlineMs: limits.callDeadlineMs,
+          killGraceMs: limits.killGraceMs,
+          ...callOptions,
+        });
+    const run = callerFor(spawner);
+    const runIsolated = callerFor(isolated);
+    const callLimit = callDeadline(limits);
+    const schemaCall = await run(["--schema"]);
     const schema =
       schemaCall.kind === "exited" && schemaCall.exitCode === 0
         ? cliSchemaOf(schemaCall.stdout)
@@ -105,31 +124,32 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
     if (schema === undefined) {
       const judged = await runAll(
         [
-          async () => [judgeOwn("help", await call(spawner, ["--help"]), help)],
+          async () => [judgeOwn("help", await run(["--help"]), help, callLimit)],
           ...usageArgvs().map((argv) => async () => [
-            judgeOwn("usage-exit", await call(spawner, argv), usageExit),
+            judgeOwn("usage-exit", await run(argv), usageExit, callLimit),
           ]),
         ],
-        MAX_PARALLEL_CALLS,
+        limits.maxParallelCalls,
       );
       return summarize([
-        ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall)]),
+        ...(schemaCall.kind === "exited" ? [] : [judgeLimits(schemaCall, callLimit)]),
         ...judged,
       ]);
     }
-    const { usage, examples, problems } = plan(schema, skip);
+    const { usage, examples, problems } = plan(schema, skip, limits);
     const judged = await runAll(
       [
-        async () => judgeWithLimits("help", await call(spawner, ["--help"]), help),
-        async () => judgeWithLimits("version", await call(spawner, ["--version"]), version),
+        async () => judgeWithLimits("help", await run(["--help"]), help, callLimit),
+        async () => judgeWithLimits("version", await run(["--version"]), version, callLimit),
         ...usage.map(
-          (argv) => async () => judgeWithLimits("usage-exit", await call(spawner, argv), usageExit),
+          (argv) => async () =>
+            judgeWithLimits("usage-exit", await run(argv), usageExit, callLimit),
         ),
         ...examples.map((example) => async () => {
-          const c = await call(spawner, example.argv, { deadlineMs: example.deadline.ms });
+          const c = await run(example.argv, { deadlineMs: example.deadline.ms });
           return [
             judgeExample(c, example),
-            ...(c.kind === "exited" ? afterExample(spawner, example, c) : []),
+            ...(c.kind === "exited" ? afterExample(run, example, c, limits) : []),
           ];
         }),
         ...examples.flatMap(({ published, limited, deadline }) =>
@@ -137,7 +157,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
             ? []
             : [
                 async () => {
-                  const c = await call(spawner, limited, { deadlineMs: deadline.ms });
+                  const c = await run(limited, { deadlineMs: deadline.ms });
                   return [
                     ...judgeWithLimits(
                       "list-limit",
@@ -145,7 +165,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
                       (e) => judge("list-limit", e, published),
                       deadline,
                     ),
-                    ...(c.kind === "exited" ? frameworkLineFirst(spawner, c, deadline) : []),
+                    ...(c.kind === "exited" ? frameworkLineFirst(run, c, deadline) : []),
                   ];
                 },
               ],
@@ -157,7 +177,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
                 async () =>
                   judgeWithLimits(
                     "destructive-guard",
-                    await call(isolated, unconfirmed, { deadlineMs: deadline.ms }),
+                    await runIsolated(unconfirmed, { deadlineMs: deadline.ms }),
                     (e) => judge("destructive-guard", e, published),
                     deadline,
                   ),
@@ -165,7 +185,7 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
         ),
         ...examples.map((example) => async () => [
           judgeStdinClosed(
-            await call(spawner, example.argv, {
+            await run(example.argv, {
               condition: "stdin-open",
               deadlineMs: example.deadline.ms,
             }),
@@ -173,10 +193,10 @@ export async function checkConformance(options: ConformanceOptions): Promise<Con
           ),
         ]),
       ],
-      MAX_PARALLEL_CALLS,
+      limits.maxParallelCalls,
     );
     return summarize([
-      judgeLimits(schemaCall),
+      judgeLimits(schemaCall, callLimit),
       { ran: ["schema", ...problems.map((p) => p.check)], failures: problems },
       ...judged,
     ]);
@@ -189,23 +209,31 @@ const help = (c: Exited): Finding[] => judge("help", c);
 const version = (c: Exited): Finding[] => judge("version", c);
 const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
 
-function afterExample(spawner: Spawner, example: Example, c: Exited): Item[] {
+function afterExample(run: Caller, example: Example, c: Exited, limits: Limits): Item[] {
   const { published, deadline } = example;
   return [
     ...(published.command.effect === "destructive"
-      ? [judgeOwn("destructive-guard", c, (e) => judge("destructive-guard", e, published))]
+      ? [
+          judgeOwn(
+            "destructive-guard",
+            c,
+            (e) => judge("destructive-guard", e, published),
+            deadline,
+          ),
+        ]
       : []),
     ...(published.command.job === undefined
       ? []
-      : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published))]),
-    ...frameworkLineFirst(spawner, c, deadline),
-    ...(example.read ? pipesClosed(spawner, c, deadline) : []),
-    ...(outlivesSigterm(c) ? [async () => [await sigtermGrace(spawner, c)]] : []),
+      : [judgeOwn("job-wait", c, (e) => judge("job-wait", e, published), deadline)]),
+    ...frameworkLineFirst(run, c, deadline),
+    ...(example.read ? pipesClosed(run, c, deadline) : []),
+    ...(outlivesSigterm(c) ? [async () => [await sigtermGrace(run, c, limits)]] : []),
   ];
 }
 
-async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
-  const c = await call(spawner, own.argv, {
+async function sigtermGrace(run: Caller, own: Exited, limits: Limits): Promise<Judged> {
+  const deadline = callDeadline(limits);
+  const c = await run(own.argv, {
     sigtermAfterMs: SIGTERM_AFTER_MS,
     killAfterSigtermMs: KILL_AFTER_SIGTERM_MS,
   });
@@ -213,20 +241,20 @@ async function sigtermGrace(spawner: Spawner, own: Exited): Promise<Judged> {
     case "exited":
       return c.afterSigtermMs === undefined
         ? { ran: [], failures: [] }
-        : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled));
+        : judgeOwn("sigterm-grace", c, (signalled) => afterSigterm(own, signalled), deadline);
     case "killed":
       return {
         ran: ["sigterm-grace"],
-        failures: [{ ...killedFinding(c), argv: c.argv }],
+        failures: [{ ...killedFinding(c, deadline), argv: c.argv }],
       };
     case "overflowed":
-      return judgeLimits(c);
+      return judgeLimits(c, deadline);
   }
 }
 
-function killedFinding(c: Killed): Omit<Failure, "argv"> {
-  if (!c.signalledReady) return neverReadyWithin(CALL_DEADLINE_MS);
-  return c.sigtermSent ? stillRunning() : killedWithoutSigterm(CALL_DEADLINE_MS, c.exitCode);
+function killedFinding(c: Killed, deadline: Deadline): Omit<Failure, "argv"> {
+  if (!c.signalledReady) return neverReadyWithin(deadline.ms);
+  return c.sigtermSent ? stillRunning() : killedWithoutSigterm(deadline.ms, c.exitCode);
 }
 
 function rejectUnknownSkips(skip: ReadonlySet<string>, schema: CliSchema | undefined): void {
@@ -287,9 +315,12 @@ function judgeWithLimits(
   check: CheckId,
   c: Call,
   findings: (c: Exited) => Finding[],
-  deadline: Deadline = CALL,
+  deadline: Deadline,
 ): Judged[] {
-  return [judgeLimits(c, deadline), ...(c.kind === "exited" ? [judgeOwn(check, c, findings)] : [])];
+  return [
+    judgeLimits(c, deadline),
+    ...(c.kind === "exited" ? [judgeOwn(check, c, findings, deadline)] : []),
+  ];
 }
 
 function summarize(judged: readonly Judged[]): Conformance {
@@ -309,7 +340,7 @@ function distinct(failures: readonly Failure[]): Failure[] {
   });
 }
 
-function judgeLimits(c: Call, deadline: Deadline = CALL): Judged {
+function judgeLimits(c: Call, deadline: Deadline): Judged {
   const ran: CheckId[] = [deadline.check, "output-limit"];
   switch (c.kind) {
     case "exited":
@@ -334,7 +365,7 @@ function judgeLimits(c: Call, deadline: Deadline = CALL): Judged {
   }
 }
 
-const killed = (deadline: Deadline = CALL): Omit<Finding, "check"> => ({
+const killed = (deadline: Deadline): Omit<Finding, "check"> => ({
   expected: `exits within ${deadline.ms} ms`,
   actual: "still running; killed",
 });
@@ -343,7 +374,7 @@ function judgeOwn(
   check: CheckId,
   c: Call,
   findings: (c: Exited) => Finding[],
-  deadline: Deadline = CALL,
+  deadline: Deadline,
 ): Judged {
   switch (c.kind) {
     case "exited":
@@ -351,7 +382,7 @@ function judgeOwn(
     case "killed":
       return { ran: [check], failures: [{ check, argv: c.argv, ...killed(deadline) }] };
     case "overflowed":
-      return { ran: ["output-limit"], failures: judgeLimits(c).failures };
+      return { ran: ["output-limit"], failures: judgeLimits(c, deadline).failures };
   }
 }
 
@@ -387,10 +418,10 @@ function judgeStdinClosed(c: Call, deadline: Deadline): Judged {
   }
 }
 
-const pipesClosed = (spawner: Spawner, open: Exited, deadline: Deadline): Task[] =>
+const pipesClosed = (run: Caller, open: Exited, deadline: Deadline): Task[] =>
   (["stdout", "stderr"] as const).map((stream) => async () => [
     judgePipeClosed(
-      await call(spawner, open.argv, { condition: `${stream}-closed`, deadlineMs: deadline.ms }),
+      await run(open.argv, { condition: `${stream}-closed`, deadlineMs: deadline.ms }),
       stream,
       open,
       deadline,
@@ -416,7 +447,7 @@ function judgePipeClosed(c: Call, stream: Stream, open: Exited, deadline: Deadli
   };
 }
 
-function frameworkLineFirst(spawner: Spawner, open: Exited, deadline: Deadline): Task[] {
+function frameworkLineFirst(run: Caller, open: Exited, deadline: Deadline): Task[] {
   if (open.exitCode !== 0) return [];
   const last = lastJson(open.stderr);
   const key = LINES_BEFORE_DATA.find((k) => hasKey(last, k));
@@ -425,7 +456,7 @@ function frameworkLineFirst(spawner: Spawner, open: Exited, deadline: Deadline):
     async () =>
       judgeWithLimits(
         "framework-line-first",
-        await call(spawner, open.argv, { condition: "merged", deadlineMs: deadline.ms }),
+        await run(open.argv, { condition: "merged", deadlineMs: deadline.ms }),
         lineBeforeData(key),
         deadline,
       ),

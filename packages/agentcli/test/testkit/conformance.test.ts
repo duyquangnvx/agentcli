@@ -5,8 +5,9 @@ import { basename, isAbsolute, join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { checkConformance } from "../../src/testkit/index.ts";
+import { DEFAULT_LIMITS } from "../../src/testkit/limits.ts";
 import {
+  conform,
   CONFORMING_USAGE,
   check,
   exampleCalls,
@@ -16,6 +17,7 @@ import {
   PASSING,
   pidsIn,
   SCHEMA,
+  SHORT_LIMITS,
   SPAWN_TEST_MS,
   test,
 } from "./fake.ts";
@@ -25,9 +27,8 @@ const distinctArgvs = (calls: readonly Logged[]): string[][] =>
     .toSorted()
     .map((argv) => z.array(z.string()).parse(JSON.parse(argv)));
 
-const KILL_DEADLINE_MS = 10_000;
-const KILL_GRACE_MS = 5_000;
 const SETTLE_SLACK_MS = 2_000;
+const LONG_GRACE = { ...SHORT_LIMITS, killGraceMs: 5_000 };
 const FOLLOW_UP_CALL_MS = 500;
 
 // These spawn calls that only end at the deadline, so they run side by side.
@@ -37,18 +38,20 @@ test.concurrent(
     const { ran, failures } = await check(
       at,
       'if (argv[0] === "show") { out("partial \\u001b[1m"); setInterval(() => {}, 1000); } else out("{}");',
+      undefined,
+      SHORT_LIMITS,
     );
     expect(failures).toEqual([
       {
         check: "deadline",
         argv: ["show", "a b"],
-        expected: "exits within 10000 ms",
+        expected: `exits within ${SHORT_LIMITS.callDeadlineMs} ms`,
         actual: "still running; killed",
       },
       {
         check: "stdin-closed",
         argv: ["show", "a b"],
-        expected: "exits within 10000 ms with stdin an open pipe nobody writes",
+        expected: `exits within ${SHORT_LIMITS.callDeadlineMs} ms with stdin an open pipe nobody writes`,
         actual: "still running; killed",
       },
     ]);
@@ -70,11 +73,13 @@ test.concurrent(
   setInterval(() => {}, 1000);
 } else out("{}");`;
     const started = Date.now();
-    const { failures } = await check(at, body);
+    const { failures } = await check(at, body, undefined, SHORT_LIMITS);
     const grandchildren = await pidsIn(pids);
     try {
       expect(failures.map((f) => f.check)).toEqual(["deadline"]);
-      expect(Date.now() - started).toBeGreaterThanOrEqual(KILL_DEADLINE_MS + KILL_GRACE_MS);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(
+        SHORT_LIMITS.callDeadlineMs + SHORT_LIMITS.killGraceMs,
+      );
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
       killStrays(grandchildren);
@@ -95,12 +100,14 @@ test.concurrent(
   setInterval(() => {}, 1000);
 } else out("{}");`;
     const started = Date.now();
-    const { failures } = await check(at, body);
+    const { failures } = await check(at, body, undefined, LONG_GRACE);
     const took = Date.now() - started;
     const grandchildren = await pidsIn(pids);
     try {
       expect(failures.map((f) => f.check)).toEqual(["deadline"]);
-      expect(took).toBeLessThan(KILL_DEADLINE_MS + KILL_GRACE_MS - SETTLE_SLACK_MS);
+      expect(took).toBeLessThan(
+        LONG_GRACE.callDeadlineMs + LONG_GRACE.killGraceMs - SETTLE_SLACK_MS,
+      );
       expect(grandchildren.filter(isRunning)).toEqual([]);
     } finally {
       killStrays(grandchildren);
@@ -112,12 +119,12 @@ test.concurrent(
 test.concurrent(
   "a --schema that never ends fails deadline",
   async ({ at }) => {
-    const { ran, failures } = await check(at, 'out("{}")', { hangOnSchema: true });
+    const { ran, failures } = await check(at, 'out("{}")', { hangOnSchema: true }, SHORT_LIMITS);
     expect(failures).toEqual([
       {
         check: "deadline",
         argv: ["--schema"],
-        expected: "exits within 10000 ms",
+        expected: `exits within ${SHORT_LIMITS.callDeadlineMs} ms`,
         actual: "still running; killed",
       },
     ]);
@@ -179,7 +186,7 @@ test(
   "a call, --schema included, sees only PATH, HOME, XDG_CONFIG_HOME, NO_UPDATE_NOTIFIER, AGENTCLI_READY_SOCKET and the caller's env, and destructive-guard's not even that",
   async ({ at }) => {
     await withParentEnv({ TESTKIT_LEAK: "secret" }, async () =>
-      checkConformance({ command: await at.fake('out("{}")'), env: { MINE: "1" } }),
+      conform({ command: await at.fake('out("{}")'), env: { MINE: "1" } }),
     );
     const calls = await at.calls();
     expect(calls.map((c) => c.argv[0])).toContain("--schema");
@@ -222,7 +229,7 @@ test(
     await writeFile(join(config, "fake", ".env"), "TOKEN=secret\n");
     await withParentEnv({ HOME: at.dir, XDG_CONFIG_HOME: config }, async () => {
       expect((await check(at, LEAK_DETECTOR)).failures).toEqual([]);
-      const leaked = await checkConformance({
+      const leaked = await conform({
         command: await at.fake(LEAK_DETECTOR),
         env: { XDG_CONFIG_HOME: config },
       });
@@ -244,7 +251,7 @@ test(
     }
     const own = join(at.dir, "own");
     await mkdir(own);
-    await checkConformance({ command: await at.fake('out("{}")'), cwd: own });
+    await conform({ command: await at.fake('out("{}")'), cwd: own });
     const withCwd = (await at.calls()).slice(calls.length);
     expect(withCwd.filter((c) => c.argv.join(" ") !== "wipe x").map((c) => c.cwd)).toEqual(
       Array(calls.length - 1).fill(own),
@@ -307,7 +314,7 @@ test(
 out("{}");`;
     const command = await at.fake(body);
     await withParentEnv({ PATH: at.dir }, async () => {
-      expect((await checkConformance({ command })).failures).toEqual([]);
+      expect((await conform({ command })).failures).toEqual([]);
     });
     const grandchildren = await pidsIn(pids);
     try {
@@ -329,7 +336,7 @@ test(
       at,
       `if (argv[0] === "show") { process.stdout.write("x".repeat(${OUTPUT_LIMIT_BYTES + 1})); setInterval(() => {}, 1000); } else out("{}");`,
     );
-    expect(Date.now() - started).toBeLessThan(KILL_DEADLINE_MS);
+    expect(Date.now() - started).toBeLessThan(DEFAULT_LIMITS.callDeadlineMs);
     expect(failures).toEqual([
       {
         check: "output-limit",
@@ -345,10 +352,14 @@ test(
   SPAWN_TEST_MS,
 );
 
+test("by default, as many calls run at once as the machine has cores", () => {
+  expect(DEFAULT_LIMITS.maxParallelCalls).toBe(availableParallelism());
+});
+
 test(
-  "no more calls run at once than the machine has cores",
+  "no more calls run at once than the limit allows",
   async ({ at }) => {
-    const cap = availableParallelism();
+    const cap = 2;
     const commands = Array.from({ length: cap + 3 }, (_, i) => ({
       command: `c${i}`,
       description: "Wait.",
@@ -361,7 +372,12 @@ test(
 await new Promise((resolve) => setTimeout(resolve, 300));
 appendFileSync(${JSON.stringify(spans)}, JSON.stringify([start, Date.now()]) + "\\n");
 out("{}");`;
-    const { failures } = await check(at, body, { schema: { ...SCHEMA, commands } });
+    const { failures } = await check(
+      at,
+      body,
+      { schema: { ...SCHEMA, commands } },
+      { maxParallelCalls: cap },
+    );
     expect(failures).toEqual([]);
     const ranges = (await readFile(spans, "utf8"))
       .trimEnd()
@@ -466,7 +482,7 @@ test(
   "a skip path missing from --schema rejects before any call but --schema, naming it",
   async ({ at }) => {
     await expect(
-      checkConformance({ command: await at.fake('out("{}")'), skip: ["make", "mkae"] }),
+      conform({ command: await at.fake('out("{}")'), skip: ["make", "mkae"] }),
     ).rejects.toThrow('skip names "mkae", which is not a command in --schema');
     expect((await at.calls()).map((c) => c.argv)).toEqual([["--schema"]]);
   },
