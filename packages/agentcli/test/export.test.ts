@@ -1,7 +1,7 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
@@ -214,6 +214,32 @@ test("empty pages that move the cursor on keep the export going", async () => {
   expect(await linesOf(file.path)).toEqual([7]);
 });
 
+test("a page that crashes fails INTERNAL with how far the export got and no resume line", async () => {
+  const cwd = await scratch();
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 2 },
+    examples: [{ input: {} }],
+    run: ({ cursor }, ctx) => {
+      if (cursor !== undefined) throw new Error("boom");
+      return ctx.page([1, 2], "2");
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await cli.run(["items", "--export"], { cwd });
+  expect(r.exitCode).toBe(1);
+  const { path } = Failed.parse(r.error?.details).export;
+  expect(r.error).toEqual({
+    code: "INTERNAL",
+    message: "boom",
+    details: { export: { count: 2, path, cursor: "2" } },
+    retryable: false,
+  });
+  expect(await linesOf(path)).toEqual([1, 2]);
+});
+
 test("a first page that fails resumes with the same call and names the empty file", async () => {
   const cwd = await scratch();
   const r = await flaky(undefined).run(["items", "--export", "--limit", "7"], { cwd });
@@ -366,6 +392,64 @@ test("a List Command may not declare export or outputDir in its input", () => {
       `items: Input field "${key}" is added by list; remove it from input.`,
     );
   }
+});
+
+const cancelling = (cancel: AbortController, abortAt: string) =>
+  createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      items: defineCommand({
+        description: "List items.",
+        input: z.object({}),
+        output: z.array(z.number()),
+        list: { limit: 2 },
+        examples: [{ input: {} }],
+        run: ({ cursor }, ctx) => {
+          if (cursor === abortAt) cancel.abort("SIGINT");
+          return cursor === "4" ? [5] : ctx.page([1, 2], String(Number(cursor ?? 0) + 2));
+        },
+      }),
+    },
+  });
+
+test.each([
+  ["between pages", "2"],
+  ["after the last page, before the file is published", "4"],
+])("a cancelled export %s leaves nothing in the Output Folder", async (_when, abortAt) => {
+  const cwd = await scratch();
+  const cancel = new AbortController();
+  const r = await cancelling(cancel, abortAt).run(["items", "--export", "--output-dir", "out"], {
+    cwd,
+    signal: cancel.signal,
+  });
+  expect(r.exitCode).toBe(130);
+  expect(await readdir(join(cwd, "out"))).toEqual([]);
+});
+
+test("a disk write that fails half way through a page keeps only whole pages, each line whole JSON", async () => {
+  const cwd = await scratch();
+  const probe = await open(join(cwd, "probe"), "w");
+  const handle: { writeFile: (data: string) => Promise<void> } = Object.getPrototypeOf(probe);
+  await probe.close();
+  const original = handle.writeFile;
+  let writes = 0;
+  const spy = vi.spyOn(handle, "writeFile").mockImplementation(async function (
+    this: unknown,
+    data: string,
+  ) {
+    writes += 1;
+    if (writes === 1) return Reflect.apply(original, this, [data]);
+    await Reflect.apply(original, this, [data.slice(0, data.length / 2)]);
+    throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+  });
+  onTestFinished(() => spy.mockRestore());
+  const r = await itemsCli(7).run(["items", "--export", "--output-dir", "out"], { cwd });
+  expect(r.exitCode).toBe(1);
+  const progress = Failed.parse(r.error?.details).export;
+  expect(progress).toEqual({ count: 3, path: progress.path, cursor: "3" });
+  expect(await linesOf(progress.path)).toEqual([1, 2, 3].map((id) => ({ id, name: `item ${id}` })));
+  expect((await readdir(join(cwd, "out"))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 });
 
 test("--export prints its count and file on a TTY, not the command's text", async () => {

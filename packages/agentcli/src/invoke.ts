@@ -143,8 +143,15 @@ function conform(command: Compiled, data: unknown, label: string): unknown {
   });
 }
 
-function checkLimit(data: unknown, limit: number, label: string): void {
-  if (!Array.isArray(data) || data.length <= limit) return;
+function itemsWithin(data: unknown, limit: number, label: string): readonly unknown[] {
+  if (!Array.isArray(data)) {
+    throw frameworkError(
+      "OUTPUT_INVALID",
+      `"${label}" is a List Command, so it must return an array of items, got ${inspect(data)}.`,
+      { hint: BUG_HINT },
+    );
+  }
+  if (data.length <= limit) return data;
   throw frameworkError(
     "OUTPUT_INVALID",
     `"${label}" returned ${data.length} items, more than its limit of ${limit}.`,
@@ -446,10 +453,10 @@ async function runList(call: Call, shape: ShapeOf<"list">): Promise<Outcome> {
   });
   const page = data instanceof Page ? data : undefined;
   const conformed = conform(command, page ? page.items : data, label);
-  checkLimit(conformed, limit, label);
+  const items = itemsWithin(conformed, limit, label);
   return {
     kind: "done",
-    data: projected(conformed, paths),
+    data: projected(items, paths),
     continued: page && {
       by: "page",
       next: nextOf(command, call.given, page.cursor, label, call.carried),
@@ -468,10 +475,11 @@ async function runExport(call: Call, shape: ShapeOf<"list">, folder: string): Pr
     );
     const paged = data instanceof Page ? data : undefined;
     const conformed = conform(command, paged ? paged.items : data, label);
-    checkLimit(conformed, limit, label);
-    const items = projected(conformed, paths);
-    if (!Array.isArray(items)) throw new Error("A List Command's items were not an array.");
-    return { items, cursor: paged && cursorOf(paged.cursor, label) };
+    const items = itemsWithin(conformed, limit, label);
+    return {
+      items: items.map((item) => projected(item, paths)),
+      cursor: paged && cursorOf(paged.cursor, label),
+    };
   };
   call.scope.proceed();
   let exported: Exported;
@@ -490,17 +498,18 @@ async function runExport(call: Call, shape: ShapeOf<"list">, folder: string): Pr
   } catch (error) {
     if (!(error instanceof ExportFailed)) throw error;
     const { cursor } = error.progress;
-    const resume = error.resumable
-      ? lineOf(
-          handBack(
-            command,
-            cursor === undefined ? call.given : { ...call.given, cursor },
-            { kind: "next" },
-            call.carried,
-          ),
-        )
-      : undefined;
     const failure = classify(error.cause, command.errors, label);
+    const resume =
+      error.resumable && failure.code !== "INTERNAL"
+        ? lineOf(
+            handBack(
+              command,
+              cursor === undefined ? call.given : { ...call.given, cursor },
+              { kind: "next" },
+              call.carried,
+            ),
+          )
+        : undefined;
     return { kind: "failed", failure: exportFailure(failure, error.progress, resume) };
   }
   const { count, file, cursor } = exported;

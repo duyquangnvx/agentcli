@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -5,9 +6,8 @@ import { z } from "zod";
 import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
-import { createNew } from "./internal/atomic-file.ts";
-import type { Clock } from "./job.ts";
-import { OUTPUT_DIR, type OutputFile, outputNameOf } from "./output-file.ts";
+import { createNew, moveFile, openTemporary, removeFile } from "./internal/atomic-file.ts";
+import { OUTPUT_DIR, type OutputFile, outputNameOf, type Saving } from "./output-file.ts";
 import { serialized } from "./output.ts";
 
 /** The field the framework adds to a List Command's input: write every page into one JSONL Output File. */
@@ -85,12 +85,8 @@ export class ExportFailed extends Error {
   }
 }
 
-export interface Exporting {
-  readonly folder: string;
-  readonly commandPath: readonly string[];
+export interface Exporting extends Saving {
   readonly label: string;
-  readonly clock: Clock;
-  readonly signal: AbortSignal;
   readonly total: number;
   readonly pageSize: number;
   readonly cursor: string | undefined;
@@ -100,8 +96,15 @@ export interface Exporting {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function withProgress(details: unknown, where: object): object {
-  if (details === undefined) return where;
+interface ExportDetails {
+  readonly export: { readonly count: number; readonly path: string; readonly cursor?: string };
+}
+
+function withProgress(
+  details: unknown,
+  where: ExportDetails,
+): ExportDetails & Readonly<Record<string, unknown>> {
+  if (details === undefined) return { ...where };
   return isRecord(details) ? { ...details, ...where } : { error: details, ...where };
 }
 
@@ -112,7 +115,9 @@ export function exportFailure(
   resume: string | undefined,
 ): Failure {
   const { count, path, cursor } = progress;
-  const where = { export: { count, path, ...(cursor === undefined ? {} : { cursor }) } };
+  const where: ExportDetails = {
+    export: { count, path, ...(cursor === undefined ? {} : { cursor }) },
+  };
   const details = withProgress(failure.details, where);
   if (resume === undefined) return { ...failure, details };
   const back = `Resume the export with: ${resume}`;
@@ -129,42 +134,96 @@ const stuckCursor = (label: string, cursor: string): CliError =>
 const linesOf = (items: readonly unknown[], label: string): string =>
   items.map((item) => `${serialized(item, label)}\n`).join("");
 
-/** Writes pages into a new JSONL Output File as each arrives, until none remain or `total` items are written. */
+interface Written {
+  readonly count: number;
+  readonly size: number;
+  readonly cursor: string | undefined;
+}
+
+type Ended =
+  | { readonly kind: "done"; readonly written: Written }
+  | {
+      readonly kind: "failed";
+      readonly written: Written;
+      readonly cause: unknown;
+      readonly resumable: boolean;
+    };
+
+async function writePages(file: FileHandle, exporting: Exporting): Promise<Ended> {
+  const { label, signal, total, pageSize } = exporting;
+  let written: Written = { count: 0, size: 0, cursor: exporting.cursor };
+  for (;;) {
+    const { count, size, cursor } = written;
+    let page: ExportPage;
+    try {
+      page = await exporting.page(Math.min(pageSize, total - count), cursor);
+    } catch (error) {
+      if (error instanceof Cancelled) throw error;
+      return { kind: "failed", written, cause: error, resumable: true };
+    }
+    if (cursor !== undefined && page.cursor === cursor) {
+      return { kind: "failed", written, cause: stuckCursor(label, cursor), resumable: false };
+    }
+    let text: string;
+    try {
+      text = linesOf(page.items, label);
+      await file.writeFile(text);
+    } catch (error) {
+      return { kind: "failed", written, cause: error, resumable: true };
+    }
+    written = {
+      count: count + page.items.length,
+      size: size + Buffer.byteLength(text),
+      cursor: page.cursor,
+    };
+    if (written.cursor === undefined || written.count >= total) return { kind: "done", written };
+    if (signal.aborted) throw new Cancelled(signalOf(signal));
+  }
+}
+
+/** Writes pages as each arrives into a temporary file, until none remain or `total` items are written, then publishes it as a new JSONL Output File holding only whole pages; a cancelled export leaves nothing behind. */
 export async function exportPages(exporting: Exporting): Promise<Exported> {
-  const { folder, label, signal, total, pageSize } = exporting;
-  const { name, file } = await createNew(
+  const { folder, signal } = exporting;
+  const { name, file: claim } = await createNew(
     folder,
     outputNameOf(exporting.commandPath, exporting.clock, EXPORT_EXTENSION),
   );
+  await claim.close();
   const path = join(folder, name);
-  let count = 0;
-  let cursor = exporting.cursor;
+  let temporary: Awaited<ReturnType<typeof openTemporary>>;
   try {
-    const failed = (error: unknown): unknown =>
-      error instanceof Cancelled ? error : new ExportFailed({ count, path, cursor }, error, true);
-    for (;;) {
-      let page: ExportPage;
-      try {
-        page = await exporting.page(Math.min(pageSize, total - count), cursor);
-      } catch (error) {
-        throw failed(error);
-      }
-      if (cursor !== undefined && page.cursor === cursor) {
-        throw new ExportFailed({ count, path, cursor }, stuckCursor(label, cursor), false);
-      }
-      try {
-        await file.writeFile(linesOf(page.items, label));
-      } catch (error) {
-        throw failed(error);
-      }
-      count += page.items.length;
-      cursor = page.cursor;
-      if (cursor === undefined || count >= total) break;
-      if (signal.aborted) throw new Cancelled(signalOf(signal));
-    }
-    const { size } = await file.stat();
-    return { count, file: { path, size, type: EXPORT_TYPE }, cursor };
-  } finally {
-    await file.close();
+    temporary = await openTemporary(folder, name);
+  } catch (error) {
+    await removeFile(path);
+    throw error;
   }
+  const discard = async (): Promise<void> => {
+    await removeFile(temporary.path);
+    await removeFile(path);
+  };
+  let ended: Ended;
+  try {
+    ended = await writePages(temporary.file, exporting);
+    await temporary.file.truncate(ended.written.size);
+  } catch (error) {
+    await temporary.file.close();
+    await discard();
+    throw error;
+  }
+  await temporary.file.close();
+  if (signal.aborted) {
+    await discard();
+    throw new Cancelled(signalOf(signal));
+  }
+  try {
+    await moveFile(temporary.path, path);
+  } catch (error) {
+    await discard();
+    throw error;
+  }
+  const { count, size, cursor } = ended.written;
+  if (ended.kind === "failed") {
+    throw new ExportFailed({ count, path, cursor }, ended.cause, ended.resumable);
+  }
+  return { count, file: { path, size, type: EXPORT_TYPE }, cursor };
 }
