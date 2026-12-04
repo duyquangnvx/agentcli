@@ -1,8 +1,8 @@
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
@@ -172,10 +172,76 @@ test("a real fetch sends an opened file with a Content-Length, not chunked", asy
   expect(seen[0]?.received).toBeGreaterThan(bytes);
 });
 
-test("a dry run prints the opened file's name, size and type", async () => {
-  const r = await cli.run(["upload", await photoOf(10), "--dry-run"], { fetch: neverCalled });
+test("a dry run prints the opened file's path, size and type", async () => {
+  const path = await photoOf(10);
+  const r = await cli.run(["upload", path, "--dry-run"], { fetch: neverCalled });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { path, size: 10, type: "image/jpeg" } });
+});
+
+test("a relative path prints as the absolute, native path it resolves to in the working folder", async () => {
+  const dir = await scratch();
+  await mkdir(join(dir, "sub"));
+  await writeFile(join(dir, "cat.jpg"), Buffer.alloc(4, 1));
+  const before = process.cwd();
+  process.chdir(dir);
+  onTestFinished(() => process.chdir(before));
+
+  const r = await cli.run(["upload", "sub/../cat.jpg", "--dry-run"], { fetch: neverCalled });
+
   expect(JSON.parse(r.stdout)).toEqual({
-    photo: { name: "cat.jpg", size: 10, type: "image/jpeg" },
+    photo: { path: join(process.cwd(), "cat.jpg"), size: 4, type: "image/jpeg" },
+  });
+});
+
+const shown = defineCommand({
+  description: "Show an opened file nested, in a FormData, rebuilt, or in an error's details.",
+  input: z.object({
+    photo: z.string().describe("Path to the photo"),
+    fail: z.boolean().default(false).describe("Fail with the file in the details"),
+  }),
+  positionals: ["photo"],
+  errors: { REJECTED: { exit: "failure", description: "The file was rejected." } },
+  examples: [{ input: { photo: "cat.jpg" } }],
+  async run(input, ctx) {
+    const photo = await ctx.openFile(input.photo);
+    if (input.fail) throw ctx.fail("REJECTED", "Rejected.", { details: { deep: [{ photo }] } });
+    const form = new FormData();
+    form.append("source", photo);
+    return {
+      deep: [{ photo }],
+      form,
+      rebuilt: new File([photo], photo.name, { type: "image/png" }),
+    };
+  },
+});
+
+const showing = createCli({ name: "fb", version: "1.0.0", commands: { shown } });
+
+test("an opened file prints with its path at any depth and in a FormData; one the command rebuilds prints as a File", async () => {
+  const path = await photoOf(10);
+  const r = await showing.run(["shown", path]);
+  const printed = { path, size: 10, type: "image/jpeg" };
+  expect(JSON.parse(r.stdout)).toEqual({
+    deep: [{ photo: printed }],
+    form: [{ name: "source", value: printed }],
+    rebuilt: { name: "cat.jpg", size: 10, type: "image/png" },
+  });
+});
+
+test("cli.run's data holds the opened file itself", async () => {
+  const r = await showing.run(["shown", await photoOf(10)]);
+  expect(r.data).toMatchObject({ deep: [{ photo: expect.any(File) }] });
+});
+
+test("an opened file in an error's details prints with its path", async () => {
+  const path = await photoOf(10);
+  const r = await showing.run(["shown", path, "--fail"]);
+  expect(r.exitCode).toBe(1);
+  expect(JSON.parse(r.stderr.split("\n").at(-1) ?? "")).toMatchObject({
+    error: {
+      code: "REJECTED",
+      details: { deep: [{ photo: { path, size: 10, type: "image/jpeg" } }] },
+    },
   });
 });
 
@@ -190,15 +256,15 @@ test.each([
   [".png", ""],
   ["odd.constructor", ""],
 ])("an opened %s has type %j", async (name, type) => {
-  const r = await cli.run(["upload", await fileNamed(name, 3), "--dry-run"], {
-    fetch: neverCalled,
-  });
-  expect(JSON.parse(r.stdout)).toEqual({ photo: { name, size: 3, type } });
+  const path = await fileNamed(name, 3);
+  const r = await cli.run(["upload", path, "--dry-run"], { fetch: neverCalled });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { path, size: 3, type } });
 });
 
-test("--fields photo.name projects a field of an opened file", async () => {
-  const r = await cli.run(["upload", await photoOf(10), "--dry-run", "--fields", "photo.name"], {
+test("--fields photo.path projects a field of an opened file", async () => {
+  const path = await photoOf(10);
+  const r = await cli.run(["upload", path, "--dry-run", "--fields", "photo.path"], {
     fetch: neverCalled,
   });
-  expect(JSON.parse(r.stdout)).toEqual({ photo: { name: "cat.jpg" } });
+  expect(JSON.parse(r.stdout)).toEqual({ photo: { path } });
 });
