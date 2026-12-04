@@ -108,8 +108,9 @@ export interface Printed {
   readonly failed?: Pick<Failure, "code" | "message">;
 }
 
-/** A value as its JSON shows it: a File or Blob, whose contents never print, as what describes it. */
+/** A value as its JSON shows it: a File or Blob, whose contents never print, as what describes it, and a FormData as its parts. */
 export function printable(value: unknown): unknown {
+  if (value instanceof FormData) return [...value].map(([name, part]) => ({ name, value: part }));
   if (value instanceof File) return { name: value.name, size: value.size, type: value.type };
   if (value instanceof Blob) return { size: value.size, type: value.type };
   return value;

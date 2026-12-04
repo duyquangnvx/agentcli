@@ -50,6 +50,19 @@ test("a Blob in the data prints as its size and type, piped and on a TTY", async
   });
 });
 
+test("a FormData in the data prints as its parts in order, a file part as its name, size and type", async () => {
+  const form = new FormData();
+  form.append("title", "v1");
+  form.append("file", new File(["abc"], "logo.png", { type: "image/png" }));
+  form.append("title", "v2");
+
+  const r = await cliOf({ get: returning({ body: form }) }).run(["get"]);
+
+  expect(r.stdout).toBe(
+    '{"body":[{"name":"title","value":"v1"},{"name":"file","value":{"name":"logo.png","size":3,"type":"image/png"}},{"name":"title","value":"v2"}]}',
+  );
+});
+
 test("ctx.log writes to stderr, and a log before a failure precedes the Error Line", async () => {
   const cli = cliOf({
     go: defineCommand({

@@ -9,6 +9,7 @@ export type {
   Query,
   QueryValue,
   Refine,
+  RequestBody,
   WithHeaders,
 } from "./http-api.ts";
 export { HTTP_ERRORS, httpApi } from "./http-api.ts";

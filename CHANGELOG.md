@@ -4,6 +4,12 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `/http`'s `request` and `find` take a `FormData` or a `Blob` (a `File` included) as `body`, sent as it is, besides JSON, so a CLI uploads through its API Client and keeps the client's credentials, `refine`, status table and redirect rules. A `FormData` goes as `multipart/form-data`, and a `Blob` with its `type` as `content-type`, or `application/octet-stream` when that is empty; the body's `content-type` replaces one in the client's `headers`. A redirect re-sends either. `/http` exports the type `RequestBody`. See the [http reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/http.md#a-request) and [ADR 0049](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0049-an-api-client-sends-a-formdata-or-blob-body-as-it-is.md).
+- A `FormData` in the data or the changes prints as its parts in order, `[{"name","value"}]`, a file part's `value` as a `File` prints, instead of `{}`, so `--dry-run` of an upload shows its body.
+- The `agent-friendly-cli` skill says to print what the next command can take, never content an agent cannot read: binary or bulky content goes to a file whose path is printed, never bytes or base64.
+
 ## v0.16.0 (2026-12-04)
 
 ### Added

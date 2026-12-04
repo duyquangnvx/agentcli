@@ -63,6 +63,7 @@ Output lands in the agent's context window. A list command that dumps 10,000 row
 - Support `--limit` / pagination and field projection (`--fields id,name`).
 - When truncating, say so and how to get more (`"truncated": true, "next": "--page 2"`).
 - Avoid repeated warnings and banners.
+- Print what the next command can take, never content an agent cannot read: write binary or bulky content (images, archives, generated files) to a file and print its path, never bytes or base64; show a file the CLI sends by its path, size and type.
 
 ## 6. Two input paths
 
