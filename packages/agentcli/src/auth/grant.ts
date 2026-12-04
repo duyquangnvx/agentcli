@@ -94,10 +94,14 @@ export type RefreshAnswer<T> =
   | { readonly kind: "refreshed"; readonly tokens: IssuedTokens<T> }
   | { readonly kind: "invalid-grant" };
 
-/** How one provider's device sign-in is spoken on the wire: `server`'s origin names the store folder and is recorded in each file, and `flowData` and `tokenData` validate the Device Grant's own data read back from it. Each method's contract is in docs/reference/auth.md. */
+/**
+ * How one provider's device sign-in is spoken on the wire: `flowData` and `tokenData` validate the Device Grant's own data read back from the store. Each method's contract is in docs/reference/auth.md.
+ * The Server, which names the store folder and is recorded in each file, is `issuer`, path included, for a Grant that discovers its endpoints from it, else `server`'s origin.
+ */
 export interface DeviceGrant<F, T> {
   readonly kind: "device";
   readonly server: string;
+  readonly issuer?: string | undefined;
   readonly flowData: z.ZodType<F>;
   readonly tokenData: z.ZodType<T>;
   start(call: ProviderCall): Promise<StartedFlow<F>>;
@@ -132,10 +136,14 @@ export interface AuthorizationCode {
   readonly redirectUri: string;
 }
 
-/** How one provider's browser sign-in is spoken on the wire: `server`'s origin names the store folder and is recorded in each file, and `tokenData` validates the Loopback Grant's own data read back from it. Each method's contract is in docs/reference/auth.md. */
+/**
+ * How one provider's browser sign-in is spoken on the wire: `tokenData` validates the Loopback Grant's own data read back from the store. Each method's contract is in docs/reference/auth.md.
+ * The Server is `issuer`, path included, for a Grant that discovers its endpoints from it, else `server`'s origin, as for a Device Grant.
+ */
 export interface LoopbackGrant<T> {
   readonly kind: "loopback";
   readonly server: string;
+  readonly issuer?: string | undefined;
   readonly tokenData: z.ZodType<T>;
   authorization(call: ProviderCall, request: AuthorizationRequest): Promise<Authorization>;
   exchange(call: ProviderCall, code: AuthorizationCode): Promise<IssuedTokens<T>>;

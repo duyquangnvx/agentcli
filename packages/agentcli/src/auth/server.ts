@@ -8,9 +8,14 @@ import type { Account } from "./account.ts";
 import type { Grant, ProviderCall } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
 
+/** The URL that names a Server: its origin, or its issuer with the issuer's path. Only `originServer` and `issuerServer` make one. */
+export type ServerId = string & z.$brand<"ServerId">;
+
+const ServerIdSchema: z.core.$ZodBranded<z.ZodString, "ServerId"> = z.string().brand<"ServerId">();
+
 /** The sign-in server one call acts on: `url`, its origin, or its issuer with the issuer's path, and the store folder `url` names. */
 export interface Server {
-  readonly url: string;
+  readonly url: ServerId;
   readonly folder: string;
 }
 
@@ -68,18 +73,35 @@ export function assertServerUrl(what: string, url: unknown): void {
   );
 }
 
-/**
- * The server at `url`, an origin or an issuer, checked to be a `ServerUrl` (RFC 8252 §8.3) with no query or fragment as `what`; a path of `/` counts as none.
- * Its store folder is named from its origin, and its path when it has one, such as `https_id.example.com`, `http_127.0.0.1_8080` or `https_id.example.com_%2Frealms%2Fa`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the server, and no two servers share one.
- */
-export function serverOf(what: string, url: string): Server {
+/** The Server `url` is on, its origin, checked to be a `ServerUrl` (RFC 8252 §8.3) as `what`. */
+export function originServer(what: string, url: string): ServerId {
   assertServerUrl(what, url);
-  const parsed = new URL(url);
-  if (parsed.search !== "" || parsed.hash !== "") {
+  return ServerIdSchema.parse(new URL(url).origin);
+}
+
+/** The Server `issuer` names, path included, a path of `/` counting as none; throws naming `what` unless it is a `ServerUrl` with no query or fragment (RFC 8414 §2). */
+export function issuerServer(what: string, issuer: string): ServerId {
+  assertServerUrl(what, issuer);
+  const parsed = new URL(issuer);
+  if (issuer.includes("?") || issuer.includes("#")) {
     throw new Error(`${what} must have no query or fragment; its origin is ${parsed.origin}.`);
   }
-  const server = serverUrlOf(parsed);
-  return { url: server, folder: folderOf(parsed, server) };
+  return ServerIdSchema.parse(serverUrlOf(parsed));
+}
+
+/**
+ * The server of `grant`: its `issuer`, path included, when it has one, else the origin of its `server`, each checked as `what`'s.
+ * Its store folder is named from its origin, and an issuer's path, such as `https_id.example.com`, `http_127.0.0.1_8080` or `https_id.example.com_%2Frealms%2Fa`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the server, and no two servers share one.
+ */
+export function serverOf(
+  what: string,
+  grant: { readonly server: string; readonly issuer?: string | undefined },
+): Server {
+  const url =
+    grant.issuer === undefined
+      ? originServer(`${what}'s server`, grant.server)
+      : issuerServer(`${what}'s issuer`, grant.issuer);
+  return { url, folder: folderOf(new URL(url), url) };
 }
 
 /** A server picked for one call, with its Device Grant, where its store is, the name `serverName` gives it, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */

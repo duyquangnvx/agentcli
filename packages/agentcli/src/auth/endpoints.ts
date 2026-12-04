@@ -3,7 +3,7 @@ import { z } from "zod";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { isServerUrl, ServerUrl } from "../internal/server-url.ts";
 import type { ProviderCall } from "./grant.ts";
-import { assertServerUrl } from "./server.ts";
+import { assertServerUrl, issuerServer, originServer, type ServerId } from "./server.ts";
 
 /** An authorization server that publishes its endpoints (RFC 8414, or OpenID Connect Discovery), named by its issuer identifier: an `https://` URL, or `http://` on a loopback host, with no query or fragment. */
 export interface IssuerMetadata {
@@ -24,9 +24,10 @@ export interface Discovered extends RecordedEndpoints {
   readonly authorizationResponseIssParameterSupported: boolean;
 }
 
-/** Where a Grant's endpoints come from: written by hand, or discovered from an issuer at `login` and checked again before a refresh or revocation. */
+/** Where a Grant's endpoints come from: written by hand, its Server the token endpoint's origin, or discovered from `issuer`, its Server, at `login` and checked again before a refresh or revocation. */
 export interface EndpointSource<M extends RecordedEndpoints> {
-  readonly server: string;
+  readonly server: ServerId;
+  readonly issuer?: ServerId | undefined;
   onServer(recorded: RecordedEndpoints): boolean;
   atLogin(call: ProviderCall): Promise<M>;
   check(call: ProviderCall, recorded: RecordedEndpoints): Promise<void>;
@@ -62,16 +63,6 @@ export const recordedOf = ({
   tokenEndpoint,
   ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }),
 });
-
-/** Throws naming `what` unless `issuer` is a `ServerUrl` with no query or fragment (RFC 8414 §2). */
-export function assertIssuer(what: string, issuer: string): void {
-  assertServerUrl(what, issuer);
-  if (issuer.includes("?") || issuer.includes("#")) {
-    throw new Error(
-      `${what} must have no query or fragment; its origin is ${new URL(issuer).origin}.`,
-    );
-  }
-}
 
 const metadataUrls = (issuer: string): readonly [string, string] => {
   const { origin, pathname } = new URL(issuer);
@@ -149,7 +140,7 @@ export function handWritten<M extends RecordedEndpoints>(
     const url = metadata[field];
     if (url !== undefined) assertServerUrl(`${what}: metadata's ${field}`, url);
   }
-  const server = new URL(metadata.tokenEndpoint).origin;
+  const server = originServer(`${what}: metadata's tokenEndpoint`, metadata.tokenEndpoint);
   return {
     server,
     onServer: ({ tokenEndpoint }) =>
@@ -173,9 +164,10 @@ export function fromIssuer<M extends RecordedEndpoints>(
   issuer: string,
   pick: (discovered: Discovered) => Picked<M>,
 ): EndpointSource<M> {
-  assertIssuer(`${what}: metadata's issuer`, issuer);
+  const server = issuerServer(`${what}: metadata's issuer`, issuer);
   return {
-    server: issuer,
+    server,
+    issuer: server,
     onServer: () => true,
     atLogin: async (call) => {
       const discovery = await discover(call, issuer);

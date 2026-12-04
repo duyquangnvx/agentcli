@@ -3,7 +3,8 @@ import { z } from "zod";
 import { CliError, type CtxFetch } from "../index.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { agreeing } from "../internal/sentence.ts";
-import type { IssuedTokens, ProviderCall, TokenSet } from "./grant.ts";
+import type { RecordedEndpoints } from "./endpoints.ts";
+import type { IssuedTokens, ProviderCall, RefreshAnswer, TokenSet } from "./grant.ts";
 
 const OK = 200;
 const BEARER = "bearer";
@@ -109,9 +110,37 @@ export const tokensOf = <T>(call: ProviderCall, body: unknown, data: T): IssuedT
   };
 };
 
-/** RFC 7009 revocation of `set`'s refresh token, or its access token when it has none, with the client's own fields. */
-export const revocationAt =
-  <T>(endpoint: string, set: TokenSet<T>, client: Readonly<Record<string, string | undefined>>) =>
+const REFRESH_GRANT = "refresh_token";
+
+type Client = Readonly<Record<string, string | undefined>>;
+
+type CheckRecorded = (call: ProviderCall, recorded: RecordedEndpoints) => Promise<void>;
+
+/** A refresh (RFC 6749 §6) at the recorded token endpoint, once `check` passes: an error in `dead` is a refresh token the provider no longer takes, and any other is `unruled`'s. */
+export const refreshAt =
+  <T extends RecordedEndpoints>(
+    check: CheckRecorded,
+    client: Client,
+    dead: ReadonlySet<string>,
+    unruled: (call: ProviderCall, error: string) => CliError,
+  ) =>
+  async (call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>> => {
+    await check(call, set.data);
+    const answer = await read(
+      call,
+      await post(
+        call.fetch,
+        set.data.tokenEndpoint,
+        form({ grant_type: REFRESH_GRANT, refresh_token: set.refreshToken, ...client }),
+      ),
+    );
+    if (answer.ok) return { kind: "refreshed", tokens: tokensOf(call, answer.body, set.data) };
+    if (dead.has(answer.error)) return { kind: "invalid-grant" };
+    throw unruled(call, answer.error);
+  };
+
+const revocationAt =
+  <T>(endpoint: string, set: TokenSet<T>, client: Client) =>
   async (call: ProviderCall): Promise<void> => {
     const [token, hint] =
       set.refreshToken === undefined
@@ -128,4 +157,17 @@ export const revocationAt =
         `The revocation endpoint answered ${response.status}.`,
       );
     }
+  };
+
+/** A Grant's `revocation`: none for a sign-in that recorded no revocation endpoint, else one that runs `check` before it revokes there. */
+export const revocationWith =
+  <T extends RecordedEndpoints>(check: CheckRecorded, client: Client) =>
+  (set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined => {
+    const endpoint = set.data.revocationEndpoint;
+    if (endpoint === undefined) return undefined;
+    const revoke = revocationAt(endpoint, set, client);
+    return async (call) => {
+      await check(call, set.data);
+      await revoke(call);
+    };
   };

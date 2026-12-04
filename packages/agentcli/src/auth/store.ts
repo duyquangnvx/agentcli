@@ -28,6 +28,7 @@ import {
 } from "./files.ts";
 import { BEARER_TOKEN, type DeviceFlow, EpochMs, SCOPE, type TokenSet } from "./grant.ts";
 import { isLockAbsent, lockDamaged, repairLock, withLock } from "./lock.ts";
+import type { ServerId } from "./server.ts";
 
 const TOKENS_FILE = "tokens.json";
 const DEVICE_FILE = "device.json";
@@ -44,7 +45,7 @@ export interface RefreshTokens {
 export interface StoreAt<F, T> {
   readonly dir: string;
   readonly root: string;
-  readonly server: string;
+  readonly server: ServerId;
   readonly flowData: z.ZodType<F>;
   readonly tokenData: z.ZodType<T>;
   readonly refreshTokens: RefreshTokens;
