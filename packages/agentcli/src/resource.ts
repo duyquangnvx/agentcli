@@ -29,6 +29,7 @@ export const RESERVED_KEYS = [
   "log",
   "fetch",
   "openFile",
+  "saveFile",
   "signal",
   "fail",
   "commandLine",

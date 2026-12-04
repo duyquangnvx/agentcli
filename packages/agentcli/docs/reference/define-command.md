@@ -53,6 +53,7 @@ Piped, `acme greet Ada --loud` prints `{"greeting":"HELLO, ADA!"}` and exits 0. 
 - **`examples`**: optional, and recommended. Each is `{ description?, input }`, with `input` typed against the schema and the `input` of the Resources the command uses, such as `server`. `createCli` checks that every example renders to a Command Line that parses back to the same input, and that it names each field the command's effect requires, such as `--server` on a `write`. Help and `--schema` show each one as a call; a destructive command's examples are shown as `--dry-run` calls.
 - **`render(data)`**: text for a person on a terminal. Piped output is always JSON. `--fields` turns `render` off.
 - **`env`**, **`errors`**, **`uses`**: see [Environment](#environment), [Errors](#errors) and [defineResource](define-resource.md).
+- **`savesFiles: true`**: the command writes [Output Files](#output-files) with `ctx.saveFile`, and takes `--output-dir`.
 - **`requires`**: what the command asks of the Resources it uses, each made by a Resource's `requiring`, such as the OAuth scope its call needs; see [defineResource](define-resource.md#what-a-resource-declares).
 
 ### How flags parse
@@ -171,6 +172,41 @@ export const items = defineCommand({
 
 `acme items --limit 2` prints `[{"id":1},{"id":2}]`, and its last stderr line is `{"next":{"command":"acme items --limit 2 --cursor 2","cursor":"2"}}`. On the last page there is no `next` line. `--schema` marks the command with `list: { limit: 50 }`.
 
+## Output Files
+
+A command whose result is too large or too binary to print, such as an image or an export, declares `savesFiles: true` and hands the content to `ctx.saveFile(data, options?)`. It writes the content as a new Output File and returns an `OutputFile`, `{ path, size, type }`, to put in the data: `path` is absolute and native, `size` is in bytes, and `type` is a MIME type or `""`. Declare it in `output` with the exported schema `outputFile`.
+
+```ts
+import { defineCommand, outputFile } from "@duyquangnvx/agentcli";
+import { z } from "zod";
+
+export const chart = defineCommand({
+  description: "Draw a chart of the week's sales as an SVG file.",
+  input: z.object({ title: z.string().describe("The chart's title") }),
+  output: z.object({ chart: outputFile }),
+  savesFiles: true,
+  run: async ({ title }, ctx) => ({
+    chart: await ctx.saveFile(`<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`, {
+      type: "image/svg+xml",
+    }),
+  }),
+});
+```
+
+Piped, `acme chart --title Sales` prints `{"chart":{"path":"/home/ada/project/.acme/output/chart-20261204T153012Z-a1b2.svg","size":66,"type":"image/svg+xml"}}`.
+
+- **`data`**: a `Blob`, a `Uint8Array`, a `string` (written as UTF-8) or a `ReadableStream<Uint8Array>`, such as a `ctx.fetch` response's `body`, which goes to disk as it arrives.
+- **`options.type`**: the MIME type, by default the `Blob`'s `type`, else the one `extension` names in [`openFile`'s table](#the-ctx), else `""`.
+- **`options.extension`**: the file name's extension, with or without its dot, by default the one `type` names in that table, else none. It is letters and digits, with `.`, `+` or `-` between them; any other fails the call as `INTERNAL`.
+- **The folder**, the Output Folder, is the first of: `--output-dir <dir>`, which `savesFiles` adds to the command; `AGENTCLI_OUTPUT_DIR`, which every CLI on agentcli reads; and `.<bin>/output/` in the working folder, which holds a `.gitignore` of `*` so git leaves it out. A relative `--output-dir` or `AGENTCLI_OUTPUT_DIR` counts from the working folder. The first two write straight into the folder, with no `.<bin>/` and no `.gitignore`. Help and `--schema` list both. Folders the call makes are `0700`. See [ADR 0050](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0050-the-output-folder-is-in-the-working-folder.md).
+- **The name** is `<command path>-<UTC time>-<4 random characters>.<extension>`, such as `chart-20261204T153012Z-a1b2.svg`. The file is `0600`. It is written under a temporary name in the same folder and renamed once whole, so a caller never sees part of it.
+- **Before the work**, a Dry Run included, the call makes the folder and opens a new file in it once. A refusal there (`EPERM`, `EROFS`, `EACCES`), or a file where a folder should be, fails as `OUTPUT_NOT_WRITABLE` (exit 5), naming the folder, with a hint to set `AGENTCLI_OUTPUT_DIR` or pass `--output-dir`. Nothing falls back to the system's temporary folder, which an agent's sandbox may not let it read.
+- **A stream that fails**, or a call cancelled while `saveFile` writes, leaves no file behind, the temporary one included. The call fails with the stream's error, or ends as a cancelled call does.
+- **Saving changes nothing else**: a command that downloads a file stays a read, with no `plan`, `apply` or `--confirm`.
+- The CLI never removes an Output File, so a printed path stays valid for the next command; the Output Folder is safe to delete. Pick a bin name that differs from well-known tools such as `aws`, since a call from the home folder writes to `~/.<bin>/output/`.
+
+`ctx.saveFile` is on `ctx` only when the definition declares `savesFiles: true`; reaching it otherwise, past the type, fails the call as `INTERNAL`.
+
 ## Job Commands
 
 A Job Command waits on work that goes on outside the call, such as a deploy. It takes `--wait <seconds>`, an integer from 0 to 600 that defaults to 600. `--wait 0` checks once.
@@ -277,6 +313,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `clock` | `{ now(), sleep(ms, signal) }`. Use it instead of `Date.now` and `setTimeout`, so that tests can fake time. |
 | `fail(code, message, options)` | Returns the `CliError` to throw. See [Errors](#errors). |
 | `commandLine(command, input)` | The Command Line that calls another command of this CLI. See [Errors](#errors). |
+| `saveFile(data, options)` | Only in a command that declares `savesFiles: true`. Writes an Output File; see [Output Files](#output-files). |
 | `page(items, cursor)` | List Commands only. |
 | `again(data)` | Only in `apply` of a `write` command that is not a job. |
 | `resume(input)` | Only in `apply` of a write job. |

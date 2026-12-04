@@ -23,8 +23,8 @@ import {
 } from "./command.ts";
 import { type Compiled, type EnvValues, type Shape, type SwitchName, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
-import type { CallDeadline } from "./deadline.ts";
-import { readEnv } from "./env.ts";
+import { type CallDeadline, Cancelled } from "./deadline.ts";
+import { type ReadEnv, readEnv } from "./env.ts";
 import {
   BUG_HINT,
   CliError,
@@ -38,17 +38,19 @@ import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
 import { type Clock, poll } from "./job.ts";
+import {
+  OUTPUT_DIR,
+  OutputDirEnv,
+  OUTPUT_DIR_ENV,
+  outputFolder,
+  type SaveFileContext,
+  saverOf,
+  undeclaredSaver,
+} from "./output-file.ts";
 import type { DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
-import {
-  activeEnv,
-  activeResources,
-  beforeSignal,
-  Cancelled,
-  inScope,
-  type Scope,
-} from "./scope.ts";
+import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
 
 /** What surrounds one call: the process under `main`, the options under `cli.run`. */
 export interface CallHost {
@@ -69,6 +71,7 @@ export interface CallHost {
   readonly waitClock: Clock;
   readonly failedBeforeCall?: CliError | undefined;
   readonly surroundings: CallSurroundings;
+  readonly cwd: string;
 }
 
 /** An answer to the words, with the text a person sees on a TTY in place of the JSON. */
@@ -192,6 +195,39 @@ function listInput(input: z.output<z.ZodObject>): z.output<z.ZodObject> & ListIn
   return { ...input, limit, ...(cursor === undefined ? {} : { cursor }) };
 }
 
+const outputDirOf = (
+  values: Readonly<Record<string, unknown>>,
+): { readonly [OUTPUT_DIR]?: string } => {
+  const dir = values[OUTPUT_DIR];
+  return typeof dir === "string" ? { [OUTPUT_DIR]: dir } : {};
+};
+
+async function saverFor(
+  command: Compiled,
+  flag: string | undefined,
+  env: ReadEnv,
+  label: string,
+  runtime: Runtime,
+): Promise<SaveFileContext["saveFile"]> {
+  if (!command.savesFiles) return undeclaredSaver(label);
+  const fromEnv = env.values.get(OutputDirEnv)?.[OUTPUT_DIR_ENV];
+  const folder = await beforeSignal(
+    outputFolder({
+      flag,
+      env: typeof fromEnv === "string" ? fromEnv : undefined,
+      cwd: runtime.cwd,
+      bin: runtime.cli.name,
+    }),
+    runtime.signal,
+  );
+  return saverOf({
+    folder,
+    commandPath: command.path,
+    clock: runtime.clock,
+    signal: runtime.signal,
+  });
+}
+
 /** A call with its input and environment read, which each runner finishes. */
 interface Call {
   readonly command: Compiled;
@@ -202,7 +238,7 @@ interface Call {
   /** The input as the caller gave it, before the schema transformed it. */
   readonly given: Readonly<Record<string, unknown>>;
   readonly input: z.output<z.ZodObject>;
-  readonly ctx: Context<ErrorCodes, EnvValues>;
+  readonly ctx: Context<ErrorCodes, EnvValues> & SaveFileContext;
   readonly paths: readonly string[] | undefined;
   readonly switches: Parsed["switches"];
   readonly scope: Scope;
@@ -333,7 +369,8 @@ async function runWriteJob(call: Call, shape: ShapeOf<"writeJob">): Promise<Outc
       resourceKeys(status).has(key),
     ),
   );
-  const given = { ...carriedFlags, ...without(resumed.input, WAIT) };
+  const outputDir = status.savesFiles ? outputDirOf(call.given) : {};
+  const given = { ...carriedFlags, ...outputDir, ...without(resumed.input, WAIT) };
   const line = lineOf(handBack(status, given, { kind: "resume", by: label }, call.carried));
   call.runtime.started({ kind: "line", line });
   return follow(call, {
@@ -416,7 +453,8 @@ async function invoke(
     inputOf(command, parsed, label, runtime.readStdin),
     runtime.signal,
   );
-  const { own: input, resources: resourceInput } = splitResourceInput(command, parsedInput);
+  const { own, resources: resourceInput } = splitResourceInput(command, parsedInput);
+  const input = without(own, OUTPUT_DIR);
   const carried: Carried = {
     cliName: runtime.cli.name,
     fields: paths?.join(","),
@@ -428,6 +466,7 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
     runtime.signal,
   );
+  const saveFile = await saverFor(command, outputDirOf(own)[OUTPUT_DIR], env, label, runtime);
   const fail: Context<ErrorCodes, EnvValues>["fail"] = (code, message, options) =>
     new CliError(code, message, options);
   const commandLine = (definition: Command, called: Readonly<Record<string, unknown>>): string => {
@@ -456,8 +495,9 @@ async function invoke(
     {
       resources,
       replaced: runtime.replaced,
-      env: env.values,
+      env: new Map([...env.values].filter(([schema]) => schema !== OutputDirEnv)),
       envFrom: env.from,
+      saveFile,
       input: resourceInput,
       effect: command.effect,
       surroundings: runtime.surroundings,

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 export const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
+export const FILE_MODE = 0o600;
 const TRANSIENT_DEADLINE_MS = 5000;
 const FIRST_BACKOFF_MS = 1;
 const MAX_BACKOFF_MS = 50;
@@ -65,8 +65,16 @@ export const removeFile = (path: string): Promise<void> =>
 export const moveFile = (from: string, to: string): Promise<void> =>
   retryTransient([from, to], () => rename(from, to));
 
-/** A new file in `dir` holding `text` at mode 0600, under a name no other write uses. */
-const writeTemporary = async (dir: string, name: string, text: string): Promise<string> => {
+/** What a file is written from: text, bytes, or chunks as a stream yields them. */
+export type FileContent = string | Uint8Array | AsyncIterable<Uint8Array>;
+
+/** A new file in `dir` holding `content` at mode 0600, under a name no other write uses; removed again when the write fails or `signal` aborts it. */
+const writeTemporary = async (
+  dir: string,
+  name: string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<{ readonly path: string; readonly size: number }> => {
   for (;;) {
     const path = join(dir, `.${name}.${randomUUID()}.tmp`);
     let file: Awaited<ReturnType<typeof open>>;
@@ -76,32 +84,41 @@ const writeTemporary = async (dir: string, name: string, text: string): Promise<
       if (errnoOf(error) === "EEXIST") continue;
       throw error;
     }
+    let size: number;
     try {
       await file.chmod(FILE_MODE);
-      await file.writeFile(text);
+      await file.writeFile(content, signal ? { signal } : {});
+      ({ size } = await file.stat());
     } catch (error) {
       await file.close();
       await removeFile(path);
       throw error;
     }
     await file.close();
-    return path;
+    return { path, size };
   }
 };
 
-export const replaceWith = async (dir: string, name: string, text: string): Promise<void> => {
-  const temporary = await writeTemporary(dir, name, text);
+/** Makes `name` hold `content`, replacing what is there all at once; returns the bytes written. */
+export const replaceWith = async (
+  dir: string,
+  name: string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<number> => {
+  const temporary = await writeTemporary(dir, name, content, signal);
   try {
-    await moveFile(temporary, join(dir, name));
+    await moveFile(temporary.path, join(dir, name));
   } catch (error) {
-    await removeFile(temporary);
+    await removeFile(temporary.path);
     throw error;
   }
+  return temporary.size;
 };
 
 /** Makes `name` hold `text` only if nothing is there, all at once, so it is never seen empty; false when something is. */
 export const publish = async (dir: string, name: string, text: string): Promise<boolean> => {
-  const temporary = await writeTemporary(dir, name, text);
+  const { path: temporary } = await writeTemporary(dir, name, text);
   try {
     await link(temporary, join(dir, name));
     return true;
