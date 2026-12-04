@@ -14,7 +14,7 @@ export const DEFAULT_MODEL = "claude-opus-5-5";
 // Skill descriptions reach the model only through the Skill tool, so both modes get it and differ only in the Skill installed.
 const AGENT_TOOLS = "Bash,Read,Skill";
 const KILL_GRACE_MS = 500;
-const TREE_READ_MS = 250;
+const TREE_READ_MS = 900;
 const VERSION_TIMEOUT_MS = 10_000;
 // By absolute path, so a run's PATH or the caller's cannot swap it.
 const PS = "/bin/ps";
