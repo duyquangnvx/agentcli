@@ -50,7 +50,7 @@
     "reason": "Platform: cmd parses `&` in an argument Node passes unquoted, and an authorization URL always holds several."
   },
   {
-    "file": "packages/agentcli/src/auth/rfc8628.ts",
+    "file": "packages/agentcli/src/auth/device-grant.ts",
     "comment": "GitHub answers a refresh token already rotated away with `incorrect_client_credentials`, not `invalid_grant` (measured 2026-11-22).",
     "reason": "Vendor: GitHub answers a rotated refresh token this way, as measured."
   },

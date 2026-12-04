@@ -19,8 +19,8 @@ export type {
 } from "./grant.ts";
 export type { Auth, OAuth, OAuthOptions, TokenVariables } from "./oauth.ts";
 export { oauth } from "./oauth.ts";
-export type { OAuthMetadata, Rfc8628Options } from "./rfc8628.ts";
-export { rfc8628 } from "./rfc8628.ts";
-export type { Rfc8252Metadata, Rfc8252Options } from "./rfc8252.ts";
-export { rfc8252 } from "./rfc8252.ts";
+export type { DeviceMetadata, DeviceGrantOptions } from "./device-grant.ts";
+export { deviceGrant } from "./device-grant.ts";
+export type { LoopbackMetadata, LoopbackGrantOptions } from "./loopback-grant.ts";
+export { loopbackGrant } from "./loopback-grant.ts";
 export type { StoreEnv } from "./store-dir.ts";

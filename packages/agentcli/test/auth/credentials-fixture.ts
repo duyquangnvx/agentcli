@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { type Account, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type Account, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { credentialStore } from "../../src/auth/os-credentials.ts";
 import { type Cli, createCli, defineCommand, replace } from "../../src/index.ts";
 import { authDir, fakeClock, PROD, scratch, TOKEN_ENV } from "./fixture.ts";
@@ -11,7 +11,7 @@ import { memoryCredentials } from "./memory-credentials.ts";
 import { API_URL, accessTokenOf, fakeProvider, type ProviderOptions } from "./provider.ts";
 
 const grant = () =>
-  rfc8628({
+  deviceGrant({
     clientId: "acme-cli",
     metadata: {
       tokenEndpoint: `${PROD}/token`,

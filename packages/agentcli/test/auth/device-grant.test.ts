@@ -1,4 +1,4 @@
-import { rfc8628 } from "@duyquangnvx/agentcli/auth";
+import { deviceGrant } from "@duyquangnvx/agentcli/auth";
 import { describe, expect, it } from "vitest";
 
 import { callAnswering } from "./answering-call.ts";
@@ -9,7 +9,7 @@ const metadata = {
   revocationEndpoint: "https://id.example.com/revoke",
 };
 
-const grant = rfc8628({
+const grant = deviceGrant({
   clientId: "device",
   scope: "repo",
   metadata,
@@ -17,7 +17,7 @@ const grant = rfc8628({
 });
 const flowData = { deviceCode: "dc", tokenEndpoint: metadata.tokenEndpoint };
 
-describe("rfc8628 deviceAuthorizationParameters", () => {
+describe("deviceGrant deviceAuthorizationParameters", () => {
   it("are sent with the device authorization request", async () => {
     const { call, sent } = callAnswering(200, {
       device_code: "dc",
@@ -93,17 +93,21 @@ describe("rfc8628 deviceAuthorizationParameters", () => {
 
   it("throws when they name client_id, which the grant sends itself", () => {
     expect(() =>
-      rfc8628({ clientId: "device", metadata, deviceAuthorizationParameters: { client_id: "x" } }),
+      deviceGrant({
+        clientId: "device",
+        metadata,
+        deviceAuthorizationParameters: { client_id: "x" },
+      }),
     ).toThrow(
-      "rfc8628: deviceAuthorizationParameters names client_id, which the grant sends itself; remove it.",
+      "deviceGrant: deviceAuthorizationParameters names client_id, which the grant sends itself; remove it.",
     );
   });
 
   it("throws when they name scope, even with no scope set", () => {
     expect(() =>
-      rfc8628({ clientId: "device", metadata, deviceAuthorizationParameters: { scope: "x" } }),
+      deviceGrant({ clientId: "device", metadata, deviceAuthorizationParameters: { scope: "x" } }),
     ).toThrow(
-      "rfc8628: deviceAuthorizationParameters names scope, which the grant sends itself; remove it.",
+      "deviceGrant: deviceAuthorizationParameters names scope, which the grant sends itself; remove it.",
     );
   });
 });

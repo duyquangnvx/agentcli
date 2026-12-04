@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { type Account, oauth, rfc8252 } from "../../src/auth/index.ts";
+import { type Account, oauth, loopbackGrant } from "../../src/auth/index.ts";
 import { type Cli, createCli } from "../../src/index.ts";
 import { inProcessLoopback } from "../../src/testkit/in-process-loopback.ts";
 import {
@@ -21,7 +21,7 @@ export const LOGIN = ["auth", "login"];
 const LOOPBACK_SERVER_FOLDER = "https_id.example.com";
 
 const grant = () =>
-  rfc8252({
+  loopbackGrant({
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     scope: "openid youtube",

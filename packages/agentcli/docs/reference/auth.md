@@ -9,17 +9,17 @@ related: [define-command, define-resource, contract]
 
 # auth
 
-`oauth(options)` from `@duyquangnvx/agentcli/auth` returns three commands, `login`, `logout` and `status`, plus a Resource, `auth`, for an API that signs in with OAuth. How `login` signs in is the Grant's: `rfc8628(...)` is the Device Grant for the OAuth 2.0 device flow (RFC 8628), and [`rfc8252(...)`](#rfc8252options) the Loopback Grant for a browser redirect to `127.0.0.1` (RFC 8252), for a provider that grants the scopes a CLI needs only that way, as Google does for most of YouTube, Gmail and Drive. A provider whose device flow speaks another wire format gets a [Device Grant of its own](#writing-a-device-grant). An agent runs `login` and shows the Operator a code. The Operator approves it in a browser. After that, every command that uses `auth` sends a token that is kept fresh automatically. No client secret is involved. This page assumes the [setup](../index.md#install).
+`oauth(options)` from `@duyquangnvx/agentcli/auth` returns three commands, `login`, `logout` and `status`, plus a Resource, `auth`, for an API that signs in with OAuth. How `login` signs in is the Grant's: `deviceGrant(...)` is the Device Grant for the OAuth 2.0 device flow (RFC 8628), and [`loopbackGrant(...)`](#loopbackgrantoptions) the Loopback Grant for a browser redirect to `127.0.0.1` (RFC 8252), for a provider that grants the scopes a CLI needs only that way, as Google does for most of YouTube, Gmail and Drive. A provider whose device flow speaks another wire format gets a [Device Grant of its own](#writing-a-device-grant). An agent runs `login` and shows the Operator a code. The Operator approves it in a browser. After that, every command that uses `auth` sends a token that is kept fresh automatically. No client secret is involved. This page assumes the [setup](../index.md#install).
 
 ```ts
 // github.ts
-import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
+import { oauth, deviceGrant } from "@duyquangnvx/agentcli/auth";
 import { z } from "zod";
 
 export const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: "<YOUR_OAUTH_CLIENT_ID>",
       metadata: {
         deviceAuthorizationEndpoint: "https://github.com/login/device/code",
@@ -81,16 +81,16 @@ Before signing in, `gh-agent whoami` fails as `AUTH_REQUIRED` (exit 5), and its 
 - **`tokenStore`**: optional, [where refresh tokens are kept](#where-refresh-tokens-are-kept): `"credential-store"`, the OS credential store, by default, or `"file"`, the config folder.
 - **`scopeHint`**: optional, `(missing: string[]) => string`, the hint of [`SCOPE_NOT_GRANTED`](#the-scope-a-command-needs) from the scope-tokens the sign-in lacks, for a CLI whose `login` asks for a scope something else picks, such as a variable.
 
-## `rfc8628(options)`
+## `deviceGrant(options)`
 
 The Device Grant for the OAuth 2.0 device flow (RFC 8628), with refresh (RFC 6749), Bearer tokens (RFC 6750), revocation (RFC 7009) when there is a `revocationEndpoint`, and GitHub's departures from them. Its server is the token endpoint's origin.
 
 - **`clientId`**: the OAuth client ID of your app at the provider. It is public by design in the device flow. The app must have the device flow enabled.
-- **`metadata`**: the server's endpoints, named as in RFC 8414. `deviceAuthorizationEndpoint` and `tokenEndpoint` are required. `revocationEndpoint` is optional, and a sign-in made without one is only cleared by `logout`. Each endpoint must be an `https://` URL, or `http://` on `127.0.0.1`, `[::1]` or `localhost` as the URL parser normalizes the host (so `127.1` counts), with no user name or password; otherwise `rfc8628()` throws, and the call fails as `INTERNAL`, naming the field and the origin. A sign-in records the token and revocation endpoints its device flow started with, and its tokens are refreshed and revoked only there, whatever `metadata` gives later: removing `revocationEndpoint` does not stop `logout` from revoking a sign-in that recorded one, and adding one does not make `logout` revoke a sign-in that recorded none. A stored sign-in or pending flow whose token endpoint is not on the server's origin is a damaged store (`TOKEN_STORE_UNREADABLE`), which `logout` clears without revoking. When a variable holds a free URL, check it in `env` so a bad value fails `ENV_INVALID` instead.
+- **`metadata`**: the server's endpoints, named as in RFC 8414. `deviceAuthorizationEndpoint` and `tokenEndpoint` are required. `revocationEndpoint` is optional, and a sign-in made without one is only cleared by `logout`. Each endpoint must be an `https://` URL, or `http://` on `127.0.0.1`, `[::1]` or `localhost` as the URL parser normalizes the host (so `127.1` counts), with no user name or password; otherwise `deviceGrant()` throws, and the call fails as `INTERNAL`, naming the field and the origin. A sign-in records the token and revocation endpoints its device flow started with, and its tokens are refreshed and revoked only there, whatever `metadata` gives later: removing `revocationEndpoint` does not stop `logout` from revoking a sign-in that recorded one, and adding one does not make `logout` revoke a sign-in that recorded none. A stored sign-in or pending flow whose token endpoint is not on the server's origin is a damaged store (`TOKEN_STORE_UNREADABLE`), which `logout` clears without revoking. When a variable holds a free URL, check it in `env` so a bad value fails `ENV_INVALID` instead.
 - **`scope`**: optional, sent as is.
 - **`deviceAuthorizationParameters`**: optional, added to the body of the device authorization request only, not to the token, refresh or revocation requests, such as a device name a provider shows on the sign-in. Naming one the grant sends itself (`client_id`, `scope`) throws, even when `scope` is unset.
 
-## `rfc8252(options)`
+## `loopbackGrant(options)`
 
 The Loopback Grant for an installed app's Authorization Code grant (RFC 6749) with PKCE `S256` (RFC 7636) on a redirect to `http://127.0.0.1:<port>` (RFC 8252 §7.3), with refresh, Bearer tokens and revocation when there is a `revocationEndpoint`. Its server is the token endpoint's origin.
 
@@ -98,7 +98,7 @@ The Loopback Grant for an installed app's Authorization Code grant (RFC 6749) wi
 export const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8252({
+    loopbackGrant({
       clientId: "<YOUR_DESKTOP_CLIENT_ID>",
       clientSecret: "<ITS_CLIENT_SECRET>",
       scope: "https://www.googleapis.com/auth/youtube.force-ssl",
@@ -115,7 +115,7 @@ export const { login, logout, status, auth } = oauth({
 
 - **`clientId`**: the OAuth client ID of your app, registered as an installed or desktop app.
 - **`clientSecret`**: optional, the secret such a client is issued. Shipped inside the CLI, it is not confidential (RFC 8252 §8.5), and it goes in the body of each token request as `client_secret_post`.
-- **`metadata`**: `authorizationEndpoint` and `tokenEndpoint` are required, `revocationEndpoint` optional, each checked as for `rfc8628`. A sign-in records the token and revocation endpoints, as with `rfc8628`.
+- **`metadata`**: `authorizationEndpoint` and `tokenEndpoint` are required, `revocationEndpoint` optional, each checked as for `deviceGrant`. A sign-in records the token and revocation endpoints, as with `deviceGrant`.
 - **`scope`**: optional, sent as is.
 - **`authorizationParameters`**: optional, added to the authorization URL, such as Google's `access_type` and `prompt`. Naming one the grant sends itself (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`) throws.
 
@@ -133,7 +133,7 @@ export const { login, logout, status, auth } = oauth({
     ACME_SERVER: z.enum(["prod", "staging"]).default("prod").describe("The server to call"),
   }),
   grant: ({ ACME_SERVER }) =>
-    rfc8628({
+    deviceGrant({
       clientId: "<YOUR_OAUTH_CLIENT_ID>",
       metadata: {
         deviceAuthorizationEndpoint: `${SERVERS[ACME_SERVER]}/device`,
@@ -187,7 +187,7 @@ const Channels = z.object({ items: z.array(z.object({ id: z.string(), snippet: z
 export const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: "<YOUR_OAUTH_CLIENT_ID>",
       metadata: {
         deviceAuthorizationEndpoint: "https://oauth2.googleapis.com/device/code",
@@ -274,7 +274,7 @@ A token from `tokenEnv`, and a sign-in whose provider sent no scope, which RFC 6
 ## `status` and `logout`
 
 - **`status`** reads the store without calling the provider. It prints `{"signedIn":false,"server":"<origin>","expiredAt"?:"..."}`, `{"signedIn":true,"server":"<origin>","source":"store","expiresAt"?:"...","scope"?:"..."}`, or `{"signedIn":true,"server":"<origin>","source":"env","variable":"<Token Variable>"}`, where `server` is the origin of the server of the Device Grant the environment picks, and `serverName`, beside it, its [name](#several-servers) when the CLI gives one. `scope` is what the provider said it granted the stored sign-in (RFC 6749 §3.3), as it sent it: space-delimited per the RFC, though a provider such as GitHub joins scopes with commas. It is absent when the provider sent none or an empty one, and with `source: "env"`, whose token the CLI knows nothing about. A stored sign-in counts as signed in while its access token has not expired or it holds a refresh token. One whose access token expired with no refresh token prints `signedIn: false` with `expiredAt`, when it expired, so an agent tells a sign-in that expired from none; `status` leaves it stored for the next `login` to replace.
-- **`logout`** is a `write` command. When the Device Grant can revoke the stored sign-in (with `rfc8628`, when it recorded a `revocationEndpoint`), it asks the provider to revoke it: `rfc8628` revokes the refresh token, or else the access token. Then it clears the stored sign-in and any pending flow. It prints `{"revoked":boolean,"cleared":boolean}`. A failed revocation is logged, and the call still signs out. `logout --dry-run` prints `{"revoke":boolean,"clear":boolean}`. It is also the fix that the hint of `TOKEN_STORE_UNREADABLE` names.
+- **`logout`** is a `write` command. When the Device Grant can revoke the stored sign-in (with `deviceGrant`, when it recorded a `revocationEndpoint`), it asks the provider to revoke it: `deviceGrant` revokes the refresh token, or else the access token. Then it clears the stored sign-in and any pending flow. It prints `{"revoked":boolean,"cleared":boolean}`. A failed revocation is logged, and the call still signs out. `logout --dry-run` prints `{"revoke":boolean,"clear":boolean}`. It is also the fix that the hint of `TOKEN_STORE_UNREADABLE` names.
 
 With [`identify`](#several-accounts), `status` prints `{"signedIn":boolean,"server":"<origin>","source":"store","accounts":[{"key":"...","label":"...","expiresAt"?:"...","scope"?:"...","expired"?:true}]}`, every Account with a stored sign-in, sorted by key, each with the `scope` it was granted, `expired: true` on one whose access token expired with no refresh token, and `signedIn` true while any Account is signed in, or `{"signedIn":true,"server":"<origin>","source":"env","variable":"<Token Variable>"}` with a Token Variable set. `logout` must name the Account it signs out with `--account`, by its key or its label, and fails `ACCOUNT_REQUIRED` without it, listing the Accounts signed in; its help prints `--account` as required, and its `--schema` lists it under the input's `required`. A value that names several Accounts fails `ACCOUNT_AMBIGUOUS`. A value that names none is taken as a key, as is any value when a damaged sign-in keeps the Accounts from being read, so `logout --account <key>` clears a damaged Account, and signing out an Account already gone prints `cleared: false`. It revokes and clears only that Account's sign-in, leaving the others and any pending flow; its dry run adds `account` to what it prints. A new `login` replaces a pending flow.
 
@@ -421,7 +421,7 @@ agentcli turns `expiresIn` into times with its clock, keeps the old refresh toke
 
 ## Writing a Loopback Grant
 
-A provider whose browser sign-in departs from `rfc8252` on the wire gets a `LoopbackGrant` of its own. agentcli runs the listener, makes `state` and the PKCE verifier and challenge, and checks the redirect; the Loopback Grant only speaks to the provider:
+A provider whose browser sign-in departs from `loopbackGrant` on the wire gets a `LoopbackGrant` of its own. agentcli runs the listener, makes `state` and the PKCE verifier and challenge, and checks the redirect; the Loopback Grant only speaks to the provider:
 
 - **`kind`**: `"loopback"`.
 - **`server`** and **`tokenData`**: as for a Device Grant. A Loopback Grant keeps no data in a pending flow.

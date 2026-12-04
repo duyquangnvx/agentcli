@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { oauth, rfc8252 } from "../../src/auth/index.ts";
+import { oauth, loopbackGrant } from "../../src/auth/index.ts";
 import { createCli } from "../../src/index.ts";
 
 const { login, logout, status } = oauth({
@@ -8,7 +8,7 @@ const { login, logout, status } = oauth({
     ACME_PROVIDER: z.string().describe("The fake provider's origin, on 127.0.0.1"),
   }),
   grant: (env) =>
-    rfc8252({
+    loopbackGrant({
       clientId: "acme-desktop",
       metadata: {
         authorizationEndpoint: `${env.ACME_PROVIDER}/authorize`,

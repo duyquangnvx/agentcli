@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type Cli, createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { type Account, oauth, rfc8252 } from "@duyquangnvx/agentcli/auth";
+import { type Account, oauth, loopbackGrant } from "@duyquangnvx/agentcli/auth";
 import { signIn } from "@duyquangnvx/agentcli/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 const grant = () =>
-  rfc8252({
+  loopbackGrant({
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     scope: "openid youtube",

@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 import { tempDir } from "../../../../scripts/temp-dir.ts";
-import { type Auth, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type Auth, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/lock.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
@@ -129,9 +129,9 @@ const endpointsAt = (origin: string) => ({
   revocationEndpoint: `${origin}/revoke`,
 });
 
-const prodGrant = rfc8628({ clientId: "acme-cli", metadata: endpointsAt(PROD) });
+const prodGrant = deviceGrant({ clientId: "acme-cli", metadata: endpointsAt(PROD) });
 
-/** Where the store in `dir` is for a server at `PROD` that signs in with `rfc8628`. */
+/** Where the store in `dir` is for a server at `PROD` that signs in with `deviceGrant`. */
 export const prodStoreAt = (dir: string) => ({
   dir,
   root: dirname(dir),
@@ -150,7 +150,11 @@ const { login, logout, status, auth } = oauth({
     [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
   }),
   grant: (env) =>
-    rfc8628({ clientId: "acme-cli", scope: "read write", metadata: endpointsAt(env[SERVER_ENV]) }),
+    deviceGrant({
+      clientId: "acme-cli",
+      scope: "read write",
+      metadata: endpointsAt(env[SERVER_ENV]),
+    }),
   tokenEnv: TOKEN_ENV,
   tokenStore: "file",
 });

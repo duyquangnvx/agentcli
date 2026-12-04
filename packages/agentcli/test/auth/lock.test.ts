@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, test } from "vitest";
 
+import type { RecordedEndpoints } from "../../src/auth/device-grant.ts";
 import type { TokenSet } from "../../src/auth/grant.ts";
 import {
   LOCK_POLL_MS,
@@ -26,7 +27,6 @@ import {
   type LockStep,
   withLock,
 } from "../../src/auth/lock.ts";
-import type { Rfc8628Endpoints } from "../../src/auth/rfc8628.ts";
 import { openStore } from "../../src/auth/store.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
@@ -112,7 +112,7 @@ const storeIn = (dir: string) =>
     { clock: fakeClock().clock, signal: never, log: () => undefined },
   );
 
-const writeTokens = async (dir: string, set: TokenSet<Rfc8628Endpoints>): Promise<void> => {
+const writeTokens = async (dir: string, set: TokenSet<RecordedEndpoints>): Promise<void> => {
   await storeIn(dir).locked((writer) => writer.writeTokens(set));
 };
 
