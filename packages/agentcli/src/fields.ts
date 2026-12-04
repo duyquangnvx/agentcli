@@ -1,4 +1,5 @@
 import { frameworkError } from "./errors.ts";
+import { isRecord } from "./internal/guards.ts";
 import { printable } from "./output.ts";
 import { dereferenced, isSchema, type JsonSchema, type RefScope, refScope } from "./schema.ts";
 
@@ -99,9 +100,6 @@ function checkPath(selectable: Selectable, path: string, label: string): void {
     at = next;
   }
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
 
 function pick(value: unknown, paths: readonly (readonly string[])[]): unknown {
   const data = printable(value);

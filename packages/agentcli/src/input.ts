@@ -7,6 +7,7 @@ import type { z } from "zod";
 import type { Parsed } from "./command-line.ts";
 import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
+import { errnoOf, isRecord } from "./internal/guards.ts";
 import { parseJson } from "./internal/json.ts";
 import { asWritten, NotANumber } from "./number-word.ts";
 import type { Kind } from "./schema.ts";
@@ -20,11 +21,6 @@ export interface InputSources {
   readonly readStdin: ReadStdin;
   readonly cwd: string;
 }
-
-const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
 
 async function fileText(path: string, cwd: string): Promise<string> {
   try {
@@ -51,9 +47,6 @@ async function textOf(spec: string, { readStdin, cwd }: InputSources): Promise<s
   }
   return spec.startsWith("@") ? fileText(spec.slice(1), cwd) : spec;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The fields `--input` names: inline JSON, `@file` or `-` for stdin. */
 async function readInput(spec: string, from: InputSources): Promise<Record<string, unknown>> {

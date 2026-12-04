@@ -42,12 +42,6 @@ export function cliTooOld(
   );
 }
 
-/** The `code` Node and undici set on a system error, such as `ENOENT`. */
-export const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-
 /** How a caller gets back to a job a write job's `apply` started: the call that checks on it, or, when that call cannot be rendered, the status command and its input. */
 export type WayBack =
   | { readonly kind: "line"; readonly line: string }

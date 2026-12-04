@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 
 const VERSION_DEADLINE_MS = 30_000;
@@ -76,7 +77,7 @@ export function checkInstall(installed: string): void {
     timeout: VERSION_DEADLINE_MS,
     windowsHide: true,
   });
-  if (result.error !== undefined && "code" in result.error && result.error.code === "ETIMEDOUT") {
+  if (errnoOf(result.error) === "ETIMEDOUT") {
     throw new Error(`${call} did not exit within ${VERSION_DEADLINE_MS} ms; killed.`);
   }
   if (result.error !== undefined) {

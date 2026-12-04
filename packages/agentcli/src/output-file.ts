@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import { Cancelled, signalOf } from "./deadline.ts";
-import { errnoOf, frameworkError } from "./errors.ts";
+import { frameworkError } from "./errors.ts";
 import { extensionOf, typeOfExtension } from "./files.ts";
 import {
   DIR_MODE,
@@ -14,6 +14,7 @@ import {
   placeNew,
   removeFile,
 } from "./internal/atomic-file.ts";
+import { errnoOf } from "./internal/guards.ts";
 import { OUTPUT_DIR_ENV, OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
 import type { Clock } from "./job.ts";
 

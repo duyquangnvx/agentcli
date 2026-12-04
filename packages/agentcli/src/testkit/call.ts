@@ -9,6 +9,7 @@ import { Readable, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { errnoOf } from "../internal/guards.ts";
 import { READY_SOCKET_VARIABLE } from "../internal/ready.ts";
 import { withCleanup } from "./cleanup.ts";
 import { DEFAULT_LIMITS } from "./limits.ts";
@@ -376,7 +377,11 @@ async function isExecutableFile(path: string): Promise<boolean> {
     await access(path, fsConstants.X_OK);
     return (await stat(path)).isFile();
   } catch (error) {
-    if (codeOf(error) === "ENOENT" || codeOf(error) === "EACCES" || codeOf(error) === "ENOTDIR") {
+    if (
+      errnoOf(error) === "ENOENT" ||
+      errnoOf(error) === "EACCES" ||
+      errnoOf(error) === "ENOTDIR"
+    ) {
       return false;
     }
     throw error;
@@ -406,9 +411,6 @@ async function until(done: Probe, ms: number): Promise<boolean> {
 const signalNumber = (signal: NodeJS.Signals | null): number =>
   signal === null ? 0 : constants.signals[signal];
 
-const codeOf = (error: unknown): unknown =>
-  error instanceof Error && "code" in error ? error.code : undefined;
-
 const signalGroup = (group: number, signal: NodeJS.Signals): boolean =>
   signalProcess(-group, signal);
 
@@ -417,7 +419,7 @@ function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
     process.kill(pid, signal);
     return true;
   } catch (error) {
-    if (codeOf(error) !== "ESRCH") throw error;
+    if (errnoOf(error) !== "ESRCH") throw error;
     return false;
   }
 }
@@ -429,8 +431,8 @@ async function groupAlive(group: number, budgetMs: number): Promise<boolean> {
   try {
     process.kill(-group, 0);
   } catch (error) {
-    if (codeOf(error) === "ESRCH") return false;
-    if (codeOf(error) !== "EPERM") throw error;
+    if (errnoOf(error) === "ESRCH") return false;
+    if (errnoOf(error) !== "EPERM") throw error;
   }
   let stdout: string;
   try {

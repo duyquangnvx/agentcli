@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
-import { errnoOf, moveFile, publish, removeFile } from "../internal/atomic-file.ts";
+import { moveFile, publish, removeFile } from "../internal/atomic-file.ts";
+import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
   type DirFailures,

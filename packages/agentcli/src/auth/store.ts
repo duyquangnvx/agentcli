@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { CliError, Clock } from "../index.ts";
-import { errnoOf, FileBusy, replaceWith } from "../internal/atomic-file.ts";
+import { FileBusy, replaceWith } from "../internal/atomic-file.ts";
+import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import { type Account, AccountSchema, accountFolder, mayBeAccountFolder } from "./account.ts";

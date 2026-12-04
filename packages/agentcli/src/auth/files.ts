@@ -6,12 +6,12 @@ import { dirname, join, relative, sep } from "node:path";
 import type { CliError } from "../index.ts";
 import {
   DIR_MODE,
-  errnoOf,
   FileBusy,
   moveFile,
   NOTHING_THERE,
   retryTransient,
 } from "../internal/atomic-file.ts";
+import { errnoOf } from "../internal/guards.ts";
 
 const lstatEntry = (path: string): Promise<BigIntStats> =>
   retryTransient([path], () => lstat(path, { bigint: true }));

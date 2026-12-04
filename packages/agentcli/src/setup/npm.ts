@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { CliError, defineResource, type Resource } from "../index.ts";
+import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { messageOf } from "../internal/message.ts";
 import { SEMVER } from "../internal/version.ts";
@@ -77,7 +78,7 @@ const signalTree = (
   try {
     process.kill(-pid, signal);
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    if (errnoOf(error) !== "ESRCH") throw error;
   }
 };
 

@@ -17,6 +17,7 @@ import { isCommand } from "./command.ts";
 import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
 import { EXPORT, exportShape, listShape, OUTPUT_DIR_HINT, strayOutputDir } from "./export.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import { isRecord } from "./internal/guards.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
 import { OUTPUT_DIR, OutputDirEnv, outputDirShape, outputFileIdIssues } from "./output-file.ts";
@@ -300,9 +301,6 @@ type JobDecl =
   | { readonly kind: "done"; readonly done: (status: unknown) => boolean }
   | { readonly kind: "resume"; readonly resume: unknown }
   | { readonly kind: "malformed" };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
 
 function jobOf(definition: Command): JobDecl {
   const job: unknown = definition.job;

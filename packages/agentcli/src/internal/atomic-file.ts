@@ -3,6 +3,8 @@ import { type FileHandle, link, lstat, open, rename, rm } from "node:fs/promises
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { errnoOf } from "./guards.ts";
+
 export const DIR_MODE = 0o700;
 export const FILE_MODE = 0o600;
 const TRANSIENT_DEADLINE_MS = 5000;
@@ -11,11 +13,6 @@ const MAX_BACKOFF_MS = 50;
 const CLAIM_ATTEMPTS = 5;
 const TRANSIENT_ERRORS: ReadonlySet<string> =
   process.platform === "win32" ? new Set(["EPERM", "EACCES", "EBUSY"]) : new Set();
-
-export const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
 
 // ENOTDIR: a component above the folder is a file, so no folder can be there.
 export const NOTHING_THERE: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);

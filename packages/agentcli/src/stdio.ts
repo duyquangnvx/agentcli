@@ -1,6 +1,6 @@
 import { Socket } from "node:net";
 
-import { errnoOf } from "./errors.ts";
+import { errnoOf } from "./internal/guards.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const SYNC_WRITES = ["_write", "_writev"] as const;

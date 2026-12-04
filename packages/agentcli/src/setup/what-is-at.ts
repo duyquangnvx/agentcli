@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
 
-import { errnoOf } from "./errors.ts";
+import { errnoOf } from "../internal/guards.ts";
 
 export type BlockedWhy = "file above" | "dangling link" | "loop" | "name too long";
 

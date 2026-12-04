@@ -1,12 +1,12 @@
 import { z } from "zod";
 
+import { type AtPointer, childPointer, pointerText } from "../internal/json-pointer.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { CONFIRM, carriesDryRun, confirmsWithValue } from "./argv-flags.ts";
 import type { Exited } from "./call.ts";
 import { CONFIRMATION_REQUIRED, FAILURE_CLASS_CODES, USAGE_EXIT_CODE } from "./contract.ts";
 import type { CheckId, Finding } from "./findings.ts";
 import { commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
-import { childPointer, pointerText } from "./json-pointer.ts";
 import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
 import { shellWords } from "./shell-words.ts";
 
@@ -225,12 +225,7 @@ const SAVE_IT = "write such content with ctx.saveFile and print its Output File"
 const DATA_SCHEME = "data:";
 const BASE64_PARAMETER = ";base64";
 
-interface Located {
-  readonly pointer: string;
-  readonly value: string;
-}
-
-function stringsIn(value: unknown, pointer = ""): Located[] {
+function stringsIn(value: unknown, pointer = ""): AtPointer<string>[] {
   if (typeof value === "string") return [{ pointer, value }];
   if (Array.isArray(value)) {
     return value.flatMap((item: unknown, i) => stringsIn(item, childPointer(pointer, i)));

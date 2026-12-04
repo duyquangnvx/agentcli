@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 
 import type { Document, Scalar } from "yaml";
 
-import { deniedAsWriteDenied, errnoOf, skillConflict } from "./errors.ts";
+import { errnoOf } from "../internal/guards.ts";
+import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
 import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
 import { isRegularFile, presentAt } from "./what-is-at.ts";
 
