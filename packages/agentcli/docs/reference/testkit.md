@@ -1,6 +1,6 @@
 ---
 title: testkit
-description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance, and sign in through a Loopback Grant's login in a test with signIn.
+description: Spawn a built CLI and check that it keeps the agentcli Contract with checkConformance, check a CLI installed from its tarball with checkInstall, and sign in through a Loopback Grant's login in a test with signIn.
 type: reference
 version: 0.3.x
 prerequisites: [index]
@@ -9,7 +9,7 @@ related: [contract, test-a-cli, auth]
 
 # testkit
 
-`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, `--version`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
+`checkConformance(options)` from `@duyquangnvx/agentcli/testkit` runs a CLI as real processes and judges each call against the [Contract](contract.md). It reads `--schema`, then calls `--help`, `--version`, an unknown command and an unknown flag, and the examples of every command. It checks streams, exit codes, the Framework Line, signals and pipes. It is meant for a test in CI. [`checkInstall(installed)`](#checkinstall) checks a CLI installed from its tarball, as a release's smoke test. [`signIn(cli, options)`](#signin) signs in through a Loopback Grant's `login` in an in-process test. This page assumes the [setup](../index.md#install).
 
 ```ts
 // test/conformance.test.ts
@@ -84,6 +84,23 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
 | `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before, and sends it to the command's own process only, as `docker stop` and `kill <pid>` do. A launcher in `command` that forwards it delivers it once; a wrapper, such as `sh -c`, must `exec` the CLI or forward signals for the CLI's shutdown to be what is checked, since otherwise the wrapper's own handling of SIGTERM is judged. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when its 10 s deadline, which restarts when it signals ready, passes first, as never ready if it had not signalled ready by then. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |
+
+## checkInstall
+
+`checkInstall(installed)` from `@duyquangnvx/agentcli/testkit` checks that a CLI installed from its tarball starts. `installed` is the installed package's folder, such as `node_modules/@acme/notes` after `npm install ./acme-notes-1.2.3.tgz`.
+
+```ts
+import { join } from "node:path";
+import { checkInstall } from "@duyquangnvx/agentcli/testkit";
+
+checkInstall(join(scratch, "node_modules", "@acme", "notes"));
+```
+
+- It reads the installed `package.json` and picks the bin named after the package without its scope, `notes` for `@acme/notes`, else the only bin. A `bin` given as one path is the package's own.
+- It runs `node <bin file> --version` with the running Node, `process.execPath`, not the shim npm puts on `PATH`, since Node cannot spawn a Windows `.cmd` without a shell. The call gets this process's environment with `NO_UPDATE_NOTIFIER=1`, so it starts no [Update Check](setup.md#the-update-check), and closed stdin.
+- It passes when the call exits 0 within 30 s and prints JSON whose `version` equals the installed `package.json`'s.
+- It is synchronous, returns nothing, and throws an `Error` naming what is wrong: a `package.json` it cannot read or that lacks a `name` or a `version`, no bin, several bins with none named after the package, a bin file missing from the package, a call that fails, is killed or times out (with its stderr), stdout that is not such JSON, or another version.
+- It spawns no process group and sends no signal, so it runs on Windows too.
 
 ## signIn
 

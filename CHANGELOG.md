@@ -4,6 +4,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `/testkit` exports `checkInstall(installed)`, which checks a CLI installed from its tarball, as a release's smoke test: it runs the bin named after the package without its scope, else the only bin, as `node <bin file> --version` with the Update Check silenced, and throws an `Error` naming what is wrong unless the version it reports equals the installed `package.json`'s. It is synchronous and runs on Windows. See the [testkit reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/testkit.md#checkinstall).
+
 ### Changed
 
 - **Breaking:** a `File` from `ctx.openFile(path)` prints as `{"path","size","type"}` instead of `{"name","size","type"}`, at any depth in the data, a Dry Run's changes, a `FormData`'s parts and error details, so the next command can take the file. `path` is the absolute, native path the given one resolves to in the working folder. A caller that read `name` from such a file takes the basename of `path`. Any other `File`, one rewrapped with `new File([file], file.name, { type })` included, still prints `{"name","size","type"}`, and `cli.run(...)` still returns the `File` itself in `data`.

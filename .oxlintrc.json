@@ -105,8 +105,12 @@
       }
     },
     {
-      // main, and the testkit passing PATH to the CLI it spawns.
-      "files": ["packages/agentcli/src/cli.ts", "packages/agentcli/src/testkit/conformance.ts"],
+      // main, and the testkit passing its environment to the CLI it spawns.
+      "files": [
+        "packages/agentcli/src/cli.ts",
+        "packages/agentcli/src/testkit/conformance.ts",
+        "packages/agentcli/src/testkit/check-install.ts"
+      ],
       "rules": { "local/no-process-env": "off" }
     },
     {

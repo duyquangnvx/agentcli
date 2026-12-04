@@ -2,3 +2,4 @@ export type { CheckId, Conformance, ConformanceOptions, Failure } from "./confor
 export { checkConformance } from "./conformance.ts";
 export type { SignInOptions } from "./sign-in.ts";
 export { signIn } from "./sign-in.ts";
+export { checkInstall } from "./check-install.ts";
