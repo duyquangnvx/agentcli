@@ -1,75 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
-import { chmod, link, lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import type { CliError } from "../index.ts";
-
-const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
-const TRANSIENT_DEADLINE_MS = 5000;
-const FIRST_BACKOFF_MS = 1;
-const MAX_BACKOFF_MS = 50;
-const TRANSIENT_ERRORS: ReadonlySet<string> =
-  process.platform === "win32" ? new Set(["EPERM", "EACCES", "EBUSY"]) : new Set();
-
-export const errnoOf = (error: unknown): string | undefined =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-
-// ENOTDIR: a component above the folder is a file, so no folder can be there.
-const NOTHING_THERE: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
-
-/** A store file that stayed in use too long to read or change: Windows kept refusing it, or other calls kept replacing it. */
-export class StoreFileBusy extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "StoreFileBusy";
-  }
-}
-
-const isOtherThanFile = async (path: string): Promise<boolean> => {
-  try {
-    return !(await lstat(path)).isFile();
-  } catch (error) {
-    const code = errnoOf(error) ?? "";
-    if (NOTHING_THERE.has(code) || TRANSIENT_ERRORS.has(code)) return false;
-    throw error;
-  }
-};
-
-// Windows refuses to replace a file another call holds open, and keeps a removed file's name for a moment, both as EPERM; so each store operation is tried again there until a deadline, see ADR 0021.
-const retryTransient = async <T>(
-  paths: readonly string[],
-  operation: () => Promise<T>,
-): Promise<T> => {
-  const deadline = performance.now() + TRANSIENT_DEADLINE_MS;
-  for (let backoff = FIRST_BACKOFF_MS; ; backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)) {
-    try {
-      return await operation();
-    } catch (error) {
-      if (!TRANSIENT_ERRORS.has(errnoOf(error) ?? "")) throw error;
-      const others = await Promise.all(paths.map(isOtherThanFile));
-      if (others.includes(true)) throw error;
-      if (performance.now() >= deadline)
-        throw new StoreFileBusy(
-          `${paths.join(" and ")} stayed held for ${TRANSIENT_DEADLINE_MS} ms.`,
-          {
-            cause: error,
-          },
-        );
-    }
-    await delay(backoff);
-  }
-};
-
-export const removeFile = (path: string): Promise<void> =>
-  retryTransient([path], () => rm(path, { force: true }));
-
-export const moveFile = (from: string, to: string): Promise<void> =>
-  retryTransient([from, to], () => rename(from, to));
+import {
+  DIR_MODE,
+  errnoOf,
+  FileBusy,
+  moveFile,
+  NOTHING_THERE,
+  retryTransient,
+} from "../internal/atomic-file.ts";
 
 const lstatEntry = (path: string): Promise<BigIntStats> =>
   retryTransient([path], () => lstat(path, { bigint: true }));
@@ -147,54 +89,6 @@ export const ensureDir = async (
   await chmod(dir, DIR_MODE);
 };
 
-/** A new file in `dir` holding `text` at mode 0600, under a name no other write uses. */
-const writeTemporary = async (dir: string, name: string, text: string): Promise<string> => {
-  for (;;) {
-    const path = join(dir, `.${name}.${randomUUID()}.tmp`);
-    let file: Awaited<ReturnType<typeof open>>;
-    try {
-      file = await retryTransient([path], () => open(path, "wx", FILE_MODE));
-    } catch (error) {
-      if (errnoOf(error) === "EEXIST") continue;
-      throw error;
-    }
-    try {
-      await file.chmod(FILE_MODE);
-      await file.writeFile(text);
-    } catch (error) {
-      await file.close();
-      await removeFile(path);
-      throw error;
-    }
-    await file.close();
-    return path;
-  }
-};
-
-export const replaceWith = async (dir: string, name: string, text: string): Promise<void> => {
-  const temporary = await writeTemporary(dir, name, text);
-  try {
-    await moveFile(temporary, join(dir, name));
-  } catch (error) {
-    await removeFile(temporary);
-    throw error;
-  }
-};
-
-/** Makes `name` hold `text` only if nothing is there, all at once, so it is never seen empty; false when something is. */
-export const publish = async (dir: string, name: string, text: string): Promise<boolean> => {
-  const temporary = await writeTemporary(dir, name, text);
-  try {
-    await link(temporary, join(dir, name));
-    return true;
-  } catch (error) {
-    if (errnoOf(error) === "EEXIST") return false;
-    throw error;
-  } finally {
-    await removeFile(temporary);
-  }
-};
-
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const READ_TRIES = 5;
 const NS_PER_MS = 1_000_000;
@@ -256,7 +150,7 @@ export const readRegular = async (path: string): Promise<Regular> => {
     const read = await readOnce(path);
     if (read !== "replaced") return read;
   }
-  throw new StoreFileBusy(`${path} was replaced each of the ${READ_TRIES} times it was read.`);
+  throw new FileBusy(`${path} was replaced each of the ${READ_TRIES} times it was read.`);
 };
 
 /**

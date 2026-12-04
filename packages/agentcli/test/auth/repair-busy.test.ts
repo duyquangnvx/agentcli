@@ -2,17 +2,18 @@ import { mkdir } from "node:fs/promises";
 
 import { expect, test, vi } from "vitest";
 
-import { StoreFileBusy } from "../../src/auth/files.ts";
 import { openStore } from "../../src/auth/store.ts";
 import { CliError } from "../../src/index.ts";
+import { FileBusy } from "../../src/internal/atomic-file.ts";
 import { authDir, fakeClock, prodStoreAt, scratch } from "./fixture.ts";
 
 vi.mock("../../src/auth/files.ts", async (importOriginal) => {
   const files = await importOriginal<typeof import("../../src/auth/files.ts")>();
+  const { FileBusy } = await import("../../src/internal/atomic-file.ts");
   return {
     ...files,
     isDamagedEntry: vi.fn(async (path: string) => {
-      throw new files.StoreFileBusy(`${path} stayed held for 5000 ms.`);
+      throw new FileBusy(`${path} stayed held for 5000 ms.`);
     }),
   };
 });
@@ -30,5 +31,5 @@ test("a lock entry that stays held while repair looks at it fails repair TOKEN_S
   );
   const repaired = store.repair();
   await expect(repaired).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
-  await expect(repaired).rejects.toHaveProperty("cause", expect.any(StoreFileBusy));
+  await expect(repaired).rejects.toHaveProperty("cause", expect.any(FileBusy));
 });
