@@ -104,7 +104,7 @@ checkInstall(join(scratch, "node_modules", "@acme", "notes"));
 
 ## signIn
 
-`signIn(cli, options)` from `@duyquangnvx/agentcli/testkit` signs in through a [Loopback Grant](auth.md#rfc8252options)'s `login` in a test. Under `cli.run` such a `login` fails `LOGIN_LISTENER_FAILED` at once, since only `main()` has an entry to run again as the listener; `signIn` runs the listener in-process instead and lets the test play the provider and the browser.
+`signIn(cli, options)` from `@duyquangnvx/agentcli/testkit` signs in through a [Loopback Grant](auth.md#loopbackgrantoptions)'s `login` in a test. Under `cli.run` such a `login` fails `LOGIN_LISTENER_FAILED` at once, since only `main()` has an entry to run again as the listener; `signIn` runs the listener in-process instead and lets the test play the provider and the browser.
 
 ```ts
 import { signIn } from "@duyquangnvx/agentcli/testkit";

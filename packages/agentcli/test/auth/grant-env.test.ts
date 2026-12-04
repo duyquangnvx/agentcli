@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type OAuth, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type OAuth, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { fakeClock, PROD, scratch, SERVER_ENV, TOKEN_ENV } from "./fixture.ts";
 import { fakeProvider } from "./provider.ts";
@@ -9,7 +9,7 @@ import { fakeProvider } from "./provider.ts";
 const HOST_ENV = "ACME_SEND_HOSTNAME";
 
 const prodGrant = () =>
-  rfc8628({
+  deviceGrant({
     clientId: "acme-cli",
     metadata: { tokenEndpoint: `${PROD}/token`, deviceAuthorizationEndpoint: `${PROD}/device` },
   });
@@ -33,7 +33,7 @@ const grantCli = (seen: unknown[] = []) => {
     }),
     grant: (env) => {
       seen.push({ grant: env });
-      return rfc8628({
+      return deviceGrant({
         clientId: `acme-cli@${env[HOST_ENV]}`,
         metadata: {
           tokenEndpoint: `${env[SERVER_ENV]}/token`,

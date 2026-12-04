@@ -1,5 +1,5 @@
 import { defineResource } from "@duyquangnvx/agentcli";
-import { oauth, rfc8628 } from "@duyquangnvx/agentcli/auth";
+import { oauth, deviceGrant } from "@duyquangnvx/agentcli/auth";
 import { bearer, HTTP_ERRORS, httpApi, pathOn, type Refine } from "@duyquangnvx/agentcli/http";
 import { z } from "zod";
 
@@ -12,7 +12,7 @@ const GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
 const signIn = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: GITHUB_APP_CLIENT_ID,
       metadata: {
         deviceAuthorizationEndpoint: "https://github.com/login/device/code",

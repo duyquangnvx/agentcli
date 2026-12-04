@@ -300,7 +300,7 @@ export function oauth<
       const name = serverName?.(ctx.env);
       if (name === "") {
         throw new Error(
-          `oauth: serverName returned an empty name for ${signInServer.origin}; return the name --server matches, such as prod.`,
+          `oauth: serverName returned an empty name for ${signInServer.url}; return the name --server matches, such as prod.`,
         );
       }
       return {
@@ -414,7 +414,7 @@ export function oauth<
         rejected: async (_token) =>
           ctx.fail(
             "AUTH_REQUIRED",
-            `The API rejected the token in ${variable}, used for ${picked.origin}.`,
+            `The API rejected the token in ${variable}, used for ${picked.url}.`,
             {
               hint: `Set ${variable} to a token the API accepts, or unset it and sign in.`,
             },
@@ -431,19 +431,19 @@ export function oauth<
           }),
         busy,
       });
-      const listed = signedInAs(signedIn, picked.origin);
+      const listed = signedInAs(signedIn, picked.url);
       if (signedIn.length === 0) {
         const as = named === undefined ? "" : ` as ${named}`;
-        throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere());
+        throw ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.url}${as}.`, signInHere());
       }
       if (named !== undefined) {
         const found = accountNamed(signedIn, named);
         if (found.kind === "found") return found.account;
         if (found.kind === "ambiguous") {
-          const { message, ...options } = ambiguous(named, picked.origin, found.candidates);
+          const { message, ...options } = ambiguous(named, picked.url, found.candidates);
           throw ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
         }
-        const { message, hint, details } = notFound(named, picked.origin, signedIn);
+        const { message, hint, details } = notFound(named, picked.url, signedIn);
         throw ctx.fail("ACCOUNT_NOT_FOUND", message, {
           hint: signInHint(ctx, offered, hint),
           details,
@@ -465,8 +465,10 @@ export function oauth<
       at: picked.store,
       account,
       grant: picked.grant,
-      call: providerCall(ctx.fetch, (message, options) =>
-        ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+      call: providerCall(
+        ctx.fetch,
+        (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+        () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
       ),
       clock: ctx.clock,
       signal: ctx.signal,
@@ -480,11 +482,11 @@ export function oauth<
             cause,
           ),
         signedOut: () =>
-          ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.origin}${as}.`, signInHere()),
+          ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.url}${as}.`, signInHere()),
         signInAgain: () =>
           ctx.fail(
             "AUTH_REQUIRED",
-            `The stored sign-in to ${picked.origin}${as} can no longer be used.`,
+            `The stored sign-in to ${picked.url}${as} can no longer be used.`,
             signInHere(),
           ),
         rejected: () =>
@@ -502,7 +504,7 @@ export function oauth<
     if (missing.length > 0) {
       throw ctx.fail(
         "SCOPE_NOT_GRANTED",
-        `The sign-in to ${picked.origin}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
+        `The sign-in to ${picked.url}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
         {
           hint:
             scopeHint?.(missing) ??

@@ -4,10 +4,18 @@ import type { AddressInfo } from "node:net";
 
 import { CliError, type Context, DEFAULT_WAIT_S } from "../index.ts";
 import { frameworkError } from "../internal/errors.ts";
+import type { Listening } from "../internal/loopback-host.ts";
 import { messageOf } from "../internal/message.ts";
 import type { Account } from "./account.ts";
 import type { LoginErrors } from "./errors.ts";
-import { checkLoopback, type LoopbackGrant, type ProviderCall, type TokenSet } from "./grant.ts";
+import {
+  type Authorization,
+  checkLoopback,
+  type LoopbackGrant,
+  type ProviderCall,
+  type ResponseIssuer,
+  type TokenSet,
+} from "./grant.ts";
 import type { LoopbackCall, LoopbackHost } from "./loopback-host.ts";
 import { REGISTERED_ERRORS } from "./oauth-wire.ts";
 import type { PickedServer } from "./server.ts";
@@ -95,7 +103,7 @@ const detailsOf = (details: unknown): Readonly<Record<string, string | number | 
   );
 };
 
-const outcomeOf = (error: unknown): LoopbackOutcome => {
+const outcomeOf = (error: unknown): Extract<LoopbackOutcome, { kind: "failed" }> => {
   if (!(error instanceof CliError)) {
     return {
       kind: "failed",
@@ -134,6 +142,11 @@ const closed = (server: Server): Promise<void> =>
   });
 
 type Redirect = (request: IncomingMessage, response: ServerResponse) => void;
+
+const issuedBy = (expected: ResponseIssuer | undefined, iss: string | null): boolean => {
+  if (expected === undefined) return true;
+  return iss === null ? !expected.required : iss === expected.issuer;
+};
 
 interface LoopbackLogin {
   planned(): Promise<"start" | "poll" | "signed-in">;
@@ -208,9 +221,9 @@ export function loopbackLogin<F, T>(
     const now = ctx.clock.now();
     const flow = { id: randomUUID(), expiresAt: now + LOOPBACK_FLOW_MS, heartbeatAt: now };
     await writer.writeLoopback(flow);
-    let authorizationUrl: string;
+    let listening: Listening;
     try {
-      ({ authorizationUrl } = await ctx.loopback.launch(flow.id));
+      listening = await ctx.loopback.launch(flow.id);
     } catch (error) {
       await writer.clearLoopback();
       throw ctx.fail(
@@ -219,9 +232,17 @@ export function loopbackLogin<F, T>(
         { cause: error },
       );
     }
-    const listening = { ...flow, authorizationUrl, heartbeatAt: ctx.clock.now() };
-    await writer.writeLoopback(listening);
-    return listening;
+    if (listening.kind === "failed") {
+      await writer.clearLoopback();
+      throw errorOf({ ...listening, kind: "failed" });
+    }
+    const reported = {
+      ...flow,
+      authorizationUrl: listening.authorizationUrl,
+      heartbeatAt: ctx.clock.now(),
+    };
+    await writer.writeLoopback(reported);
+    return reported;
   };
 
   type Found = LoopbackSettled | { readonly kind: "started"; readonly flow: ListeningFlow };
@@ -372,13 +393,26 @@ export function loopbackLogin<F, T>(
     const port = await listenOn(server);
     const redirectUri = `http://${LOOPBACK_HOST}:${port}`;
     const exchange = (code: string) => checked.exchange({ code, codeVerifier, redirectUri });
+    let authorization: Authorization;
+    try {
+      authorization = await checked.authorization({ redirectUri, state, codeChallenge });
+    } catch (error) {
+      await closed(server);
+      const failed = outcomeOf(error);
+      ctx.loopback.report(failed);
+      return failed;
+    }
     const onRequest: Redirect = (request, response) => {
       const url = new URL(request.url ?? REDIRECT_PATH, redirectUri);
       if (request.method !== "GET" || url.pathname !== REDIRECT_PATH || !url.search) {
         answer(response, NOT_FOUND, "Nothing is here.");
         return;
       }
-      if (url.searchParams.get("state") !== state) {
+      const params = url.searchParams;
+      if (
+        params.get("state") !== state ||
+        !issuedBy(authorization.responseIssuer, params.get("iss"))
+      ) {
         answer(
           response,
           BAD_REQUEST,
@@ -414,9 +448,7 @@ export function loopbackLogin<F, T>(
     };
     server.on("request", onRequest);
     try {
-      ctx.loopback.report({
-        authorizationUrl: checked.authorizationUrl({ redirectUri, state, codeChallenge }),
-      });
+      ctx.loopback.report({ kind: "listening", authorizationUrl: authorization.url });
       await watched(id, stop, () => handling);
       if (handling && !done.signal.aborted) {
         await new Promise((resolve) => done.signal.addEventListener("abort", resolve));

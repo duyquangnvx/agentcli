@@ -8,9 +8,9 @@ import type { Account } from "./account.ts";
 import type { Grant, ProviderCall } from "./grant.ts";
 import type { StoreAt } from "./store.ts";
 
-/** The sign-in server one call acts on: its origin, and the store folder its origin names. */
+/** The sign-in server one call acts on: `url`, its origin, or its issuer with the issuer's path, and the store folder `url` names. */
 export interface Server {
-  readonly origin: string;
+  readonly url: string;
   readonly folder: string;
 }
 
@@ -36,15 +36,25 @@ export const shortened = (readable: string, whole: string): string => {
   return `${readable.slice(0, MAX_FOLDER - HASH_CHARS - HASHED.length)}${HASHED}${hash}`;
 };
 
-const folderOf = (url: URL): string =>
-  shortened(
+const ROOT = "/";
+
+const pathOf = (url: URL): string | undefined => (url.pathname === ROOT ? undefined : url.pathname);
+
+const folderOf = (url: URL, server: string): string => {
+  const path = pathOf(url);
+  return shortened(
     [
       url.protocol.slice(0, -1),
       hostFolder(url.hostname),
       ...(url.port === "" ? [] : [url.port]),
+      ...(path === undefined ? [] : [path.replaceAll(NOT_KEPT, percentEncoded)]),
     ].join("_"),
-    url.origin,
+    server,
   );
+};
+
+/** The Server `url` names: its origin, followed by its path when it has one other than `/`. */
+export const serverUrlOf = (url: URL): string => `${url.origin}${pathOf(url) ?? ""}`;
 
 const originIn = (url: string): string | undefined =>
   URL.canParse(url) ? new URL(url).origin : undefined;
@@ -59,13 +69,17 @@ export function assertServerUrl(what: string, url: unknown): void {
 }
 
 /**
- * The server at `url`, checked to be a `ServerUrl` (RFC 8252 §8.3) as `what`.
- * Its store folder is named from its origin, such as `https_id.example.com` or `http_127.0.0.1_8080`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the origin, and no two origins share one.
+ * The server at `url`, an origin or an issuer, checked to be a `ServerUrl` (RFC 8252 §8.3) with no query or fragment as `what`; a path of `/` counts as none.
+ * Its store folder is named from its origin, and its path when it has one, such as `https_id.example.com`, `http_127.0.0.1_8080` or `https_id.example.com_%2Frealms%2Fa`; a name over 100 characters keeps a readable start and ends in `~` and a hash of the server, and no two servers share one.
  */
 export function serverOf(what: string, url: string): Server {
   assertServerUrl(what, url);
   const parsed = new URL(url);
-  return { origin: parsed.origin, folder: folderOf(parsed) };
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new Error(`${what} must have no query or fragment; its origin is ${parsed.origin}.`);
+  }
+  const server = serverUrlOf(parsed);
+  return { url: server, folder: folderOf(parsed, server) };
 }
 
 /** A server picked for one call, with its Device Grant, where its store is, the name `serverName` gives it, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
@@ -83,10 +97,10 @@ export type ServerResource<F, T> = Resource<
   Readonly<Record<never, never>>
 >;
 
-/** A picked server as `--server` matches it and `login` and `status` print it: its origin, and its name when the CLI gives one. */
-export type NamedServer = Pick<PickedServer<unknown, unknown>, "origin" | "name">;
+/** A picked server as `--server` matches it and `login` and `status` print it: its URL, and its name when the CLI gives one. */
+export type NamedServer = Pick<PickedServer<unknown, unknown>, "url" | "name">;
 
-/** The output fields saying where a call acts: `server`, the origin, which `described` describes, and `serverName`. */
+/** The output fields saying where a call acts: `server`, its URL, which `described` describes, and `serverName`. */
 export const whereFields = (
   described: string,
 ): { readonly server: z.ZodString; readonly serverName: z.ZodOptional<z.ZodString> } => ({
@@ -102,5 +116,5 @@ export const whereFields = (
 export type Where = z.input<z.ZodObject<ReturnType<typeof whereFields>>>;
 
 /** Where a call acts, as `whereFields` declares it. */
-export const whereOf = ({ origin, name }: NamedServer): Where =>
-  name === undefined ? { server: origin } : { server: origin, serverName: name };
+export const whereOf = ({ url, name }: NamedServer): Where =>
+  name === undefined ? { server: url } : { server: url, serverName: name };

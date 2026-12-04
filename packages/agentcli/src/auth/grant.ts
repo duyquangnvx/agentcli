@@ -32,11 +32,12 @@ export interface ProviderUnavailable {
   readonly details?: ProviderDetails | undefined;
 }
 
-/** What a Device Grant calls the provider with: `ctx.fetch`, the `AUTH_PROVIDER_INVALID` error for an answer it cannot use, and the `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as for a rate limit. */
+/** What a Grant calls the provider with: `ctx.fetch`, the `AUTH_PROVIDER_INVALID` error for an answer it cannot use, the `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as for a rate limit, and the `TOKEN_STORE_UNREADABLE` error for its own data read back from the store that it cannot trust. */
 export interface ProviderCall {
   readonly fetch: CtxFetch;
   readonly invalid: (problem?: ProviderProblem) => CliError;
   readonly unavailable: (problem?: ProviderUnavailable) => CliError;
+  readonly unreadable: () => CliError;
 }
 
 /** A flow the provider started, with its lifetime in seconds from now, how many seconds apart to poll, and the Device Grant's own data, such as the device code. */
@@ -112,6 +113,18 @@ export interface AuthorizationRequest {
   readonly codeChallenge: string;
 }
 
+/** The issuer a redirect names in `iss` (RFC 9207), which it must carry when `required`; a redirect naming another, or none when required, is refused as a wrong `state` is. */
+export interface ResponseIssuer {
+  readonly issuer: string;
+  readonly required: boolean;
+}
+
+/** Where a Loopback Grant sends the browser, and, when it knows its issuer, the `iss` the redirect must name. */
+export interface Authorization {
+  readonly url: string;
+  readonly responseIssuer?: ResponseIssuer | undefined;
+}
+
 /** What a Loopback Grant exchanges for tokens: the code the redirect brought, the PKCE verifier whose challenge the authorization URL sent, and the same redirect URI. */
 export interface AuthorizationCode {
   readonly code: string;
@@ -124,7 +137,7 @@ export interface LoopbackGrant<T> {
   readonly kind: "loopback";
   readonly server: string;
   readonly tokenData: z.ZodType<T>;
-  authorizationUrl(request: AuthorizationRequest): string;
+  authorization(call: ProviderCall, request: AuthorizationRequest): Promise<Authorization>;
   exchange(call: ProviderCall, code: AuthorizationCode): Promise<IssuedTokens<T>>;
   refresh?(call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>>;
   revocation?(set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined;
@@ -171,15 +184,17 @@ export interface CheckedGrant<F, T> extends CheckedRefresh<T> {
 }
 
 export interface CheckedLoopback<T> extends CheckedRefresh<T> {
-  authorizationUrl(request: AuthorizationRequest): string;
+  authorization(request: AuthorizationRequest): Promise<Authorization>;
   exchange(code: AuthorizationCode): Promise<TokenSet<T>>;
 }
 
 export const providerCall = (
   fetch: CtxFetch,
   invalid: (message: string, options: CliErrorOptions) => CliError,
+  unreadable: () => CliError,
 ): ProviderCall => ({
   fetch,
+  unreadable,
   invalid: ({ error, hint, details } = {}) =>
     invalid(PROVIDER_INVALID, {
       ...detailsOwning(details, "error", error),
@@ -302,10 +317,10 @@ export function checkLoopback<T>(
   const { setOf, refresh } = checksOf(grant, call, clock);
   return {
     ...refresh,
-    authorizationUrl: (request) => {
-      const url = grant.authorizationUrl(request);
-      assertServerUrl("The Loopback Grant's authorization URL", url);
-      return url;
+    authorization: async (request) => {
+      const authorization = await grant.authorization(call, request);
+      assertServerUrl("The Loopback Grant's authorization URL", authorization.url);
+      return authorization;
     },
     exchange: async (code) => setOf(await grant.exchange(call, code)),
   };

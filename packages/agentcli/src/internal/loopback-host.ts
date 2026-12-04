@@ -9,13 +9,29 @@ export const LISTENER_VARIABLE = "AGENTCLI_LOOPBACK_FLOW";
 
 const LISTENER_START_MS = 20_000;
 
-export interface Listening {
-  readonly authorizationUrl: string;
-}
+/** What the listener reports: where to sign in, or the error that kept it from building that URL, such as an issuer whose metadata could not be read. */
+export type Listening =
+  | { readonly kind: "listening"; readonly authorizationUrl: string }
+  | {
+      readonly kind: "failed";
+      readonly code: string;
+      readonly message: string;
+      readonly hint?: string | undefined;
+      readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
+    };
 
-const ListeningMessage: z.ZodType<Listening> = z.object({ authorizationUrl: ServerUrl });
+const ListeningMessage: z.ZodType<Listening> = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("listening"), authorizationUrl: ServerUrl }),
+  z.object({
+    kind: z.literal("failed"),
+    code: z.string(),
+    message: z.string(),
+    hint: z.string().optional(),
+    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  }),
+]);
 
-/** The processes a Loopback Grant's `login` runs: `launch` runs the call again as the listener, which tells it where to sign in with `report`, and `openBrowser` hands a URL to the OS's browser. */
+/** The processes a Loopback Grant's `login` runs: `launch` runs the call again as the listener, which tells it where to sign in, or why it cannot, with `report`, and `openBrowser` hands a URL to the OS's browser. */
 export interface LoopbackHost {
   launch(flowId: string): Promise<Listening>;
   report(listening: Listening): void;
@@ -53,7 +69,12 @@ const launchOf =
         if (child.connected) child.disconnect();
         child.unref();
         if (parsed.success) resolve(parsed.data);
-        else reject(new Error("The listener reported something other than its authorization URL."));
+        else
+          reject(
+            new Error(
+              "The listener reported something other than its authorization URL or its failure.",
+            ),
+          );
       });
       child.once("error", (error) => {
         settle();

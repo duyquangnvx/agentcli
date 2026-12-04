@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { type OAuthOptions, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type OAuthOptions, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { codesOf, contractCodes } from "../contract-codes.ts";
 
@@ -21,7 +21,7 @@ const cliWith = (
   const { login, logout, status, auth } = oauth({
     env,
     grant: () =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         metadata: {
           tokenEndpoint: "https://id.example.com/token",

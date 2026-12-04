@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
@@ -152,7 +152,7 @@ const split = oauth({
     ACME_TOKEN_PATH: z.string().default("/token").describe("The token endpoint's path"),
   }),
   grant: (env) =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: `${PROD}${env.ACME_TOKEN_PATH}`,

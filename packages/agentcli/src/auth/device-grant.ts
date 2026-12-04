@@ -1,7 +1,15 @@
 import { z } from "zod";
 
 import type { CliError } from "../index.ts";
-import { ServerUrl } from "../internal/server-url.ts";
+import {
+  type EndpointSource,
+  fromIssuer,
+  handWritten,
+  type IssuerMetadata,
+  type RecordedEndpoints,
+  RecordedSchema,
+  recordedOf,
+} from "./endpoints.ts";
 import type { DeviceGrant, ProviderCall } from "./grant.ts";
 import {
   assertNoOwnParameters,
@@ -12,29 +20,23 @@ import {
   revocationAt,
   tokensOf,
 } from "./oauth-wire.ts";
-import { assertServerUrl } from "./server.ts";
 
 /** The provider's endpoints, by their RFC 8414 / RFC 8628 metadata names in camelCase. */
-export interface OAuthMetadata {
+export interface DeviceMetadata {
   readonly tokenEndpoint: string;
   readonly deviceAuthorizationEndpoint: string;
   readonly revocationEndpoint?: string | undefined;
 }
 
-/** `clientId` is the OAuth client's public ID, `scope` is sent as is, `metadata` gives the server's endpoints, and `deviceAuthorizationParameters` are added to the device authorization request, such as a device name the provider shows on the sign-in. */
-export interface Rfc8628Options {
+/** `clientId` is the OAuth client's public ID, `scope` is sent as is, `metadata` gives the server's endpoints, or the issuer that publishes them, and `deviceAuthorizationParameters` are added to the device authorization request, such as a device name the provider shows on the sign-in. */
+export interface DeviceGrantOptions {
   readonly clientId: string;
   readonly scope?: string | undefined;
-  readonly metadata: OAuthMetadata;
+  readonly metadata: DeviceMetadata | IssuerMetadata;
   readonly deviceAuthorizationParameters?: Readonly<Record<string, string>> | undefined;
 }
 
-export interface Rfc8628Endpoints {
-  readonly tokenEndpoint: string;
-  readonly revocationEndpoint?: string | undefined;
-}
-
-export interface Rfc8628Flow extends Rfc8628Endpoints {
+export interface DeviceGrantFlow extends RecordedEndpoints {
   readonly deviceCode: string;
 }
 
@@ -72,51 +74,51 @@ const unruled = (call: ProviderCall, error: string): CliError => {
   return registeredOnly(call, error);
 };
 
-const endpointsOf = ({
-  tokenEndpoint,
-  revocationEndpoint,
-}: Rfc8628Endpoints): Rfc8628Endpoints => ({
-  tokenEndpoint,
-  ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }),
-});
+const sourceOf = (metadata: DeviceMetadata | IssuerMetadata): EndpointSource<DeviceMetadata> =>
+  "tokenEndpoint" in metadata
+    ? handWritten(
+        "deviceGrant",
+        {
+          tokenEndpoint: metadata.tokenEndpoint,
+          deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
+          ...(metadata.revocationEndpoint === undefined
+            ? {}
+            : { revocationEndpoint: metadata.revocationEndpoint }),
+        },
+        ["tokenEndpoint", "deviceAuthorizationEndpoint", "revocationEndpoint"],
+      )
+    : fromIssuer("deviceGrant", metadata.issuer, ({ deviceAuthorizationEndpoint, ...recorded }) =>
+        deviceAuthorizationEndpoint === undefined
+          ? { ok: false, missing: "device_authorization_endpoint" }
+          : { ok: true, endpoints: { ...recordedOf(recorded), deviceAuthorizationEndpoint } },
+      );
 
-/** The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation, and GitHub's departures from them, whose server is the token endpoint's origin. Throws, naming only the field and its origin, unless each endpoint is an `https://` URL, or `http://` on a loopback host, with no user name or password, and when `deviceAuthorizationParameters` names a parameter the grant sends itself. */
-export function rfc8628({
+/**
+ * The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation (RFC 7009), and GitHub's departures from them.
+ * With endpoints written in `metadata`, its server is the token endpoint's origin. With `{ issuer }`, its server is the issuer, path included, and `login` discovers the endpoints (RFC 8414, else OpenID Connect Discovery), which a refresh or revocation discovers again to check those recorded.
+ * Throws, naming only the field and its origin, unless each endpoint or the issuer is an `https://` URL, or `http://` on a loopback host, with no user name or password, and when `deviceAuthorizationParameters` names a parameter the grant sends itself.
+ */
+export function deviceGrant({
   clientId,
   scope,
   metadata,
   deviceAuthorizationParameters = {},
-}: Rfc8628Options): DeviceGrant<Rfc8628Flow, Rfc8628Endpoints> {
-  const endpoints: OAuthMetadata = {
-    tokenEndpoint: metadata.tokenEndpoint,
-    deviceAuthorizationEndpoint: metadata.deviceAuthorizationEndpoint,
-    ...(metadata.revocationEndpoint === undefined
-      ? {}
-      : { revocationEndpoint: metadata.revocationEndpoint }),
-  };
-  for (const [field, url] of Object.entries(endpoints)) {
-    assertServerUrl(`rfc8628: metadata's ${field}`, url);
-  }
+}: DeviceGrantOptions): DeviceGrant<DeviceGrantFlow, RecordedEndpoints> {
+  const source = sourceOf(metadata);
   assertNoOwnParameters(
-    "rfc8628: deviceAuthorizationParameters",
+    "deviceGrant: deviceAuthorizationParameters",
     deviceAuthorizationParameters,
     OWN_DEVICE_AUTHORIZATION_PARAMETERS,
   );
-  const server = new URL(endpoints.tokenEndpoint).origin;
-  const onServer = ({ tokenEndpoint }: Rfc8628Endpoints): boolean =>
-    URL.canParse(tokenEndpoint) && new URL(tokenEndpoint).origin === server;
-  const Endpoints = z.object({
-    tokenEndpoint: ServerUrl,
-    revocationEndpoint: ServerUrl.optional(),
-  });
-  const recorded = endpointsOf(endpoints);
+  const onServer = (recorded: RecordedEndpoints): boolean => source.onServer(recorded);
 
   return {
     kind: "device",
-    server,
-    tokenData: Endpoints.refine(onServer),
-    flowData: Endpoints.extend({ deviceCode: z.string().min(1) }).refine(onServer),
+    server: source.server,
+    tokenData: RecordedSchema.refine(onServer),
+    flowData: RecordedSchema.extend({ deviceCode: z.string().min(1) }).refine(onServer),
     start: async (call) => {
+      const endpoints = await source.atLogin(call);
       const answer = await read(
         call,
         await post(
@@ -137,7 +139,7 @@ export function rfc8628({
           : { verificationUriComplete: flow.verification_uri_complete }),
         expiresIn: flow.expires_in,
         interval: flow.interval ?? DEFAULT_INTERVAL_S,
-        data: { deviceCode: flow.device_code, ...recorded },
+        data: { deviceCode: flow.device_code, ...recordedOf(endpoints) },
       };
     },
     poll: async (call, flow, timeoutMs) => {
@@ -155,7 +157,7 @@ export function rfc8628({
         ),
       );
       if (answer.ok) {
-        return { kind: "approved", tokens: tokensOf(call, answer.body, endpointsOf(flow.data)) };
+        return { kind: "approved", tokens: tokensOf(call, answer.body, recordedOf(flow.data)) };
       }
       switch (answer.error) {
         case "authorization_pending":
@@ -172,6 +174,7 @@ export function rfc8628({
       }
     },
     refresh: async (call, set) => {
+      await source.check(call, set.data);
       const answer = await read(
         call,
         await post(
@@ -190,9 +193,12 @@ export function rfc8628({
     },
     revocation: (set) => {
       const endpoint = set.data.revocationEndpoint;
-      return endpoint === undefined
-        ? undefined
-        : revocationAt(endpoint, set, { client_id: clientId });
+      if (endpoint === undefined) return undefined;
+      const revoke = revocationAt(endpoint, set, { client_id: clientId });
+      return async (call) => {
+        await source.check(call, set.data);
+        await revoke(call);
+      };
     },
   };
 }

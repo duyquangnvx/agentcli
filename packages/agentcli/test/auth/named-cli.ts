@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { type Cli, createCli, defineCommand } from "../../src/index.ts";
 import { PROD, SERVER_ENV, TOKEN_ENV } from "./fixture.ts";
 
@@ -15,7 +15,7 @@ export const namedCli = (serverName: (env: { [SERVER_ENV]: ServerName }) => stri
       [SERVER_ENV]: z.enum(["prod", "staging"]).default("prod").describe("The server to call"),
     }),
     grant: (env) =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         metadata: {
           tokenEndpoint: `${SERVERS[env[SERVER_ENV]]}/token`,

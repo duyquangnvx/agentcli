@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-import { oauth, rfc8628 } from "../../src/auth/index.ts";
+import { oauth, deviceGrant } from "../../src/auth/index.ts";
 import { type Clock, createCli } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
@@ -126,7 +126,7 @@ test("without revocationEndpoint, login and logout sign in and out without revok
   const { login, logout } = oauth({
     env: z.object({}),
     grant: () =>
-      rfc8628({
+      deviceGrant({
         clientId: "acme-cli",
         metadata: { tokenEndpoint: TOKEN_ENDPOINT, deviceAuthorizationEndpoint: DEVICE_ENDPOINT },
       }),

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { type Account, oauth, rfc8628 } from "../../src/auth/index.ts";
+import { type Account, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { type Cli, createCli, defineCommand } from "../../src/index.ts";
 import { authDir, fakeClock, PROD, SERVER_ENV, scratch, TOKEN_ENV } from "./fixture.ts";
 import { API_URL, accessTokenOf, fakeProvider, type ProviderOptions } from "./provider.ts";
@@ -19,7 +19,7 @@ export const acmeAuth = oauth({
     [SERVER_ENV]: z.string().default(PROD).describe("The sign-in server's origin"),
   }),
   grant: (env) =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: `${env[SERVER_ENV]}/token`,

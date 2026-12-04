@@ -140,13 +140,13 @@ const AUTH_ENTRY = "@duyquangnvx/agentcli/auth";
 
 const AUTH_CLI = `import { join } from "node:path";
 import { createCli, defineCommand } from "@duyquangnvx/agentcli";
-import { oauth, rfc8628 } from "${AUTH_ENTRY}";
+import { oauth, deviceGrant } from "${AUTH_ENTRY}";
 import { z } from "zod";
 
 const { login, logout, status, auth } = oauth({
   env: z.object({}),
   grant: () =>
-    rfc8628({
+    deviceGrant({
       clientId: "acme-cli",
       metadata: {
         tokenEndpoint: "https://id.example.com/token",
