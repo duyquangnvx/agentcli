@@ -80,6 +80,18 @@ _Avoid_: paginated command, collection command
 An opaque string a List Command returns when more items remain, and takes back as `--cursor` to continue where it stopped.
 _Avoid_: page token, offset, truncation
 
+**Output File**:
+A file a command writes on the caller's machine for content an agent should not read from stdout, such as an image or an Export; the command prints its path, size and type instead of the content.
+_Avoid_: download, artifact, saved file
+
+**Output Folder**:
+Where a call writes its Output Files when the caller names no folder: one inside the working folder, named after the CLI and kept out of git.
+_Avoid_: temp dir, cache dir
+
+**Export**:
+A List Command run through all of its pages into one Output File, one item per line, which the caller asks for per call. It stops at `--limit` items and continues through `next`.
+_Avoid_: dump, all, bulk download
+
 **Passthrough Command**:
 A command that sends a request the caller writes, a method, a path on the API the CLI wraps, a query and a JSON body, and returns the response body, for an operation the CLI has no command for. Its Effect follows the method, one command per method.
 _Avoid_: raw command, escape hatch, api command
