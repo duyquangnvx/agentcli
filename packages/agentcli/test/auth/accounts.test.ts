@@ -408,6 +408,7 @@ test("with the token variable set, --account is a Usage Error, and without it th
     signedIn: true,
     server: PROD,
     source: "env",
+    variable: TOKEN_ENV,
   });
 });
 

@@ -123,7 +123,7 @@ test("signed out, a Dry Run fails AUTH_REQUIRED as the call would, hands back no
     expect([r.exitCode, r.error?.code, r.error?.hint, r.dryRun]).toEqual([
       5,
       "AUTH_REQUIRED",
-      "Run: gh-agent auth login",
+      "Run: gh-agent auth login, or set GITHUB_TOKEN.",
       undefined,
     ]);
   }

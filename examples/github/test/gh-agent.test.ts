@@ -155,7 +155,7 @@ test("logout clears the sign-in without a request, since GitHub has no revocatio
   expect([after.exitCode, after.error?.code, after.error?.hint]).toEqual([
     5,
     "AUTH_REQUIRED",
-    "Run: gh-agent auth login",
+    "Run: gh-agent auth login, or set GITHUB_TOKEN.",
   ]);
 });
 
@@ -185,7 +185,7 @@ test("a refresh rotates both tokens: the old access token gets 401, and a refres
   expect([r.exitCode, r.error?.code, r.error?.hint]).toEqual([
     5,
     "AUTH_REQUIRED",
-    "Run: gh-agent auth login",
+    "Run: gh-agent auth login, or set GITHUB_TOKEN.",
   ]);
   expect((await setup.run(["auth", "status"])).data).toEqual({
     signedIn: false,

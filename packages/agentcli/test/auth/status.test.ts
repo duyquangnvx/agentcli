@@ -104,7 +104,7 @@ test("status reads source: store without expiresAt for a Token Set that has none
   expect(r.data).toEqual({ signedIn: true, server: PROD, source: "store" });
 });
 
-test("status reads source: env with tokenEnv set, whatever the store holds", async () => {
+test("status reads source: env and names the Token Variable with tokenEnv set, whatever the store holds", async () => {
   for (const stored of [
     null,
     { accessToken: ACCESS, id: "set-1", afterRejection: false },
@@ -116,7 +116,7 @@ test("status reads source: env with tokenEnv set, whatever the store holds", asy
     const r = await cli.run(["auth", "status"], {
       env: { XDG_CONFIG_HOME: home, [TOKEN_ENV]: "pat-1" },
     });
-    expect(r.data).toEqual({ signedIn: true, server: PROD, source: "env" });
+    expect(r.data).toEqual({ signedIn: true, server: PROD, source: "env", variable: TOKEN_ENV });
   }
 });
 

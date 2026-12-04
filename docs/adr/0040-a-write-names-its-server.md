@@ -1,8 +1,10 @@
 ---
-status: accepted, amended by ADR 0045
+status: accepted, amended by ADR 0045 and ADR 0048
 ---
 
 Amended by [ADR 0045](0045-oauth-env-holds-only-the-server-variables.md): `env` holds only the Server Variables; a variable signing in reads that does not pick the Server goes in `grantEnv`, which the hint does not name and which declares no `--server`.
+
+Amended by [ADR 0048](0048-a-token-variable-per-server.md): a CLI may name a Token Variable per Server, so a prod token is not sent to staging; `--server` stays required on a write all the same.
 
 # A write names its Server with `--server`, which checks and never picks
 
