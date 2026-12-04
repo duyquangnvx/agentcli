@@ -11,8 +11,8 @@ import {
   DIR_MODE,
   FILE_MODE,
   type FileContent,
+  placeNew,
   removeFile,
-  replaceWith,
 } from "./internal/atomic-file.ts";
 import type { Clock } from "./job.ts";
 
@@ -177,10 +177,12 @@ export const saverOf =
   async (data, options = {}) => {
     const type = typeFor(data, options);
     const extension = extensionFor(options, type);
-    const name = `${[...commandPath, stampOf(clock.now()), randomPart()].join("-")}${extension === "" ? "" : `.${extension}`}`;
+    const suffix = extension === "" ? "" : `.${extension}`;
+    const nameOf = (): string =>
+      `${[...commandPath, stampOf(clock.now()), randomPart()].join("-")}${suffix}`;
     if (signal.aborted) throw new Cancelled(signalOf(signal));
     try {
-      const size = await replaceWith(folder, name, contentOf(data), signal);
+      const { name, size } = await placeNew(folder, nameOf, contentOf(data), signal);
       return { path: join(folder, name), size, type };
     } catch (error) {
       if (signal.aborted) throw new Cancelled(signalOf(signal));

@@ -8,6 +8,7 @@ export const FILE_MODE = 0o600;
 const TRANSIENT_DEADLINE_MS = 5000;
 const FIRST_BACKOFF_MS = 1;
 const MAX_BACKOFF_MS = 50;
+const CLAIM_ATTEMPTS = 5;
 const TRANSIENT_ERRORS: ReadonlySet<string> =
   process.platform === "win32" ? new Set(["EPERM", "EACCES", "EBUSY"]) : new Set();
 
@@ -114,6 +115,42 @@ export const replaceWith = async (
     throw error;
   }
   return temporary.size;
+};
+
+const claim = async (dir: string, nameOf: () => string): Promise<string> => {
+  const tried: string[] = [];
+  while (tried.length < CLAIM_ATTEMPTS) {
+    const name = nameOf();
+    tried.push(name);
+    let file: Awaited<ReturnType<typeof open>>;
+    try {
+      file = await retryTransient([join(dir, name)], () => open(join(dir, name), "wx", FILE_MODE));
+    } catch (error) {
+      if (errnoOf(error) === "EEXIST") continue;
+      throw error;
+    }
+    await file.close();
+    return name;
+  }
+  throw new Error(
+    `Expected a free name in ${dir} within ${CLAIM_ATTEMPTS} tries, but each was taken: ${tried.join(", ")}.`,
+  );
+};
+
+/** Writes `content` under a new name `nameOf` gives, never replacing a file, and renames it into place once whole; returns the name and the bytes written. */
+export const placeNew = async (
+  dir: string,
+  nameOf: () => string,
+  content: FileContent,
+  signal?: AbortSignal,
+): Promise<{ readonly name: string; readonly size: number }> => {
+  const name = await claim(dir, nameOf);
+  try {
+    return { name, size: await replaceWith(dir, name, content, signal) };
+  } catch (error) {
+    await removeFile(join(dir, name));
+    throw error;
+  }
 };
 
 /** Makes `name` hold `text` only if nothing is there, all at once, so it is never seen empty; false when something is. */
