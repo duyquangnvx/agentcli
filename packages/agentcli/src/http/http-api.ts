@@ -178,23 +178,24 @@ const resentAsFetchDoes = (status: number, resend: Resend): Resend => {
 
 type Sendable = string | FormData | Blob;
 
-interface Encoded {
-  readonly body: Sendable;
-  readonly type: string | undefined;
-}
+type Encoded =
+  | { readonly kind: "typed"; readonly body: string | Blob; readonly type: string }
+  | { readonly kind: "multipart"; readonly body: FormData };
 
 const UNKNOWN_TYPE = "application/octet-stream";
 
 const encoded = (body: RequestBody): Encoded => {
-  if (body instanceof FormData) return { body, type: undefined };
-  if (body instanceof Blob) return { body, type: body.type === "" ? UNKNOWN_TYPE : body.type };
-  return { body: JSON.stringify(body), type: "application/json" };
+  if (body instanceof FormData) return { kind: "multipart", body };
+  if (body instanceof Blob) {
+    return { kind: "typed", body, type: body.type === "" ? UNKNOWN_TYPE : body.type };
+  }
+  return { kind: "typed", body: JSON.stringify(body), type: "application/json" };
 };
 
-const typed = (headers: Headers, type: string | undefined): Headers => {
+const withBodyType = (headers: Headers, sending: Encoded): Headers => {
   const sent = new Headers(headers);
-  if (type === undefined) sent.delete("content-type");
-  else sent.set("content-type", type);
+  if (sending.kind === "multipart") sent.delete("content-type");
+  else sent.set("content-type", sending.type);
   return sent;
 };
 
@@ -281,12 +282,10 @@ export function httpApi(options: HttpApiOptions): HttpApi {
     let url = withQuery(urlOf(path), query);
     const signed = (await credentials?.headers()) ?? {};
     const sending = body === undefined ? undefined : encoded(body);
+    const merged = mergedHeaders(headers, signed);
     let resend: Resend = {
       method,
-      headers:
-        sending === undefined
-          ? mergedHeaders(headers, signed)
-          : typed(mergedHeaders(headers, signed), sending.type),
+      headers: sending === undefined ? merged : withBodyType(merged, sending),
       ...(sending === undefined ? {} : { body: sending.body }),
       ...(idempotent === undefined ? {} : { idempotent }),
     };

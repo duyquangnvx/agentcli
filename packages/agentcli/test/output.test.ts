@@ -58,6 +58,7 @@ test("a FormData in the data prints as its parts in order, a file part as its na
 
   const r = await cliOf({ get: returning({ body: form }) }).run(["get"]);
 
+  expect(r.data).toEqual({ body: form });
   expect(r.stdout).toBe(
     '{"body":[{"name":"title","value":"v1"},{"name":"file","value":{"name":"logo.png","size":3,"type":"image/png"}},{"name":"title","value":"v2"}]}',
   );

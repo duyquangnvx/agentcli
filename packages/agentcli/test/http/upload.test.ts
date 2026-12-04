@@ -110,6 +110,43 @@ test("a PUT's 307 resends a Blob body with its content-type, as it can be read a
   ]);
 });
 
+test("a PUT's 307 resends a FormData body, as it can be read again", async () => {
+  const body = new FormData();
+  body.append("title", "v1");
+
+  const { result, received } = await recording(
+    (origin) => cliOn({ baseUrl: origin }, { method: "PUT", body }).run(["get", "/old"]),
+    redirecting(307),
+  );
+
+  expect(result.exitCode).toBe(0);
+  expect(received.map(({ line, contentType, text }) => [line, contentType, text])).toEqual([
+    [
+      "PUT /old",
+      expect.stringMatching(/^multipart\/form-data; boundary=/u),
+      expect.stringContaining("v1"),
+    ],
+    [
+      "PUT /new",
+      expect.stringMatching(/^multipart\/form-data; boundary=/u),
+      expect.stringContaining("v1"),
+    ],
+  ]);
+});
+
+test("find sends a Blob body as request does", async () => {
+  const body = new Blob(["query bytes"], { type: "text/plain" });
+
+  const { result, received } = await recording((origin) =>
+    cliOn({ baseUrl: origin }, { method: "POST", body, idempotent: true }).run(["find", "/search"]),
+  );
+
+  expect(result.data).toEqual({ found: true, body: {} });
+  expect(received).toEqual([
+    { line: "POST /search", contentType: "text/plain", text: "query bytes" },
+  ]);
+});
+
 test("a 303 to an idempotent POST of a FormData follows as a GET with no body and no content-type", async () => {
   const body = new FormData();
   body.append("title", "v1");
