@@ -6,8 +6,7 @@ import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
 import { createNew } from "./internal/atomic-file.ts";
-import type { Clock } from "./job.ts";
-import { OUTPUT_DIR, type OutputFile, outputNameOf } from "./output-file.ts";
+import { OUTPUT_DIR, type OutputFile, outputNameOf, type Saving } from "./output-file.ts";
 import { serialized } from "./output.ts";
 
 /** The field the framework adds to a List Command's input: write every page into one JSONL Output File. */
@@ -85,12 +84,8 @@ export class ExportFailed extends Error {
   }
 }
 
-export interface Exporting {
-  readonly folder: string;
-  readonly commandPath: readonly string[];
+export interface Exporting extends Saving {
   readonly label: string;
-  readonly clock: Clock;
-  readonly signal: AbortSignal;
   readonly total: number;
   readonly pageSize: number;
   readonly cursor: string | undefined;
@@ -100,8 +95,15 @@ export interface Exporting {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function withProgress(details: unknown, where: object): object {
-  if (details === undefined) return where;
+interface ExportDetails {
+  readonly export: { readonly count: number; readonly path: string; readonly cursor?: string };
+}
+
+function withProgress(
+  details: unknown,
+  where: ExportDetails,
+): ExportDetails & Readonly<Record<string, unknown>> {
+  if (details === undefined) return { ...where };
   return isRecord(details) ? { ...details, ...where } : { error: details, ...where };
 }
 
@@ -112,7 +114,9 @@ export function exportFailure(
   resume: string | undefined,
 ): Failure {
   const { count, path, cursor } = progress;
-  const where = { export: { count, path, ...(cursor === undefined ? {} : { cursor }) } };
+  const where: ExportDetails = {
+    export: { count, path, ...(cursor === undefined ? {} : { cursor }) },
+  };
   const details = withProgress(failure.details, where);
   if (resume === undefined) return { ...failure, details };
   const back = `Resume the export with: ${resume}`;

@@ -214,6 +214,32 @@ test("empty pages that move the cursor on keep the export going", async () => {
   expect(await linesOf(file.path)).toEqual([7]);
 });
 
+test("a page that crashes fails INTERNAL with how far the export got and no resume line", async () => {
+  const cwd = await scratch();
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({}),
+    output: z.array(z.number()),
+    list: { limit: 2 },
+    examples: [{ input: {} }],
+    run: ({ cursor }, ctx) => {
+      if (cursor !== undefined) throw new Error("boom");
+      return ctx.page([1, 2], "2");
+    },
+  });
+  const cli = createCli({ name: "x", version: "1.0.0", commands: { items } });
+  const r = await cli.run(["items", "--export"], { cwd });
+  expect(r.exitCode).toBe(1);
+  const { path } = Failed.parse(r.error?.details).export;
+  expect(r.error).toEqual({
+    code: "INTERNAL",
+    message: "boom",
+    details: { export: { count: 2, path, cursor: "2" } },
+    retryable: false,
+  });
+  expect(await linesOf(path)).toEqual([1, 2]);
+});
+
 test("a first page that fails resumes with the same call and names the empty file", async () => {
   const cwd = await scratch();
   const r = await flaky(undefined).run(["items", "--export", "--limit", "7"], { cwd });

@@ -263,7 +263,7 @@ function lookalikes(
 
 const PAGE_SIZE_FLAGS: readonly string[] = ["--per-page", "--page-size"];
 
-const exports = (tokens: readonly Token[], { fields }: Grammar): boolean =>
+const asksForExport = (tokens: readonly Token[], { fields }: Grammar): boolean =>
   fields.some((field) => field.key === EXPORT && field.owner === "framework") &&
   tokens
     .filter(
@@ -426,7 +426,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           });
         case "short":
         case "unknown":
-          throw rejectFlag(token, grammar, label, exports(tokens, grammar));
+          throw rejectFlag(token, grammar, label, asksForExport(tokens, grammar));
       }
     }
 
