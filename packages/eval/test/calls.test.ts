@@ -6,6 +6,7 @@ import { add } from "../../../examples/todo/src/commands/add.ts";
 import { done } from "../../../examples/todo/src/commands/done.ts";
 import { list } from "../../../examples/todo/src/commands/list.ts";
 import { remove } from "../../../examples/todo/src/commands/remove.ts";
+import { report } from "../../../examples/todo/src/commands/report.ts";
 import { show } from "../../../examples/todo/src/commands/show.ts";
 import { todoCalls } from "../src/calls.ts";
 
@@ -14,7 +15,7 @@ interface Authored {
   readonly examples?: readonly { readonly input: Readonly<Record<string, unknown>> }[];
 }
 
-const authored: Readonly<Record<string, Authored>> = { add, list, show, done, remove };
+const authored: Readonly<Record<string, Authored>> = { add, list, show, done, remove, report };
 
 const Schema = z.object({
   commands: z.array(
