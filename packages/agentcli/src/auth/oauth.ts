@@ -296,7 +296,7 @@ export function oauth<
     create: (ctx): Picked<SigningInEnv<E, G>, F, T> => {
       const signingIn = { ...ctx.env, ...ctx.grantVariables };
       const deviceGrant = grant(signingIn);
-      const signInServer = serverOf("oauth: the Device Grant's server", deviceGrant.server);
+      const signInServer = serverOf("oauth: the Grant", deviceGrant);
       const name = serverName?.(ctx.env);
       if (name === "") {
         throw new Error(

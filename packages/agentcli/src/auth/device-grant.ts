@@ -17,7 +17,8 @@ import {
   post,
   read,
   registeredOnly,
-  revocationAt,
+  refreshAt,
+  revocationWith,
   tokensOf,
 } from "./oauth-wire.ts";
 
@@ -41,7 +42,6 @@ export interface DeviceGrantFlow extends RecordedEndpoints {
 }
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
-const REFRESH_GRANT = "refresh_token";
 const DEFAULT_INTERVAL_S = 5;
 
 const OWN_DEVICE_AUTHORIZATION_PARAMETERS: ReadonlySet<string> = new Set(["client_id", "scope"]);
@@ -111,10 +111,14 @@ export function deviceGrant({
     OWN_DEVICE_AUTHORIZATION_PARAMETERS,
   );
   const onServer = (recorded: RecordedEndpoints): boolean => source.onServer(recorded);
+  const check = (call: ProviderCall, recorded: RecordedEndpoints): Promise<void> =>
+    source.check(call, recorded);
+  const client = { client_id: clientId };
 
   return {
     kind: "device",
     server: source.server,
+    ...(source.issuer === undefined ? {} : { issuer: source.issuer }),
     tokenData: RecordedSchema.refine(onServer),
     flowData: RecordedSchema.extend({ deviceCode: z.string().min(1) }).refine(onServer),
     start: async (call) => {
@@ -173,32 +177,7 @@ export function deviceGrant({
           throw unruled(call, answer.error);
       }
     },
-    refresh: async (call, set) => {
-      await source.check(call, set.data);
-      const answer = await read(
-        call,
-        await post(
-          call.fetch,
-          set.data.tokenEndpoint,
-          form({
-            grant_type: REFRESH_GRANT,
-            refresh_token: set.refreshToken,
-            client_id: clientId,
-          }),
-        ),
-      );
-      if (answer.ok) return { kind: "refreshed", tokens: tokensOf(call, answer.body, set.data) };
-      if (GITHUB_DEAD_REFRESH_TOKEN.has(answer.error)) return { kind: "invalid-grant" };
-      throw unruled(call, answer.error);
-    },
-    revocation: (set) => {
-      const endpoint = set.data.revocationEndpoint;
-      if (endpoint === undefined) return undefined;
-      const revoke = revocationAt(endpoint, set, { client_id: clientId });
-      return async (call) => {
-        await source.check(call, set.data);
-        await revoke(call);
-      };
-    },
+    refresh: refreshAt(check, client, GITHUB_DEAD_REFRESH_TOKEN, unruled),
+    revocation: revocationWith(check, client),
   };
 }

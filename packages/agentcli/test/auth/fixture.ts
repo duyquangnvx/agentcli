@@ -8,6 +8,7 @@ import { z } from "zod";
 import { tempDir } from "../../../../scripts/temp-dir.ts";
 import { type Auth, oauth, deviceGrant } from "../../src/auth/index.ts";
 import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/lock.ts";
+import { originServer } from "../../src/auth/server.ts";
 import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { memoryCredentials } from "./memory-credentials.ts";
@@ -135,7 +136,7 @@ const prodGrant = deviceGrant({ clientId: "acme-cli", metadata: endpointsAt(PROD
 export const prodStoreAt = (dir: string) => ({
   dir,
   root: dirname(dir),
-  server: PROD,
+  server: originServer("fixture", PROD),
   flowData: prodGrant.flowData,
   tokenData: prodGrant.tokenData,
   refreshTokens: {

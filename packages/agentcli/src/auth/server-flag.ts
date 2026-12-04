@@ -4,7 +4,7 @@ import { defineResource, type Resource } from "../index.ts";
 import { agreeing, joinedNames } from "../internal/sentence.ts";
 import { folded } from "./account.ts";
 import { SERVER_ERRORS } from "./errors.ts";
-import { type NamedServer, serverUrlOf } from "./server.ts";
+import { type NamedServer, type ServerId, serverUrlOf } from "./server.ts";
 
 const serverFlagOf = (what: string) =>
   z.object({
@@ -24,7 +24,7 @@ const ByName = serverFlagOf(
   "The name, which the status command prints as serverName, or the URL it prints as server",
 );
 
-const namesUrl = (url: string, value: string): boolean => {
+const namesUrl = (url: ServerId, value: string): boolean => {
   if (!URL.canParse(value)) return false;
   const parsed = new URL(value);
   return parsed.origin === url || serverUrlOf(parsed) === url;

@@ -1,6 +1,5 @@
 import type { CliError } from "../index.ts";
 import {
-  assertIssuer,
   type EndpointSource,
   fromIssuer,
   handWritten,
@@ -16,9 +15,11 @@ import {
   post,
   read,
   registeredOnly,
-  revocationAt,
+  refreshAt,
+  revocationWith,
   tokensOf,
 } from "./oauth-wire.ts";
+import { issuerServer } from "./server.ts";
 
 /**
  * The provider's endpoints for a browser sign-in, by their RFC 8414 metadata names in camelCase.
@@ -45,7 +46,7 @@ export interface LoopbackGrantOptions {
 }
 
 const CODE_GRANT = "authorization_code";
-const REFRESH_GRANT = "refresh_token";
+const INVALID_GRANT: ReadonlySet<string> = new Set(["invalid_grant"]);
 
 const OWN_PARAMETERS: ReadonlySet<string> = new Set([
   "response_type",
@@ -85,7 +86,7 @@ const sourceOf = (
     );
   }
   if (metadata.issuer !== undefined)
-    assertIssuer("loopbackGrant: metadata's issuer", metadata.issuer);
+    issuerServer("loopbackGrant: metadata's issuer", metadata.issuer);
   return handWritten(
     "loopbackGrant",
     {
@@ -126,10 +127,13 @@ export function loopbackGrant({
     OWN_PARAMETERS,
   );
   const client = { client_id: clientId, client_secret: clientSecret };
+  const check = (call: ProviderCall, recorded: RecordedEndpoints): Promise<void> =>
+    source.check(call, recorded);
 
   return {
     kind: "loopback",
     server: source.server,
+    ...(source.issuer === undefined ? {} : { issuer: source.issuer }),
     tokenData: RecordedSchema.refine((recorded) => source.onServer(recorded)),
     authorization: async (call, { redirectUri, state, codeChallenge }) => {
       const endpoints = await source.atLogin(call);
@@ -167,28 +171,7 @@ export function loopbackGrant({
       if (!answer.ok) throw unruled(call, answer.error);
       return tokensOf(call, answer.body, recordedOf(endpoints));
     },
-    refresh: async (call, set) => {
-      await source.check(call, set.data);
-      const answer = await read(
-        call,
-        await post(
-          call.fetch,
-          set.data.tokenEndpoint,
-          form({ grant_type: REFRESH_GRANT, refresh_token: set.refreshToken, ...client }),
-        ),
-      );
-      if (answer.ok) return { kind: "refreshed", tokens: tokensOf(call, answer.body, set.data) };
-      if (answer.error === "invalid_grant") return { kind: "invalid-grant" };
-      throw unruled(call, answer.error);
-    },
-    revocation: (set) => {
-      const endpoint = set.data.revocationEndpoint;
-      if (endpoint === undefined) return undefined;
-      const revoke = revocationAt(endpoint, set, client);
-      return async (call) => {
-        await source.check(call, set.data);
-        await revoke(call);
-      };
-    },
+    refresh: refreshAt(check, client, INVALID_GRANT, unruled),
+    revocation: revocationWith(check, client),
   };
 }
