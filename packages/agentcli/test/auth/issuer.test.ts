@@ -64,6 +64,21 @@ describe("deviceGrant's discovery", () => {
   });
 
   it.each([
+    ["https://id.example.com", "https://id.example.com/.well-known/oauth-authorization-server"],
+    [`${ISSUER}/`, RFC8414_URL],
+  ])("reads the metadata of %s at %s", async (issuer, metadataUrl) => {
+    const provider = fakeIssuer(
+      { [metadataUrl]: { ...DOCUMENT, issuer } },
+      { [DOCUMENT.device_authorization_endpoint]: () => Response.json(DEVICE_ANSWER) },
+    );
+    const grant = deviceGrant({ clientId: "device", metadata: { issuer } });
+
+    await grant.start(provider.call);
+
+    expect(provider.sent[0]?.url).toBe(metadataUrl);
+  });
+
+  it.each([
     ["names another issuer", { ...DOCUMENT, issuer: `${ISSUER}/` }],
     [
       "has no device authorization endpoint",

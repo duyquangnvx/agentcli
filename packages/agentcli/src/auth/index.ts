@@ -1,6 +1,8 @@
 export type { Account, Identify, IdentifyContext } from "./account.ts";
 export type { TokenStoreKind } from "./credential-store.ts";
+export type { IssuerMetadata } from "./endpoints.ts";
 export type {
+  Authorization,
   AuthorizationCode,
   AuthorizationRequest,
   DeviceFlow,
@@ -14,6 +16,7 @@ export type {
   ProviderProblem,
   ProviderUnavailable,
   RefreshAnswer,
+  ResponseIssuer,
   StartedFlow,
   TokenSet,
 } from "./grant.ts";

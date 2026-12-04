@@ -4,6 +4,18 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ## Unreleased
 
+### Added
+
+- `deviceGrant()` and `loopbackGrant()` take `metadata: { issuer }` for a provider that publishes its endpoints: `login` reads them from `/.well-known/oauth-authorization-server` (RFC 8414), or `/.well-known/openid-configuration` when that answers 404, and requires the `issuer` it names to equal the one given. A refresh and a revocation read them again, failing `UNAVAILABLE` when they cannot and `TOKEN_STORE_UNREADABLE` when the recorded endpoints differ. Such a grant's Server is its issuer, path included, so two realms on one origin keep their own sign-ins, `status` and `login` print the issuer as `server`, and `--server` restates it. A Server Variable that picks among issuers takes the whole issuer URL. Moving a CLI from written endpoints to `{ issuer }` changes its Server from the token endpoint's origin to the issuer, so stored sign-ins are not found and each Operator signs in again, as moving to an issuer on another origin does; tell Operators, or keep written endpoints. `/auth` exports the types `IssuerMetadata`, `Authorization` and `ResponseIssuer`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#an-issuer) and [ADR 0052](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0052-an-issuer-grant-discovers-its-endpoints-and-is-its-own-server.md).
+- A Loopback Grant that knows its issuer, discovered or written as `metadata.issuer`, has the redirect's `iss` checked (RFC 9207): another issuer is refused as a wrong `state` is, and a missing `iss` when the metadata sets `authorization_response_iss_parameter_supported` (`authorizationResponseIssParameterSupported` when written).
+
+### Changed
+
+- **Breaking:** `rfc8628()` is `deviceGrant()` and `rfc8252()` is `loopbackGrant()`; their option types are `DeviceGrantOptions` and `LoopbackGrantOptions`, and the metadata types `DeviceMetadata` (was `OAuthMetadata`) and `LoopbackMetadata` (was `Rfc8252Metadata`). Rename the imports; the options are unchanged.
+- **Breaking:** a hand-written `LoopbackGrant` implements `authorization(call, request)`, which answers `{ url, responseIssuer? }` as a promise, in place of `authorizationUrl(request)`, which answered the URL. A `ProviderCall` built by hand, as in a test, adds `unreadable()`, which makes `TOKEN_STORE_UNREADABLE`; `identify`'s `ctx` does not carry it.
+- **Breaking:** a Grant's `server` with a path other than `/` is now its Server as it is, path included, and names its own store folder, where only its origin did; one with a query or fragment fails the call as `INTERNAL`. A hand-written Grant whose `server` was a full URL, such as its token endpoint, gives its origin to keep its sign-ins.
+- `--server`'s help reads "The URL the status command prints as server, its origin or issuer", and errors name a Server by its URL.
+
 ## v0.17.0 (2026-12-04)
 
 ### Added

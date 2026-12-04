@@ -73,8 +73,7 @@ export function assertIssuer(what: string, issuer: string): void {
   }
 }
 
-/** RFC 8414 §3.1 inserts the well-known path before the issuer's path; OpenID Connect Discovery §4 appends it. Either drops a terminating `/`. */
-export const metadataUrls = (issuer: string): readonly [string, string] => {
+const metadataUrls = (issuer: string): readonly [string, string] => {
   const { origin, pathname } = new URL(issuer);
   const path = pathname.replace(/\/$/, "");
   return [
