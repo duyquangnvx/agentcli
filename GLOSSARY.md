@@ -116,6 +116,10 @@ _Avoid_: environment, stage, profile, deployment
 A variable of the CLI that picks the Server one call acts on, such as `ACME_SERVER` or a URL. A variable that only shapes signing in, such as a hostname sent to the provider, is not one.
 _Avoid_: server env, config variable
 
+**Token Variable**:
+A variable of the CLI that holds a token to send instead of signing in, such as a personal access token in CI. A CLI names one for every Server, or one for each Server it picks, which is read only when that Server is picked; a Server may have none.
+_Avoid_: token env, PAT variable
+
 **Token Set**:
 What signing in leaves on the machine for one CLI, one Server and, when the CLI signs in as several, one Account: the access token the API takes, and, when the provider gives them, its expiry, the scope it was granted, and the refresh token that gets a new one without signing in again. Its scope is the OAuth scope the provider granted, not a Target.
 _Avoid_: credentials, session, auth state
