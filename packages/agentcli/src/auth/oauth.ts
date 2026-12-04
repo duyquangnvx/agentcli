@@ -48,21 +48,36 @@ const NO_ENV: NoEnv = z.object({});
 type SigningInEnv<E extends z.ZodObject, G extends z.ZodObject> = EnvOf<E> & EnvOf<G>;
 
 /**
+ * A Token Variable per Server. `variables` maps each to its Server's name in words a person reads, such as `{ ACME_PROD_TOKEN: "prod" }`, which help shows.
+ * `pick`, given `env`'s values on each call, returns the Token Variable for the Server they pick, or `undefined` for a Server with none; only that one is read.
+ */
+export interface TokenVariables<E extends z.ZodObject, V extends string> {
+  readonly variables: Readonly<Record<V, string>>;
+  readonly pick: (env: EnvOf<E>) => NoInfer<V> | undefined;
+}
+
+/**
  * `env` holds the Server Variables, those that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server).
  * `grantEnv` holds the variables signing in reads that do not pick the server, such as a hostname sent to the provider, declared and checked as `env` is.
  * `grant` gives the Device Grant that signs in to that server, called with the values of `env` and `grantEnv` on each call.
  * `serverName`, given `env`'s values on each call, names the server in words a person reads, such as `prod`, which `--server` matches as well as its origin; it never keys the store.
- * `tokenEnv` names the variable that holds a token to use instead of the stored one, such as `ACME_TOKEN`.
+ * `tokenEnv` names the Token Variable, which holds a token to use instead of the stored one, such as `ACME_TOKEN`, or one per Server as `{ variables, pick }`.
  * `identify`, given the values of `env` and `grantEnv`, for a CLI that signs in as several Accounts of one server, says which Account a token just issued signs in as; without it, a server keeps one Token Set.
  * `tokenStore` is where refresh tokens are kept unless the Operator sets `AGENTCLI_TOKEN_STORE`: `credential-store`, the OS credential store, by default, or `file`, `tokens.json` in the config folder.
  * `scopeHint` writes the hint of `SCOPE_NOT_GRANTED` from the scope-tokens the sign-in lacks, for a CLI whose `login` asks for a scope something else picks, such as a variable.
  */
-export interface OAuthOptions<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv> {
+export interface OAuthOptions<
+  E extends z.ZodObject,
+  F,
+  T,
+  G extends z.ZodObject = NoEnv,
+  V extends string = string,
+> {
   readonly env: E;
   readonly grantEnv?: G | undefined;
   readonly grant: (env: SigningInEnv<E, G>) => Grant<F, T>;
   readonly serverName?: ((env: EnvOf<E>) => string) | undefined;
-  readonly tokenEnv: string;
+  readonly tokenEnv: string | TokenVariables<E, V>;
   readonly identify?: Identify<SigningInEnv<E, G>> | undefined;
   readonly tokenStore?: TokenStoreKind | undefined;
   readonly scopeHint?: ((missing: readonly string[]) => string) | undefined;
@@ -92,11 +107,14 @@ const Where = whereFields(
   "The origin of the sign-in server the environment picks, which status reports on",
 );
 
-const SourceField = z
-  .enum(["env", "store"])
-  .describe(
-    "Where the token commands send comes from: the token variable or the server's stored sign-in",
-  );
+const FromEnv = {
+  source: z.literal("env").describe("The token commands send comes from a Token Variable"),
+  variable: z.string().describe("The Token Variable the token comes from"),
+};
+
+const FromStore = z
+  .literal("store")
+  .describe("The token commands send comes from the server's stored sign-in");
 
 const ExpiresAtField = z
   .string()
@@ -121,27 +139,26 @@ const Status = z.discriminatedUnion("signedIn", [
         "When the stored access token expired, as ISO 8601, for a sign-in that has no refresh token; absent when never signed in",
       ),
   }),
-  z.object({
-    signedIn: z.literal(true),
-    ...Where,
-    source: SourceField,
-    expiresAt: ExpiresAtField,
-    scope: ScopeField,
-  }),
+  z.discriminatedUnion("source", [
+    z.object({ signedIn: z.literal(true), ...Where, ...FromEnv }),
+    z.object({
+      signedIn: z.literal(true),
+      ...Where,
+      source: FromStore,
+      expiresAt: ExpiresAtField,
+      scope: ScopeField,
+    }),
+  ]),
 ]);
 
 const AccountsStatus = z.discriminatedUnion("source", [
-  z.object({
-    signedIn: z.literal(true),
-    ...Where,
-    source: z.literal("env"),
-  }),
+  z.object({ signedIn: z.literal(true), ...Where, ...FromEnv }),
   z.object({
     signedIn: z
       .boolean()
       .describe("Whether any Account is signed in, its access token unexpired or refreshable"),
     ...Where,
-    source: z.literal("store"),
+    source: FromStore,
     accounts: z
       .array(
         z.object({
@@ -175,11 +192,24 @@ interface Picked<V, F, T> extends PickedServer<F, T> {
 }
 
 type EnvToken =
-  | { readonly kind: "used"; readonly token: string }
-  | { readonly kind: "ignored"; readonly envFile: string; readonly by: readonly string[] }
-  | { readonly kind: "absent" };
+  | { readonly kind: "used"; readonly variable: string; readonly token: string }
+  | {
+      readonly kind: "ignored";
+      readonly variable: string;
+      readonly envFile: string;
+      readonly by: readonly string[];
+    }
+  | { readonly kind: "absent"; readonly variable: string }
+  | { readonly kind: "none" };
 
-const ABSENT: EnvToken = { kind: "absent" };
+const NONE: EnvToken = { kind: "none" };
+
+const TOKEN_USE = "instead of signing in, such as a personal access token";
+
+interface TokenVariable {
+  readonly name: string;
+  readonly server: string | undefined;
+}
 
 const AccountFlag = z.object({
   account: z
@@ -191,7 +221,13 @@ const AccountFlag = z.object({
     ),
 });
 
-export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv>({
+export function oauth<
+  E extends z.ZodObject,
+  F,
+  T,
+  G extends z.ZodObject = NoEnv,
+  V extends string = string,
+>({
   env,
   grantEnv,
   grant,
@@ -200,10 +236,30 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
   identify,
   tokenStore = "credential-store",
   scopeHint,
-}: OAuthOptions<E, F, T, G>): OAuth<SigningInEnv<E, G>> {
+}: OAuthOptions<E, F, T, G, V>): OAuth<SigningInEnv<E, G>> {
   const declaredIn = (schema: z.ZodObject, names: readonly string[]): string[] =>
     names.filter((name) => Object.hasOwn(schema.shape, name));
-  const readByAuth = [...Object.keys(ConfigDirEnv.shape), TOKEN_STORE_ENV, tokenEnv];
+  const tokenVariables: readonly TokenVariable[] =
+    typeof tokenEnv === "string"
+      ? [{ name: tokenEnv, server: undefined }]
+      : Object.entries<string>(tokenEnv.variables).map(([name, server]) => ({ name, server }));
+  if (tokenVariables.length === 0) {
+    throw new Error(
+      "oauth: tokenEnv.variables names no Token Variable; name one for each Server that takes a token, or pass tokenEnv as one name.",
+    );
+  }
+  const tokenNames = tokenVariables.map(({ name }) => name);
+  const tokenVariableFor = (values: EnvOf<E>): string | undefined => {
+    if (typeof tokenEnv === "string") return tokenEnv;
+    const picked = tokenEnv.pick(values);
+    if (picked !== undefined && !tokenNames.includes(picked)) {
+      throw new Error(
+        `oauth: tokenEnv.pick returned ${picked}, which tokenEnv.variables does not name; return one of ${tokenNames.join(", ")}, or undefined for a Server with no Token Variable.`,
+      );
+    }
+    return picked;
+  };
+  const readByAuth = [...Object.keys(ConfigDirEnv.shape), TOKEN_STORE_ENV, ...tokenNames];
   for (const [option, declared] of [
     ["env", env],
     ["grantEnv", grantEnv ?? NO_ENV],
@@ -269,24 +325,39 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
     serverVariables,
     logout,
   });
-  const Env = z.object({
-    [tokenEnv]: z
-      .string()
-      .optional()
-      .describe("A token to send instead of signing in, such as a personal access token"),
+  const TokenEnv = z.object(
+    Object.fromEntries(
+      tokenVariables.map(({ name, server }) => [
+        name,
+        z
+          .string()
+          .optional()
+          .describe(
+            server === undefined
+              ? `A token to send ${TOKEN_USE}`
+              : `A token to send to ${server} ${TOKEN_USE}`,
+          ),
+      ]),
+    ),
+  );
+  const tokenVariable = defineResource({
+    env,
+    create: (ctx): string | undefined => tokenVariableFor(ctx.env),
   });
 
   const envToken = defineResource({
-    env: Env,
-    uses: { server },
+    env: TokenEnv,
+    uses: { server, tokenVariable },
     create: (ctx): EnvToken => {
-      const token = variableIn(ctx.env, tokenEnv);
-      if (token === undefined) return ABSENT;
-      const origin = ctx.envFrom(tokenEnv);
+      const variable = ctx.tokenVariable;
+      if (variable === undefined) return NONE;
+      const token = variableIn(ctx.env, variable);
+      if (token === undefined) return { kind: "absent", variable };
+      const origin = ctx.envFrom(variable);
       const by = ctx.server.pickedByEnvironment;
       return origin?.from === "env-file" && by.length > 0
-        ? { kind: "ignored", envFile: origin.path, by }
-        : { kind: "used", token };
+        ? { kind: "ignored", variable, envFile: origin.path, by }
+        : { kind: "used", variable, token };
     },
   });
   const signInHint = (
@@ -297,9 +368,11 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
     [
       before,
       found.kind === "ignored"
-        ? `${tokenEnv} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${agreeing(found.by, "is", "are")} set in the environment; set ${tokenEnv} in the environment too, or sign in.`
+        ? `${found.variable} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${agreeing(found.by, "is", "are")} set in the environment; set ${found.variable} in the environment too, or sign in.`
         : undefined,
-      `Run: ${ctx.commandLine(login, {})}`,
+      found.kind === "absent"
+        ? `Run: ${ctx.commandLine(login, {})}, or set ${found.variable}.`
+        : `Run: ${ctx.commandLine(login, {})}`,
     ]
       .filter((part) => part !== undefined)
       .join(" ");
@@ -319,12 +392,12 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
     const tokenInEnv = ctx.envToken;
     const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, tokenInEnv) });
     if (tokenInEnv.kind === "used") {
-      const fromEnv = tokenInEnv.token;
+      const { token: fromEnv, variable } = tokenInEnv;
       if (named !== undefined) {
         throw ctx.fail(
           "ACCOUNT_WITH_TOKEN",
-          `--account names an Account, but ${tokenEnv} is set, and its token decides the Account.`,
-          { hint: `Drop --account to act as ${tokenEnv}'s token, or unset ${tokenEnv}.` },
+          `--account names an Account, but ${variable} is set, and its token decides the Account.`,
+          { hint: `Drop --account to act as ${variable}'s token, or unset ${variable}.` },
         );
       }
       return {
@@ -333,9 +406,9 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
         rejected: async (_token) =>
           ctx.fail(
             "AUTH_REQUIRED",
-            `The API rejected the token in ${tokenEnv}, used for ${picked.origin}.`,
+            `The API rejected the token in ${variable}, used for ${picked.origin}.`,
             {
-              hint: `Set ${tokenEnv} to a token the API accepts, or unset it and sign in.`,
+              hint: `Set ${variable} to a token the API accepts, or unset it and sign in.`,
             },
           ),
       };
@@ -474,7 +547,7 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
           const { store } = ctx.server;
           const where = whereOf(ctx.server);
           if (ctx.envToken.kind === "used") {
-            return { signedIn: true, ...where, source: "env" };
+            return { signedIn: true, ...where, source: "env", variable: ctx.envToken.variable };
           }
           const stored: readonly StoredAccount[] = await readAccounts(store, {
             unreadable: () =>
@@ -512,7 +585,7 @@ export function oauth<E extends z.ZodObject, F, T, G extends z.ZodObject = NoEnv
         run: async (_input, ctx): Promise<z.input<typeof Status>> => {
           const where = whereOf(ctx.server);
           if (ctx.envToken.kind === "used") {
-            return { signedIn: true, ...where, source: "env" };
+            return { signedIn: true, ...where, source: "env", variable: ctx.envToken.variable };
           }
           const store = readStore(ctx.server.store, {
             unreadable: () =>

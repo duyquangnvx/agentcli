@@ -65,6 +65,7 @@ test("status prints serverName beside server, signed in or not", async () => {
     server: STAGING,
     serverName: "staging",
     source: "env",
+    variable: TOKEN_ENV,
   });
 });
 

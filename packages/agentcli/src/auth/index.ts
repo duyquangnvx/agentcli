@@ -17,7 +17,7 @@ export type {
   StartedFlow,
   TokenSet,
 } from "./grant.ts";
-export type { Auth, OAuth, OAuthOptions } from "./oauth.ts";
+export type { Auth, OAuth, OAuthOptions, TokenVariables } from "./oauth.ts";
 export { oauth } from "./oauth.ts";
 export type { OAuthMetadata, Rfc8628Options } from "./rfc8628.ts";
 export { rfc8628 } from "./rfc8628.ts";
