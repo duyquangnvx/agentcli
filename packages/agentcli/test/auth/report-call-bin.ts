@@ -4,4 +4,7 @@ const reported = new URLSearchParams({
   given: process.env.ACME_GIVEN ?? "",
   hostOnly: process.env.ACME_HOST_ONLY ?? "",
 });
-process.send?.({ authorizationUrl: `https://id.example.com/?${reported.toString()}` });
+process.send?.({
+  kind: "listening",
+  authorizationUrl: `https://id.example.com/?${reported.toString()}`,
+});

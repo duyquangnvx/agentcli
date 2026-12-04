@@ -77,10 +77,10 @@ const withoutRedirectUri = oauth({
     const base = grant();
     return {
       ...base,
-      authorizationUrl: (request) => {
-        const url = new URL(base.authorizationUrl(request));
+      authorization: async (call, request) => {
+        const url = new URL((await base.authorization(call, request)).url);
         url.searchParams.delete("redirect_uri");
-        return url.href;
+        return { url: url.href };
       },
     };
   },

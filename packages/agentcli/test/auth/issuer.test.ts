@@ -1,4 +1,4 @@
-import { deviceGrant } from "@duyquangnvx/agentcli/auth";
+import { deviceGrant, loopbackGrant } from "@duyquangnvx/agentcli/auth";
 import { describe, expect, it } from "vitest";
 
 import { DOCUMENT, fakeIssuer, ISSUER, OIDC_URL, RFC8414_URL } from "./issuer-provider.ts";
@@ -158,5 +158,91 @@ describe("deviceGrant's discovery", () => {
       DOCUMENT.revocation_endpoint,
       RFC8414_URL,
     ]);
+  });
+});
+
+const REQUEST = {
+  redirectUri: "http://127.0.0.1:1",
+  state: "s",
+  codeChallenge: "c",
+};
+
+const CODE = { code: "c", codeVerifier: "v", redirectUri: REQUEST.redirectUri };
+
+describe("loopbackGrant with an issuer", () => {
+  it("sends the browser to the authorization endpoint the issuer's metadata names, and has the redirect's iss checked against the issuer", async () => {
+    const provider = fakeIssuer();
+    const grant = loopbackGrant({ clientId: "desktop", metadata: { issuer: ISSUER } });
+
+    const authorization = await grant.authorization(provider.call, REQUEST);
+
+    expect(new URL(authorization.url).origin + new URL(authorization.url).pathname).toBe(
+      DOCUMENT.authorization_endpoint,
+    );
+    expect(authorization.responseIssuer).toEqual({ issuer: ISSUER, required: false });
+    expect(grant.server).toBe(ISSUER);
+  });
+
+  it("requires iss on the redirect when the metadata sets authorization_response_iss_parameter_supported", async () => {
+    const provider = fakeIssuer({
+      [RFC8414_URL]: { ...DOCUMENT, authorization_response_iss_parameter_supported: true },
+    });
+    const grant = loopbackGrant({ clientId: "desktop", metadata: { issuer: ISSUER } });
+
+    const authorization = await grant.authorization(provider.call, REQUEST);
+
+    expect(authorization.responseIssuer).toEqual({ issuer: ISSUER, required: true });
+  });
+
+  it("exchanges the code at the token endpoint the metadata names, recording it with the revocation endpoint", async () => {
+    const provider = fakeIssuer(undefined, {
+      [DOCUMENT.token_endpoint]: () => Response.json({ access_token: "a", token_type: "Bearer" }),
+    });
+    const grant = loopbackGrant({ clientId: "desktop", metadata: { issuer: ISSUER } });
+
+    const issued = await grant.exchange(provider.call, CODE);
+
+    expect(provider.sent.map(({ url }) => url)).toEqual([RFC8414_URL, DOCUMENT.token_endpoint]);
+    expect(issued.data).toEqual(RECORDED);
+  });
+
+  it("fails login AUTH_PROVIDER_INVALID when the metadata has no authorization endpoint", async () => {
+    const provider = fakeIssuer({
+      [RFC8414_URL]: { ...DOCUMENT, authorization_endpoint: undefined },
+    });
+    const grant = loopbackGrant({ clientId: "desktop", metadata: { issuer: ISSUER } });
+
+    await expect(grant.authorization(provider.call, REQUEST)).rejects.toMatchObject({
+      code: "AUTH_PROVIDER_INVALID",
+      hint: expect.stringContaining("authorization_endpoint"),
+    });
+  });
+});
+
+describe("loopbackGrant with endpoints written by hand", () => {
+  const metadata = {
+    authorizationEndpoint: "https://id.example.com/authorize",
+    tokenEndpoint: "https://id.example.com/token",
+  };
+
+  it("discovers nothing, and has iss checked only when the metadata names an issuer", async () => {
+    const provider = fakeIssuer();
+    const plain = loopbackGrant({ clientId: "desktop", metadata });
+    const withIssuer = loopbackGrant({
+      clientId: "desktop",
+      metadata: {
+        ...metadata,
+        issuer: "https://id.example.com",
+        authorizationResponseIssParameterSupported: true,
+      },
+    });
+
+    expect((await plain.authorization(provider.call, REQUEST)).responseIssuer).toBeUndefined();
+    expect((await withIssuer.authorization(provider.call, REQUEST)).responseIssuer).toEqual({
+      issuer: "https://id.example.com",
+      required: true,
+    });
+    expect(withIssuer.server).toBe("https://id.example.com");
+    expect(provider.sent).toEqual([]);
   });
 });

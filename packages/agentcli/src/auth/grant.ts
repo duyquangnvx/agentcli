@@ -113,6 +113,18 @@ export interface AuthorizationRequest {
   readonly codeChallenge: string;
 }
 
+/** The issuer a redirect names in `iss` (RFC 9207), which it must carry when `required`; a redirect naming another, or none when required, is refused as a wrong `state` is. */
+export interface ResponseIssuer {
+  readonly issuer: string;
+  readonly required: boolean;
+}
+
+/** Where a Loopback Grant sends the browser, and, when it knows its issuer, the `iss` the redirect must name. */
+export interface Authorization {
+  readonly url: string;
+  readonly responseIssuer?: ResponseIssuer | undefined;
+}
+
 /** What a Loopback Grant exchanges for tokens: the code the redirect brought, the PKCE verifier whose challenge the authorization URL sent, and the same redirect URI. */
 export interface AuthorizationCode {
   readonly code: string;
@@ -125,7 +137,7 @@ export interface LoopbackGrant<T> {
   readonly kind: "loopback";
   readonly server: string;
   readonly tokenData: z.ZodType<T>;
-  authorizationUrl(request: AuthorizationRequest): string;
+  authorization(call: ProviderCall, request: AuthorizationRequest): Promise<Authorization>;
   exchange(call: ProviderCall, code: AuthorizationCode): Promise<IssuedTokens<T>>;
   refresh?(call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>>;
   revocation?(set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined;
@@ -172,7 +184,7 @@ export interface CheckedGrant<F, T> extends CheckedRefresh<T> {
 }
 
 export interface CheckedLoopback<T> extends CheckedRefresh<T> {
-  authorizationUrl(request: AuthorizationRequest): string;
+  authorization(request: AuthorizationRequest): Promise<Authorization>;
   exchange(code: AuthorizationCode): Promise<TokenSet<T>>;
 }
 
@@ -305,10 +317,10 @@ export function checkLoopback<T>(
   const { setOf, refresh } = checksOf(grant, call, clock);
   return {
     ...refresh,
-    authorizationUrl: (request) => {
-      const url = grant.authorizationUrl(request);
-      assertServerUrl("The Loopback Grant's authorization URL", url);
-      return url;
+    authorization: async (request) => {
+      const authorization = await grant.authorization(call, request);
+      assertServerUrl("The Loopback Grant's authorization URL", authorization.url);
+      return authorization;
     },
     exchange: async (code) => setOf(await grant.exchange(call, code)),
   };

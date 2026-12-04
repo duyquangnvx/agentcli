@@ -20,9 +20,10 @@ test("launch runs the entry again with the call's words and environment, not the
     fallbackHome: undefined,
   });
 
-  const { authorizationUrl } = await host.launch("flow-1");
+  const listening = await host.launch("flow-1");
 
-  const reported = new URL(authorizationUrl).searchParams;
+  if (listening.kind !== "listening") throw new Error(`The listener failed: ${listening.message}`);
+  const reported = new URL(listening.authorizationUrl).searchParams;
   expect(JSON.parse(reported.get("argv") ?? "")).toEqual(["auth", "login"]);
   expect(reported.get("flow")).toBe("flow-1");
   expect(reported.get("given")).toBe("from the call");
