@@ -140,11 +140,9 @@ function startInBackground(
   });
   child.on("error", (error) => {
     const why = `Could not start the Update Check: ${error.message}`;
-    try {
-      writeUpdateCache(path, failedEntry(now, previous, why));
-    } catch (unwritten) {
+    writeUpdateCache(path, failedEntry(now, previous, why)).catch((unwritten: unknown) => {
       process.emitWarning(`${why}; nor record that in ${path}: ${messageOf(unwritten)}`);
-    }
+    });
   });
   child.unref();
 }
@@ -200,9 +198,9 @@ export async function runUpdateCheck(
   });
   try {
     const outcome = await check.run(AbortSignal.any([check.signal, stop.signal]));
-    writeUpdateCache(path, entryOf(outcome, late, previous, check.clock.now()));
+    await writeUpdateCache(path, entryOf(outcome, late, previous, check.clock.now()));
   } catch (error) {
-    writeUpdateCache(path, failedEntry(check.clock.now(), previous, messageOf(error)));
+    await writeUpdateCache(path, failedEntry(check.clock.now(), previous, messageOf(error)));
     throw error;
   } finally {
     stop.abort();

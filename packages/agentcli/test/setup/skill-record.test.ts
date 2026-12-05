@@ -1,11 +1,20 @@
-import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
 import { replace } from "../../src/index.ts";
 import { npm } from "../../src/setup/index.ts";
-import { cliOf, isInstall, machine, readJson, runOn, SKILL, setUpAt } from "./machine.ts";
+import {
+  cliOf,
+  heldWhile,
+  isInstall,
+  machine,
+  readJson,
+  runOn,
+  SKILL,
+  setUpAt,
+} from "./machine.ts";
 
 test.each([
   ["setup", "not json"],
@@ -69,6 +78,17 @@ test("setup replaces a skills.json symlink with the record, leaving the file it 
   expect((await lstat(m.recordPath)).isSymbolicLink()).toBe(false);
   expect(await readFile(elsewhere, "utf8")).toBe(text);
   expect(await readJson(m.recordPath)).toMatchObject({ version: "1.1.0" });
+});
+
+test("update records the version it installed while another call holds skills.json open", async () => {
+  const m = await setUpAt("1.0.0", [SKILL]);
+  m.release("1.1.0", [SKILL]);
+  const r = await heldWhile(m.recordPath, () => runOn(m, ["update"]));
+  expect(r.error).toBeUndefined();
+  expect(await readJson(m.recordPath)).toMatchObject({ version: "1.1.0" });
+  expect((await readdir(dirname(m.recordPath))).filter((name) => name.endsWith(".tmp"))).toEqual(
+    [],
+  );
 });
 
 test("root --help says nothing about Skills, whatever skills.json holds", async () => {
