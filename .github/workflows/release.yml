@@ -1,0 +1,19 @@
+name: release
+
+on:
+  push:
+    branches: [main, "release/*", next]
+
+permissions: {}
+
+jobs:
+  release:
+    uses: duyquangnvx/workflows/.github/workflows/release.yml@v1
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    with:
+      environment: release
+    secrets:
+      version-pr-token: ${{ secrets.VERSION_PR_TOKEN }}
