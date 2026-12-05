@@ -1,12 +1,12 @@
 import type { z } from "zod";
 
+import type { Clock } from "./clock.ts";
 import type { CommandLineInput, Command } from "./command.ts";
 import type { EnvOrigin } from "./env.ts";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
-import type { Clock } from "./job.ts";
 import type { CliInfo } from "./package.ts";
 
 export type NoErrors = Readonly<Record<never, never>>;

@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
+import type { SwitchedRefusal } from "./global-flags.ts";
 import { createNew, moveFile, openTemporary, removeFile } from "./internal/atomic-file.ts";
 import { isRecord } from "./internal/guards.ts";
 import { OUTPUT_DIR, type OutputFile, outputNameOf, type Saving } from "./output-file.ts";
@@ -20,6 +21,15 @@ export const EXPORT_LIMIT = 10_000;
 const EXPORT_TYPE = "application/jsonl";
 
 export const OUTPUT_DIR_HINT = "--output-dir names where --export writes; add --export";
+
+/** `--per-page` and `--page-size` would set the page size, which a List Command's author owns, so under `--export` they say `--limit` is the total (ADR 0051). */
+export const PAGE_SIZE_UNDER_EXPORT: SwitchedRefusal = {
+  kind: "switched",
+  flags: ["--per-page", "--page-size"],
+  under: EXPORT,
+  hint: (typed) =>
+    `Under --${EXPORT}, --limit is the total number of items to write, and each page is the command's own size; drop ${typed}.`,
+};
 
 /** Whether a List Command's input names an Output Folder that nothing would write to. */
 export const strayOutputDir = (

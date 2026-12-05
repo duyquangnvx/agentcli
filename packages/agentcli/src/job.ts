@@ -1,4 +1,4 @@
-import { sleep } from "./internal/sleep.ts";
+import type { Clock } from "./clock.ts";
 
 /** The wait a Job Command takes when `--wait` is not given, in seconds. */
 export const DEFAULT_WAIT_S = 600;
@@ -12,19 +12,6 @@ const POLL_START_MS = 1000;
 const POLL_MAX_MS = 10_000;
 
 const MS_PER_S = 1000;
-
-/** Time as `ctx.clock` and a job's wait read it; `cli.run` takes a fake one so a long wait runs instantly in a test. */
-export interface Clock {
-  /** Milliseconds since the Unix epoch. */
-  now(): number;
-  /** Settles after `ms`, or as soon as `signal` aborts. */
-  sleep(ms: number, signal: AbortSignal): Promise<void>;
-}
-
-export const systemClock: Clock = { now: () => Date.now(), sleep };
-
-/** The system clock with `now()` from a monotonic source, so a wall clock set back or forward cannot stretch or cut a wait. */
-export const monotonicClock: Clock = { now: () => performance.now(), sleep: systemClock.sleep };
 
 /** How polling ended: the job finished, or the wait ran out or was cancelled with this latest status. */
 export interface Polled {
