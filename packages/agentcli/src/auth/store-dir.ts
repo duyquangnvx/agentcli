@@ -18,12 +18,15 @@ export interface StoreEnv {
 
 /** The CLI's config folder, read from `ConfigDirEnv` as its own schema parses it, so every command finds the same store whatever the CLI's `env` does with these variables. */
 export const configFolder: Resource<
-  string,
+  () => string,
   StoreEnv,
   Readonly<Record<never, never>>
 > = defineResource({
   env: ConfigDirEnv,
-  create: (ctx): string => configDir(ctx.cli, ctx.env),
+  create:
+    (ctx): (() => string) =>
+    () =>
+      configDir(ctx.cli, ctx.env),
 });
 
 const TokenStoreEnv = z.object({
@@ -55,13 +58,17 @@ export const tokenStoreChoice = (
 const NO_DEVICE_FLOW = z.never();
 
 export const storeAt = <F, T>(
-  folder: string,
+  folder: () => string,
   server: Server,
   grant: Grant<F, T>,
   { kind, credentials, service }: TokenStoreChoice,
 ): StoreAt<F, T> => ({
-  dir: join(folder, "auth", server.folder),
-  root: join(folder, "auth"),
+  get dir() {
+    return join(folder(), "auth", server.folder);
+  },
+  get root() {
+    return join(folder(), "auth");
+  },
   server: server.url,
   flowData: grant.kind === "device" ? grant.flowData : NO_DEVICE_FLOW,
   tokenData: grant.tokenData,

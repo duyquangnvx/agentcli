@@ -5,7 +5,7 @@ import { parseEnv } from "node:util";
 import type { z } from "zod";
 
 import type { CompiledEnv, EnvValues } from "./compile.ts";
-import { configDir, type EnvSource } from "./config-dir.ts";
+import { ConfigDirEnv, configDir, type EnvSource } from "./config-dir.ts";
 import { frameworkError } from "./errors.ts";
 import { errnoOf } from "./internal/guards.ts";
 import { withAbsoluteHome } from "./internal/home.ts";
@@ -49,12 +49,18 @@ interface Layers {
   readonly cwd: string;
 }
 
+const CONFIG_DIR_VARIABLES: ReadonlySet<string> = new Set(Object.keys(ConfigDirEnv.shape));
+
+const withoutConfigDirVariables = (file: EnvSource): EnvSource =>
+  Object.fromEntries(Object.entries(file).filter(([name]) => !CONFIG_DIR_VARIABLES.has(name)));
+
 async function layersOf(
   processEnv: EnvSource,
   envFile: string | undefined,
   cwd: string,
 ): Promise<Layers> {
-  const file = envFile === undefined ? {} : parseEnv(await fileContent(envFile));
+  const file =
+    envFile === undefined ? {} : withoutConfigDirVariables(parseEnv(await fileContent(envFile)));
   return { processEnv, file, envFile, cwd };
 }
 

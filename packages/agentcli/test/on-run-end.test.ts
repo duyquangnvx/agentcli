@@ -197,6 +197,22 @@ test("a hook that throws is logged and leaves exit 0 and the data", async () => 
   expect(r.stderr).toBe("onRunEnd failed: disk full");
 });
 
+test("under cli.run with no HOME, a hook that never reads ctx.configDir still runs", async () => {
+  const { ends, cli } = recording();
+  const r = await cli.run(["todo", "add", "--title", "milk"], { env: {} });
+  expect(ends).toHaveLength(1);
+  expect(r.stderr).toBe("");
+});
+
+test("under cli.run with no HOME, a hook that reads ctx.configDir fails with a line saying to pass HOME", async () => {
+  const r = await cliWith((_run, ctx) => ctx.log(ctx.configDir)).run(
+    ["todo", "add", "--title", "milk"],
+    { env: {} },
+  );
+  expect([r.exitCode, r.data]).toEqual([0, { title: "milk" }]);
+  expect(r.stderr).toMatch(/^onRunEnd failed: configDir: .*HOME/);
+});
+
 test("a hook that rejects before a dry run's line keeps the dryRun line last", async () => {
   const r = await cliWith(async () => {
     throw new Error("offline");
@@ -253,11 +269,11 @@ test("the hook gets the run's clock, the config folder, and a fetch that sends w
 });
 
 test.each([
-  [{}, join("/from-file", "x")],
-  [{ XDG_CONFIG_HOME: "" }, join("/from-file", "x")],
-  [{ XDG_CONFIG_HOME: "/from-env" }, join("/from-env", "x")],
+  [{ HOME: "/home/op" }, join("/home/op", ".config", "x")],
+  [{ HOME: "/home/op", XDG_CONFIG_HOME: "" }, join("/home/op", ".config", "x")],
+  [{ HOME: "/home/op", XDG_CONFIG_HOME: "/from-env" }, join("/from-env", "x")],
 ])(
-  "the hook's config folder reads XDG_CONFIG_HOME as commands do, the env file under the environment %j",
+  "the hook's config folder reads XDG_CONFIG_HOME as commands do, from the environment and never the env file, for %j",
   async (env, expected) => {
     const dir = await tempDir("run-end-");
     const envFile = join(dir, ".env");
@@ -762,17 +778,18 @@ test.each([
   },
 );
 
-test("a config folder that cannot be found is logged as the hook's failure, the hook is skipped, and the result kept", async () => {
-  let called = false;
+test("a config folder that cannot be found is logged as the hook's failure when it reads ctx.configDir, and the result kept", async () => {
+  let reached = false;
   const env = {
     get XDG_CONFIG_HOME(): string {
       throw new Error("no config home");
     },
   };
-  const r = await cliWith(() => {
-    called = true;
+  const r = await cliWith((_run, ctx) => {
+    ctx.log(ctx.configDir);
+    reached = true;
   }).run(["--help"], { env });
-  expect([r.exitCode, called]).toEqual([0, false]);
+  expect([r.exitCode, reached]).toEqual([0, false]);
   expect(r.stdout).toContain("Usage");
   expect(r.stderr).toBe("onRunEnd failed: no config home");
 });

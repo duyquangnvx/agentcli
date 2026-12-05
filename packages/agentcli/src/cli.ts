@@ -18,7 +18,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
-import { homeFolder, withAbsoluteHome } from "./internal/home.ts";
+import { homeFolder, withUserHome } from "./internal/home.ts";
 import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
@@ -355,7 +355,10 @@ export function createCli(config: CliConfig): Cli {
         {
           startedWait: timed.startedWait,
           clock: host.clock,
-          configDir: async () => configDir(cli, await envSource(host.env, host.envFile, host.cwd)),
+          configDir: async () => {
+            const source = await envSource(host.env, host.envFile, host.cwd);
+            return () => configDir(cli, source);
+          },
           log: io.err,
           fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
           measure: host.waitClock,
@@ -388,7 +391,7 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: options.isTTY ?? false,
           relaunch: undefined,
-          home: withAbsoluteHome(env, cwd).HOME || undefined,
+          home: homeFolder(env, cwd),
           readStdin: stdinOf(options.stdin),
           env,
           envFile: options.envFile,
@@ -428,6 +431,7 @@ export function createCli(config: CliConfig): Cli {
           process.exit(SIGNAL_EXIT[signalOf(cancel.signal)]);
         }
       };
+      const env = withUserHome(process.env, process.cwd());
       try {
         const { exitCode } = await execute(
           argv,
@@ -439,10 +443,10 @@ export function createCli(config: CliConfig): Cli {
           {
             isTTY: isatty(process.stdout.fd),
             relaunch: relaunchOf(process.argv[1]),
-            home: homeFolder(process.env),
+            home: env.HOME,
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
-            env: process.env,
-            envFile: envFilePath(config, process.env),
+            env,
+            envFile: envFilePath(config, env),
             sendWith: (log) => fetchThroughEnvProxy(process.env, log),
             signal: cancel.signal,
             replaced: new Map(),

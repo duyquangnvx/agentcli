@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-import { createCli, defineCommand, defineResource } from "../../src/index.ts";
+import {
+  ConfigDirEnv,
+  configDir,
+  createCli,
+  defineCommand,
+  defineResource,
+} from "../../src/index.ts";
 
 // Large enough to fill a pipe's buffer, so a write that has to wait shows up in the order.
 const BIG = 200_000;
@@ -85,6 +91,13 @@ const cli = createCli({
         ctx.log("checked");
         return { state: "running" };
       },
+    }),
+    "config-dir": defineCommand({
+      description: "Show the config folder.",
+      input: z.object({}),
+      env: ConfigDirEnv,
+      examples: [{ input: {} }],
+      run: (_input, ctx) => configDir(ctx.cli, ctx.env),
     }),
     "ready-env": defineCommand({
       description: "Log whether AGENTCLI_READY_SOCKET is set, then wait.",

@@ -59,7 +59,15 @@ export interface SkillEnv {
   readonly CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
-export const homeOf = (env: SkillEnv): string => normalize(homeFolder(env));
+export const homeOf = (env: SkillEnv): string => {
+  const home = homeFolder(env);
+  if (home === undefined) {
+    throw new Error(
+      "setup: expected HOME in env, got none; under cli.run, pass HOME in options.env.",
+    );
+  }
+  return normalize(home);
+};
 
 export const copyRootOf = (home: string): string => join(home, ".agents", "skills");
 

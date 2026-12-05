@@ -4,6 +4,8 @@ import {
   type StdioPipe,
   spawn,
 } from "node:child_process";
+import { userInfo } from "node:os";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -37,16 +39,19 @@ interface RunOptions {
   /** Stop reading this stream after its first chunk, keeping it open, as a parent reading only the other one does. */
   readonly stalled?: "stdout" | "stderr";
   readonly env?: Readonly<Record<string, string>>;
+  readonly unset?: readonly string[];
 }
 
 function run(
   argv: readonly string[],
-  { merged = false, closed, openStdin = false, stalled, env = {} }: RunOptions = {},
+  { merged = false, closed, openStdin = false, stalled, env = {}, unset = [] }: RunOptions = {},
 ): Spawned {
   const node = [process.execPath, fixture, ...argv];
   const options: SpawnOptionsWithStdioTuple<StdioPipe, StdioPipe, StdioPipe> = {
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, ...env },
+    env: Object.fromEntries(
+      Object.entries({ ...process.env, ...env }).filter(([name]) => !unset.includes(name)),
+    ),
   };
   const child = merged
     ? spawn("sh", ["-c", 'exec "$@" 2>&1', "sh", ...node], options)
@@ -232,3 +237,12 @@ test(
   },
   SLOW_MS,
 );
+
+test("main with no HOME in the environment finds the config folder under the user's home", async () => {
+  const userHome = process.platform === "win32" ? process.env.USERPROFILE : userInfo().homedir;
+  if (userHome === undefined) throw new Error("expected USERPROFILE on Windows, got none");
+  const { ended } = run(["config-dir"], { unset: ["HOME", "XDG_CONFIG_HOME"] });
+  const { exitCode, stdout } = await ended;
+  expect(exitCode).toBe(0);
+  expect(JSON.parse(stdout)).toBe(join(userHome, ".config", "fixture"));
+});

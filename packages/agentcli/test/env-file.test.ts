@@ -1,5 +1,4 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
@@ -107,18 +106,24 @@ test("--help, --schema and --version never read the env file nor need the enviro
   }
 });
 
-test("configDir is $XDG_CONFIG_HOME/<name>, else ~/.config/<name> when that is unset or empty", () => {
+test("configDir is $XDG_CONFIG_HOME/<name> when that is absolute, with or without HOME", () => {
   expect(configDir({ name: "x" }, { XDG_CONFIG_HOME: "/xdg" })).toBe(join("/xdg", "x"));
-  expect(configDir({ name: "x" }, { XDG_CONFIG_HOME: "" })).toBe(join(homedir(), ".config", "x"));
-  expect(configDir({ name: "x" }, {})).toBe(join(homedir(), ".config", "x"));
-});
-
-test("configDir falls back to $HOME/.config/<name> when HOME is set and XDG_CONFIG_HOME is not", () => {
-  expect(configDir({ name: "x" }, { HOME: "/home/op" })).toBe(join("/home/op", ".config", "x"));
   expect(configDir({ name: "x" }, { HOME: "/home/op", XDG_CONFIG_HOME: "/xdg" })).toBe(
     join("/xdg", "x"),
   );
-  expect(configDir({ name: "x" }, { HOME: "" })).toBe(join(homedir(), ".config", "x"));
+});
+
+test("configDir falls back to $HOME/.config/<name> when XDG_CONFIG_HOME is unset or empty", () => {
+  expect(configDir({ name: "x" }, { HOME: "/home/op" })).toBe(join("/home/op", ".config", "x"));
+  expect(configDir({ name: "x" }, { HOME: "/home/op", XDG_CONFIG_HOME: "" })).toBe(
+    join("/home/op", ".config", "x"),
+  );
+});
+
+test("configDir throws, naming HOME and XDG_CONFIG_HOME, when it has neither, never reading the user's home", () => {
+  for (const env of [{}, { HOME: "" }, { XDG_CONFIG_HOME: "conf" }]) {
+    expect(() => configDir({ name: "x" }, env)).toThrow(/HOME.*XDG_CONFIG_HOME/);
+  }
 });
 
 test("configDir ignores a relative XDG_CONFIG_HOME, as the XDG Base Directory spec requires", () => {
@@ -129,23 +134,40 @@ test("configDir ignores a relative XDG_CONFIG_HOME, as the XDG Base Directory sp
   }
 });
 
+const where = createCli({
+  name: "x",
+  version: "1.0.0",
+  commands: {
+    where: defineCommand({
+      description: "Show the config folder.",
+      input: z.object({}),
+      env: ConfigDirEnv,
+      examples: [{ input: {} }],
+      run: (_input, ctx) => configDir(ctx.cli, ctx.env),
+    }),
+  },
+});
+
 test("a command's relative HOME counts from the call's working folder, so configDir finds the folder under it", async () => {
   const cwd = await scratch();
-  const where = createCli({
-    name: "x",
-    version: "1.0.0",
-    commands: {
-      where: defineCommand({
-        description: "Show the config folder.",
-        input: z.object({}),
-        env: ConfigDirEnv,
-        examples: [{ input: {} }],
-        run: (_input, ctx) => configDir(ctx.cli, ctx.env),
-      }),
-    },
-  });
   const r = await where.run(["where"], { env: { HOME: "op" }, cwd });
   expect(r.data).toBe(join(cwd, "op", ".config", "x"));
+});
+
+test("the env file never sets HOME or XDG_CONFIG_HOME, since it is found through them", async () => {
+  const home = await scratch();
+  const envFile = await envFileWith("HOME=/from-file\nXDG_CONFIG_HOME=/other\n");
+  expect((await where.run(["where"], { env: { HOME: home }, envFile })).data).toBe(
+    join(home, ".config", "x"),
+  );
+  expect((await where.run(["where"], { env: {}, envFile })).error?.code).toBe("INTERNAL");
+});
+
+test("under cli.run, a command finding the config folder with no HOME fails INTERNAL, saying to pass HOME in env", async () => {
+  const r = await where.run(["where"], { env: {} });
+  expect(r.exitCode).toBe(1);
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toMatch(/HOME/);
 });
 
 const Origins = z.object({
