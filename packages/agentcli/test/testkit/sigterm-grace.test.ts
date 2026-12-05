@@ -326,7 +326,7 @@ else run();`,
 );
 
 test(
-  "a signalled call that signals ready, then exits 0 while a grandchild holds its stdout, is reported as such, not as past a SIGTERM never sent",
+  "a signalled call that signals ready, then exits 0 while a grandchild holds its stdout, fails deadline as any call does, not sigterm-grace",
   async ({ at }) => {
     const { failures } = await check(
       at,
@@ -346,7 +346,7 @@ if (existsSync(ENDED)) {
     );
     expect(failures).toEqual([
       {
-        check: "sigterm-grace",
+        check: "deadline",
         argv: ["make", "--dry-run"],
         expected: "exits within 10000 ms",
         actual:
