@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
@@ -19,6 +18,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
+import { homeFolder, withAbsoluteHome } from "./internal/home.ts";
 import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
@@ -355,7 +355,7 @@ export function createCli(config: CliConfig): Cli {
         {
           startedWait: timed.startedWait,
           clock: host.clock,
-          configDir: async () => configDir(cli, await envSource(host.env, host.envFile)),
+          configDir: async () => configDir(cli, await envSource(host.env, host.envFile, host.cwd)),
           log: io.err,
           fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
           measure: host.waitClock,
@@ -376,6 +376,8 @@ export function createCli(config: CliConfig): Cli {
     async run(argv, options = {}) {
       const out: string[] = [];
       const err: string[] = [];
+      const env = options.env ?? {};
+      const cwd = options.cwd ?? process.cwd();
       const ended = await execute(
         argv,
         {
@@ -386,9 +388,9 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: options.isTTY ?? false,
           relaunch: undefined,
-          home: options.env?.HOME || undefined,
+          home: withAbsoluteHome(env, cwd).HOME || undefined,
           readStdin: stdinOf(options.stdin),
-          env: options.env ?? {},
+          env,
           envFile: options.envFile,
           sendWith: () => options.fetch ?? fetch,
           signal: options.signal ?? new AbortController().signal,
@@ -397,7 +399,7 @@ export function createCli(config: CliConfig): Cli {
           ),
           clock: options.clock ?? systemClock,
           waitClock: options.clock ?? monotonicClock,
-          cwd: options.cwd ?? process.cwd(),
+          cwd,
         },
       );
       return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
@@ -437,7 +439,7 @@ export function createCli(config: CliConfig): Cli {
           {
             isTTY: isatty(process.stdout.fd),
             relaunch: relaunchOf(process.argv[1]),
-            home: process.env.HOME || homedir(),
+            home: homeFolder(process.env),
             readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
             env: process.env,
             envFile: envFilePath(config, process.env),

@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { configDir, createCli, defineCommand, defineResource } from "../src/index.ts";
+import { ConfigDirEnv, configDir, createCli, defineCommand, defineResource } from "../src/index.ts";
 
 const Env = z.object({
   TOKEN: z.string().describe("API token"),
@@ -127,6 +127,25 @@ test("configDir ignores a relative XDG_CONFIG_HOME, as the XDG Base Directory sp
       join("/home/op", ".config", "x"),
     );
   }
+});
+
+test("a command's relative HOME counts from the call's working folder, so configDir finds the folder under it", async () => {
+  const cwd = await scratch();
+  const where = createCli({
+    name: "x",
+    version: "1.0.0",
+    commands: {
+      where: defineCommand({
+        description: "Show the config folder.",
+        input: z.object({}),
+        env: ConfigDirEnv,
+        examples: [{ input: {} }],
+        run: (_input, ctx) => configDir(ctx.cli, ctx.env),
+      }),
+    },
+  });
+  const r = await where.run(["where"], { env: { HOME: "op" }, cwd });
+  expect(r.data).toBe(join(cwd, "op", ".config", "x"));
 });
 
 const Origins = z.object({

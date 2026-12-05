@@ -600,7 +600,7 @@ async function invoke(
   const ownLine = ownLineOf(command, given, switches, carried);
   const resources = activeResources(command, runtime.replaced);
   const env = await beforeSignal(
-    readEnv(activeEnv(command, resources), runtime.env, runtime.envFile),
+    readEnv(activeEnv(command, resources), runtime.env, runtime.envFile, runtime.cwd),
     runtime.signal,
   );
   const folder =

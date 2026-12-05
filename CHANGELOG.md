@@ -26,6 +26,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 ### Fixed
 
+- A relative `HOME`, such as `op`, counts from the call's working folder everywhere: `configDir`, the env file, the auth token store, `setup`'s copies, links and record, and the Update Check's cache all start from the same home folder, `cli.run`'s `cwd` included. Before, `setup` resolved it against the process's working folder while the others used it as it was. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#the-config-folder).
 - A relative `XDG_CONFIG_HOME` or `XDG_CACHE_HOME`, such as `conf`, is ignored as the XDG Base Directory Specification requires, so the config folder falls back to `$HOME/.config/<name>` and the Update Check's cache to `$HOME/.cache/<name>/`, as when the variable is unset. Before, the folder depended on the working folder, so the env file, the token store and setup's record moved with `cd`.
 
 ## v0.17.0 (2026-12-04)

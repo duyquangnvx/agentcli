@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
@@ -120,6 +120,19 @@ test("--version ignores a relative XDG_CACHE_HOME and keeps the cache under $HOM
   await checkOn(m, { XDG_CACHE_HOME: "xdg-cache" });
   expect(existsSync(cachePath(m))).toBe(true);
   expect(await latestOn(m, { XDG_CACHE_HOME: "xdg-cache" })).toMatchObject({ latest: "1.1.0" });
+});
+
+test("--version reads a relative HOME from the call's working folder, so the cache stays under it", async () => {
+  const m = await machine();
+  const run = (env: Readonly<Record<string, string>>) =>
+    cliOf(m).run(["--version"], {
+      env: { HOME: basename(m.home), ...env },
+      cwd: dirname(m.home),
+      resources: [replace(npm, m.npm)],
+    });
+  await run(CHECK);
+  expect(existsSync(cachePath(m))).toBe(true);
+  expect((await run({})).data).toMatchObject({ latest: "1.1.0" });
 });
 
 test("--version compares the cached latest with the version running now", async () => {

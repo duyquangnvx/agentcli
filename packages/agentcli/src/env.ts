@@ -8,6 +8,7 @@ import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { frameworkError } from "./errors.ts";
 import { errnoOf } from "./internal/guards.ts";
+import { withAbsoluteHome } from "./internal/home.ts";
 import { agreeing } from "./internal/sentence.ts";
 
 const ENV_FILE = ".env";
@@ -45,17 +46,25 @@ interface Layers {
   readonly processEnv: EnvSource;
   readonly file: EnvSource;
   readonly envFile: string | undefined;
+  readonly cwd: string;
 }
 
-async function layersOf(processEnv: EnvSource, envFile: string | undefined): Promise<Layers> {
+async function layersOf(
+  processEnv: EnvSource,
+  envFile: string | undefined,
+  cwd: string,
+): Promise<Layers> {
   const file = envFile === undefined ? {} : parseEnv(await fileContent(envFile));
-  return { processEnv, file, envFile };
+  return { processEnv, file, envFile, cwd };
 }
 
-const mergedOf = ({ processEnv, file, envFile }: Layers): EnvSource =>
-  envFile === undefined
-    ? processEnv
-    : { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) };
+const mergedOf = ({ processEnv, file, envFile, cwd }: Layers): EnvSource =>
+  withAbsoluteHome(
+    envFile === undefined
+      ? processEnv
+      : { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) },
+    cwd,
+  );
 
 const originIn =
   ({ processEnv, file, envFile }: Layers) =>
@@ -71,8 +80,9 @@ const originIn =
 export async function envSource(
   processEnv: EnvSource,
   envFile: string | undefined,
+  cwd: string,
 ): Promise<EnvSource> {
-  return mergedOf(await layersOf(processEnv, envFile));
+  return mergedOf(await layersOf(processEnv, envFile, cwd));
 }
 
 interface Checked {
@@ -124,9 +134,10 @@ export async function readEnv(
   env: CompiledEnv,
   processEnv: EnvSource,
   envFile: string | undefined,
+  cwd: string,
 ): Promise<ReadEnv> {
   if (!env.variables.length) return NO_ENV;
-  const layers = await layersOf(processEnv, envFile);
+  const layers = await layersOf(processEnv, envFile, cwd);
   const source = mergedOf(layers);
   const checked = env.schemas.map((schema) => check(schema, source));
   const missing = [...new Set(checked.flatMap((c) => c.missing))];

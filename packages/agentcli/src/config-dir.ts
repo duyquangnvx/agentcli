@@ -1,7 +1,6 @@
-import { homedir } from "node:os";
-
 import { z } from "zod";
 
+import { homeFolder } from "./internal/home.ts";
 import { xdgDir } from "./internal/xdg.ts";
 
 /** Variables as a process holds them. */
@@ -12,7 +11,12 @@ export const ConfigDirEnv: z.ZodObject<{
   HOME: z.ZodOptional<z.ZodString>;
   XDG_CONFIG_HOME: z.ZodOptional<z.ZodString>;
 }> = z.object({
-  HOME: z.string().optional().describe("The home folder (default: the user's)"),
+  HOME: z
+    .string()
+    .optional()
+    .describe(
+      "The home folder; a relative one counts from the working folder (default: the user's)",
+    ),
   XDG_CONFIG_HOME: z
     .string()
     .optional()
@@ -21,7 +25,7 @@ export const ConfigDirEnv: z.ZodObject<{
     ),
 });
 
-/** The CLI's config folder: `$XDG_CONFIG_HOME/<name>` when that is an absolute path, else `$HOME/.config/<name>`, with the user's home folder when `HOME` is unset or empty. */
+/** The CLI's config folder: `$XDG_CONFIG_HOME/<name>` when that is an absolute path, else `$HOME/.config/<name>`, with the user's home folder when `HOME` is unset or empty and a relative `HOME` counted from the process's working folder. */
 export function configDir(cli: { readonly name: string }, env: EnvSource): string {
-  return xdgDir("config", cli.name, env, env.HOME || homedir());
+  return xdgDir("config", cli.name, env, homeFolder(env));
 }

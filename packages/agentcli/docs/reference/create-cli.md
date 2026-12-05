@@ -157,7 +157,7 @@ After SIGINT or SIGTERM, the hook does not lengthen the run: it gets only what i
 
 ## The config folder
 
-`configDir({ name }, env)` returns the CLI's config folder. That is `$XDG_CONFIG_HOME/<name>` when `XDG_CONFIG_HOME` is an absolute path, else `$HOME/.config/<name>`: a relative value is ignored, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, so the folder never moves with the working folder. It uses the user's home folder when `HOME` is unset or empty. The env file, the [auth](auth.md) token store and the [setup](setup.md) record live there.
+`configDir({ name }, env)` returns the CLI's config folder. That is `$XDG_CONFIG_HOME/<name>` when `XDG_CONFIG_HOME` is an absolute path, else `$HOME/.config/<name>`: a relative value is ignored, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, so that variable never ties the folder to the working folder. It uses the user's home folder when `HOME` is unset or empty, and counts a relative `HOME` from the process's working folder, as bash and git read it. Within a call, the kernel first resolves a relative `HOME` against the call's working folder (`cli.run`'s `cwd`), so `ctx.env.HOME` is absolute and the env file, the token store, the setup record and the Update Check cache all start from the same home folder. The env file, the [auth](auth.md) token store and the [setup](setup.md) record live there.
 
 A command that keeps its own files there declares the variables `configDir` reads by spreading `ConfigDirEnv`:
 
