@@ -68,11 +68,7 @@ type Task = () => Promise<readonly Item[]>;
 type Settled = { readonly judged: readonly Judged[] } | { readonly error: unknown };
 type Caller = (argv: readonly string[], options?: CallOptions) => Promise<Call>;
 
-interface Bound {
-  readonly check: CheckId;
-  readonly ms: number;
-  readonly expected: string;
-}
+type Bound = Omit<Deadline, "check"> & { readonly check: CheckId; readonly expected: string };
 
 interface Verdict {
   readonly ran: readonly CheckId[];
@@ -148,7 +144,7 @@ export async function checkConformanceWithin(
     if (schemaCall.kind === "exited") rejectUnknownSkips(skip, schema);
     const ownCalls: Task[] = [
       async () => judgeCall(schemaCall, callLimit),
-      async () => judgeCall(await run(["--help"]), callLimit, by("help", help)),
+      async () => judgeCall(await run(["--help"]), callLimit, judgedBy("help", help)),
     ];
     if (schema === undefined) {
       const judged = await runAll(
@@ -156,7 +152,7 @@ export async function checkConformanceWithin(
           ...ownCalls,
           ...usageArgvs().map(
             (argv) => async () =>
-              judgeCall(await run(argv), callLimit, by("usage-exit", usageExit)),
+              judgeCall(await run(argv), callLimit, judgedBy("usage-exit", usageExit)),
           ),
         ],
         limits.maxParallelCalls,
@@ -167,9 +163,10 @@ export async function checkConformanceWithin(
     const judged = await runAll(
       [
         ...ownCalls,
-        async () => judgeCall(await run(["--version"]), callLimit, by("version", version)),
+        async () => judgeCall(await run(["--version"]), callLimit, judgedBy("version", version)),
         ...usage.map(
-          (argv) => async () => judgeCall(await run(argv), callLimit, by("usage-exit", usageExit)),
+          (argv) => async () =>
+            judgeCall(await run(argv), callLimit, judgedBy("usage-exit", usageExit)),
         ),
         ...examples.map(
           (example) => async () =>
@@ -203,7 +200,7 @@ export async function checkConformanceWithin(
                   judgeCall(
                     await runIsolated(unconfirmed, { deadlineMs: deadline.ms }),
                     within(deadline),
-                    by("destructive-guard", (c) => judge("destructive-guard", c, published)),
+                    judgedBy("destructive-guard", (c) => judge("destructive-guard", c, published)),
                   ),
               ],
         ),
@@ -211,9 +208,8 @@ export async function checkConformanceWithin(
           ({ argv, deadline }) =>
             async () =>
               judgeCall(await run(argv, { condition: "stdin-open", deadlineMs: deadline.ms }), {
+                ...within(deadline, " with stdin an open pipe nobody writes"),
                 check: "stdin-closed",
-                ms: deadline.ms,
-                expected: `exits within ${deadline.ms} ms with stdin an open pipe nobody writes`,
               }),
         ),
       ],
@@ -232,13 +228,13 @@ const help = (c: Exited): Finding[] => judge("help", c);
 const version = (c: Exited): Finding[] => judge("version", c);
 const usageExit = (c: Exited): Finding[] => judge("usage-exit", c);
 
-const within = ({ check, ms }: Deadline): Bound => ({
+const within = ({ check, ms }: Deadline, condition = ""): Bound => ({
   check,
   ms,
-  expected: `exits within ${ms} ms`,
+  expected: `exits within ${ms} ms${condition}`,
 });
 
-const by =
+const judgedBy =
   (check: CheckId, findings: (c: Exited) => readonly Finding[]) =>
   (c: Exited): Verdict => ({ ran: [check], findings: findings(c) });
 
@@ -455,7 +451,7 @@ function frameworkLineFirst(run: Caller, open: Exited, deadline: Deadline): Task
       judgeCall(
         await run(open.argv, { condition: "merged", deadlineMs: deadline.ms }),
         within(deadline),
-        by("framework-line-first", lineBeforeData(key)),
+        judgedBy("framework-line-first", lineBeforeData(key)),
       ),
   ];
 }

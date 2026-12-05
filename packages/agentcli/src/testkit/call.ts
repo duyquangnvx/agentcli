@@ -252,14 +252,13 @@ async function callListening(
         if (exit === undefined) throw new Error(`${file} closed its pipes before it exited.`);
         return exited(argv, exit, stdout.bytes(), stderr.bytes(), readyAt, sigterm.sentToChildAt());
       }
-      case "deadline":
+      case "deadline": {
+        const stage =
+          sigtermAfterMs !== undefined && readyAt === undefined ? "before-ready" : "deadline";
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, killGraceMs))) await stopGroup(group, gone);
-        return killed(
-          argv,
-          sigtermAfterMs !== undefined && readyAt === undefined ? "before-ready" : "deadline",
-          exitBeforeKill,
-        );
+        return killed(argv, stage, exitBeforeKill);
+      }
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
         return killed(argv, "after-sigterm", exitBeforeKill);
