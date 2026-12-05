@@ -3,8 +3,9 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { commandLineIssue } from "./command-line.ts";
-import { type Compiled, GLOBAL_FLAGS, type InputField } from "./compile.ts";
+import type { Compiled, InputField } from "./compile.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
+import { GLOBAL_FLAGS } from "./global-flags.ts";
 import { joinedNames } from "./internal/sentence.ts";
 import {
   dereferenced,

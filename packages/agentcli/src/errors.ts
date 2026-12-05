@@ -4,11 +4,8 @@ import {
   type FailureClass,
   FRAMEWORK_ERRORS,
   frameworkDefOf,
-  frameworkError,
 } from "./internal/errors.ts";
 import { messageOf } from "./internal/message.ts";
-import { npxLatest } from "./internal/registry.ts";
-import type { CliInfo } from "./package.ts";
 
 export {
   CliError,
@@ -20,27 +17,6 @@ export {
   type FrameworkCode,
   frameworkError,
 } from "./internal/errors.ts";
-
-/** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
-export function cliTooOld(
-  cli: Pick<CliInfo, "name" | "version" | "packageName" | "registry">,
-  minimum: string,
-): CliError {
-  const { name, version, packageName, registry } = cli;
-  const update = `\`${name} update\` where it was installed with setup`;
-  const ways =
-    packageName === null
-      ? update
-      : `${update}, or \`${npxLatest(packageName, registry)}\` with the same arguments`;
-  return frameworkError(
-    "CLI_TOO_OLD",
-    `${name} ${version} is older than ${minimum}, the oldest version its server accepts.`,
-    {
-      hint: `Update ${name} to ${minimum} or later, then re-run: ${ways}.`,
-      details: { minimum, current: version },
-    },
-  );
-}
 
 /** How a caller gets back to a job a write job's `apply` started: the call that checks on it, or, when that call cannot be rendered, the status command and its input. */
 export type WayBack =

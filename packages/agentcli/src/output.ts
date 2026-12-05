@@ -1,3 +1,4 @@
+import { CANCEL_GRACE_MS, SIGNAL_EXIT, type SignalName } from "./deadline.ts";
 import {
   BUG_HINT,
   CANCELLED,
@@ -11,18 +12,10 @@ import {
 } from "./errors.ts";
 import { openedPath } from "./files.ts";
 import { messageOf } from "./internal/message.ts";
+import type { AppliedPart, Continued, DryRun, Next, Outcome } from "./outcome.ts";
 import { kebab } from "./schema.ts";
 
 const MS_PER_SECOND = 1000;
-
-/** The signals that cancel a call. */
-export type SignalName = "SIGINT" | "SIGTERM";
-
-// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
-export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
-
-/** How long a call may take to end on its own after a signal, before it exits with its signal's `SIGNAL_EXIT`. */
-export const CANCEL_GRACE_MS = 2000;
 
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
@@ -45,40 +38,11 @@ export const OUTPUT_CONTRACT: string =
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
 
-/** The rest of a result: the call that continues it, and for a List Command the cursor it takes. */
-export interface Next {
-  readonly command: string;
-  readonly cursor?: string;
-}
-
-/** What a dry run hands back: the call that makes the changes it printed. */
-export interface DryRun {
-  readonly command: string;
-}
-
-/** Why a result continues: a list with more items, a job still running, or a write still waiting. */
-interface Continued {
-  readonly by: "page" | "job" | "again";
-  readonly next: Next;
-}
-
 const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
   page: "more",
   job: "still running",
   again: "waiting",
 };
-
-/** How a call ended; only this module turns it into streams and an exit code. */
-export type Outcome =
-  | { readonly kind: "done"; readonly data: unknown; readonly continued?: Continued | undefined }
-  | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
-  | { readonly kind: "help"; readonly text: string }
-  | { readonly kind: "failed"; readonly failure: Failure }
-  | { readonly kind: "cancelled"; readonly signal: SignalName };
-
-export type AppliedPart =
-  | { readonly kind: "valid"; readonly value: unknown }
-  | { readonly kind: "invalid"; readonly why: string };
 
 const APPLIED_HINT =
   "applied lists what the call had changed before it stopped; to finish, re-run with only the rest.";

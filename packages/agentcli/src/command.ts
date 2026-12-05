@@ -1,8 +1,8 @@
 import type { z } from "zod";
 
+import type { Clock } from "./clock.ts";
 import type { CliError, CliErrorOptions, ErrorCodes } from "./errors.ts";
 import type { CtxFetch } from "./fetch.ts";
-import type { Clock } from "./job.ts";
 import type { SaveFileContext } from "./output-file.ts";
 import type { CliInfo } from "./package.ts";
 import type {

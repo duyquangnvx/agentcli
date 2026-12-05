@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process";
 
+import type { Clock } from "./clock.ts";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import type { EnvSource } from "./config-dir.ts";
+import { type CliError, frameworkError } from "./errors.ts";
 import { messageOf } from "./internal/message.ts";
+import { npxLatest } from "./internal/registry.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import {
   failedEntry,
@@ -18,11 +21,31 @@ import {
   writeUpdateCache,
 } from "./internal/update-check.ts";
 import { compareVersions, parseVersion, SEMVER } from "./internal/version.ts";
-import type { Clock } from "./job.ts";
-import type { Outcome } from "./output.ts";
+import type { Outcome } from "./outcome.ts";
 import type { CliInfo } from "./package.ts";
 
 const UPDATE_CHECK_DEADLINE_MS = 30_000;
+
+/** The error to throw when the CLI's server names a minimum version above the running one; the CLI reads that from its own server's answer. */
+export function cliTooOld(
+  cli: Pick<CliInfo, "name" | "version" | "packageName" | "registry">,
+  minimum: string,
+): CliError {
+  const { name, version, packageName, registry } = cli;
+  const update = `\`${name} update\` where it was installed with setup`;
+  const ways =
+    packageName === null
+      ? update
+      : `${update}, or \`${npxLatest(packageName, registry)}\` with the same arguments`;
+  return frameworkError(
+    "CLI_TOO_OLD",
+    `${name} ${version} is older than ${minimum}, the oldest version its server accepts.`,
+    {
+      hint: `Update ${name} to ${minimum} or later, then re-run: ${ways}.`,
+      details: { minimum, current: version },
+    },
+  );
+}
 
 /** The `update` command that carries the Update Check, and where it is mounted. */
 export interface UpdateCheckSite {
