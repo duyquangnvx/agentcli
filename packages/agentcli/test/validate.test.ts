@@ -373,3 +373,40 @@ test("a strict input object passes createCli", () => {
   });
   expect(creatingCliWith({ show })).not.toThrow();
 });
+
+test("a command that fails to compile still has its definition's other issues listed", () => {
+  const show = defineCommand({
+    description: "",
+    input: z.looseObject({ id: z.string() }),
+    env: z.object({ apiHost: z.string().describe("Host") }),
+    errors: { notFound: { exit: "notFound", description: "Missing." } },
+    positionals: ["id", "nope"],
+    run: () => null,
+  });
+  expect(creatingCliWith({ Show: show })).toThrow(
+    invalid(
+      "Show: Input accepts keys it does not declare, which have no flag; use z.object() or z.strictObject().",
+      'Show: Name "Show" is not a lowercase kebab-case word.',
+      "Show: Command has no description.",
+      'Show: Input field "id" has no .describe().',
+      'Show: Env variable "apiHost" is not UPPER_SNAKE_CASE.',
+      'Show: Error code "notFound" is not UPPER_SNAKE_CASE.',
+      'Show: Positional "nope" is not an input field.',
+    ),
+  );
+});
+
+test("an env variable redeclared after a command that fails to compile is blamed on the later command", () => {
+  const command = (input: z.ZodObject, env: z.ZodObject) =>
+    defineCommand({ description: "Go.", input, env, run: () => null });
+  const commands = {
+    first: command(z.looseObject({}), z.object({ HOST: z.string().describe("Host") })),
+    second: command(z.object({}), z.object({ HOST: z.url().describe("Host") })),
+  };
+  expect(creatingCliWith(commands)).toThrow(
+    invalid(
+      "first: Input accepts keys it does not declare, which have no flag; use z.object() or z.strictObject().",
+      'second: Env variable "HOST" is declared with a different schema in "first"; export one schema and reuse it.',
+    ),
+  );
+});
