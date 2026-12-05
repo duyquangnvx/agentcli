@@ -4,11 +4,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  check-package:
+    uses: duyquangnvx/workflows/.github/workflows/check-package.yml@v1
+
   linux:
     runs-on: ubuntu-latest
     steps:

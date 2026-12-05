@@ -28,7 +28,8 @@
   },
   "files": [
     "dist",
-    "docs"
+    "docs",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsdown",
@@ -42,7 +43,6 @@
   },
   "license": "MIT",
   "publishConfig": {
-    "registry": "https://registry.npmjs.org/",
     "access": "public",
     "exports": {
       ".": "./dist/index.mjs",

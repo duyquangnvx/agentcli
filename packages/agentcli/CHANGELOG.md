@@ -1,36 +1,8 @@
 # Changelog
 
-What changed in each release of `agentcli`, newest first. Each change lands under `## Unreleased` as it merges, grouped under `### Added`, `### Changed`, `### Fixed` or `### Removed`. A breaking change starts with `**Breaking:**` and says what callers must change. A release turns `## Unreleased` into `## vX.Y.Z (YYYY-MM-DD)`.
+What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`. A breaking change is written as the [workflows Conventions](https://github.com/duyquangnvx/workflows#conventions) say. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 
-## Unreleased
-
-### Added
-
-- A `write` or `destructive` command that is not a job may declare `applied`, a zod schema of its Applied Part, and report what it has changed so far with `ctx.applied(value)` from `apply`, each call replacing the last. Any failure that then ends the call before `apply` returns, a framework code such as `UNAVAILABLE` included, carries the last value as `applied` on its Error Line, keeping its own code, Exit Class and details, and its hint ends by saying to finish with only the rest; a call cancelled past the Cancel Grace ends with a `CANCELLED` Error Line carrying it. A value that fails the schema, or that JSON cannot hold, is left out with a stderr line. `--schema` publishes `applied`, help mentions it, `createCli` rejects it on a read command or a write job, and the kernel exports the type `AppliedContext`. `checkConformance`'s `error-line` check accepts `applied`, and fails one carried by a command that publishes none. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#a-write-that-stops-part-way-ctxapplied) and [ADR 0053](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0053-a-failed-write-carries-its-applied-part.md).
-- `/testkit` exports `checkInstall(installed)`, which checks a CLI installed from its tarball, as a release's smoke test: it runs the bin named after the package without its scope, else the only bin, as `node <bin file> --version` with the Update Check silenced, and throws an `Error` naming what is wrong unless the version it reports equals the installed `package.json`'s. It is synchronous and runs on Windows. See the [testkit reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/testkit.md#checkinstall).
-- A command that declares `savesFiles: true` gets `ctx.saveFile(data, { type?, extension? })`, which writes a `Blob`, `Uint8Array`, `string` or `ReadableStream<Uint8Array>` as a new Output File and returns an `OutputFile`, printed as `{"path","size","type"}` with `path` absolute and native; declare it in `output` with the exported zod schema `outputFile`, which `--schema` publishes as `{"$ref":"#/$defs/OutputFile"}` so an agent and the testkit can tell an Output File from other data; a command whose own schema takes the id `OutputFile` is a `createCli` issue. The file goes to `--output-dir <dir>`, which the command gains, else `AGENTCLI_OUTPUT_DIR`, else `.<bin>/output/` in the working folder, which holds a `.gitignore` of `*`; a relative folder counts from the working folder, and help and `--schema` list both. Before the work, a Dry Run included, a folder the call cannot make or write fails as the new framework error `OUTPUT_NOT_WRITABLE` (exit 5), with no fallback to the system's temporary folder. A save never replaces an existing file, and a stream that fails or a cancelled call leaves no file behind. `cli.run` takes `cwd`, the call's working folder, from which every relative path of the call counts: `ctx.openFile(path)`, `--input @file`, `--output-dir` and `AGENTCLI_OUTPUT_DIR`. The kernel exports the types `OutputFile`, `SaveData`, `SaveFileOptions` and `SaveFileContext`, and `saveFile` joins the `uses` keys a Resource may not take. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#output-files) and [ADR 0050](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0050-the-output-folder-is-in-the-working-folder.md).
-- `deviceGrant()` and `loopbackGrant()` take `metadata: { issuer }` for a provider that publishes its endpoints: `login` reads them from `/.well-known/oauth-authorization-server` (RFC 8414), or `/.well-known/openid-configuration` when that answers 404, and requires the `issuer` it names to equal the one given. A refresh, a revocation and a `login` that resumes a pending flow read them again, failing `UNAVAILABLE` when they cannot and `TOKEN_STORE_UNREADABLE` when the recorded endpoints differ, before sending the token or device code. Such a grant's Server is its issuer, path included, so two realms on one origin keep their own sign-ins, `status` and `login` print the issuer as `server`, and `--server` restates it. A Server Variable that picks among issuers takes the whole issuer URL. Moving a CLI from written endpoints to `{ issuer }` changes its Server from the token endpoint's origin to the issuer, so stored sign-ins are not found and each Operator signs in again, as moving to an issuer on another origin does; tell Operators, or keep written endpoints. `/auth` exports the types `IssuerMetadata`, `Authorization` and `ResponseIssuer`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#an-issuer) and [ADR 0052](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0052-an-issuer-grant-discovers-its-endpoints-and-is-its-own-server.md).
-- A Loopback Grant that knows its issuer, discovered or written as `metadata.issuer`, has the redirect's `iss` checked (RFC 9207): another issuer is refused as a wrong `state` is, and a missing `iss` when the metadata sets `authorization_response_iss_parameter_supported` (`authorizationResponseIssParameterSupported` when written).
-- Every List Command takes `--export`, which runs it through all of its pages, writes each item, after `--fields`, as one JSON line into a new Output File `<command path>-<UTC time>-<4 random characters>.jsonl`, written as each page arrives and published under that name once the export ends, so a cancelled export leaves no file, and prints `{"count","file":{"path","size","type":"application/jsonl"}}` instead of the items. It takes `--output-dir` and reads `AGENTCLI_OUTPUT_DIR` without declaring `savesFiles`, and fails `OUTPUT_NOT_WRITABLE` before the first page. Under `--export`, `--limit` is the total, 10000 by default, and each page is the command's own `list.limit`; `--per-page` and `--page-size` fail as `UNKNOWN_FLAG` with a hint saying so. Reaching the total with items left exits 0 with `next`, the same export from its cursor into a new file. A page that fails ends the call with its own error and Exit Class, `details.export` holding `{ count, path, cursor }` and the hint the call that resumes it; the lines already written stay whole. A page that returns the cursor it was called with stops the export as `OUTPUT_INVALID`. On a List Command without `savesFiles`, `--output-dir` without `--export` fails as `INVALID_INPUT`, and `createCli` rejects an example that gives `outputDir` without `export`. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#export) and [ADR 0051](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0051-limit-is-the-total-under-export.md).
-
-### Changed
-
-- **Breaking:** the home folder falls back to the user's only under `cli.main`, which now always gives a call a `HOME`. `configDir(cli, env)` throws when `env` has neither a `HOME` nor an absolute `XDG_CONFIG_HOME`, and `setup` and `update` throw without a `HOME`; a direct `configDir` call must pass one. Under `cli.run`, which never reads the user's home, a call that needs the config folder, such as auth's `login`, `logout` and `status`, `setup` or a hook reading `ctx.configDir`, fails `INTERNAL` without a `HOME` in `env`, while a call signed in through a token variable, or a hook that never reads the folder, still runs. Before, these fell back to the real user's home, so a test could write tokens, records and Skills there. The env file no longer sets `HOME` or `XDG_CONFIG_HOME`. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#the-config-folder) and [ADR 0054](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0054-the-home-folder-falls-back-only-under-main.md).
-- **Breaking:** a List Command may not declare an input field `export` or `outputDir`, which the framework now adds; `createCli` rejects it. Rename the field.
-- **Breaking:** `checkConformance` fails three new checks on a call that succeeds: `stdout-binary` when stdout holds a NUL byte or bytes that are not UTF-8; `content-in-data` when a string in the data is 30,000 characters or longer, or is a base64 `data:` URL at any length, with a message naming `ctx.saveFile`; and `output-file` when an Output File that the command's `output` places in the data names no file, one it cannot read, or one of another size. Each call gets `AGENTCLI_OUTPUT_DIR` set to a folder of the run's own, removed afterwards, so no `.<bin>/output/` lands in the working folder. A CLI that prints such content writes it with `ctx.saveFile` instead. See the [testkit reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/testkit.md#checks).
-- **Breaking:** a `File` from `ctx.openFile(path)` prints as `{"path","size","type"}` instead of `{"name","size","type"}`, at any depth in the data, a Dry Run's changes, a `FormData`'s parts and error details, so the next command can take the file. `path` is the absolute, native path the given one resolves to in the working folder. A caller that read `name` from such a file takes the basename of `path`. Any other `File`, one rewrapped with `new File([file], file.name, { type })` included, still prints `{"name","size","type"}`, and `cli.run(...)` still returns the `File` itself in `data`.
-- **Breaking:** `rfc8628()` is `deviceGrant()` and `rfc8252()` is `loopbackGrant()`; their option types are `DeviceGrantOptions` and `LoopbackGrantOptions`, and the metadata types `DeviceMetadata` (was `OAuthMetadata`) and `LoopbackMetadata` (was `Rfc8252Metadata`). Rename the imports; the options are unchanged.
-- **Breaking:** a hand-written `LoopbackGrant` implements `authorization(call, request)`, which answers `{ url, responseIssuer? }` as a promise, in place of `authorizationUrl(request)`, which answered the URL. A `ProviderCall` built by hand, as in a test, adds `unreadable()`, which makes `TOKEN_STORE_UNREADABLE`; `identify`'s `ctx` does not carry it.
-- `DeviceGrant` takes an optional `resume(call, flow)`, which `login` runs once before it polls a pending flow an earlier call started; `deviceGrant()` with an issuer checks the flow's recorded endpoints there.
-- `DeviceGrant` and `LoopbackGrant` take an optional `issuer`: a Grant that discovers its endpoints sets it, and its Server is then the issuer, path included, in place of `server`'s origin; one with a query or fragment fails the call as `INTERNAL`. A Grant without `issuer` keeps `server`'s origin as its Server, whatever path `server` has, so its sign-ins stay where they were.
-- `--server`'s help reads "The URL the status command prints as server, its origin or issuer", and errors name a Server by its URL.
-
-### Fixed
-
-- A relative `HOME`, such as `op`, counts from the call's working folder everywhere: `configDir`, the env file, the auth token store, `setup`'s copies, links and record, and the Update Check's cache all start from the same home folder, `cli.run`'s `cwd` included. Before, `setup` resolved it against the process's working folder while the others used it as it was. See the [createCli reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/create-cli.md#the-config-folder).
-- A relative `XDG_CONFIG_HOME` or `XDG_CACHE_HOME`, such as `conf`, is ignored as the XDG Base Directory Specification requires, so the config folder falls back to `$HOME/.config/<name>` and the Update Check's cache to `$HOME/.cache/<name>/`, as when the variable is unset. Before, the folder depended on the working folder, so the env file, the token store and setup's record moved with `cd`.
-
-## v0.17.0 (2026-12-04)
+## 0.17.0 (2026-12-04)
 
 ### Added
 
@@ -41,7 +13,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `/http`'s JSON body is sent with `content-type: application/json` even when the credentials' headers give another `content-type`, which used to win.
 
-## v0.16.0 (2026-12-04)
+## 0.16.0 (2026-12-04)
 
 ### Added
 
@@ -51,7 +23,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `status` prints `variable`, the Token Variable its token comes from, beside `source: "env"`, and `AUTH_REQUIRED`'s hint names the Token Variable beside `login`, as in `Run: acme auth login, or set ACME_TOKEN.`, unless the call names `--account`.
 
-## v0.15.0 (2026-12-03)
+## 0.15.0 (2026-12-03)
 
 ### Added
 
@@ -66,7 +38,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `--server`'s help no longer offers `prod` as a name, which `--server prod` fails `SERVER_MISMATCH` on a CLI whose `serverName` gives other names; it says the status command prints the name as `serverName`. The `serverName` output field's description drops `prod` too.
 
-## v0.14.0 (2026-12-03)
+## 0.14.0 (2026-12-03)
 
 ### Changed
 
@@ -85,19 +57,19 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - A record field, an object with open keys such as `z.record(z.string(), z.string())`, is a flag that repeats one `key=value` pair per occurrence: `--set 'name=Tien Len,native_version=9' --set mode=fast` gives `{"name":"Tien Len,native_version=9","mode":"fast"}`. Each pair splits at its first `=` and keeps its value whole, commas and spaces included; a JSON object (`--set '{"a":"1"}'`) works too and merges with the pairs. A key given twice fails `REPEATED_FLAG`, and a word with no `=` fails `INVALID_INPUT`. Values are read by their schema's type as a flag of that type is, so `z.record(z.string(), z.int())` takes `--limits cpu=2`; a record of objects, arrays or JSON takes only JSON. A dry run hands back one `--set k=v` per key, help shows `--set <key=value>...`, and a record field in `positionals` fails `createCli`. A command whose `field=value` items were a string array, split on commas, declares a record instead. See [ADR 0042](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0042-a-record-flag-takes-key-value-pairs.md).
 - `oauth({ serverName: (env) => string })` names each Server in words a person reads, such as `prod` and `staging`, so a caller writes `--server prod` instead of an origin. `--server` matches the name in any case, with nothing trimmed, as well as the origin; `SERVER_REQUIRED` and `SERVER_MISMATCH` name the picked Server by name and origin, such as `staging (https://id.staging.example.com)`; and `login`, pending and signed in, and `status` print it as `serverName` beside `server`. The name is worked out from `env` on each call and never keys the store; one that is empty fails the call as `INTERNAL`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-servers) and [ADR 0040](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0040-a-write-names-its-server.md).
 
-## v0.13.1 (2026-12-02)
+## 0.13.1 (2026-12-02)
 
 ### Changed
 
 - Every error an API Client from `@duyquangnvx/agentcli/http` makes from an answer carries that answer's status in `details.status`, the last answer's after redirects: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `REJECTED`, `CONFLICT` and every `INVALID`, beside `details.location` on an unfollowed redirect, and a 3xx without a `Location`, which had no `details`, now has its status there. A caller can now tell an `INVALID` for a 2xx body that `output` rejects, where a write landed, from one for a status the request failed with. `OFF_ORIGIN` and the errors `credentials.rejected` and `refine` make are unchanged. See the [http reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/http.md#error-codes).
 
-## v0.13.0 (2026-12-02)
+## 0.13.0 (2026-12-02)
 
 ### Added
 
 - `@duyquangnvx/agentcli/http`, a new subpath with an API Client for a JSON HTTP API: `httpApi({ apiName, baseUrl, headers, fetch, credentials, fail, refine })`, wrapped in a CLI's own Resource with `errors: HTTP_ERRORS`, returns a client whose `request` sends a method to a path under `baseUrl` and returns the body parsed by `output`, and whose `find` returns `undefined` for a 404. A path off the API fails `OFF_ORIGIN` with nothing sent, and a redirect is followed only for an idempotent request to a `Location` on the API, at most 5 in a row, so the credentials never reach another host. `pathOn(baseUrl)` checks a path given as input, `bearer(auth)` signs with the `/auth` Resource's token, and `refine`, of type `Refine`, turns an API's own failures into its Error Codes. See the [http reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/http.md), which lists the Error Code for each status, and [ADR 0039](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0039-an-api-client-subpath-on-fetch.md).
 
-## v0.12.0 (2026-12-01)
+## 0.12.0 (2026-12-01)
 
 ### Changed
 
@@ -110,7 +82,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `auth` takes a scope Requirement, `auth.requiring({ scope: ["repo"] })`, and checks it before `run` or `plan`, after any refresh: a stored sign-in not granted every token fails `SCOPE_NOT_GRANTED` (exit 5) with `details.needed`, `details.missing`, `details.granted` and, with `identify`, `details.account`, so a dry run reports it too. `oauth({ scopeHint })` writes its hint. A token from `tokenEnv`, and a sign-in stored with no scope, run unchecked. `SCOPE_NOT_GRANTED` joins the errors of every command that uses `auth`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#the-scope-a-command-needs).
 - The Contract states that a dry run makes every check the call makes before its first change, its Resources included, so it fails where the call would, such as `AUTH_REQUIRED` when nobody is signed in or `ACCOUNT_REQUIRED` without `--account`, even when `plan` reads nothing. Behaviour is unchanged. See [ADR 0037](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0037-a-dry-run-checks-what-the-call-would.md).
 
-## v0.11.0 (2026-12-01)
+## 0.11.0 (2026-12-01)
 
 ### Changed
 
@@ -120,7 +92,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `status` prints `scope`, the scope the provider granted the stored sign-in, as it sent it, when its token answer carried one; the `status` of a CLI with several Accounts prints it on each Account. A refresh whose answer carries `scope` replaces it, and one without keeps it. `rfc8628()` and `rfc8252()` read it from the token answer, and a Device Grant or Loopback Grant a CLI writes returns it as `tokens.scope`. An empty `scope` counts as none, one that breaks RFC 6749 §3.3's grammar fails `AUTH_PROVIDER_INVALID`, and `status` prints none for a token from `tokenEnv`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#status-and-logout).
 
-## v0.10.2 (2026-12-01)
+## 0.10.2 (2026-12-01)
 
 ### Added
 
@@ -131,7 +103,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - A JSON Schema embedded in `--schema` or `<command> --schema` (a command's `input`, `output` or `env`) that holds a `$ref`, such as a recursive `z.json()` output or a schema with `.meta({ id })`, carries its own `$id`, `tag:duyquangnvx.github.io,2026:<cli>:<version>:<command words>:<input|output|env>`, so its `"#"` and `"#/$defs/..."` references resolve within it rather than against the whole document. A command's `env` keeps its `$defs`. See [ADR 0034](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0034-an-embedded-schema-carries-its-own-id.md).
 - A schema that zod writes through a `$ref`, such as one with `.meta({ id })`, is read through it: `createCli` accepts an env variable that admits a string and still refuses one that rejects every string; an input field keeps its description in `--help` and its kind, so `z.number().meta({ id })` parses `--n 3` as `3`; and `--fields` checks paths against an output written through one. Where a `$ref` comes back to one already followed, as in a recursive `Tree { name, children: Tree[] }` output, `--fields` takes any path below it. A `$ref` other than `"#"` or `"#/$defs/<name>"` in the same schema makes `createCli` throw, naming the `$ref`.
 
-## v0.10.1 (2026-11-29)
+## 0.10.1 (2026-11-29)
 
 ### Changed
 
@@ -141,7 +113,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - A word of a Command Line that starts with `=`, such as `--title =ls`'s value, is quoted (`'=ls'`), so zsh no longer expands it to a command's path.
 
-## v0.10.0 (2026-11-29)
+## 0.10.0 (2026-11-29)
 
 ### Added
 
@@ -151,13 +123,13 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - **Breaking:** `ctx.fail`'s `run` option, on a command's Context and a Resource's, and the `FailOptions` type. `commandLine` is now a reserved `uses` key. To upgrade, replace `{ hint, run: { command, input } }` with `` { hint: `${hint} Run: ${ctx.commandLine(command, input)}` } ``.
 
-## v0.9.0 (2026-11-29)
+## 0.9.0 (2026-11-29)
 
 ### Changed
 
 - **Breaking:** `/auth`'s `--account`, on commands and on `auth logout`, matches an Account's label in any case and either Unicode normalization form, so `--account @NgonTinh` names the Account labelled `@ngontinh`; keys still match exactly. Labels that differ only in case fail `ACCOUNT_AMBIGUOUS`, whose hint is to use the key. A `--account` that names no Account while some are signed in fails the new `ACCOUNT_NOT_FOUND` (exit 2) instead of `AUTH_REQUIRED` (exit 5), with the hint to name one of them or to run `login`; with no Account signed in, it still fails `AUTH_REQUIRED`. `ACCOUNT_NOT_FOUND`, `ACCOUNT_REQUIRED` and `ACCOUNT_AMBIGUOUS` list the Accounts in `details.accounts` as `[{ key, label }]`. To upgrade, a caller that read `AUTH_REQUIRED` as a wrong `--account` reads `ACCOUNT_NOT_FOUND`. See [ADR 0032](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0032-an-account-label-matches-regardless-of-case.md).
 
-## v0.8.0 (2026-11-29)
+## 0.8.0 (2026-11-29)
 
 ### Added
 
@@ -177,14 +149,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `/auth`'s `login`, with a Device Grant or a Loopback Grant, fails `TOKEN_STORE_UNAVAILABLE` (exit 1) instead of `INTERNAL` when it cannot create the token store folder, as when `XDG_CONFIG_HOME` is a regular file or a folder the user cannot write to. The message names the folder and the error code, such as `ENOTDIR`, and the hint names the folder and `XDG_CONFIG_HOME`; a credential store that cannot be reached keeps its hint naming `AGENTCLI_TOKEN_STORE=file`. See the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#where-refresh-tokens-are-kept).
 - `main()` reads no env file when a regular file stands where the config folder should be, as when the env file is missing, instead of failing `ENV_FILE_UNREADABLE`, so the command reaches the failure that names the folder.
 
-## v0.7.1 (2026-11-28)
+## 0.7.1 (2026-11-28)
 
 ### Added
 
 - `/testkit` exports `signIn(cli, { env, fetch, clock?, login?, redirect })`, so a CLI's tests sign in through a Loopback Grant's `login`, which fails `LOGIN_LISTENER_FAILED` under `cli.run`. It runs `login` and its listener in-process on the test's `fetch`, calls `redirect` with the authorization URL for the query the provider redirects back with, sends it to the listener, runs `login` again as `next`, and resolves to the last call's `RunResult`, never throwing for a failed `login`. It stops every listener before it resolves, runs on Windows too, and leaves a real Token Set in the scratch store for later commands with `--account`. With no `clock` given, the calls run on a fake clock of its own from the current time, so every case finishes at once. A `login` that is not a Loopback Grant's rejects after its first call. `/testkit` exports its option type, `SignInOptions`. See the [testkit reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/testkit.md#signin).
 - `--account`, on every command that uses `auth` with `identify` and on `logout`, names an Account by its label as well as its key, so `yt` takes a Channel's handle where it took its 24-character id. A value that names several Accounts signed in fails the new `ACCOUNT_AMBIGUOUS` (exit 2), which lists them as `key (label)`. See [ADR 0027](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0027-one-token-set-per-account.md) and the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#several-accounts).
 
-## v0.7.0 (2026-11-28)
+## 0.7.0 (2026-11-28)
 
 ### Added
 
@@ -198,14 +170,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `/auth` keeps refresh tokens in the OS credential store by default: the macOS Keychain through `/usr/bin/security`, the Secret Service through `secret-tool` on Linux, and Windows Credential Manager through Windows PowerShell, with no new dependency, the secret always on the tool's stdin. One item per sign-in, service `agentcli:<cli>` and account `<server folder>`, or `<server folder>/<account key>` with `identify`. The access token, its expiry and everything else stay in `tokens.json`, which records `refreshTokenIn: "credential-store"` instead of the token, so a call reaches the credential store only to refresh, and `login` and `logout` do too. `oauth()` takes `tokenStore: "credential-store" | "file"`, typed `TokenStoreKind`, for the CLI's default, and the Operator overrides it with `AGENTCLI_TOKEN_STORE=file` or `credential-store`, which every command using `auth`, `login`, `logout` and `status` declare; `oauth()` throws when its `env` declares that name. A credential store that cannot be reached, or a refresh token over its limit (2560 bytes on Windows), fails the new `TOKEN_STORE_UNAVAILABLE` (exit 1) on `auth` and `login`, whose hint names `AGENTCLI_TOKEN_STORE=file`; nothing falls back to a file silently. A sign-in keeps being read from where it recorded its refresh token, so one stored before this release still works, and its next refresh moves the token to where the CLI and the variable now say. A sign-in whose item is gone ends as a refresh token the provider refused: `AUTH_REQUIRED`, run `login`. `logout` removes the item after `tokens.json`, and logs one it could not reach. To keep refresh tokens in files as before, pass `tokenStore: "file"`. See [ADR 0028](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0028-refresh-tokens-in-the-os-credential-store.md) and the [auth reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/auth.md#where-refresh-tokens-are-kept).
 - The token store's lock file is `lock.json`, so every file in a server's folder has a dot in its name and none can be an Account's folder. A `lock` left by an earlier version is ignored.
 
-## v0.6.1 (2026-11-28)
+## 0.6.1 (2026-11-28)
 
 ### Added
 
 - A Device Grant's `ProviderCall` has `unavailable({ retryAt?, details? })`, the framework's `UNAVAILABLE` error, exit retryable, for a provider that turned the call away for now, such as a rate limit `ctx.fetch` does not read as one: Graph's codes 4, 17, 32 and 613 come on a 400 or 403. As for a 429 or 503 from `ctx.fetch`, `retryAt` goes into the hint and `details.retryAt`, and `details` hold only the provider's identifiers that hold no secret, which the Device Grant decides. `login` and a refresh in `auth` fail with it, and `logout` logs it and clears the sign-in. `/auth` exports its option type, `ProviderUnavailable`.
 - `ProviderCall.invalid()` takes `details`, the provider's identifiers that hold no secret, such as its error code and trace id, which reach the `AUTH_PROVIDER_INVALID` error's `details` beside `error`. `/auth` exports their type, `ProviderDetails`.
 
-## v0.6.0 (2026-11-28)
+## 0.6.0 (2026-11-28)
 
 ### Added
 
@@ -216,7 +188,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `oauth()` from `/auth` takes `grant`, a function of `env`'s values that returns the Device Grant for the call, in place of `clientId`, `scope` and `metadata`: `oauth({ clientId, scope, env, metadata: (env) => endpoints, tokenEnv })` becomes `oauth({ env, grant: (env) => rfc8628({ clientId, scope, metadata: endpoints }), tokenEnv })`. An endpoint that is not an `https://` URL, or `http://` on a loopback host, still fails the call as `INTERNAL`, naming the field and its origin.
 - **Breaking:** each file in the token store records the origin of its server, and a file recorded for another server reads as damaged. Files written by an earlier version read as damaged too and are not migrated: `logout`, then sign in again. Store folders keep their names.
 
-## v0.5.1 (2026-11-28)
+## 0.5.1 (2026-11-28)
 
 ### Changed
 
@@ -229,7 +201,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `update` after `npm i -g` put back an older version than the one `skills.json` records no longer lists the recorded version's Skills as replaced in `--dry-run`: it syncs none, as the real run always did.
 - When the Cancel Grace runs out before a call started a job, `onRunEnd`'s `CANCELLED` message names the command, as `"x hang" was cancelled by SIGTERM.`, as it does for a call that ends on its own after a signal, instead of only the CLI's name.
 
-## v0.5.0 (2026-11-27)
+## 0.5.0 (2026-11-27)
 
 ### Added
 
@@ -264,7 +236,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - Only a server certificate that fails verification is `CONNECTION_NOT_SECURE`. An OpenSSL failure (`ERR_SSL_*`), which can come after the request was written, such as `ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC`, fails as a lost connection: `UNANSWERED` for a request that is not idempotent, such as a POST or PATCH, which may have been applied, and `UNAVAILABLE` for an idempotent one. This includes one that comes before the write, such as `ERR_SSL_WRONG_VERSION_NUMBER` from a server that does not speak TLS, so a POST there reports `UNANSWERED` although nothing was sent.
 - A `.<name>-old-<uuid>` folder that a run killed while replacing or removing a Skill left beside a path in the CLI's `skills.json` no longer stays there for good. Every `setup` and `update` first puts it back at the path when nothing is there, or deletes it, and lists it under `skills.leftovers`; the Skills are then judged on the file system as it now is, before npm installs anything, so a refusal leaves nothing installed. `--dry-run` with such a folder does not plan the Skills, nor read the ones the new version declares, and prints `skills.deferred: true`, a new field that is `false` otherwise; a release declaring a Skill it cannot install fails `SKILL_INVALID` only in the real run, once the folders are back. See [What a run stopped partway leaves](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/setup.md#what-a-run-stopped-partway-leaves).
 
-## v0.4.1 (2026-11-24)
+## 0.4.1 (2026-11-24)
 
 ### Fixed
 
@@ -275,7 +247,7 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - On Node 26, `update` no longer reports a Skill copy that holds a symlinked folder as changed by hand: the hash it records and compares no longer reads through the link, as Node 26's recursive `readdir` does.
 - A `package.json` that is not JSON makes `skillIssues` return one issue, `<path> is not JSON: <reason>`, and makes `setupLineOf` and `skillHeaderOf` throw an error that names the file, where each threw a bare `SyntaxError` before.
 
-## v0.4.0 (2026-11-23)
+## 0.4.0 (2026-11-23)
 
 ### Added
 
@@ -293,14 +265,14 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `createCli` reports a declared docs folder without a `README.md` under `Invalid package.json:`. Add one: it is the file a Skill Header sends agents to first.
 - **Breaking:** `setup` and `update` copy each Skill as the package ships it, without linking the docs folder into it as `docs/`, so a Skill can no longer link `docs/<file>.md`. Point agents at the docs with the Skill Header instead. The first `update` replaces each copy an older `setup` placed, dropping its link.
 
-## v0.3.0 (2026-11-23)
+## 0.3.0 (2026-11-23)
 
 ### Changed
 
 - **Breaking:** the docs shipped in the package are rewritten for coding agents and moved. Start at `docs/index.md`, which covers setup, a first CLI and the page list. The reference pages are `docs/reference/` (`define-command.md`, `create-cli.md`, `define-resource.md`, `contract.md`, `auth.md`, `setup.md` and `testkit.md`), and the guides are `docs/guides/ship-a-cli.md` and `docs/guides/test-a-cli.md`. `docs/contract.md` is now `docs/reference/contract.md`, and `docs/how-to/` is gone. The README has an `AGENTS.md` snippet that points a project's agent at the installed docs.
 - **Breaking:** setup, auth and the testkit are subpaths of `@duyquangnvx/agentcli` instead of their own packages: import `@duyquangnvx/agentcli/setup`, `@duyquangnvx/agentcli/auth` and `@duyquangnvx/agentcli/testkit`, and remove `@duyquangnvx/agentcli-setup`, `@duyquangnvx/agentcli-auth` and `@duyquangnvx/agentcli-testkit` from `package.json`. Their exports are unchanged, and every entry shares one copy of the kernel. The package's files are now `dist/index.mjs`, `dist/setup.mjs`, `dist/auth.mjs` and `dist/testkit.mjs` with `.d.mts` types, built by tsdown; a deep import into `dist/` breaks.
 
-## v0.2.0 (2026-11-23)
+## 0.2.0 (2026-11-23)
 
 ### Added
 
@@ -401,13 +373,13 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - **Breaking:** `UsageError`. Declare the code in `errors` with `exit: "usage"` and throw it with `ctx.fail` or `CliError`.
 - **Breaking:** The `ExitCode` export. A command states each code's Exit Class by name in `errors`; tests compare `exitCode` with the number.
 
-## v0.1.3 (2026-11-16)
+## 0.1.3 (2026-11-16)
 
 ### Fixed
 
 - A field whose schema is a union of strings, such as `z.union([z.iso.date(), z.literal("none")])`, is a string flag: it takes a bare value, `--due 2026-12-01`, help shows `<string>`, and examples render it unquoted. It used to be a JSON flag, shown as `--due <json>` with `--due '"2026-12-01"'` in examples. The same holds for a union of numbers or of booleans.
 
-## v0.1.2 (2026-11-16)
+## 0.1.2 (2026-11-16)
 
 ### Added
 
@@ -417,13 +389,13 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 
 - `setup` and `update` find the npm global prefix when its path holds a UUID, which npm 12 redacts in what it prints. `setup` failed there as `SKILL_MISSING` and `update` as `NOT_GLOBAL_INSTALL`.
 
-## v0.1.1 (2026-11-16)
+## 0.1.1 (2026-11-16)
 
 ### Added
 
 - `globalSetup` takes a `registry` option: where `setup`, `update` and the Setup Line install from, when that is not the `publishConfig.registry` the package publishes to.
 
-## v0.1.0 (2026-11-16)
+## 0.1.0 (2026-11-16)
 
 ### Added
 
