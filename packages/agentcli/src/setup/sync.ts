@@ -474,10 +474,7 @@ async function applySync(
     ...declared.flatMap(({ copy, links }) => [copy, ...links]),
   ];
   for (const path of touched) await clearStaged(path);
-  let current: SkillsRecord = {
-    ...changes.kept.reduce(withoutPath, record ?? EMPTY_RECORD),
-    version: null,
-  };
+  let current: SkillsRecord = { ...(record ?? EMPTY_RECORD), version: null };
   const step = async (next: SkillsRecord): Promise<void> => {
     current = next;
     await writeRecord(recordPath, current);
@@ -501,6 +498,7 @@ async function applySync(
     if ((await removeOwned(path, claim, log)) === "kept") kept.push(path);
     await step(withoutPath(current, path));
   }
+  if (changes.kept.length > 0) await step(changes.kept.reduce(withoutPath, current));
   const adoptingClaim = ({ hash }: RecordedSkill, name: string): Claim | undefined => {
     const found = proven.get(name);
     return found === undefined ? { kind: "copy", hash } : claimOfProven(found);
