@@ -172,7 +172,7 @@ function environment(
   return envFile ? `${listed}\n  Also read from ${envFile}; the environment wins.` : listed;
 }
 
-const appliedOf = (command: Compiled): z.ZodType | undefined =>
+const appliedSchemaOf = (command: Compiled): z.ZodType | undefined =>
   command.shape.kind === "write" ? command.shape.applied : undefined;
 
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
@@ -186,7 +186,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
     [
       command.description,
       ...(target ? [`Destructive: requires ${confirmForm(target)}.`] : []),
-      ...(appliedOf(command)
+      ...(appliedSchemaOf(command)
         ? [
             "Applied Part: a failure part-way carries applied, what it had changed; --schema shows its shape.",
           ]
@@ -316,7 +316,7 @@ function inputSchema(command: Compiled): JsonSchema {
 
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
-  const applied = appliedOf(command);
+  const applied = appliedSchemaOf(command);
   return {
     command: command.path.join(" "),
     description: command.description,

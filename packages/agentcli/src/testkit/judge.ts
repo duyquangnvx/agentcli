@@ -6,7 +6,7 @@ import { CONFIRM, carriesDryRun, confirmsWithValue } from "./argv-flags.ts";
 import type { Exited } from "./call.ts";
 import { CONFIRMATION_REQUIRED, FAILURE_CLASS_CODES, USAGE_EXIT_CODE } from "./contract.ts";
 import type { CheckId, Finding } from "./findings.ts";
-import { appliedOf, commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
+import { carriedApplied, commandLineOf, errorCodeOf, lastLine } from "./framework-line.ts";
 import { type CliSchema, commandRunBy, type Published, type PublishedErrors } from "./plan.ts";
 import { shellWords } from "./shell-words.ts";
 
@@ -180,7 +180,7 @@ function undeclaredCode(code: string | undefined, errors: PublishedErrors): Find
 }
 
 function unpublishedApplied(c: Exited, { command }: Published): Finding[] {
-  const carried = appliedOf(c.stderr);
+  const carried = carriedApplied(c.stderr);
   if (carried === undefined || command.applied !== undefined) return [];
   return [
     {

@@ -76,7 +76,6 @@ export type Outcome =
   | { readonly kind: "failed"; readonly failure: Failure }
   | { readonly kind: "cancelled"; readonly signal: SignalName };
 
-/** What a change's `apply` last reported through `ctx.applied`: the value, or why it fails the command's schema. */
 export type AppliedPart =
   | { readonly kind: "valid"; readonly value: unknown }
   | { readonly kind: "invalid"; readonly why: string };
@@ -149,38 +148,21 @@ function bodyOf(failure: Failure, applied: AppliedPart | undefined): ErrorBody {
   };
 }
 
-function serialisable(value: unknown): boolean {
-  try {
-    JSON.stringify(value, describeBlob);
-    return true;
-    // oxlint-disable-next-line eslint/preserve-caught-error -- what the value threw may quote its data or throw again, so it is dropped
-  } catch {
-    return false;
-  }
-}
-
-/** The Error Line, without `details` or `applied` when they cannot be serialised, so a failure always ends with one. */
+/** The Error Line, without `details` when they cannot be serialised, so a failure always ends with one. */
 function errorLine(body: ErrorBody): { lines: readonly string[]; body: ErrorBody } {
-  const { details, applied, ...rest } = body;
-  const keptDetails = details === undefined || serialisable(details);
-  const keptApplied = applied === undefined || serialisable(applied);
-  const kept: ErrorBody = {
-    ...rest,
-    ...(details !== undefined && keptDetails ? { details } : {}),
-    ...(applied !== undefined && keptApplied ? { applied } : {}),
-  };
-  return {
-    lines: [
-      ...(keptDetails
-        ? []
-        : [`The details of ${body.code} could not be serialised and were left out.`]),
-      ...(keptApplied
-        ? []
-        : [`The Applied Part of ${body.code} could not be serialised and was left out.`]),
-      JSON.stringify({ error: kept }, describeBlob),
-    ],
-    body: kept,
-  };
+  try {
+    return { lines: [JSON.stringify({ error: body }, describeBlob)], body };
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the details threw may quote their data or throw again, so it is dropped
+  } catch {
+    const { details: _, ...kept } = body;
+    return {
+      lines: [
+        `The details of ${body.code} could not be serialised and were left out.`,
+        JSON.stringify({ error: kept }),
+      ],
+      body: kept,
+    };
+  }
 }
 
 const withHint = (failure: Failure, hint: string): Failure => ({
@@ -205,10 +187,7 @@ function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): P
   const invalid = applied?.kind === "invalid" ? [applied.why] : [];
   if (!mode.json) {
     const hint = failure.hint ? `\n  hint: ${failure.hint}` : "";
-    const part =
-      applied?.kind === "valid" && serialisable(applied.value)
-        ? `\n  applied: ${JSON.stringify(applied.value, describeBlob)}`
-        : "";
+    const part = applied?.kind === "valid" ? `\n  applied: ${JSON.stringify(applied.value)}` : "";
     return {
       stdout: [],
       stderr: [...invalid, `error [${failure.code}]: ${failure.message}${hint}${part}`, ...stack],
@@ -272,7 +251,9 @@ function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
 
 function cancelledAfter(mode: Mode): string | undefined {
   if (mode.started) return "after it started a job";
-  return mode.applied ? "after it changed part of what it was asked to" : undefined;
+  return mode.applied?.kind === "valid"
+    ? "after it changed part of what it was asked to"
+    : undefined;
 }
 
 /** No Framework Line, unless the call started a job or reported its Applied Part: then an Error Line names the way back to it or carries it. */

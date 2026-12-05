@@ -341,7 +341,7 @@ export function createCli(config: CliConfig): Cli {
         : { kind: "ok" };
       const grace = await deadline.runEnd({
         cancelled: outcome.kind === "cancelled",
-        jobStarted: wayBack !== undefined,
+        endsWithErrorLine: wayBack !== undefined || applied?.kind === "valid",
       });
       await reportRunEnd(
         onRunEnd,

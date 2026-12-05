@@ -41,7 +41,7 @@ export function errorCodeOf(stderr: string): string | undefined {
   return line.success ? line.data.error.code : undefined;
 }
 
-export function appliedOf(stderr: string): { readonly applied: unknown } | undefined {
+export function carriedApplied(stderr: string): { readonly applied: unknown } | undefined {
   const line = ErrorLine.safeParse(lastJson(stderr));
   return line.success && Object.hasOwn(line.data.error, "applied")
     ? { applied: line.data.error.applied }
