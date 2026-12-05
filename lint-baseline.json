@@ -12,7 +12,6 @@
   "packages/agentcli/src/command-line.ts local(no-comments)": 27,
   "packages/agentcli/src/command.ts local(no-comments)": 43,
   "packages/agentcli/src/compile.ts local(no-comments)": 37,
-  "packages/agentcli/src/deadline.ts local(no-comments)": 1,
   "packages/agentcli/src/env.ts local(no-comments)": 7,
   "packages/agentcli/src/errors.ts local(no-comments)": 1,
   "packages/agentcli/src/fetch.ts local(no-comments)": 20,
