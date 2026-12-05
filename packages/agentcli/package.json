@@ -58,5 +58,14 @@
   },
   "devDependencies": {
     "ajv": "^8.20.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duyquangnvx/agentcli.git",
+    "directory": "packages/agentcli"
+  },
+  "homepage": "https://github.com/duyquangnvx/agentcli#readme",
+  "bugs": {
+    "url": "https://github.com/duyquangnvx/agentcli/issues"
   }
 }
