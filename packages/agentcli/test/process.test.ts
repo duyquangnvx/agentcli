@@ -239,8 +239,8 @@ test(
 );
 
 test("main with no HOME in the environment finds the config folder under the user's home", async () => {
-  const userHome =
-    process.platform === "win32" ? (process.env.USERPROFILE ?? "") : userInfo().homedir;
+  const userHome = process.platform === "win32" ? process.env.USERPROFILE : userInfo().homedir;
+  if (userHome === undefined) throw new Error("expected USERPROFILE on Windows, got none");
   const { ended } = run(["config-dir"], { unset: ["HOME", "XDG_CONFIG_HOME"] });
   const { exitCode, stdout } = await ended;
   expect(exitCode).toBe(0);

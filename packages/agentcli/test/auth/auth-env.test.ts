@@ -32,7 +32,7 @@ test("under cli.run with no HOME, a token from tokenEnv still works, as it needs
   expect(r.data).toEqual({ token: "pat-1" });
 });
 
-test.each([["token"], ["auth", "status"]])(
+test.each([["token"], ["auth", "status"], ["auth", "logout"]])(
   "under cli.run with no HOME, %s, which opens the token store, fails INTERNAL saying to pass HOME",
   async (...argv) => {
     const r = await cli.run(argv, { env: {} });

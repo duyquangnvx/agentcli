@@ -141,7 +141,7 @@ An error's `message` can quote part of the input, such as an unknown flag's name
 
 - **`fetch`**: `ctx.fetch` as commands get it, cancelled with `signal`. Await every request: one still running when the hook returns is cancelled, and a line says so.
 - **`clock`**: the run's clock, the one `cli.run`'s `clock` option replaces, as an object of the hook's own.
-- **`configDir`**: the [config folder](#the-config-folder), a place to keep the records until they are sent.
+- **`configDir`**: the [config folder](#the-config-folder), a place to keep the records until they are sent. Reading it throws when the call has no `HOME` and no absolute `XDG_CONFIG_HOME`, as under `cli.run` without them, and the hook ends with an `onRunEnd failed` line.
 - **`signal`**: aborts when the hook settles or its time runs out, whichever comes first.
 - **`log`**: writes a line to stderr.
 

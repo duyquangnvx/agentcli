@@ -25,7 +25,7 @@ export const ConfigDirEnv: z.ZodObject<{
     ),
 });
 
-/** The CLI's config folder: `$XDG_CONFIG_HOME/<name>` when that is an absolute path, else `$HOME/.config/<name>`, a relative `HOME` counted from the process's working folder. Throws when `env` has neither; `cli.main` always sets `HOME`. */
+/** The CLI's config folder: `$XDG_CONFIG_HOME/<name>` when that is an absolute path, else `$HOME/.config/<name>`, a relative `HOME` counted from the process's working folder. Throws when `env` has neither. */
 export function configDir(cli: { readonly name: string }, env: EnvSource): string {
   const dir = xdgDir("config", cli.name, env, homeFolder(env));
   if (dir === undefined) {

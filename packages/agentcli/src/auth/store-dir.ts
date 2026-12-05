@@ -16,7 +16,7 @@ export interface StoreEnv {
   readonly AGENTCLI_TOKEN_STORE?: TokenStoreKind | undefined;
 }
 
-/** The CLI's config folder, read from `ConfigDirEnv` as its own schema parses it, so every command finds the same store whatever the CLI's `env` does with these variables; found only when asked, so a call that never opens the store needs no home folder. */
+/** The CLI's config folder, read from `ConfigDirEnv` as its own schema parses it, so every command finds the same store whatever the CLI's `env` does with these variables. */
 export const configFolder: Resource<
   () => string,
   StoreEnv,
