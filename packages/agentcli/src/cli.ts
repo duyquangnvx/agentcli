@@ -18,7 +18,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
-import { homeFolder, withHomeFrom } from "./internal/home.ts";
+import { homeFolder, withAbsoluteHome } from "./internal/home.ts";
 import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
@@ -388,7 +388,7 @@ export function createCli(config: CliConfig): Cli {
         {
           isTTY: options.isTTY ?? false,
           relaunch: undefined,
-          home: withHomeFrom(env, cwd).HOME || undefined,
+          home: withAbsoluteHome(env, cwd).HOME || undefined,
           readStdin: stdinOf(options.stdin),
           env,
           envFile: options.envFile,

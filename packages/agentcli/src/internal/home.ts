@@ -11,5 +11,5 @@ const fromWorkingFolder = (home: string, cwd: string): string =>
 export const homeFolder = (env: HomeEnv, cwd: string = process.cwd()): string =>
   fromWorkingFolder(env.HOME || homedir(), cwd);
 
-export const withHomeFrom = <E extends HomeEnv>(env: E, cwd: string): E =>
+export const withAbsoluteHome = <E extends HomeEnv>(env: E, cwd: string): E =>
   env.HOME ? { ...env, HOME: fromWorkingFolder(env.HOME, cwd) } : env;

@@ -8,7 +8,7 @@ import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
 import { frameworkError } from "./errors.ts";
 import { errnoOf } from "./internal/guards.ts";
-import { withHomeFrom } from "./internal/home.ts";
+import { withAbsoluteHome } from "./internal/home.ts";
 import { agreeing } from "./internal/sentence.ts";
 
 const ENV_FILE = ".env";
@@ -59,7 +59,7 @@ async function layersOf(
 }
 
 const mergedOf = ({ processEnv, file, envFile, cwd }: Layers): EnvSource =>
-  withHomeFrom(
+  withAbsoluteHome(
     envFile === undefined
       ? processEnv
       : { ...file, ...Object.fromEntries(Object.entries(processEnv).filter(([, v]) => isSet(v))) },
@@ -76,7 +76,7 @@ const originIn =
     return undefined;
   };
 
-/** The env file's variables under the process environment, which wins; an empty process value falls through to the file. A relative `HOME` counts from `cwd`. */
+/** The env file's variables under the process environment, which wins; an empty process value falls through to the file. */
 export async function envSource(
   processEnv: EnvSource,
   envFile: string | undefined,
