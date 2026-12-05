@@ -20,7 +20,8 @@ export type {
   StartedFlow,
   TokenSet,
 } from "./grant.ts";
-export type { Auth, OAuth, OAuthOptions, TokenVariables } from "./oauth.ts";
+export type { Auth, OAuth, OAuthOptions } from "./oauth.ts";
+export type { TokenVariables } from "./server-picked.ts";
 export { oauth } from "./oauth.ts";
 export type { DeviceMetadata, DeviceGrantOptions } from "./device-grant.ts";
 export { deviceGrant } from "./device-grant.ts";
