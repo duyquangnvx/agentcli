@@ -178,3 +178,41 @@ test("logout reads the metadata again before it revokes, and still signs out whe
   });
   expect(provider.revocations()).toHaveLength(1);
 });
+
+test("a login resuming a pending flow fails TOKEN_STORE_UNREADABLE, polling nothing, when the issuer's token endpoint moved since the flow started", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  issuer.publish(metadataUrlOf("a"), {
+    ...documentOf(REALM_A),
+    token_endpoint: "https://id.example.com/v2/token",
+  });
+  provider.approve();
+  const polled = provider.polls().length;
+
+  const r = await run(["auth", "login"]);
+
+  expect(r.error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect(r.error?.hint).toBe("Run: acme auth logout");
+  expect(provider.polls()).toHaveLength(polled);
+});
+
+test("a login resuming a pending flow fails UNAVAILABLE, polling nothing, when the issuer's metadata cannot be read", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  issuer.publish(metadataUrlOf("a"), () => new Response("down", { status: 503 }));
+  provider.approve();
+  const polled = provider.polls().length;
+
+  expect((await run(["auth", "login"])).error?.code).toBe("UNAVAILABLE");
+  expect(provider.polls()).toHaveLength(polled);
+});
+
+test("a login resuming a pending flow reads the metadata once more and signs in when the token endpoint is unchanged", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  provider.approve();
+  const discovered = issuer.discoveries().length;
+
+  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in", server: REALM_A });
+  expect(issuer.discoveries()).toHaveLength(discovered + 1);
+});

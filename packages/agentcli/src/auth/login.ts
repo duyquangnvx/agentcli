@@ -409,6 +409,7 @@ export function loginCommand<F, T>({
 
   /** Polls `flow` until a final answer, its expiry, the wait or a cancel, whichever comes first. */
   const poll = async (s: Store, ctx: Ctx, start: Flow): Promise<Settled<F>> => {
+    await s.checkedGrant.resume(start);
     const waitEnd = ctx.clock.now() + DEFAULT_WAIT_S * MS_PER_S;
     let flow = start;
     for (;;) {

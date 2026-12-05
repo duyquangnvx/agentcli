@@ -106,6 +106,7 @@ export interface DeviceGrant<F, T> {
   readonly tokenData: z.ZodType<T>;
   start(call: ProviderCall): Promise<StartedFlow<F>>;
   poll(call: ProviderCall, flow: DeviceFlow<F>, timeoutMs: number): Promise<PollAnswer<T>>;
+  resume?(call: ProviderCall, flow: DeviceFlow<F>): Promise<void>;
   refresh?(call: ProviderCall, set: TokenSet<T>): Promise<RefreshAnswer<T>>;
   revocation?(set: TokenSet<T>): ((call: ProviderCall) => Promise<void>) | undefined;
 }
@@ -188,6 +189,7 @@ export interface CheckedRefresh<T> {
 
 export interface CheckedGrant<F, T> extends CheckedRefresh<T> {
   start(): Promise<DeviceFlow<F>>;
+  resume(flow: DeviceFlow<F>): Promise<void>;
   poll(flow: DeviceFlow<F>, timeoutMs: number): Promise<KernelPollAnswer<T>>;
 }
 
@@ -310,6 +312,7 @@ export function checkGrant<F, T>(
         data: checked(grant.flowData, started.data),
       };
     },
+    resume: async (flow) => grant.resume?.(call, flow),
     poll: async (flow, timeoutMs) => {
       const answer = await grant.poll(call, flow, timeoutMs);
       return answer.kind === "approved" ? { kind: "approved", set: setOf(answer.tokens) } : answer;
