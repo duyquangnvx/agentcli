@@ -24,6 +24,10 @@ What changed in each release of `agentcli`, newest first. Each change lands unde
 - `DeviceGrant` and `LoopbackGrant` take an optional `issuer`: a Grant that discovers its endpoints sets it, and its Server is then the issuer, path included, in place of `server`'s origin; one with a query or fragment fails the call as `INTERNAL`. A Grant without `issuer` keeps `server`'s origin as its Server, whatever path `server` has, so its sign-ins stay where they were.
 - `--server`'s help reads "The URL the status command prints as server, its origin or issuer", and errors name a Server by its URL.
 
+### Fixed
+
+- A relative `XDG_CONFIG_HOME` or `XDG_CACHE_HOME`, such as `conf`, is ignored as the XDG Base Directory Specification requires, so the config folder falls back to `$HOME/.config/<name>` and the Update Check's cache to `$HOME/.cache/<name>/`, as when the variable is unset. Before, the folder depended on the working folder, so the env file, the token store and setup's record moved with `cd`.
+
 ## v0.17.0 (2026-12-04)
 
 ### Added

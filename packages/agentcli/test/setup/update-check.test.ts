@@ -115,6 +115,13 @@ test("--version keeps the cache under $XDG_CACHE_HOME when it is set", async () 
   expect(await latestOn(m, xdg)).toMatchObject({ latest: "1.1.0" });
 });
 
+test("--version ignores a relative XDG_CACHE_HOME and keeps the cache under $HOME/.cache", async () => {
+  const m = await machine();
+  await checkOn(m, { XDG_CACHE_HOME: "xdg-cache" });
+  expect(existsSync(cachePath(m))).toBe(true);
+  expect(await latestOn(m, { XDG_CACHE_HOME: "xdg-cache" })).toMatchObject({ latest: "1.1.0" });
+});
+
 test("--version compares the cached latest with the version running now", async () => {
   const m = await machine({ installed: "1.0.0", latest: "1.1.0" });
   await checkOn(m);
