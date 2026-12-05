@@ -24,7 +24,7 @@ export interface Discovered extends RecordedEndpoints {
   readonly authorizationResponseIssParameterSupported: boolean;
 }
 
-/** Where a Grant's endpoints come from: written by hand, its Server the token endpoint's origin, or discovered from `issuer`, its Server, at `login` and checked again before a refresh or revocation. */
+/** Where a Grant's endpoints come from: written by hand, its Server the token endpoint's origin, or discovered from `issuer`, its Server, at `login` and checked again before a refresh, a revocation or a resumed pending flow. */
 export interface EndpointSource<M extends RecordedEndpoints> {
   readonly server: ServerId;
   readonly issuer?: ServerId | undefined;
@@ -157,7 +157,7 @@ export type Picked<M> =
 
 /**
  * Endpoints discovered from `issuer`, which is the Server, path included. `login` reads them; metadata that names another issuer, or lacks a field `pick` needs, is `AUTH_PROVIDER_INVALID`.
- * Before a refresh or revocation they are read again: a discovery that fails is `UNAVAILABLE`, and recorded endpoints that differ from those discovered are `TOKEN_STORE_UNREADABLE`.
+ * Before a refresh, a revocation or a resumed pending flow they are read again: a discovery that fails is `UNAVAILABLE`, and recorded endpoints that differ from those discovered are `TOKEN_STORE_UNREADABLE`.
  */
 export function fromIssuer<M extends RecordedEndpoints>(
   what: string,

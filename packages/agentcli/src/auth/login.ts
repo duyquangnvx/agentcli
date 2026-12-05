@@ -344,7 +344,7 @@ export function loginCommand<F, T>({
         if (standing.kind === "cancelled") return standing;
         const slower = slowedDown(standing.stored);
         await writer.writeDevice(slower);
-        return { kind: "polling", flow: slower };
+        return { kind: "polling", flow: { ...flow, interval: slower.interval } };
       }),
     );
 
@@ -423,6 +423,16 @@ export function loginCommand<F, T>({
     }
   };
 
+  const resumed = async (s: Store, ctx: Ctx, flow: Flow): Promise<Settled<F>> => {
+    try {
+      await s.checkedGrant.resume(flow);
+    } catch (error) {
+      if (ctx.signal.aborted) return { kind: "pending", flow };
+      throw error;
+    }
+    return poll(s, ctx, flow);
+  };
+
   const loopbackOf = (ctx: Ctx, grant: LoopbackGrant<T>) =>
     loopbackLogin(ctx, grant, baseStore(ctx));
 
@@ -481,7 +491,8 @@ export function loginCommand<F, T>({
       if (await s.isSignedIn()) return signedInOutput(signedIn, where);
       // A flow another call stored since `plan` comes back from under the lock at once, not after a poll.
       const flow = step === "start" ? null : await s.device();
-      const settled = flow === null || !s.open(flow) ? await flowNow(s) : await poll(s, ctx, flow);
+      const settled =
+        flow === null || !s.open(flow) ? await flowNow(s) : await resumed(s, ctx, flow);
       return settled.kind === "signed-in"
         ? signedInOutput(settled, where)
         : ctx.again(pendingOf(settled.flow, where, sameEnvironment));

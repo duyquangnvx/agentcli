@@ -154,6 +154,24 @@ describe("deviceGrant's discovery", () => {
     expect(provider.sent.map(({ url }) => url)).toEqual([RFC8414_URL]);
   });
 
+  it("fails resuming a pending flow TOKEN_STORE_UNREADABLE when its recorded endpoints differ from those discovered", async () => {
+    const provider = fakeIssuer();
+    const grant = deviceGrant({ clientId: "device", metadata: { issuer: ISSUER } });
+    const flow = {
+      id: "1",
+      userCode: "ABCD-EFGH",
+      verificationUri: DEVICE_ANSWER.verification_uri,
+      expiresAt: 0,
+      interval: 5,
+      data: { ...RECORDED, deviceCode: "dc", tokenEndpoint: "https://elsewhere.example/token" },
+    };
+
+    await expect(grant.resume?.(provider.call, flow)).rejects.toMatchObject({
+      code: "TOKEN_STORE_UNREADABLE",
+    });
+    expect(provider.sent.map(({ url }) => url)).toEqual([RFC8414_URL]);
+  });
+
   it("discovers again before a revocation, and revokes nothing when the recorded revocation endpoint differs", async () => {
     const provider = fakeIssuer(undefined, {
       [DOCUMENT.revocation_endpoint]: () => new Response(null, { status: 200 }),

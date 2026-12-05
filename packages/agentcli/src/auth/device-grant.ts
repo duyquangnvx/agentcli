@@ -95,7 +95,7 @@ const sourceOf = (metadata: DeviceMetadata | IssuerMetadata): EndpointSource<Dev
 
 /**
  * The Device Grant for the OAuth 2.0 device flow (RFC 8628) with refresh, Bearer tokens and revocation (RFC 7009), and GitHub's departures from them.
- * With endpoints written in `metadata`, its server is the token endpoint's origin. With `{ issuer }`, its server is the issuer, path included, and `login` discovers the endpoints (RFC 8414, else OpenID Connect Discovery), which a refresh or revocation discovers again to check those recorded.
+ * With endpoints written in `metadata`, its server is the token endpoint's origin. With `{ issuer }`, its server is the issuer, path included, and `login` discovers the endpoints (RFC 8414, else OpenID Connect Discovery), which a refresh, a revocation or a resumed pending flow discovers again to check those recorded.
  * Throws, naming only the field and its origin, unless each endpoint or the issuer is an `https://` URL, or `http://` on a loopback host, with no user name or password, and when `deviceAuthorizationParameters` names a parameter the grant sends itself.
  */
 export function deviceGrant({
@@ -146,6 +146,7 @@ export function deviceGrant({
         data: { deviceCode: flow.device_code, ...recordedOf(endpoints) },
       };
     },
+    resume: async (call, flow) => check(call, flow.data),
     poll: async (call, flow, timeoutMs) => {
       const answer = await read(
         call,

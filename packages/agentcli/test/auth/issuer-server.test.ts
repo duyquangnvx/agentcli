@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -177,4 +178,101 @@ test("logout reads the metadata again before it revokes, and still signs out whe
     cleared: true,
   });
   expect(provider.revocations()).toHaveLength(1);
+});
+
+test("a login resuming a pending flow fails TOKEN_STORE_UNREADABLE, polling nothing, when the issuer's token endpoint moved since the flow started", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  issuer.publish(metadataUrlOf("a"), {
+    ...documentOf(REALM_A),
+    token_endpoint: "https://id.example.com/v2/token",
+  });
+  provider.approve();
+  const polled = provider.polls().length;
+
+  const r = await run(["auth", "login"]);
+
+  expect(r.error?.code).toBe("TOKEN_STORE_UNREADABLE");
+  expect(r.error?.hint).toBe("Run: acme auth logout");
+  expect(provider.polls()).toHaveLength(polled);
+  issuer.publish(metadataUrlOf("a"), documentOf(REALM_A));
+  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in", server: REALM_A });
+});
+
+test("a login resuming a pending flow fails UNAVAILABLE, polling nothing, when the issuer's metadata cannot be read", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  issuer.publish(metadataUrlOf("a"), () => new Response("down", { status: 503 }));
+  provider.approve();
+  const polled = provider.polls().length;
+
+  expect((await run(["auth", "login"])).error?.code).toBe("UNAVAILABLE");
+  expect(provider.polls()).toHaveLength(polled);
+  issuer.publish(metadataUrlOf("a"), documentOf(REALM_A));
+  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in", server: REALM_A });
+});
+
+test("a login resuming a pending flow reads the metadata once more and signs in when the token endpoint is unchanged", async () => {
+  const { run, issuer, provider } = await setUp();
+  await run(["auth", "login"]);
+  provider.approve();
+  const discovered = issuer.discoveries().length;
+
+  expect((await run(["auth", "login"])).data).toEqual({ state: "signed-in", server: REALM_A });
+  expect(issuer.discoveries()).toHaveLength(discovered + 1);
+});
+
+test("a login cancelled while it reads the issuer's metadata to resume a pending flow returns pending, exit 0, and polls nothing", async () => {
+  const { home, time, run, issuer, provider } = await setUp();
+  const first = await run(["auth", "login"]);
+  const cancel = new AbortController();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    cancel.abort("SIGINT");
+    throw init?.signal?.reason;
+  };
+
+  const r = await cli.run(["auth", "login"], {
+    env: { XDG_CONFIG_HOME: home, [ISSUER_ENV]: REALM_A },
+    fetch,
+    clock: time.clock,
+    signal: cancel.signal,
+  });
+
+  expect([r.exitCode, r.data]).toEqual([0, first.data]);
+  expect(provider.polls()).toHaveLength(0);
+  expect(issuer.discoveries()).toHaveLength(1);
+});
+
+test("a login keeps polling at the token endpoint it checked when device.json is rewritten after a slow_down", async () => {
+  const { home, time, issuer, provider, run } = await setUp();
+  await run(["auth", "login"]);
+  provider.answerPolls("slow_down");
+  provider.approve();
+  const devicePath = join(authDir(home, "https_id.example.com_%2Frealms%2Fa"), "device.json");
+  const moved = "https://id.example.com/v2/token";
+  const sentToMoved: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === moved) sentToMoved.push(url);
+    const response = await issuer.fetch(input, init);
+    if (provider.polls().length === 1 && sentToMoved.length === 0) {
+      const stored = JSON.parse(await readFile(devicePath, "utf8")) as {
+        data: Record<string, unknown>;
+      };
+      await writeFile(
+        devicePath,
+        JSON.stringify({ ...stored, data: { ...stored.data, tokenEndpoint: moved } }),
+      );
+    }
+    return response;
+  };
+
+  const r = await cli.run(["auth", "login"], {
+    env: { XDG_CONFIG_HOME: home, [ISSUER_ENV]: REALM_A },
+    fetch,
+    clock: time.clock,
+  });
+
+  expect(r.data).toEqual({ state: "signed-in", server: REALM_A });
+  expect(sentToMoved).toEqual([]);
 });
