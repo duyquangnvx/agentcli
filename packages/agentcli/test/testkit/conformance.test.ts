@@ -61,6 +61,44 @@ test.concurrent(
   SPAWN_TEST_MS,
 );
 
+const EXITS_WITH_STDOUT_HELD = `const { spawn } = await import("node:child_process");
+spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "ignore"] });
+process.exit(0);`;
+
+const HELD_OPEN = `exit code 0, but its stdout or stderr stayed open until the ${SHORT_LIMITS.callDeadlineMs} ms deadline; killed`;
+
+for (const { cli, schema, failing, judging } of [
+  {
+    cli: "with --schema",
+    schema: SCHEMA,
+    failing: ["deadline", "stdin-closed"],
+    judging: ["deadline", "output-limit", "schema", "stdin-closed"],
+  },
+  {
+    cli: "without --schema",
+    schema: "",
+    failing: ["deadline"],
+    judging: ["deadline", "output-limit"],
+  },
+]) {
+  test.concurrent(
+    `a CLI ${cli} killed without SIGTERM is reported the same way by every check that ran it`,
+    async ({ at }) => {
+      const { ran, failures } = await check(
+        at,
+        EXITS_WITH_STDOUT_HELD,
+        { schema, usage: "" },
+        SHORT_LIMITS,
+      );
+      expect(failures.length).toBeGreaterThan(failing.length);
+      expect([...new Set(failures.map((f) => f.actual))]).toEqual([HELD_OPEN]);
+      expect([...new Set(failures.map((f) => f.check))].toSorted()).toEqual(failing);
+      expect(ran).toEqual(judging);
+    },
+    SPAWN_TEST_MS,
+  );
+}
+
 test.concurrent(
   "a grandchild that ignores SIGTERM is killed after the grace, even when the child has exited",
   async ({ at }) => {
@@ -134,13 +172,17 @@ test.concurrent(
 );
 
 test.concurrent(
-  "a binary that is not agentcli-shaped and hangs on --help fails help",
+  "a binary that is not agentcli-shaped and hangs on --help fails deadline, as an agentcli-shaped one does",
   async ({ at }) => {
     const usage = `if (argv[0] === "--help") setInterval(() => {}, 1000);\nelse {${CONFORMING_USAGE}\n}`;
     const { ran, failures } = await check(at, 'out("{}")', { schema: "", usage });
-    expect(ran).toEqual(["help", "usage-exit"]);
+    expect(ran).toEqual(["deadline", "output-limit", "usage-exit"]);
     expect(failures).toEqual([
-      expect.objectContaining({ check: "help", argv: ["--help"], actual: "still running; killed" }),
+      expect.objectContaining({
+        check: "deadline",
+        argv: ["--help"],
+        actual: "still running; killed",
+      }),
     ]);
   },
   SPAWN_TEST_MS,
@@ -434,11 +476,11 @@ out("{}");`;
 );
 
 test(
-  "a binary whose --schema is not agentcli-shaped gets only help and usage-exit",
+  "a binary whose --schema is not agentcli-shaped gets only help and usage-exit, beside deadline and output-limit",
   async ({ at }) => {
     const { ran, failures } = await check(at, 'out("{}")', { schema: "Usage: fake <command>" });
     expect(failures).toEqual([]);
-    expect(ran).toEqual(["help", "usage-exit"]);
+    expect(ran).toEqual(["deadline", "output-limit", "help", "usage-exit"]);
     const calls = (await at.calls()).map((c) => c.argv);
     expect(calls.filter((argv) => argv[0] === "--schema")).toHaveLength(1);
     expect(calls.filter((argv) => argv[0] === "--help")).toHaveLength(1);
@@ -470,7 +512,7 @@ else {${CONFORMING_USAGE}
         actual: `more than ${OUTPUT_LIMIT_BYTES} bytes on stdout; killed`,
       },
     ]);
-    expect(ran).toEqual(["output-limit", "usage-exit"]);
+    expect(ran).toEqual(["deadline", "output-limit", "usage-exit"]);
   },
   SPAWN_TEST_MS,
 );

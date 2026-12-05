@@ -4,9 +4,9 @@ import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import type { Clock } from "./clock.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { frameworkError } from "./errors.ts";
-import { extensionOf, typeOfExtension } from "./files.ts";
 import {
   DIR_MODE,
   FILE_MODE,
@@ -16,7 +16,38 @@ import {
 } from "./internal/atomic-file.ts";
 import { errnoOf } from "./internal/guards.ts";
 import { OUTPUT_DIR_ENV, OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
-import type { Clock } from "./job.ts";
+
+const TYPE_BY_EXTENSION = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".svg", "image/svg+xml"],
+  [".avif", "image/avif"],
+  [".pdf", "application/pdf"],
+  [".txt", "text/plain"],
+  [".md", "text/markdown"],
+  [".csv", "text/csv"],
+  [".json", "application/json"],
+  [".xml", "application/xml"],
+  [".html", "text/html"],
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".mp4", "video/mp4"],
+  [".webm", "video/webm"],
+  [".mov", "video/quicktime"],
+  [".zip", "application/zip"],
+  [".gz", "application/gzip"],
+]);
+
+/** The MIME type the table gives `extension`, written without its dot, or "". */
+export const typeOfExtension = (extension: string): string =>
+  TYPE_BY_EXTENSION.get(`.${extension.toLowerCase()}`) ?? "";
+
+const extensionOf = (type: string): string | undefined =>
+  [...TYPE_BY_EXTENSION].find(([, each]) => each === type.toLowerCase())?.[0].slice(1);
 
 /** An Output File as a command's `output` declares it, such as `z.object({ image: outputFile })`. */
 export const outputFile: z.ZodObject<{
