@@ -3,6 +3,7 @@ export { createCli } from "./cli.ts";
 export type {
   Again,
   AgainContext,
+  AppliedContext,
   ChangeEffect,
   Command,
   CommandLineInput,

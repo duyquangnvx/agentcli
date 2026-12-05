@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type {
   AgainContext,
+  AppliedContext,
   ChangeEffect,
   Command,
   CommandTree,
@@ -103,8 +104,11 @@ interface WriteShape {
   /** Gets `again` only on a write command; a destructive one's Context has no such field. */
   readonly apply: (
     changes: unknown,
-    ctx: Context<ErrorCodes, EnvValues> & Partial<AgainContext<z.ZodType>>,
+    ctx: Context<ErrorCodes, EnvValues> &
+      Partial<AgainContext<z.ZodType>> &
+      Partial<AppliedContext<z.ZodType>>,
   ) => unknown;
+  readonly applied: z.ZodType | undefined;
 }
 
 interface ReadJobShape {
@@ -485,7 +489,12 @@ function shapeOf(
       };
     }
     return {
-      shape: { kind: "write", plan: definition.plan, apply: definition.apply },
+      shape: {
+        kind: "write",
+        plan: definition.plan,
+        apply: definition.apply,
+        applied: definition.applied,
+      },
       input: withConfirm(definition, definition.input),
     };
   }
@@ -642,8 +651,14 @@ function definitionIssues(
       ? [...listIssues(definition, definition.list.limit), ...targetIssues(definition, "read")]
       : effectIssues(definition, job)),
     ...jobIssues(definition, job, statusOf),
+    ...appliedIssues(definition, job),
   ];
 }
+
+const appliedIssues = (definition: Command, job: JobDecl): string[] =>
+  definition.applied === undefined || (isChange(definition) && job.kind === "none")
+    ? []
+    : ["applied is for a write or destructive command that is not a job."];
 
 /**
  * Compiles one definition. `statusOf` finds a write job's status command among those already compiled.

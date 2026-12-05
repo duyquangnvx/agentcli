@@ -34,11 +34,13 @@ export const OUTPUT_CONTRACT: string =
   "Every Command Line it prints is quoted for POSIX sh (sh, bash, zsh, Git Bash), not PowerShell or cmd.exe; " +
   "from another shell, run it under sh or pass the values with --input @file.json. " +
   "A failure prints nothing on stdout; the last line of stderr is " +
-  '{"error":{"code","message","hint","retryable"}}. Logs go to stderr, before that line. ' +
+  '{"error":{"code","message","hint","retryable"}}; a write stopped part-way adds "applied", what it had changed. ' +
+  "Logs go to stderr, before that line. " +
   "That last line is written before the data, so under 2>&1 it comes first. " +
   `SIGINT or SIGTERM cancels the call: it ends with its own outcome within ${CANCEL_GRACE_MS / MS_PER_SECOND} s, ` +
   `or else exits ${SIGNAL_EXIT.SIGINT} or ${SIGNAL_EXIT.SIGTERM} with no last line, ` +
-  "unless it had started a job: then the last line is a CANCELLED Error Line whose hint names the call that checks on it. " +
+  "unless it had started a job or reported what it changed: then the last line is a CANCELLED Error Line, " +
+  "whose hint names the call that checks on the job, or which carries applied. " +
   `Exit codes: ${Object.entries(ExitCode)
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
@@ -74,6 +76,14 @@ export type Outcome =
   | { readonly kind: "failed"; readonly failure: Failure }
   | { readonly kind: "cancelled"; readonly signal: SignalName };
 
+/** What a change's `apply` last reported through `ctx.applied`: the value, or why it fails the command's schema. */
+export type AppliedPart =
+  | { readonly kind: "valid"; readonly value: unknown }
+  | { readonly kind: "invalid"; readonly why: string };
+
+const APPLIED_HINT =
+  "applied lists what the call had changed before it stopped; to finish, re-run with only the rest.";
+
 export interface ErrorBody {
   /** Stable machine-readable code, e.g. `NOT_FOUND`. */
   readonly code: string;
@@ -81,6 +91,7 @@ export interface ErrorBody {
   /** What the caller should do next. */
   readonly hint?: string;
   readonly details?: unknown;
+  readonly applied?: unknown;
   /** The same call may succeed later without changes. */
   readonly retryable: boolean;
 }
@@ -96,6 +107,7 @@ export interface Mode {
   readonly usage: string;
   /** Set once a write job's `apply` started a job: every failure and cancellation points back at it. */
   readonly started?: WayBack | undefined;
+  readonly applied?: AppliedPart | undefined;
 }
 
 export interface Printed {
@@ -126,55 +138,86 @@ export function printable(value: unknown): unknown {
 
 const describeBlob = (_key: string, value: unknown): unknown => printable(value);
 
-function bodyOf(failure: Failure): ErrorBody {
+function bodyOf(failure: Failure, applied: AppliedPart | undefined): ErrorBody {
   return {
     code: failure.code,
     message: failure.message,
     ...(failure.hint === undefined ? {} : { hint: failure.hint }),
     ...(failure.details === undefined ? {} : { details: failure.details }),
+    ...(applied?.kind === "valid" ? { applied: applied.value } : {}),
     retryable: failure.exit === "retryable",
   };
 }
 
-/** The Error Line, without `details` when they cannot be serialised, so a failure always ends with one. */
-function errorLine(body: ErrorBody): { lines: readonly string[]; body: ErrorBody } {
+function serialisable(value: unknown): boolean {
   try {
-    return { lines: [JSON.stringify({ error: body }, describeBlob)], body };
-    // oxlint-disable-next-line eslint/preserve-caught-error -- what the details threw may quote their data or throw again, so it is dropped
+    JSON.stringify(value, describeBlob);
+    return true;
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the value threw may quote its data or throw again, so it is dropped
   } catch {
-    const { details: _, ...kept } = body;
-    return {
-      lines: [
-        `The details of ${body.code} could not be serialised and were left out.`,
-        JSON.stringify({ error: kept }),
-      ],
-      body: kept,
-    };
+    return false;
   }
 }
 
-function hinted(failure: Failure, mode: Mode): Failure {
-  if (mode.started) return startedFailure(failure, mode.started);
-  return failure.exit === "usage" && failure.hint === undefined
-    ? { ...failure, hint: mode.usage }
-    : failure;
+/** The Error Line, without `details` or `applied` when they cannot be serialised, so a failure always ends with one. */
+function errorLine(body: ErrorBody): { lines: readonly string[]; body: ErrorBody } {
+  const { details, applied, ...rest } = body;
+  const keptDetails = details === undefined || serialisable(details);
+  const keptApplied = applied === undefined || serialisable(applied);
+  const kept: ErrorBody = {
+    ...rest,
+    ...(details !== undefined && keptDetails ? { details } : {}),
+    ...(applied !== undefined && keptApplied ? { applied } : {}),
+  };
+  return {
+    lines: [
+      ...(keptDetails
+        ? []
+        : [`The details of ${body.code} could not be serialised and were left out.`]),
+      ...(keptApplied
+        ? []
+        : [`The Applied Part of ${body.code} could not be serialised and was left out.`]),
+      JSON.stringify({ error: kept }, describeBlob),
+    ],
+    body: kept,
+  };
 }
 
-function printFailure(failure: Failure, json: boolean): Printed {
+const withHint = (failure: Failure, hint: string): Failure => ({
+  ...failure,
+  hint: failure.hint ? `${failure.hint} ${hint}` : hint,
+});
+
+function hinted(failure: Failure, mode: Mode): Failure {
+  if (mode.started) return startedFailure(failure, mode.started);
+  const usage =
+    failure.exit === "usage" && failure.hint === undefined
+      ? { ...failure, hint: mode.usage }
+      : failure;
+  return mode.applied?.kind === "valid" ? withHint(usage, APPLIED_HINT) : usage;
+}
+
+function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): Printed {
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
   const failed = { code: failure.code, message: failure.message };
-  if (!json) {
+  const { applied } = mode;
+  const invalid = applied?.kind === "invalid" ? [applied.why] : [];
+  if (!mode.json) {
     const hint = failure.hint ? `\n  hint: ${failure.hint}` : "";
+    const part =
+      applied?.kind === "valid" && serialisable(applied.value)
+        ? `\n  applied: ${JSON.stringify(applied.value, describeBlob)}`
+        : "";
     return {
       stdout: [],
-      stderr: [`error [${failure.code}]: ${failure.message}${hint}`, ...stack],
+      stderr: [...invalid, `error [${failure.code}]: ${failure.message}${hint}${part}`, ...stack],
       exitCode,
       failed,
     };
   }
-  const { lines, body } = errorLine(bodyOf(failure));
-  return { stdout: [], stderr: [...stack, ...lines], exitCode, error: body, failed };
+  const { lines, body } = errorLine(bodyOf(failure, applied));
+  return { stdout: [], stderr: [...stack, ...invalid, ...lines], exitCode, error: body, failed };
 }
 
 /** `data` as JSON; `undefined` and a value whose JSON is undefined print as null. */
@@ -204,7 +247,7 @@ function printData(data: unknown, mode: Mode): Printed {
     const text = mode.render ? mode.render(data) : serialized(data, mode.label, 2);
     return { stdout: [text], stderr: [], exitCode: ExitCode.ok };
   } catch (error) {
-    return printFailure(hinted(classify(error, mode.errors, mode.label), mode), mode.json);
+    return printFailure(hinted(classify(error, mode.errors, mode.label), mode), mode);
   }
 }
 
@@ -227,22 +270,28 @@ function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
     : { ...printed, stderr: ["dry run: nothing was changed", `run: ${dryRun.command}`] };
 }
 
-/** No Framework Line, unless the call started a job: then an Error Line names the way back to it. */
+function cancelledAfter(mode: Mode): string | undefined {
+  if (mode.started) return "after it started a job";
+  return mode.applied ? "after it changed part of what it was asked to" : undefined;
+}
+
+/** No Framework Line, unless the call started a job or reported its Applied Part: then an Error Line names the way back to it or carries it. */
 function printCancelled(signal: SignalName, mode: Mode): Printed {
   const exitCode = SIGNAL_EXIT[signal];
-  if (!mode.started) {
+  const after = cancelledAfter(mode);
+  if (!after) {
     const failed = { code: CANCELLED, message: `"${mode.label}" was cancelled by ${signal}.` };
     return { stdout: [], stderr: [], exitCode, failed };
   }
   const failure = hinted(
     {
       code: CANCELLED,
-      message: `"${mode.label}" was cancelled by ${signal} after it started a job.`,
+      message: `"${mode.label}" was cancelled by ${signal} ${after}.`,
       exit: "failure",
     },
     mode,
   );
-  return { ...printFailure(failure, mode.json), exitCode };
+  return { ...printFailure(failure, mode), exitCode };
 }
 
 export function print(outcome: Outcome, mode: Mode): Printed {
@@ -254,7 +303,7 @@ export function print(outcome: Outcome, mode: Mode): Printed {
     case "help":
       return { stdout: [outcome.text], stderr: [], exitCode: ExitCode.ok };
     case "failed":
-      return printFailure(hinted(outcome.failure, mode), mode.json);
+      return printFailure(hinted(outcome.failure, mode), mode);
     case "cancelled":
       return printCancelled(outcome.signal, mode);
   }

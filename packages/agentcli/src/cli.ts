@@ -312,7 +312,7 @@ export function createCli(config: CliConfig): Cli {
       if (!ended) io.err(message);
     };
     const deadline = watchDeadline(host.signal, host.waitClock);
-    const { outcome, path, command, render, wayBack, dryRun } = await call(argv, catalog, {
+    const { outcome, path, command, render, wayBack, applied, dryRun } = await call(argv, catalog, {
       ...host,
       surroundings: {
         argv,
@@ -333,6 +333,7 @@ export function createCli(config: CliConfig): Cli {
       label: labelOf(cli, command?.path ?? []),
       usage: usageHint(cli, path, command),
       started: wayBack,
+      applied,
     });
     if (onRunEnd && timed) {
       const runOutcome: RunEndOutcome = failed

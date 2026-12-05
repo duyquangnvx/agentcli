@@ -58,7 +58,7 @@ import {
   saverOf,
   undeclaredSaver,
 } from "./output-file.ts";
-import type { DryRun, Next, Outcome } from "./output.ts";
+import type { AppliedPart, DryRun, Next, Outcome } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
 import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
@@ -113,12 +113,14 @@ export interface Catalog {
 /**
  * Everything a call learnt, however it ended; the Cancel Grace running out loses none of it.
  * `path` holds the words that named a command or group as far as they resolved, `command` the command they named,
- * `wayBack` the way back to a job a write job's `apply` started, and `dryRun` whether `--dry-run` was read.
+ * `wayBack` the way back to a job a write job's `apply` started, `applied` the Applied Part `apply` last reported, and
+ * `dryRun` whether `--dry-run` was read.
  */
 export interface CallRecord extends Reply {
   readonly path: readonly string[];
   readonly command: Compiled | undefined;
   readonly wayBack: WayBack | undefined;
+  readonly applied: AppliedPart | undefined;
   readonly dryRun: boolean;
 }
 
@@ -129,6 +131,18 @@ interface Runtime extends Omit<CallHost, "deadline" | "failedBeforeCall"> {
   readonly compiledOf: Catalog["compiledOf"];
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
   readonly started: (way: WayBack) => void;
+  readonly applied: (part: AppliedPart) => void;
+}
+
+function appliedPart(schema: z.ZodType, value: unknown, label: string): AppliedPart {
+  const checked = schema.safeParse(value);
+  if (checked.success) return { kind: "valid", value: checked.data };
+  const first = checked.error.issues[0];
+  const at = first?.path.length ? ` at ${first.path.join(".")}` : "";
+  return {
+    kind: "invalid",
+    why: `The Applied Part "${label}" reported fails its applied schema${at}: ${first?.message ?? "invalid"}; it was left out.`,
+  };
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -425,7 +439,18 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
     made.add(marker);
     return marker;
   };
-  const ctx = call.command.effect === "write" ? { ...call.ctx, again } : call.ctx;
+  const { applied: schema } = shape;
+  const applied = schema
+    ? {
+        applied: (value: unknown): void => {
+          call.runtime.applied(appliedPart(schema, value, call.label));
+        },
+      }
+    : {};
+  const ctx =
+    call.command.effect === "write"
+      ? { ...call.ctx, again, ...applied }
+      : { ...call.ctx, ...applied };
   const returned: unknown = await shape.apply(plan.changes, ctx);
   const continues = returned instanceof Again && made.has(returned);
   const data = projected(
@@ -681,6 +706,7 @@ async function answer(
       cli,
       compiledOf: catalog.compiledOf,
       started: (wayBack) => learn({ wayBack }),
+      applied: (applied) => learn({ applied }),
     });
   } catch (error) {
     if (error instanceof Cancelled) return { outcome: { kind: "cancelled", signal: error.signal } };
@@ -698,7 +724,13 @@ export async function call(
   catalog: Catalog,
   host: CallHost,
 ): Promise<CallRecord> {
-  let learnt: Learnt = { path: [], command: undefined, wayBack: undefined, dryRun: false };
+  let learnt: Learnt = {
+    path: [],
+    command: undefined,
+    wayBack: undefined,
+    applied: undefined,
+    dryRun: false,
+  };
   const learn = (facts: Partial<Learnt>): void => {
     learnt = { ...learnt, ...facts };
   };

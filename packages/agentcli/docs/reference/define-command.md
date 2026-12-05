@@ -139,6 +139,39 @@ With notes 1, 2 and 3 in the file:
 - On a **destructive** command `target` is required. The framework adds `--confirm <target>`, which must repeat the Target's value. The value is parsed through the Target field's own schema, so `--confirm 3` matches a numeric `id` of 3. A destructive command's input must not have its own `confirm` field.
 - On a **write** command `target` is optional. It is published in `--schema`, and no `--confirm` is required.
 
+### A write that stops part-way: `ctx.applied`
+
+A `write` or `destructive` command that is not a job and changes several things in one call, such as a batch at a time, declares `applied`, a zod schema of what it reports having changed, and calls `ctx.applied(value)` from `apply` after each step. Each call replaces the last value. When the call then fails, for whatever reason, the Error Line carries the last value as `applied`: a failure the framework raised, such as `UNAVAILABLE` from `ctx.fetch`, a code the command declares, a crash as `INTERNAL`, and a `CANCELLED` past the [Cancel Grace](contract.md#cancelling-a-call). The failure keeps its own code, Exit Class and details, such as `retryAt`, and its hint ends with "applied lists what the call had changed before it stopped; to finish, re-run with only the rest." A call that succeeds, or returns `ctx.again`, prints no `applied`.
+
+```ts
+// Illustrative: `api` is a Resource of the CLI's own, an API Client.
+export const set = defineCommand({
+  description: "Set translations, 50 keys a request.",
+  input: z.object({ values: z.record(z.string(), z.string()).describe("Key to text") }),
+  output: z.object({ written: z.number() }),
+  applied: z.object({ written: z.array(z.string()).describe("The keys already set") }),
+  effect: "write",
+  uses: { api },
+  plan: ({ values }) => chunks(Object.entries(values), 50),
+  apply: async (batches, ctx) => {
+    const written: string[] = [];
+    for (const batch of batches) {
+      await ctx.api.request("PUT", "/translations", { body: Object.fromEntries(batch) });
+      written.push(...batch.map(([key]) => key));
+      ctx.applied({ written });
+    }
+    return { written: written.length };
+  },
+});
+```
+
+A 503 on the second batch ends with `{"error":{"code":"UNAVAILABLE",...,"details":{"retryAt":"..."},"applied":{"written":[...the first 50 keys]},"retryable":true}}` and exit 4.
+
+- `--schema` publishes `applied` beside `output`, and help says the command carries one, so a caller knows its shape before calling.
+- A value that fails the schema, or that JSON cannot hold, is left out with a line on stderr saying why; the failure is otherwise unchanged.
+- The Exit Class stays the failure's own, because the framework cannot tell whether the write is idempotent. Re-running the whole call is safe only when it is, as a write that sets values is; a write that creates things re-runs with only what `applied` leaves out. [ADR 0053](../../../../docs/adr/0053-a-failed-write-carries-its-applied-part.md) records why.
+- `plan`, a read command and a Job Command have no `ctx.applied`, and `createCli` rejects `applied` on a read command or a write job.
+
 ### A write that is still waiting: `ctx.again`
 
 A `write` command that is not a job may return `ctx.again(data)` from `apply` when the change has started but is not finished, such as a sign-in waiting for a person to approve it. `data` is checked against `output` and printed, and the last stderr line is `{"next":{"command":"<the same call>"}}`. The caller repeats that call to go on. A destructive command's `ctx` has no `again`.
@@ -310,6 +343,7 @@ throw ctx.fail("CITY_NOT_FOUND", `No city named "${city}".`, {
 
 - A code must not be one the framework uses ([the full list](contract.md#error-codes)). `NOT_FOUND` is free, while `INVALID_INPUT` and `UNAVAILABLE` are taken.
 - A `CliError` with a code the command does not declare, and any other thrown value, fails the call as `INTERNAL` (exit 1) with its stack on stderr. That is a bug in the CLI.
+- A failure the framework raised, such as `UNAVAILABLE`, cannot be rethrown with other details or another hint. To tell the caller what a write had changed before it failed, report it with [`ctx.applied`](#a-write-that-stops-part-way-ctxapplied) and let the failure through.
 
 ## The ctx
 
@@ -329,6 +363,7 @@ Every callback gets `ctx`. `ctx.env`, `ctx.fail` and the fields that `uses` adds
 | `saveFile(data, options)` | Only in a command that declares `savesFiles: true`. Writes an Output File; see [Output Files](#output-files). |
 | `page(items, cursor)` | List Commands only. |
 | `again(data)` | Only in `apply` of a `write` command that is not a job. |
+| `applied(value)` | Only in `apply` of a change that declares `applied`. Reports what the call has changed so far; see [A write that stops part-way](#a-write-that-stops-part-way-ctxapplied). |
 | `resume(input)` | Only in `apply` of a write job. |
 | *your `uses` keys* | The value each Resource's `create` returned. |
 
