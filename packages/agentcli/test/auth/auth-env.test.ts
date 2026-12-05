@@ -27,6 +27,20 @@ test("with tokenEnv set, ctx.auth.token() returns it, also when it is set only i
   expect(fromFile.data).toEqual({ token: "pat-2" });
 });
 
+test("under cli.run with no HOME, a token from tokenEnv still works, as it needs no token store", async () => {
+  const r = await cli.run(["token"], { env: { [TOKEN_ENV]: "pat-1" } });
+  expect(r.data).toEqual({ token: "pat-1" });
+});
+
+test.each([["token"], ["auth", "status"]])(
+  "under cli.run with no HOME, %s, which opens the token store, fails INTERNAL saying to pass HOME",
+  async (...argv) => {
+    const r = await cli.run(argv, { env: {} });
+    expect(r.error?.code).toBe("INTERNAL");
+    expect(r.error?.message).toMatch(/HOME/);
+  },
+);
+
 test("signed out, a command using auth fails AUTH_REQUIRED, exit 5, before plan, with a hint running login by its real path", async () => {
   const home = await scratch();
   const r = await cli.run(["change", "--server", PROD], { env: { XDG_CONFIG_HOME: home } });

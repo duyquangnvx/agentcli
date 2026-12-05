@@ -83,7 +83,7 @@ Put the CLI's workflows and what to do on each error in `README.md`, and referen
 
 | Option | Default | What it does |
 |---|---|---|
-| `env` | `{}` | The environment the call sees. Nothing leaks in from `process.env`. |
+| `env` | `{}` | The environment the call sees. Nothing leaks in from `process.env`, the user's home folder included: with no `HOME`, a call that needs the [config folder](#the-config-folder) or a home folder fails `INTERNAL`. |
 | `envFile` | unset | A path to an env file to read under `env`. When unset, no file is read, and hints do not name one. |
 | `stdin` | unset | What `--input -` reads. When unset, `--input -` fails as `STDIN_IS_TTY`. |
 | `isTTY` | `false` | `true` produces the text a person sees instead of JSON. |
@@ -157,7 +157,7 @@ After SIGINT or SIGTERM, the hook does not lengthen the run: it gets only what i
 
 ## The config folder
 
-`configDir({ name }, env)` returns the CLI's config folder. That is `$XDG_CONFIG_HOME/<name>` when `XDG_CONFIG_HOME` is an absolute path, else `$HOME/.config/<name>`: a relative value is ignored, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, so that variable never ties the folder to the working folder. It uses the user's home folder when `HOME` is unset or empty, and counts a relative `HOME` from the process's working folder, as bash and git read it. Within a call, the kernel first resolves a relative `HOME` against the call's working folder (`cli.run`'s `cwd`), so `ctx.env.HOME` is absolute and the env file, the token store, the setup record and the Update Check cache all start from the same home folder. The env file, the [auth](auth.md) token store and the [setup](setup.md) record live there.
+`configDir({ name }, env)` returns the CLI's config folder. That is `$XDG_CONFIG_HOME/<name>` when `XDG_CONFIG_HOME` is an absolute path, else `$HOME/.config/<name>`: a relative value is ignored, as the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires, so that variable never ties the folder to the working folder. It counts a relative `HOME` from the process's working folder, as bash and git read it, and throws when `env` has neither an absolute `XDG_CONFIG_HOME` nor a `HOME`. `cli.main` always gives a call a `HOME`: the process's, else the user's home folder. `cli.run` gives it only the one in its `env`, so a call that needs the folder, such as auth's `login` or `setup`, fails `INTERNAL` without one, while a call that never opens it, such as one signed in through a token variable, runs. Within a call, the kernel first resolves a relative `HOME` against the call's working folder (`cli.run`'s `cwd`), so `ctx.env.HOME` is absolute and the env file, the token store, the setup record and the Update Check cache all start from the same home folder. See [ADR 0054](https://github.com/duyquangnvx/agentcli/blob/main/docs/adr/0054-the-home-folder-falls-back-only-under-main.md). The env file, the [auth](auth.md) token store and the [setup](setup.md) record live there.
 
 A command that keeps its own files there declares the variables `configDir` reads by spreading `ConfigDirEnv`:
 
@@ -176,6 +176,6 @@ export const where = defineCommand({
 
 ## The env file
 
-Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. A missing file is fine, as is a regular file where the config folder should be. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
+Under `main()`, a command that declares `env` also reads `<config folder>/.env`, in the format of Node's `util.parseEnv`. The process environment wins, but an empty value in the process falls through to the file. The file never sets `HOME` or `XDG_CONFIG_HOME`, since it is found through them. A missing file is fine, as is a regular file where the config folder should be. A file that exists but cannot be read fails as `ENV_FILE_UNREADABLE` (exit 5). Root help names the file's path, and a `MISSING_ENV` hint names it too.
 
 The env file is where an Operator puts settings and secrets once, so that an agent does not have to pass them on every call. A Target never comes from it.

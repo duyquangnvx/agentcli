@@ -94,7 +94,9 @@ const header = skillHeaderOf(headerCli);
 if (!header.body.includes("!\`header --version")) {
   throw new Error(\`skillHeaderOf did not call the bin: \${header.body}\`);
 }
-const failed = await cli.run(["setup", "--dry-run"]);
+const failed = await cli.run(["setup", "--dry-run"], {
+  env: { HOME: join(import.meta.dirname, "home") },
+});
 if (failed.error?.code !== "NPM_FAILED") {
   throw new Error(\`setup's CliError lost its code, so its entry bundled a second kernel: \${failed.stderr}\`);
 }

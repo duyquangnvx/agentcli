@@ -36,7 +36,7 @@ export type OnRunEnd = (run: RunEnd, ctx: RunEndContext) => void | Promise<void>
 export interface RunEndHost {
   readonly startedWait: number;
   readonly clock: Clock;
-  readonly configDir: () => Promise<string>;
+  readonly configDir: () => Promise<() => string>;
   readonly log: (message: string) => void;
   readonly fetchUnder: (signal: AbortSignal, log: (message: string) => void) => CtxFetch;
   readonly measure: Clock;
@@ -101,10 +101,13 @@ export async function reportRunEnd(
   let ended: "done" | typeof LATE | "failed" = "failed";
   let start: number | undefined;
   try {
+    const findConfigDir = await host.configDir();
     const ctx: RunEndContext = {
       fetch,
       clock: { now: host.clock.now.bind(host.clock), sleep: host.clock.sleep.bind(host.clock) },
-      configDir: await host.configDir(),
+      get configDir() {
+        return findConfigDir();
+      },
       signal,
       log,
     };

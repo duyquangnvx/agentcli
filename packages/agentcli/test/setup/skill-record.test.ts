@@ -97,3 +97,11 @@ test("setup reads a relative HOME from the call's working folder, for the copy, 
     skills: { tool: { copy: m.copyOf("tool"), links: [{ path: m.linkOf("tool") }] } },
   });
 });
+
+test("under cli.run with no HOME, setup fails INTERNAL saying to pass HOME, before npm installs anything", async () => {
+  const m = await machine({ skills: [SKILL] });
+  const r = await cliOf(m).run(["setup"], { env: {}, resources: [replace(npm, m.npm)] });
+  expect(r.error?.code).toBe("INTERNAL");
+  expect(r.error?.message).toMatch(/HOME/);
+  expect(m.calls.some(isInstall)).toBe(false);
+});

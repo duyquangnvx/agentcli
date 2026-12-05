@@ -49,12 +49,18 @@ interface Layers {
   readonly cwd: string;
 }
 
+const FOUND_THROUGH = new Set(["HOME", "XDG_CONFIG_HOME"]);
+
+const withoutFoundThrough = (file: EnvSource): EnvSource =>
+  Object.fromEntries(Object.entries(file).filter(([name]) => !FOUND_THROUGH.has(name)));
+
 async function layersOf(
   processEnv: EnvSource,
   envFile: string | undefined,
   cwd: string,
 ): Promise<Layers> {
-  const file = envFile === undefined ? {} : parseEnv(await fileContent(envFile));
+  const file =
+    envFile === undefined ? {} : withoutFoundThrough(parseEnv(await fileContent(envFile)));
   return { processEnv, file, envFile, cwd };
 }
 

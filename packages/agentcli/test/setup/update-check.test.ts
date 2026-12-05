@@ -57,6 +57,14 @@ test.each([
   },
 );
 
+test("--version under cli.run with no HOME gives both null, never reading the user's home", async () => {
+  const m = await machine();
+  await checkOn(m);
+  const r = await cliOf(m).run(["--version"], { env: {} });
+  expect(r.exitCode).toBe(0);
+  expect(r.data).toMatchObject(UNKNOWN);
+});
+
 test("--version gives both null before any Update Check", async () => {
   const m = await machine();
   expect(await latestOn(m)).toMatchObject(UNKNOWN);
