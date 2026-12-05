@@ -64,7 +64,7 @@ export const packageNotFound = (name: string, registry: string | null): CliError
     },
   );
 
-export const isDenied = (error: unknown): boolean =>
+const isDenied = (error: unknown): boolean =>
   errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";
 
 export const writeDenied = (path: string): CliError =>

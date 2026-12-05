@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { tempDir } from "../../../scripts/temp-dir.ts";
-import { createCli, defineCommand, isShipped } from "../src/index.ts";
+import { createCli, defineCommand } from "../src/index.ts";
 
 const about = defineCommand({
   description: "Show what the CLI knows about itself.",
@@ -478,8 +478,29 @@ test.each([
   ["in a package with no files field", "skills/acme", undefined, true],
   ["beside a folder that only shares its prefix", "skills/acme", ["skills/ac"], false],
   ["under no entry", "skills/acme", ["dist", "skills/acme-admin"], false],
-] as const)("isShipped: a path %s is %s", (_, path, files, shipped) => {
-  expect(isShipped(path, files)).toBe(shipped);
+] as const)("a docs folder %s ships: %s", async (_, docs, files, shipped) => {
+  const dir = await packageWith({
+    manifest: { version: "1.0.0", files, agentcli: { docs } },
+    files: { "skills/acme/README.md": "" },
+  });
+
+  if (shipped) expect(createFrom(dir)).not.toThrow();
+  else
+    expect(createFrom(dir)).toThrow(
+      invalidPackage(`"skills/acme" is not in "files", so the published package lacks it.`),
+    );
+});
+
+test("a bin given as a path in a package with no name fails createCli, as npm names that bin after the package", async () => {
+  const dir = await packageWith({ manifest: { name: undefined, version: "1.0.0", bin: "cli.js" } });
+
+  expect(createFrom(dir)).toThrow(/^Invalid package\.json:\n {2}.*"bin".*"name"/);
+});
+
+test("a bin that is neither a path nor an object of paths fails createCli, naming the field", async () => {
+  const dir = await packageWith({ manifest: { version: "1.0.0", bin: ["cli.js"] } });
+
+  expect(createFrom(dir)).toThrow(/^Invalid package\.json:\n {2}.*: bin: /);
 });
 
 test("a declared changelog that does not exist fails createCli", async () => {
