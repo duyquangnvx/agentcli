@@ -732,7 +732,7 @@ test.each([
   const actual = await fsActual();
   let writes = 0;
   vi.mocked(rename).mockImplementation(async (from, to) => {
-    if (String(to) === m.recordPath && ++writes === 2) throw denied("rename");
+    if (String(to) === m.recordPath && ++writes >= 2) throw denied("rename");
     return actual.rename(from, to);
   });
 

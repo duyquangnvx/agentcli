@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
@@ -8,6 +8,7 @@ import { createCli, replace } from "../../src/index.ts";
 import { globalSetup, npm } from "../../src/setup/index.ts";
 import {
   cliOf,
+  heldWhile,
   type Machine,
   machine,
   npmFailure,
@@ -167,6 +168,23 @@ test("--version on a terminal adds a line naming update only when the running ve
 });
 
 const cached = async (m: Machine): Promise<unknown> => readJson(cachePath(m));
+
+test("an Update Check records what it found while a --version holds the cache open", async () => {
+  const m = await machine();
+  await checkOn(m);
+  m.release("1.2.0", []);
+  const check = await heldWhile(cachePath(m), () => checkOn(m));
+  expect(check.exitCode).toBe(0);
+  expect(await cached(m)).toMatchObject({ latest: "1.2.0", error: null });
+  expect(await readdir(dirname(cachePath(m)))).toEqual(["update-check.json"]);
+});
+
+test("an Update Check that cannot replace the cache leaves no temporary file beside it", async () => {
+  const m = await machine();
+  await mkdir(cachePath(m), { recursive: true });
+  await expect(checkOn(m)).rejects.toThrow(/update-check\.json/);
+  expect(await readdir(dirname(cachePath(m)))).toEqual(["update-check.json"]);
+});
 
 test("a failed Update Check keeps the latest it knew and records its error", async () => {
   let failing = false;

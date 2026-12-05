@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import { z } from "zod";
 
+import { replaceWith } from "./atomic-file.ts";
 import { jsonOrUndefined } from "./json.ts";
 import { SEMVER } from "./version.ts";
 import { xdgDir } from "./xdg.ts";
@@ -73,12 +75,9 @@ export function readUpdateCache(path: string): UpdateCheckEntry | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Writes beside the cache and renames into place, so a reader never sees half a file. */
-export function writeUpdateCache(path: string, entry: UpdateCheckEntry): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const partial = `${path}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify(entry, null, 2)}\n`);
-  renameSync(partial, path);
+export async function writeUpdateCache(path: string, entry: UpdateCheckEntry): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await replaceWith(dirname(path), basename(path), `${JSON.stringify(entry, null, 2)}\n`);
 }
 
 export const foundEntry = (now: number, found: UpdateCheckFound): UpdateCheckEntry => ({
