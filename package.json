@@ -20,6 +20,7 @@
     "check:fast": "pnpm typecheck && pnpm lint",
     "check": "node scripts/check.ts",
     "build": "pnpm -r build",
+    "changeset": "changeset",
     "prepare": "lefthook install"
   },
   "devDependencies": {

@@ -19,7 +19,7 @@ Run from the root.
 - `pnpm check` runs every check, even after one fails, and ends on `RESULT: PASS` or `RESULT: FAIL (<failed checks>)`; it must pass before work is done. `pnpm check:fast` runs typecheck and lint for a quick pass while working.
 - `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm fix` formats and applies lint fixes.
 - The tests need a POSIX `sh` on PATH, and stop before the first one without it. On Windows, run from Git Bash or add `C:\Program Files\Git\usr\bin` to PATH.
-- CI runs `pnpm check` on Linux and Windows for every pull request, and the shared `check-package`, publint and attw on the packed tarball, on Linux. Before merging a Version PR, `gh workflow run check.yml --ref <branch>` also runs it on macOS. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
+- CI runs `pnpm check` on Linux and Windows for every pull request, and `check-package`, the check shared through duyquangnvx/workflows that runs publint and attw on the packed tarball. Before merging a Version PR, `gh workflow run check.yml --ref <branch>` also runs it on macOS. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
 
 ## Conventions
 
@@ -60,8 +60,8 @@ Issues opened under `.scratch/` before the move to the Issue hub stay there unti
 
 ## Release
 
-agentcli releases from CI with Changesets, through the shared workflows in [duyquangnvx/workflows](https://github.com/duyquangnvx/workflows#readme), which say how a release, a Maintenance release and a Prerelease run.
+agentcli releases from CI with Changesets through [duyquangnvx/workflows](https://github.com/duyquangnvx/workflows#readme), whose Conventions say what a Changeset holds and how a release, a Maintenance release and a Prerelease run.
 
-- Each change a user of the package would notice comes with a Changeset: a file `.changeset/<name>.md` whose frontmatter is `"@duyquangnvx/agentcli": minor` for an addition or a change, or `patch` for a fix, and whose text is its CHANGELOG entry, in the style of the sections in `packages/agentcli/CHANGELOG.md`. A refactor or a test-only change gets none.
-- A breaking change is `minor` below 1.0. Its text starts with `**Breaking:**` and says how to upgrade, since agents upgrade from the CHANGELOG.
+- Each change a user of the package would notice comes with a Changeset, a file `.changeset/<name>.md` naming `"@duyquangnvx/agentcli"` with `minor` for an addition or a change and `patch` for a fix; its text is the CHANGELOG entry, in the style of `packages/agentcli/CHANGELOG.md`. A refactor or a test-only change gets none.
+- Releases are tagged `@duyquangnvx/agentcli@X.Y.Z`, as Changesets tags a package in a workspace; the tags up to `v0.17.0` stay.
 - Merging to `main` keeps a Version PR open; merging that PR publishes to npmjs.org once the user approves the `release` Environment. Never merge it or approve it yourself.

@@ -1,7 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreBinaries": ["chflags"],
-  "ignoreDependencies": ["@changesets/cli"],
   "workspaces": {
     "packages/eval": {
       "entry": ["test/fixtures/*/*.ts"]

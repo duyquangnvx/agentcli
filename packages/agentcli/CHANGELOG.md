@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`; below 1.0, a minor release may break callers. A breaking change starts with `**Breaking:**` and says how to upgrade. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
+What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`. A breaking change is written as the [workflows Conventions](https://github.com/duyquangnvx/workflows#conventions) say. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 
 ## 0.17.0 (2026-12-04)
 
