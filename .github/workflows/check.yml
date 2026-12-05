@@ -14,6 +14,8 @@ concurrency:
 jobs:
   check-package:
     uses: duyquangnvx/workflows/.github/workflows/check-package.yml@v1
+    with:
+      cli: true
 
   linux:
     runs-on: ubuntu-latest
