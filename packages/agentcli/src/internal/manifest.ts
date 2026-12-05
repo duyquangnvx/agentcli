@@ -51,8 +51,15 @@ const issueLine = (issue: z.core.$ZodIssue, under: readonly PropertyKey[] = []):
   return `${path.length ? `${path.map(String).join(".")}: ` : ""}${issue.message}`;
 };
 
+const Agentcli = z.object({
+  docs: z.string().min(1).optional(),
+  changelog: z.string().min(1).optional(),
+  skills: z.unknown().optional(),
+});
+
+/** The Skills an `agentcli` field declares, or every issue with the field, its docs and changelog included. */
 export function skillsIn(agentcli: unknown): Skills {
-  const field = z.object({ skills: z.unknown().optional() }).optional().safeParse(agentcli);
+  const field = Agentcli.optional().safeParse(agentcli);
   if (!field.success) {
     return { kind: "invalid", issues: field.error.issues.map((i) => issueLine(i, ["agentcli"])) };
   }
@@ -71,13 +78,7 @@ const Fields = z.object({
   files: z.array(z.string()).optional(),
   bin: z.union([z.string().min(1), z.record(z.string(), z.string().min(1))]).optional(),
   publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
-  agentcli: z
-    .object({
-      docs: z.string().min(1).optional(),
-      changelog: z.string().min(1).optional(),
-      skills: z.unknown().optional(),
-    })
-    .optional(),
+  agentcli: Agentcli.optional(),
 });
 
 export const unscoped = (name: string): string => name.replace(/^@[^/]+\//, "");
