@@ -75,7 +75,7 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `stdout-binary` | A successful call's stdout holds a NUL byte or bytes that are not UTF-8. |
 | `content-in-data` | A string in a successful call's data is 30,000 characters or longer, the smallest limit an agent harness reads, or is a base64 `data:` URL at any length. Each string counts on its own, whatever the data's total size, and other text is never guessed to be base64. Write such content with [`ctx.saveFile`](define-command.md#output-files). |
 | `output-file` | An Output File that the command's `output` places in a successful call's data, as `{"$ref":"#/$defs/OutputFile"}` under a property, an array's items, or a nullable union, names no file, one the testkit cannot read, or one whose size is not its `size`. A `{ path, size, type }` that `output` does not place there, or one inside a union of several non-null variants, is not checked. |
-| `error-line` | A failed call does not end stderr with a valid Error Line, or its exit code does not match the code's Exit Class. |
+| `error-line` | A failed call does not end stderr with a valid Error Line, its exit code does not match the code's Exit Class, or it carries `applied` from a command whose `--schema` publishes no `applied`. |
 | `internal-error` | A call fails as `INTERNAL`. |
 | `undeclared-code` | A call fails with a code that neither the framework nor the command publishes. |
 | `no-ansi` | Piped output holds ANSI escapes. |

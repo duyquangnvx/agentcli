@@ -285,6 +285,34 @@ describe("error-line", () => {
   });
 });
 
+describe("error-line with applied", () => {
+  const SET: PublishedCommand = {
+    command: "set",
+    effect: "write",
+    errors: { NOT_FOUND: { exitCode: 3 } },
+    applied: { type: "object" },
+  };
+  const set: Published = { schema: { ...SCHEMA, commands: [SET] }, command: SET };
+  const carrying = exited({
+    exitCode: 3,
+    stderr: errorLine({ ...NOT_FOUND, applied: { written: ["a"] } }),
+  });
+
+  test("an Error Line carrying applied from a command that publishes applied passes", () => {
+    expect(judge("error-line", carrying, set)).toEqual([]);
+  });
+
+  test("an Error Line carrying applied from a command that publishes none fails", () => {
+    expect(judge("error-line", carrying, show)).toEqual([
+      {
+        check: "error-line",
+        expected: "no applied, as the command publishes no applied schema",
+        actual: '{"written":["a"]}',
+      },
+    ]);
+  });
+});
+
 const failingWith = (code: string, exitCode: number): Exited =>
   exited({ exitCode, stderr: errorLine({ ...NOT_FOUND, code }) });
 

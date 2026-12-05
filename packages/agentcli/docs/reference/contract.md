@@ -19,16 +19,17 @@ A call writes as follows when stdout is not a terminal, or when `--json` is give
 | Success | The data as one JSON value, or `null` when there is none | Nothing from the framework | 0 |
 | Success, with more to come | The data | `{"next":{"command":"...","cursor":"..."}}` | 0 |
 | Dry run | What would change | `{"dryRun":{"command":"..."}}` | 0 |
-| Failure | Nothing | `{"error":{"code","message","hint"?,"details"?,"retryable"}}` | 1–5 |
+| Failure | Nothing | `{"error":{"code","message","hint"?,"details"?,"applied"?,"retryable"}}` | 1–5 |
 
 - That last line is the Framework Line: a JSON object keyed `error`, `next` or `dryRun`, last on stderr. Everything the command logs with `ctx.log` comes before it.
 - The Framework Line is written before the data, so under `2>&1` it comes first.
 - `next` continues a result. For a List Command it is the next page, and `cursor` is set; under `--export`, it is the export from where it stopped, into a new file. For a Job Command whose wait ended, it is the check that waits again. For a write that is still waiting (`ctx.again`), it is the same call, which the caller repeats. A caller runs `next.command` as it is.
 - `dryRun.command` is the call that makes the change. For a destructive command it already includes `--confirm`.
 - `retryable` is `true` exactly when the Exit Class is `retryable`. In that case the same call may succeed later without changes.
+- `applied` is the Applied Part: what a write had already changed when it failed part-way, in the shape its `--schema` publishes as `applied`. The failure keeps its own code, Exit Class and details, and its hint ends by saying to finish with only the rest. A `retryable` failure stays `retryable`, but re-running the whole call is safe only when the write is idempotent, such as one that sets values; otherwise re-run with only what `applied` leaves out.
 - A failure that is a bug in the CLI (`INTERNAL`) puts the stack trace on stderr before the Error Line.
 
-On a terminal, without `--json`, the same outcomes print as text for a person. The data goes through the command's `render`, or else is pretty JSON. A failure prints `error [CODE]: message` followed by `  hint: ...`. `next` reads `more: <call>`, `still running: <call>` or `waiting: <call>`. A dry run reads `dry run: nothing was changed` followed by `run: <call>`.
+On a terminal, without `--json`, the same outcomes print as text for a person. The data goes through the command's `render`, or else is pretty JSON. A failure prints `error [CODE]: message` followed by `  hint: ...` and, when it carries one, `  applied: <JSON>`. `next` reads `more: <call>`, `still running: <call>` or `waiting: <call>`. A dry run reads `dry run: nothing was changed` followed by `run: <call>`.
 
 ## Exit Classes
 
@@ -46,7 +47,7 @@ On a terminal, without `--json`, the same outcomes print as text for a person. T
 
 ## Cancelling a call
 
-SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, their disposes sharing one 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exception is a write job that had already started its work: then the last line is a `CANCELLED` Error Line whose hint names the call that checks on the job. A second signal exits at once; a launcher that forwards signals, such as `npm` or `npx`, can deliver one Ctrl-C twice.
+SIGINT or SIGTERM cancels a call: `ctx.signal` aborts, and requests in flight are cancelled. A call that ends within 2 s keeps its own outcome. Past that, its Resources are disposed, their disposes sharing one 2 s, and the call exits 130 for SIGINT or 143 for SIGTERM, with no Framework Line. The exceptions are a write job that had already started its work, whose last line is then a `CANCELLED` Error Line whose hint names the call that checks on the job, and a write that had reported its Applied Part, whose `CANCELLED` Error Line carries it as `applied`. A second signal exits at once; a launcher that forwards signals, such as `npm` or `npx`, can deliver one Ctrl-C twice.
 
 This section holds on POSIX only. On Windows, `child.kill()` ends the process at once (TerminateProcess), with no grace and none of these exit codes.
 

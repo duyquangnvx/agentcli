@@ -1,7 +1,5 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 
-import type { z } from "zod";
-
 import { type Command, type CommandTree, isCommand } from "./command.ts";
 import {
   CONFIRM,
@@ -16,6 +14,7 @@ import {
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { EXPORT } from "./export.ts";
 import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
+import { firstIssue } from "./internal/first-issue.ts";
 import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -607,11 +606,6 @@ const fieldValue = (
 ): { readonly ok: true; readonly data: unknown } | { readonly ok: false } => {
   const result = fieldSchema(command.input, key)?.safeParse(value);
   return result?.success ? { ok: true, data: result.data } : { ok: false };
-};
-
-const firstIssue = (error: z.ZodError): string => {
-  const first = error.issues[0];
-  return `${first?.path.join(".")}: ${first?.message}`;
 };
 
 // JSON.stringify throws a TypeError on a cyclic value or a BigInt.

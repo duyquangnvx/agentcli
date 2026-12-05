@@ -28,6 +28,10 @@ _Avoid_: error type, error id
 The one JSON line a failed call writes last on stderr, carrying its code, message, hint and whether a re-run may succeed.
 _Avoid_: envelope, error response
 
+**Applied Part**:
+What a write or destructive command had already changed when its call failed part-way, as the command last reported it, carried on the Error Line so a caller can finish the rest instead of guessing.
+_Avoid_: progress, partial result, report
+
 **Exit Class**:
 The category of a call's outcome, encoded as its process exit code so a caller can branch before parsing: ok, failure, usage, not found, retryable, permission.
 _Avoid_: status, error type

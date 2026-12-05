@@ -29,7 +29,7 @@ type CancelledOutcome = Extract<Outcome, { readonly kind: "cancelled" }>;
 
 interface CallEnd {
   readonly cancelled: boolean;
-  readonly jobStarted: boolean;
+  readonly endsWithErrorLine: boolean;
 }
 
 /**
@@ -40,9 +40,9 @@ interface CallEnd {
  * - `disposing()` starts a dispose grace of its whole cap. The disposes start by the time the Cancel Grace runs out,
  *   so a cancelled call ends within both; a `create` that finished past the shared grace gets a grace of its own.
  * - `runEnd` gives `onRunEnd` the smaller of its cap and what is left of the timeline since the signal, or its cap
- *   with no signal, once the tracked work settled within what is left. A call cancelled before it
- *   started a job exits with no Framework Line, so its timeline runs through the disposes' grace; one that keeps its
- *   outcome, or points back at a job it started, has only the Cancel Grace.
+ *   with no signal, once the tracked work settled within what is left. A cancelled call that ends with no Framework
+ *   Line has its timeline run through the disposes' grace; one that keeps its outcome, or ends with an Error Line
+ *   pointing back at a job it started or carrying its Applied Part, has only the Cancel Grace.
  * - `stop` ends the Cancel Grace once the call has its outcome.
  */
 export interface CallDeadline {
@@ -115,8 +115,8 @@ export function watchDeadline(signal: AbortSignal, clock: Pick<Clock, "now">): C
       works = [...works, work];
     },
     disposing: () => grace(DISPOSE_GRACE_MS),
-    async runEnd({ cancelled, jobStarted }) {
-      const endMs = cancelled && !jobStarted ? QUIET_END_MS : CANCEL_GRACE_MS;
+    async runEnd({ cancelled, endsWithErrorLine }) {
+      const endMs = cancelled && !endsWithErrorLine ? QUIET_END_MS : CANCEL_GRACE_MS;
       await grace(leftOf(endMs)).within(drained());
       return grace(Math.min(RUN_END_GRACE_MS, leftOf(endMs)));
     },

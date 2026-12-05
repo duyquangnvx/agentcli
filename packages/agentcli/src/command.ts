@@ -173,6 +173,13 @@ export interface AgainContext<O extends z.ZodType> {
 
 type MaybeAgain<O extends z.ZodType> = z.input<O> | Again<O>;
 
+/** What only `apply` of a change that declares `applied` gets: `applied` reports what the call changed so far, replacing the last report, and a failure that ends the call carries it. */
+export interface AppliedContext<A extends z.ZodType> {
+  applied(value: NoInfer<z.input<A>>): void;
+}
+
+type HasApplied<A extends z.ZodType> = [A] extends [never] ? false : true;
+
 interface BaseDef<
   I extends z.ZodObject,
   O extends z.ZodType,
@@ -232,6 +239,7 @@ export interface ReadDef<
   readonly effect?: "read";
   readonly list?: never;
   readonly target?: never;
+  readonly applied?: never;
   /**
    * Makes the command a read job: `run` is one check that returns the job's status, and the framework calls it
    * again with backoff, under `--wait`, until `done` says the status is final. A read job declares `output`.
@@ -254,6 +262,7 @@ export interface ListDef<
   /** `limit` is the default of `--limit`, the most items one call returns. */
   readonly list: { readonly limit: number };
   readonly target?: never;
+  readonly applied?: never;
   readonly job?: never;
   readonly output: O;
   run(
@@ -285,17 +294,19 @@ type IsJob<S extends z.ZodObject> = [S] extends [never] ? false : true;
  * What a change returns: data checked against `output`, or, given `job.resume`, a job started, whose status
  * command's checks the call continues with, so its output is the status command's.
  */
-type ChangeResult<O extends z.ZodType, S extends z.ZodObject> =
+type ChangeResult<O extends z.ZodType, S extends z.ZodObject, A extends z.ZodType> =
   IsJob<S> extends true
     ? {
         /** `resume` is the read job that reports on the job `apply` starts. */
         readonly job: { readonly resume: StatusCommand<S> };
         readonly output?: never;
         readonly render?: never;
+        readonly applied?: never;
       }
     : {
         readonly job?: never;
         readonly output: O;
+        readonly applied?: A;
         /** Text shown to a person on a TTY. Piped output is always JSON. */
         render?(data: z.output<O>): string;
       };
@@ -317,6 +328,7 @@ interface Apply<
   S extends z.ZodObject,
   F extends ChangeEffect,
   W extends boolean,
+  A extends z.ZodType,
 > {
   /** A property, not a method, so its parameter is checked strictly against `plan`'s changes. */
   readonly apply: (
@@ -324,9 +336,8 @@ interface Apply<
     ctx: ContextOf<R, E, U, W> &
       (IsJob<S> extends true
         ? ResumeContext<S>
-        : CanAgain<F, S> extends true
-          ? AgainContext<O>
-          : unknown),
+        : (CanAgain<F, S> extends true ? AgainContext<O> : unknown) &
+            (HasApplied<A> extends true ? AppliedContext<A> : unknown)),
   ) => IsJob<S> extends true
     ? Resume<S> | Promise<Resume<S>>
     : CanAgain<F, S> extends true
@@ -351,9 +362,10 @@ export type WriteDef<
   U extends Uses = NoUses,
   S extends z.ZodObject = never,
   W extends boolean = false,
+  A extends z.ZodType = never,
 > = ChangeBase<I, R, E, C, U, W> &
-  Apply<O, R, E, C, U, S, F, W> &
-  ChangeResult<O, S> &
+  Apply<O, R, E, C, U, S, F, W, A> &
+  ChangeResult<O, S, A> &
   EffectOf<I, F>;
 
 /** Distributes over `F`, so an effect that may be destructive must name its target. */
@@ -374,6 +386,7 @@ interface ChangeCommand<
   readonly target?: string;
   readonly job?: never;
   readonly output: O;
+  readonly applied?: z.ZodType;
   render?(data: z.output<O>): string;
   apply(changes: unknown, ctx: ContextOf<R, E, U>): MaybeAgain<O> | Promise<MaybeAgain<O>>;
 }
@@ -391,6 +404,7 @@ interface StartCommand<
   readonly job: { readonly resume: StatusCommand<z.ZodObject> };
   readonly output?: never;
   readonly render?: never;
+  readonly applied?: never;
   apply(
     changes: unknown,
     ctx: ContextOf<R, E, U> & ResumeContext<z.ZodObject>,
@@ -429,10 +443,11 @@ export function defineCommand<
   U extends Uses = NoUses,
   S extends z.ZodObject = never,
   W extends boolean = false,
+  A extends z.ZodType = never,
 >(
-  def: WriteDef<I, O, R, E, C, F, U, S, W>,
+  def: WriteDef<I, O, R, E, C, F, U, S, W, A>,
   // NoInfer: `S` would otherwise be inferred from a tree's write jobs where the result is placed, making every write a job.
-): WriteDef<I, O, R, E, C, F, U, NoInfer<S>, NoInfer<W>> & { readonly kind: "command" };
+): WriteDef<I, O, R, E, C, F, U, NoInfer<S>, NoInfer<W>, NoInfer<A>> & { readonly kind: "command" };
 export function defineCommand<
   I extends z.ZodObject,
   O extends z.ZodArray,

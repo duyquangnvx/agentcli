@@ -172,6 +172,9 @@ function environment(
   return envFile ? `${listed}\n  Also read from ${envFile}; the environment wins.` : listed;
 }
 
+const appliedSchemaOf = (command: Compiled): z.ZodType | undefined =>
+  command.shape.kind === "write" ? command.shape.applied : undefined;
+
 export function commandHelp(cli: HelpMeta, command: Compiled): string {
   const examples = (command.examples ?? []).map(
     (example) =>
@@ -183,6 +186,11 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
     [
       command.description,
       ...(target ? [`Destructive: requires ${confirmForm(target)}.`] : []),
+      ...(appliedSchemaOf(command)
+        ? [
+            "Applied Part: a failure part-way carries applied, what it had changed; --schema shows its shape.",
+          ]
+        : []),
       ...Object.entries(command.requires).map(
         ([field, value]) =>
           `Needs ${field}: ${typeof value === "string" ? value : value.join(" ")}`,
@@ -235,6 +243,7 @@ export interface CommandDescription {
   readonly positionals?: readonly string[];
   readonly input: JsonSchema;
   readonly output?: JsonSchema;
+  readonly applied?: JsonSchema;
   readonly env?: JsonSchema;
   readonly requires?: RequirementFields;
   readonly errors?: PublishedErrors;
@@ -291,7 +300,7 @@ const containsRef = (value: unknown): boolean =>
 function embedded(
   cli: CliMeta,
   command: Compiled,
-  role: "input" | "output" | "env",
+  role: "input" | "output" | "applied" | "env",
   schema: JsonSchema,
 ): JsonSchema {
   if (!containsRef(schema)) return schema;
@@ -307,6 +316,7 @@ function inputSchema(command: Compiled): JsonSchema {
 
 /** What `<command> --schema` prints: the same Compiled command help reads, for a machine. */
 export function describeCommand(cli: CliMeta, command: Compiled): CommandDescription {
+  const applied = appliedSchemaOf(command);
   return {
     command: command.path.join(" "),
     description: command.description,
@@ -319,6 +329,9 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     input: embedded(cli, command, "input", inputSchema(command)),
     ...(command.output
       ? { output: embedded(cli, command, "output", toJsonSchema(command.output, "output")) }
+      : {}),
+    ...(applied
+      ? { applied: embedded(cli, command, "applied", toJsonSchema(applied, "output")) }
       : {}),
     ...(command.env.variables.length
       ? { env: embedded(cli, command, "env", envSchema(command.env)) }

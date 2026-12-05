@@ -47,6 +47,8 @@ import {
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
+import { firstIssue } from "./internal/first-issue.ts";
+import { jsonOrUndefined } from "./internal/json.ts";
 import { OUTPUT_DIR_ENV } from "./internal/output-file-names.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
 import { type Clock, poll } from "./job.ts";
@@ -58,7 +60,7 @@ import {
   saverOf,
   undeclaredSaver,
 } from "./output-file.ts";
-import type { DryRun, Next, Outcome } from "./output.ts";
+import { type AppliedPart, type DryRun, type Next, type Outcome, printable } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
 import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
@@ -113,12 +115,14 @@ export interface Catalog {
 /**
  * Everything a call learnt, however it ended; the Cancel Grace running out loses none of it.
  * `path` holds the words that named a command or group as far as they resolved, `command` the command they named,
- * `wayBack` the way back to a job a write job's `apply` started, and `dryRun` whether `--dry-run` was read.
+ * `wayBack` the way back to a job a write job's `apply` started, `applied` the Applied Part `apply` last reported, and
+ * `dryRun` whether `--dry-run` was read.
  */
 export interface CallRecord extends Reply {
   readonly path: readonly string[];
   readonly command: Compiled | undefined;
   readonly wayBack: WayBack | undefined;
+  readonly applied: AppliedPart | undefined;
   readonly dryRun: boolean;
 }
 
@@ -129,6 +133,31 @@ interface Runtime extends Omit<CallHost, "deadline" | "failedBeforeCall"> {
   readonly compiledOf: Catalog["compiledOf"];
   readonly deadline: Pick<CallDeadline, "adopt" | "track" | "disposing">;
   readonly started: (way: WayBack) => void;
+  readonly applied: (part: AppliedPart | undefined) => void;
+}
+
+function jsonOf(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value, (_key, each: unknown) => printable(each));
+    // oxlint-disable-next-line eslint/preserve-caught-error -- what the value threw may quote its data or throw again, so it is dropped
+  } catch {
+    return undefined;
+  }
+}
+
+function appliedPart(schema: z.ZodType, value: unknown, label: string): AppliedPart {
+  const reported = `The Applied Part "${label}" reported`;
+  const checked = schema.safeParse(value);
+  if (!checked.success) {
+    return {
+      kind: "invalid",
+      why: `${reported} fails its applied schema at ${firstIssue(checked.error)}; it was left out.`,
+    };
+  }
+  const json = jsonOf(checked.data);
+  return json === undefined
+    ? { kind: "invalid", why: `${reported} cannot be serialised; it was left out.` }
+    : { kind: "valid", value: jsonOrUndefined(json) };
 }
 
 function conform(command: Compiled, data: unknown, label: string): unknown {
@@ -425,8 +454,20 @@ async function runWrite(call: Call, shape: ShapeOf<"write">): Promise<Outcome> {
     made.add(marker);
     return marker;
   };
-  const ctx = call.command.effect === "write" ? { ...call.ctx, again } : call.ctx;
+  const { applied: schema } = shape;
+  const ctx = {
+    ...call.ctx,
+    ...(call.command.effect === "write" ? { again } : {}),
+    ...(schema
+      ? {
+          applied: (value: unknown): void => {
+            call.runtime.applied(appliedPart(schema, value, call.label));
+          },
+        }
+      : {}),
+  };
   const returned: unknown = await shape.apply(plan.changes, ctx);
+  call.runtime.applied(undefined);
   const continues = returned instanceof Again && made.has(returned);
   const data = projected(
     conform(call.command, continues ? returned.data : returned, call.label),
@@ -681,6 +722,7 @@ async function answer(
       cli,
       compiledOf: catalog.compiledOf,
       started: (wayBack) => learn({ wayBack }),
+      applied: (applied) => learn({ applied }),
     });
   } catch (error) {
     if (error instanceof Cancelled) return { outcome: { kind: "cancelled", signal: error.signal } };
@@ -698,7 +740,13 @@ export async function call(
   catalog: Catalog,
   host: CallHost,
 ): Promise<CallRecord> {
-  let learnt: Learnt = { path: [], command: undefined, wayBack: undefined, dryRun: false };
+  let learnt: Learnt = {
+    path: [],
+    command: undefined,
+    wayBack: undefined,
+    applied: undefined,
+    dryRun: false,
+  };
   const learn = (facts: Partial<Learnt>): void => {
     learnt = { ...learnt, ...facts };
   };
