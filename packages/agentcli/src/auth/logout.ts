@@ -18,7 +18,7 @@ import {
 } from "./account.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
-import type { PickedServer, ServerResource } from "./server.ts";
+import type { PickedServer, ServerResource } from "./server-picked.ts";
 import { STORE_UNREADABLE } from "./store-dir.ts";
 import {
   type AccountAt,

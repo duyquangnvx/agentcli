@@ -1,13 +1,15 @@
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
+import { type Clock, monotonicClock, systemClock } from "./clock.ts";
 import { hasHelpAlias, switchedOn } from "./command-line.ts";
 import type { CommandTree } from "./command.ts";
-import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
+import { type Compiled, compileTree } from "./compile.ts";
 import { configDir, type EnvSource } from "./config-dir.ts";
-import { signalOf, watchDeadline } from "./deadline.ts";
+import { SIGNAL_EXIT, type SignalName, signalOf, watchDeadline } from "./deadline.ts";
 import { envFilePath, envSource } from "./env.ts";
 import { createFetch } from "./fetch.ts";
+import type { SwitchName } from "./global-flags.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -22,15 +24,8 @@ import { homeFolder, withUserHome } from "./internal/home.ts";
 import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
-import { type Clock, monotonicClock, systemClock } from "./job.ts";
-import {
-  type DryRun,
-  type ErrorBody,
-  type Next,
-  print,
-  SIGNAL_EXIT,
-  type SignalName,
-} from "./output.ts";
+import type { DryRun, Next } from "./outcome.ts";
+import { type ErrorBody, print } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
 import { signalReady } from "./ready.ts";

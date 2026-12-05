@@ -4,7 +4,8 @@ import { defineResource, type Resource } from "../index.ts";
 import { agreeing, joinedNames } from "../internal/sentence.ts";
 import { folded } from "./account.ts";
 import { SERVER_ERRORS } from "./errors.ts";
-import { type NamedServer, type ServerId, serverUrlOf } from "./server.ts";
+import type { NamedServer } from "./server-picked.ts";
+import { type ServerId, serverUrlOf } from "./server.ts";
 
 const serverFlagOf = (what: string) =>
   z.object({

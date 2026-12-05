@@ -1,5 +1,13 @@
-import { type Clock, systemClock } from "./job.ts";
-import { CANCEL_GRACE_MS, type Outcome, type SignalName } from "./output.ts";
+import { type Clock, systemClock } from "./clock.ts";
+
+/** The signals that cancel a call. */
+export type SignalName = "SIGINT" | "SIGTERM";
+
+/** A shell's exit code for a process ended by a signal: 128 plus the signal's number. */
+export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
+
+/** How long a call may take to end on its own after a signal, before it exits with its signal's `SIGNAL_EXIT`. */
+export const CANCEL_GRACE_MS = 2000;
 
 const DISPOSE_GRACE_MS = 2000;
 
@@ -25,7 +33,10 @@ export interface Grace {
   over(): boolean;
 }
 
-type CancelledOutcome = Extract<Outcome, { readonly kind: "cancelled" }>;
+export interface CancelledOutcome {
+  readonly kind: "cancelled";
+  readonly signal: SignalName;
+}
 
 interface CallEnd {
   readonly cancelled: boolean;
@@ -136,4 +147,15 @@ export class Cancelled extends Error {
     this.name = "Cancelled";
     this.signal = signal;
   }
+}
+
+/** `work`, unless the signal comes first, as when reading a stdin that never ends. */
+export function beforeSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Cancelled(signalOf(signal)));
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Cancelled(signalOf(signal)));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
