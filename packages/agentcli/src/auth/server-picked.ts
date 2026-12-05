@@ -9,6 +9,8 @@ import { type Server, serverOf } from "./server.ts";
 import { configFolder, storeAt, tokenStoreChoice } from "./store-dir.ts";
 import type { StoreAt } from "./store.ts";
 
+type CallResource<O> = Resource<O, object, Readonly<Record<never, never>>>;
+
 /** A server picked for one call, with its Device Grant, where its store is, the name `serverName` gives it, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
 export interface PickedServer<F, T> extends Server {
   readonly name?: string | undefined;
@@ -18,11 +20,7 @@ export interface PickedServer<F, T> extends Server {
 }
 
 /** The Resource that picks the server for one call from the CLI's `env`, and the one place its store is found. */
-export type ServerResource<F, T> = Resource<
-  PickedServer<F, T>,
-  object,
-  Readonly<Record<never, never>>
->;
+export type ServerResource<F, T> = CallResource<PickedServer<F, T>>;
 
 /** A picked server as `--server` matches it and `login` and `status` print it: its URL, and its name when the CLI gives one. */
 export type NamedServer = Pick<PickedServer<unknown, unknown>, "url" | "name">;
@@ -57,7 +55,7 @@ export interface TokenVariables<E extends z.ZodObject, V extends string> {
   readonly pick: (env: EnvOf<E>) => NoInfer<V> | undefined;
 }
 
-export interface Picked<V, F, T> extends PickedServer<F, T> {
+export interface SigningInServer<V, F, T> extends PickedServer<F, T> {
   readonly env: V;
   readonly pickedByEnvironment: readonly string[];
 }
@@ -92,8 +90,8 @@ export interface ServerPicking<
 }
 
 export interface ServerPicker<V, F, T> {
-  readonly server: Resource<Picked<V, F, T>, object, Readonly<Record<never, never>>>;
-  readonly envToken: Resource<EnvToken, object, Readonly<Record<never, never>>>;
+  readonly server: CallResource<SigningInServer<V, F, T>>;
+  readonly envToken: CallResource<EnvToken>;
   readonly serverVariables: readonly string[];
 }
 
@@ -177,7 +175,7 @@ export function serverPicker<E extends z.ZodObject, F, T, G extends z.ZodObject,
   const server = defineResource({
     env,
     uses: { configFolder, tokenStore: tokenStoreChoice(tokenStore), grantVariables },
-    create: (ctx): Picked<SigningInEnv<E, G>, F, T> => {
+    create: (ctx): SigningInServer<SigningInEnv<E, G>, F, T> => {
       const signingIn = { ...ctx.env, ...ctx.grantVariables };
       const deviceGrant = grant(signingIn);
       const signInServer = serverOf("oauth: the Grant", deviceGrant);

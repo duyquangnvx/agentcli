@@ -6,6 +6,7 @@ import {
   type Command,
   defineCommand,
   defineResource,
+  type EnvOf,
   type NoEnv,
   type Requiring,
   type Resource,
@@ -16,6 +17,7 @@ import {
   type Account,
   accountNamed,
   ambiguous,
+  type Identify,
   accountsDetails,
   NAME_AN_ACCOUNT,
   notFound,
@@ -24,7 +26,7 @@ import {
 import { type Auth, signInOf, storedAuth } from "./auth.ts";
 import type { TokenStoreKind } from "./credential-store.ts";
 import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
-import { providerCall } from "./grant.ts";
+import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
 import { missingScope, ScopeRequirement, scopeTokens } from "./scope.ts";
@@ -32,10 +34,10 @@ import { serverFlag } from "./server-flag.ts";
 import {
   type EnvToken,
   NO_TOKEN,
-  type Picked,
-  type ServerPicking,
   serverPicker,
   type SigningInEnv,
+  type SigningInServer,
+  type TokenVariables,
   whereFields,
   whereOf,
 } from "./server-picked.ts";
@@ -58,7 +60,13 @@ export interface OAuthOptions<
   T,
   G extends z.ZodObject = NoEnv,
   V extends string = string,
-> extends Omit<ServerPicking<E, F, T, G, V>, "tokenStore"> {
+> {
+  readonly env: E;
+  readonly grantEnv?: G | undefined;
+  readonly grant: (env: SigningInEnv<E, G>) => Grant<F, T>;
+  readonly serverName?: ((env: EnvOf<E>) => string) | undefined;
+  readonly tokenEnv: string | TokenVariables<E, V>;
+  readonly identify?: Identify<SigningInEnv<E, G>> | undefined;
   readonly tokenStore?: TokenStoreKind | undefined;
   readonly scopeHint?: ((missing: readonly string[]) => string) | undefined;
 }
@@ -177,25 +185,9 @@ export function oauth<
   T,
   G extends z.ZodObject = NoEnv,
   V extends string = string,
->({
-  env,
-  grantEnv,
-  grant,
-  serverName,
-  tokenEnv,
-  identify,
-  tokenStore = "credential-store",
-  scopeHint,
-}: OAuthOptions<E, F, T, G, V>): OAuth<SigningInEnv<E, G>> {
-  const { server, envToken, serverVariables } = serverPicker({
-    env,
-    grantEnv,
-    grant,
-    serverName,
-    tokenEnv,
-    identify,
-    tokenStore,
-  });
+>(options: OAuthOptions<E, F, T, G, V>): OAuth<SigningInEnv<E, G>> {
+  const { serverName, identify, tokenStore = "credential-store", scopeHint } = options;
+  const { server, envToken, serverVariables } = serverPicker({ ...options, tokenStore });
   const accounts = identify !== undefined;
   const restated = serverFlag(server, serverVariables, serverName !== undefined);
   const logout = logoutCommand({ server, accounts });
@@ -233,7 +225,7 @@ export function oauth<
 
   const authAs = async (
     ctx: ResourceContext<typeof authErrors, unknown, unknown, z.output<ScopeRequirement>> & {
-      readonly server: Picked<SigningInEnv<E, G>, F, T>;
+      readonly server: SigningInServer<SigningInEnv<E, G>, F, T>;
       readonly envToken: EnvToken;
     },
     named: string | undefined,
