@@ -151,7 +151,7 @@ A Device Grant's `login` needs no `signIn`: it already runs under `cli.run`, the
 
 ### signIn options
 
-- **`env`**: each call's environment, as `cli.run` takes it, such as a scratch `XDG_CONFIG_HOME` and `AGENTCLI_TOKEN_STORE=file`. The listener gets it too.
+- **`env`**: each call's environment, as `cli.run` takes it, such as `XDG_CONFIG_HOME` set to the absolute path of a scratch folder and `AGENTCLI_TOKEN_STORE=file`. The listener gets it too.
 - **`fetch`**: the test's fake provider, which `login`, its listener and `identify` send with.
 - **`clock`**: optional; what the two `login` calls read the time from and sleep with, as `cli.run`'s `clock`. The listener reads only `now` from it. The default is a fake clock of `signIn`'s own that starts at the current time and whose every sleep moves its time on and returns at once, so every case, a wrong `state` included, finishes at once.
 - **`login`**: optional; the `login` command's words. The default is `["auth", "login"]`.

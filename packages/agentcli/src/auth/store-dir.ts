@@ -81,7 +81,7 @@ export const storeUnavailable = <F, T>(
   if (problem.in === "folder") {
     return fail(`Could not create the token store folder ${problem.dir}: ${problem.errno}.`, {
       ...caused,
-      hint: `Remove or move any file that stands in the path of ${problem.dir} and let this user write there, or set XDG_CONFIG_HOME to a folder this user can write to, then run the call again.`,
+      hint: `Remove or move any file that stands in the path of ${problem.dir} and let this user write there, or set XDG_CONFIG_HOME to the absolute path of a folder this user can write to, then run the call again.`,
     });
   }
   return fail(

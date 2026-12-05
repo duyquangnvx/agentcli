@@ -9,7 +9,6 @@ const BASES = {
 
 export type XdgKind = keyof typeof BASES;
 
-/** `$XDG_<KIND>_HOME/<name>` when that is an absolute path, else `<home>/.<kind>/<name>`; `undefined` when there is no home either. */
 export function xdgDir(kind: XdgKind, name: string, env: XdgEnv, home: string): string;
 export function xdgDir(
   kind: XdgKind,
@@ -24,7 +23,7 @@ export function xdgDir(
   home: string | undefined,
 ): string | undefined {
   const { variable, fallback } = BASES[kind];
-  const set = env[variable];
-  if (set !== undefined && isAbsolute(set)) return join(set, name);
+  const value = env[variable];
+  if (value !== undefined && isAbsolute(value)) return join(value, name);
   return home === undefined ? undefined : join(home, fallback, name);
 }
