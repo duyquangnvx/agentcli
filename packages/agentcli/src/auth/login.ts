@@ -22,7 +22,7 @@ import {
 } from "./grant.ts";
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
-import { type ServerResource, type Where, whereFields, whereOf } from "./server.ts";
+import { type ServerResource, type Where, whereFields, whereOf } from "./server-picked.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
 import {
