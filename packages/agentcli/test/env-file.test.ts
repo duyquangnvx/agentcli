@@ -121,6 +121,14 @@ test("configDir falls back to $HOME/.config/<name> when HOME is set and XDG_CONF
   expect(configDir({ name: "x" }, { HOME: "" })).toBe(join(homedir(), ".config", "x"));
 });
 
+test("configDir ignores a relative XDG_CONFIG_HOME, as the XDG Base Directory spec requires", () => {
+  for (const relative of ["conf", "./conf", "../x"]) {
+    expect(configDir({ name: "x" }, { HOME: "/home/op", XDG_CONFIG_HOME: relative })).toBe(
+      join("/home/op", ".config", "x"),
+    );
+  }
+});
+
 const Origins = z.object({
   SERVER: z.string().optional().describe("Server"),
   TOKEN: z.string().optional().describe("Token"),

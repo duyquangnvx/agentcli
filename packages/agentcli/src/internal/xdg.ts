@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 type XdgEnv = Readonly<Record<string, string | undefined>>;
 
@@ -9,7 +9,7 @@ const BASES = {
 
 export type XdgKind = keyof typeof BASES;
 
-/** `$XDG_<KIND>_HOME/<name>` when that is set and not empty, else `<home>/.<kind>/<name>`; `undefined` when there is no home either. */
+/** `$XDG_<KIND>_HOME/<name>` when that is an absolute path, else `<home>/.<kind>/<name>`; `undefined` when there is no home either. */
 export function xdgDir(kind: XdgKind, name: string, env: XdgEnv, home: string): string;
 export function xdgDir(
   kind: XdgKind,
@@ -24,6 +24,7 @@ export function xdgDir(
   home: string | undefined,
 ): string | undefined {
   const { variable, fallback } = BASES[kind];
-  const base = env[variable] || (home === undefined ? undefined : join(home, fallback));
-  return base === undefined ? undefined : join(base, name);
+  const set = env[variable];
+  if (set !== undefined && isAbsolute(set)) return join(set, name);
+  return home === undefined ? undefined : join(home, fallback, name);
 }
