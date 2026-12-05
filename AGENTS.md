@@ -19,7 +19,7 @@ Run from the root.
 - `pnpm check` runs every check, even after one fails, and ends on `RESULT: PASS` or `RESULT: FAIL (<failed checks>)`; it must pass before work is done. `pnpm check:fast` runs typecheck and lint for a quick pass while working.
 - `pnpm exec vitest run <path/to/file>.test.ts -t "<name>"` runs one test. `pnpm fix` formats and applies lint fixes.
 - The tests need a POSIX `sh` on PATH, and stop before the first one without it. On Windows, run from Git Bash or add `C:\Program Files\Git\usr\bin` to PATH.
-- CI runs `pnpm check` on Linux and Windows for every pull request. Before a release, `gh workflow run check.yml --ref <branch>` also runs it on macOS. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
+- CI runs `pnpm check` on Linux and Windows for every pull request, and the shared `check-package`, publint and attw on the packed tarball, on Linux. Before merging a Version PR, `gh workflow run check.yml --ref <branch>` also runs it on macOS. On Windows, the `eval-runs` project is left out and the suites that call `checkConformance` skip, since the eval and the testkit are POSIX-only.
 
 ## Conventions
 
@@ -42,7 +42,7 @@ A: The user approves the spec and every merge.
 - `TODO_FILE=<scratch>/todos.json pnpm example <command> [flags]` runs the example CLI in `examples/todo` on the kernel's source. Piped, it prints the data as JSON on stdout. `TODO_FILE` is the commands' declared `env`; a scratch one keeps runs out of the repo and wins over the env file in `$XDG_CONFIG_HOME/todo/` or `~/.config/todo/`. Add `--help` or `--schema` to see help or JSON Schema.
 - `XDG_CONFIG_HOME=<scratch> AGENTCLI_TOKEN_STORE=file pnpm example:github <command> [flags]` runs `gh-agent`, the example CLI in `examples/github` that signs in to GitHub, on the kernel's and auth's source; a scratch config folder, given as an absolute path since a relative `XDG_CONFIG_HOME` is ignored, keeps its token store out of `~/.config/gh-agent/`, and `AGENTCLI_TOKEN_STORE=file` keeps a real `auth login`'s refresh token out of the OS credential store. Its GitHub App client ID, `GITHUB_APP_CLIENT_ID` in `examples/github/src/github.ts`, is the Maintainer's real App, so `auth login` reaches GitHub; offline, only `--help`, `--schema`, `auth status` and calls that fail `AUTH_REQUIRED` work; a `--dry-run` of `api post|patch|put|delete` needs a sign-in too, as a Dry Run checks it (ADR 0037). `examples/github/test/` runs everything against a fake GitHub.
 - `await cli.run(argv, options)` runs a CLI in-process and returns `{ exitCode, stdout, stderr, data, error }`. Its options are the call's surroundings: `env` (default empty), `envFile` (unset, none is read), `stdin` for `--input -`, `cwd` (default `process.cwd()`) for where Output Files go, and `isTTY: true` for the text a person reads. `examples/todo/test/todo.test.ts` shows it.
-- `pnpm test:pack` installs the packed tarball in a scratch project, then type-checks and imports each entry. `pnpm pack --dry-run` in `packages/agentcli` lists the files it ships; the release adds the root `CHANGELOG.md` to the tarball.
+- `pnpm test:pack` installs the packed tarball in a scratch project, then type-checks and imports each entry. `pnpm pack --dry-run` in `packages/agentcli` lists the files it ships; it ships `CHANGELOG.md` from there, which Changesets writes on release.
 
 ## Agent skills
 
@@ -58,15 +58,10 @@ Issues opened under `.scratch/` before the move to the Issue hub stay there unti
 
 `agent-friendly-cli` lives in `.agents/skills/`, and `.claude/skills/` links to it. It is the yardstick each agentcli feature must serve.
 
-<!-- BEGIN:@duyquangnvx/release -->
 ## Release
 
-This repo releases with `@duyquangnvx/release`. Each release rewrites this section, so edit outside its markers only.
+agentcli releases from CI with Changesets, through the shared workflows in [duyquangnvx/workflows](https://github.com/duyquangnvx/workflows#readme), which say how a release, a Maintenance release and a Prerelease run.
 
-- Log each change a user of the package would notice under `## Unreleased` in `CHANGELOG.md`, in the format its opening paragraph states. A refactor or a test-only change gets no entry.
-- A release that changes a skill on a Skill Hub names the skill's update line in its `CHANGELOG.md` section, under `### Upgrade from` where the format has one.
-- To release, bump `version` in `package.json`, run `pnpm release`, and follow what it prints. A rerun finishes a run that stopped; `--dry-run` changes nothing.
-- Only the user can approve a Device Approval on a Skill Hub, or release to npmjs.org (it needs their own terminal): hand them the link and code the run prints, or ask them to run it.
-- A fix for an older Line releases from `release/<line>`, which must bump `@duyquangnvx/release` first.
-- Setup, options, lockstep, maintenance releases, registries and Skill Hubs: the installed [README.md](node_modules/@duyquangnvx/release/README.md). After bumping `@duyquangnvx/release`, its [CHANGELOG.md](node_modules/@duyquangnvx/release/CHANGELOG.md) says what `scripts/release.ts` must change.
-<!-- END:@duyquangnvx/release -->
+- Each change a user of the package would notice comes with a Changeset: a file `.changeset/<name>.md` whose frontmatter is `"@duyquangnvx/agentcli": minor` for an addition or a change, or `patch` for a fix, and whose text is its CHANGELOG entry, in the style of the sections in `packages/agentcli/CHANGELOG.md`. A refactor or a test-only change gets none.
+- A breaking change is `minor` below 1.0. Its text starts with `**Breaking:**` and says how to upgrade, since agents upgrade from the CHANGELOG.
+- Merging to `main` keeps a Version PR open; merging that PR publishes to npmjs.org once the user approves the `release` Environment. Never merge it or approve it yourself.
