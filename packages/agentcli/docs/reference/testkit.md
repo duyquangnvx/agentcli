@@ -40,7 +40,7 @@ test("the CLI keeps the agentcli Contract", { timeout: 60_000 }, async () => {
 });
 ```
 
-It resolves to `{ ran, failures }`. `ran` lists each check that judged at least one call, so a check missing from it found nothing to judge, such as `destructive-guard` in a CLI with no destructive command. Each failure is `{ check, argv, expected, actual }`. It needs POSIX process groups and signals, so it throws on Windows. To run a `.ts` bin, use Node 23.6 or later, or put `tsx` in `command`, as in `["npx", "tsx", bin]`.
+It resolves to `{ ran, failures }`. `ran` lists each check that judged at least one call, so a check missing from it found nothing to judge, such as `destructive-guard` in a CLI with no destructive command. Each failure is `{ check, argv, expected, actual }`. A call killed at its time limit or past the output limit fails only the check that limit belongs to, `output-limit` or the time limit's own (`deadline`, `job-wait`, `stdin-closed` or `sigterm-grace`), described the same way whichever check made the call. It needs POSIX process groups and signals, so it throws on Windows. To run a `.ts` bin, use Node 23.6 or later, or put `tsx` in `command`, as in `["npx", "tsx", bin]`.
 
 ## checkConformance options
 
@@ -66,7 +66,7 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 
 | Check | Fails when |
 |---|---|
-| `deadline` | A call does not exit within 10 s. |
+| `deadline` | A call does not exit within 10 s, or a process it leaves holds its stdout or stderr open past then. |
 | `output-limit` | A call writes more than 4 MiB to a stream. |
 | `schema` | `--schema` is not a valid description, or an example does not run its own command. |
 | `help` | `--help` does not exit 0 with text on stdout. |
@@ -86,7 +86,7 @@ For each call the testkit listens on a Unix domain socket at a short temporary p
 | `destructive-guard` | A dry run lacks its `dryRun` line, or a destructive call without `--confirm` is not refused with `CONFIRMATION_REQUIRED`. |
 | `job-wait` | A Job Command at `--wait 0` takes longer than 40 s, or hands back a `next` whose command is not a read job in `--schema`. |
 | `framework-line-first` | Under `2>&1`, the Framework Line does not come before the data. |
-| `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before, and sends it to the command's own process only, as `docker stop` and `kill <pid>` do. A launcher in `command` that forwards it delivers it once; a wrapper, such as `sh -c`, must `exec` the CLI or forward signals for the CLI's shutdown to be what is checked, since otherwise the wrapper's own handling of SIGTERM is judged. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when its 10 s deadline, which restarts when it signals ready, passes first, as never ready if it had not signalled ready by then. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |
+| `sigterm-grace` | A call that runs for 3 s or more after it signals [readiness](#readiness) is run again, and the rerun gets the check's SIGTERM 2 s after it signals ready; the check never sends it before, and sends it to the command's own process only, as `docker stop` and `kill <pid>` do. A launcher in `command` that forwards it delivers it once; a wrapper, such as `sh -c`, must `exec` the CLI or forward signals for the CLI's shutdown to be what is checked, since otherwise the wrapper's own handling of SIGTERM is judged. The rerun fails when it is killed by the signal instead of exiting on its own, when it is still running 5 s after SIGTERM, or when it has not signalled ready within its 10 s deadline. A call that never signals ready is not picked, and a rerun that exits on its own before SIGTERM gets no verdict. |
 
 ## checkInstall
 

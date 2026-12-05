@@ -57,8 +57,7 @@ export type Call =
   | {
       readonly kind: "killed";
       readonly argv: readonly string[];
-      readonly signalledReady: boolean;
-      readonly sigtermSent: boolean;
+      readonly stage: "deadline" | "before-ready" | "after-sigterm";
       readonly exitCode?: number;
     }
   | { readonly kind: "overflowed"; readonly argv: readonly string[]; readonly stream: Stream };
@@ -243,6 +242,7 @@ async function callListening(
     clearTimeout(timer);
     sigterm.cancel();
   });
+  const exitBeforeKill = exit;
   const gone = async (budgetMs: number) => closed && !(await groupAlive(group, budgetMs));
   try {
     switch (ending.kind) {
@@ -255,10 +255,14 @@ async function callListening(
       case "deadline":
         signalGroup(group, "SIGTERM");
         if (!(await until(gone, killGraceMs))) await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
+        return killed(
+          argv,
+          sigtermAfterMs !== undefined && readyAt === undefined ? "before-ready" : "deadline",
+          exitBeforeKill,
+        );
       case "deadline-after-sigterm":
         await stopGroup(group, gone);
-        return killed(argv, readyAt, sigterm.sentToChildAt(), exit);
+        return killed(argv, "after-sigterm", exitBeforeKill);
       case "overflowed":
         await stopGroup(group, gone);
         return { kind: "overflowed", argv, stream: ending.stream };
@@ -285,17 +289,11 @@ function pipesOf(child: ChildProcess, file: string): Pipes {
   return { stdin, stdout, stderr };
 }
 
-function killed(
-  argv: readonly string[],
-  readyAt: number | undefined,
-  sigtermAt: number | undefined,
-  exit: Exit | undefined,
-): Killed {
+function killed(argv: readonly string[], stage: Killed["stage"], exit: Exit | undefined): Killed {
   return {
     kind: "killed",
     argv,
-    signalledReady: readyAt !== undefined,
-    sigtermSent: sigtermAt !== undefined,
+    stage,
     ...(exit === undefined ? {} : { exitCode: exitCodeOf(exit) }),
   };
 }
