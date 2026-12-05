@@ -12,10 +12,11 @@ import {
   rm,
   symlink,
 } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
 import { errnoOf } from "../internal/guards.ts";
+import { homeFolder } from "../internal/home.ts";
 import { messageOf } from "../internal/message.ts";
 import { skillNameOf } from "./declared.ts";
 import {
@@ -58,7 +59,7 @@ export interface SkillEnv {
   readonly CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
-export const homeOf = (env: SkillEnv): string => resolve(env.HOME || homedir());
+export const homeOf = (env: SkillEnv): string => normalize(homeFolder(env));
 
 export const copyRootOf = (home: string): string => join(home, ".agents", "skills");
 

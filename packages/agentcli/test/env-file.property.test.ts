@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
@@ -17,6 +17,21 @@ test("configDir treats any XDG_CONFIG_HOME that is not absolute as unset", () =>
         expect(configDir({ name: "x" }, { HOME, XDG_CONFIG_HOME: value })).toBe(unset);
       },
     ),
+    { numRuns: RUNS },
+  );
+});
+
+const relativePath = fc
+  .array(fc.stringMatching(/^[\w.-]{1,8}$/), { minLength: 1, maxLength: 4 })
+  .map((segments) => segments.join("/"));
+
+test("configDir reads any relative HOME as the folder it names from the working folder", () => {
+  fc.assert(
+    fc.property(relativePath, (home) => {
+      expect(configDir({ name: "x" }, { HOME: home })).toBe(
+        configDir({ name: "x" }, { HOME: join(process.cwd(), home) }),
+      );
+    }),
     { numRuns: RUNS },
   );
 });

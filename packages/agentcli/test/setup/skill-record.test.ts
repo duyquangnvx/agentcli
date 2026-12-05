@@ -1,9 +1,11 @@
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { isInstall, machine, readJson, runOn, SKILL, setUpAt } from "./machine.ts";
+import { replace } from "../../src/index.ts";
+import { npm } from "../../src/setup/index.ts";
+import { cliOf, isInstall, machine, readJson, runOn, SKILL, setUpAt } from "./machine.ts";
 
 test.each([
   ["setup", "not json"],
@@ -81,4 +83,17 @@ test("root --help says nothing about Skills, whatever skills.json holds", async 
   expect(malformed.exitCode).toBe(0);
   expect(malformed.stdout).not.toMatch(/Skills? from|skills\.json/);
   expect(malformed.stderr).toBe("");
+});
+
+test("setup reads a relative HOME from the call's working folder, for the copy, the link and the record alike", async () => {
+  const m = await machine({ skills: [SKILL] });
+  const r = await cliOf(m).run(["setup"], {
+    env: { HOME: basename(m.home) },
+    cwd: dirname(m.home),
+    resources: [replace(npm, m.npm)],
+  });
+  expect(r.error).toBeUndefined();
+  expect(await readJson(m.recordPath)).toMatchObject({
+    skills: { tool: { copy: m.copyOf("tool"), links: [{ path: m.linkOf("tool") }] } },
+  });
 });
