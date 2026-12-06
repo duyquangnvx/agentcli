@@ -1,20 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
 import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { type Manifest, type ManifestRead, readManifest, unscoped } from "../internal/manifest.ts";
+import { messageOf } from "../internal/message.ts";
 
 const VERSION_DEADLINE_MS = 30_000;
-
-const InstalledManifest = z.object({
-  name: z.string().min(1),
-  version: z.string().min(1),
-  bin: z.union([z.string().min(1), z.record(z.string(), z.string().min(1))]).optional(),
-});
-type InstalledManifest = z.infer<typeof InstalledManifest>;
 
 const VersionOutput = z.object({ version: z.string() });
 
@@ -23,36 +18,39 @@ interface Bin {
   readonly file: string;
 }
 
-const unscoped = (name: string): string => name.replace(/^@[^/]+\//, "");
+type Named = Manifest & { readonly name: string };
 
-function readManifest(path: string): InstalledManifest {
-  let text: string;
+const notAPackage = (path: string, issues: readonly string[]): Error =>
+  new Error(`${path} is not a package.json with a name, a version and a bin: ${issues.join(" ")}`);
+
+function readOrThrow(installed: string): ManifestRead {
   try {
-    text = readFileSync(path, "utf8");
+    return readManifest(installed);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot read ${path}: ${reason}`, { cause: error });
+    throw new Error(`Cannot read ${join(installed, "package.json")}: ${messageOf(error)}`, {
+      cause: error,
+    });
   }
-  const parsed = InstalledManifest.safeParse(jsonOrUndefined(text));
-  if (!parsed.success) {
-    throw new Error(
-      `${path} is not a package.json with a name, a version and a bin: ${z.prettifyError(parsed.error)}`,
-    );
-  }
-  return parsed.data;
 }
 
-function binOf(installed: string, manifestPath: string, { name, bin }: InstalledManifest): Bin {
+function manifestIn(installed: string): Named {
+  const read = readOrThrow(installed);
+  if (read.kind === "invalid") throw notAPackage(join(installed, "package.json"), read.issues);
+  const { manifest } = read;
+  if (manifest.name === null) throw notAPackage(manifest.path, ['It has no "name".']);
+  return { ...manifest, name: manifest.name };
+}
+
+function binOf(installed: string, { path, name, bin }: Named): Bin {
   const own = unscoped(name);
-  const bins = Object.entries(typeof bin === "string" ? { [own]: bin } : (bin ?? {}));
+  const bins = [...bin];
   const picked =
     bins.find(([binName]) => binName === own) ?? (bins.length === 1 ? bins[0] : undefined);
   if (picked !== undefined) return { name: picked[0], file: resolve(installed, picked[1]) };
-  if (bins.length === 0)
-    throw new Error(`${manifestPath} declares no bin, so there is no CLI to start.`);
+  if (bins.length === 0) throw new Error(`${path} declares no bin, so there is no CLI to start.`);
   const names = bins.map(([binName]) => binName).join(", ");
   throw new Error(
-    `${manifestPath} declares the bins ${names} and none is named ${own}, so it is unclear which one to check.`,
+    `${path} declares the bins ${names} and none is named ${own}, so it is unclear which one to check.`,
   );
 }
 
@@ -61,9 +59,9 @@ function binOf(installed: string, manifestPath: string, { name, bin }: Installed
  * Throws an `Error` naming what is wrong.
  */
 export function checkInstall(installed: string): void {
-  const manifestPath = join(installed, "package.json");
-  const manifest = readManifest(manifestPath);
-  const bin = binOf(installed, manifestPath, manifest);
+  const manifest = manifestIn(installed);
+  const manifestPath = manifest.path;
+  const bin = binOf(installed, manifest);
   if (!existsSync(bin.file)) {
     throw new Error(
       `The bin ${bin.name} points at ${bin.file}, which is not in the installed package.`,

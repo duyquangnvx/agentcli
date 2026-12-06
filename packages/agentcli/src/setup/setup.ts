@@ -13,14 +13,12 @@ import {
 import { messageOf } from "../internal/message.ts";
 import { SURROUNDINGS } from "../internal/surroundings.ts";
 import {
-  foundEntry,
+  isUpToDate,
   UPDATE_CHECK,
   UpdateCheckFound,
   type UpdateCheckMarked,
-  updateCachePath,
-  writeUpdateCache,
 } from "../internal/update-check.ts";
-import { compareVersions, parseVersion } from "../internal/version.ts";
+import { parseVersion } from "../internal/version.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
   deniedSync,
@@ -31,8 +29,9 @@ import {
 } from "./errors.ts";
 import { globalDirOf, type NpmRun, npm, type PackageNpm, packageNpm } from "./npm.ts";
 import { once } from "./once.ts";
-import { packageOf, readInstalled, runningDir, runningPackage, setupLineFor } from "./package.ts";
+import { packageOf, runningDir, runningPackage, setupLineFor } from "./package.ts";
 import { installedSkills, skillIssuesAt } from "./skill-issues.ts";
+import { isLinkFolder } from "./skill-places.ts";
 import { type DeclaredSource, SkillChanges, skillSync, type SyncWhen } from "./sync.ts";
 import { presentAt } from "./what-is-at.ts";
 
@@ -57,7 +56,7 @@ const Installed = z.object({
     .describe("The registry it installs from; null for the one npm is configured with"),
 });
 
-export interface SetupOptions {
+interface SetupOptions {
   readonly links?: readonly string[] | undefined;
 }
 
@@ -118,7 +117,7 @@ const SetUp = Installed.extend({
   skills: SkillChanges.describe("The Skills setup adds, adopts, replaces, removes and keeps"),
 });
 
-export function setupCommand({ links }: SetupOptions): Command {
+function setupCommand({ links }: SetupOptions): Command {
   return defineCommand({
     description:
       "Install the latest version of this CLI globally, from its registry, and sync the Skills it declares.",
@@ -150,7 +149,7 @@ export function setupCommand({ links }: SetupOptions): Command {
     apply: async (plan, ctx) => {
       const installedDir = globalDirOf(plan.prefix, plan.package);
       const calls = plannedNpm(plan, ctx);
-      const skills = await skillSync(ctx.cli, ctx.env, links, ALWAYS).run({
+      const { skills } = await skillSync(ctx.cli, ctx.env, links, ALWAYS).run({
         declared: runningThenRegistrySkills(ctx.cli, calls, plan.package, async () => plan),
         install: async () => {
           await installPlanned(plan, ctx);
@@ -223,20 +222,19 @@ const updateCheckCommand = defineCommand({
 
 const updateCache = defineResource({
   create: (ctx) => ({
-    recordLatest: (latest: string): void => {
-      const { env, fallbackHome } = ctx[SURROUNDINGS];
-      const path = updateCachePath(ctx.cli.name, env, fallbackHome);
-      if (path === undefined) return;
+    recordLatest: async (latest: string): Promise<void> => {
+      const cache = ctx[SURROUNDINGS].updateCache;
+      if (cache === undefined) return;
       try {
-        writeUpdateCache(path, foundEntry(ctx.clock.now(), { latest, global: true }));
+        await cache.recordFound({ latest, global: true }, ctx.clock.now());
       } catch (error) {
-        ctx.log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
+        ctx.log(`Could not record the latest version in ${cache.path}: ${messageOf(error)}`);
       }
     },
   }),
 });
 
-export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMarked<Command> {
+function updateCommand({ links }: SetupOptions): Command & UpdateCheckMarked<Command> {
   const update = defineCommand({
     description: "Upgrade this global install to its latest version.",
     effect: "write",
@@ -255,7 +253,7 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }
       const latest = await calls.latestVersion();
-      const upToDate = compareVersions(running, parseVersion(latest)) >= 0;
+      const upToDate = isUpToDate(running, latest);
       const target = {
         package: pkg.name,
         from: pkg.version,
@@ -267,12 +265,17 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
       const { skills } = await skillSync(ctx.cli, ctx.env, links, versionChanged(target)).preview(
         runningOrRegistrySkills(target, packageDir, calls),
       );
-      ctx.updateCache.recordLatest(latest);
+      await ctx.updateCache.recordLatest(latest);
       return { ...target, skills, changelog: null };
     },
     apply: async (plan, ctx) => {
       const installedDir = globalDirOf(plan.prefix, plan.package);
-      const skills = await skillSync(ctx.cli, ctx.env, links, versionChanged(plan)).run({
+      const { skills, installed } = await skillSync(
+        ctx.cli,
+        ctx.env,
+        links,
+        versionChanged(plan),
+      ).run({
         declared: runningOrRegistrySkills(plan, runningDir(ctx.cli, READER), plannedNpm(plan, ctx)),
         install: async () => {
           if (!plan.upToDate) await installPlanned(plan, ctx);
@@ -280,8 +283,29 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
         },
         log: ctx.log,
       });
-      return { ...plan, skills, changelog: readInstalled(installedDir).changelog };
+      return { ...plan, skills, changelog: installed.changelog() };
     },
   });
   return { ...update, [UPDATE_CHECK]: updateCheckCommand };
+}
+
+export interface GlobalSetupOptions {
+  /** The folders that get a link to each Skill's copy, each absolute or under `~/`. Default: `$CLAUDE_CONFIG_DIR/skills`, else `~/.claude/skills`. */
+  readonly links?: readonly string[];
+}
+
+export interface GlobalSetup {
+  readonly setup: Command;
+  readonly update: Command;
+}
+
+/** The `setup` and `update` commands of a CLI that npm installs globally, read from the `package.json` in `createCli`'s `packageDir`. */
+export function globalSetup({ links }: GlobalSetupOptions = {}): GlobalSetup {
+  const relative = links?.filter((folder) => !isLinkFolder(folder)) ?? [];
+  if (relative.length > 0) {
+    throw new Error(
+      `globalSetup's links must be absolute or start with ~/, not ${relative.map((folder) => `"${folder}"`).join(", ")}.`,
+    );
+  }
+  return { setup: setupCommand({ links }), update: updateCommand({ links }) };
 }

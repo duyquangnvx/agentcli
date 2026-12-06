@@ -1,54 +1,27 @@
-import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
-import { z } from "zod";
-
-import { parseJson } from "../internal/json.ts";
+import { type ManifestRead, readManifest } from "../internal/manifest.ts";
 import { deniedSync } from "./errors.ts";
-
-export interface AgentcliField {
-  readonly skills?: readonly string[] | undefined;
-  readonly docs?: string | undefined;
-}
-
-export const AgentcliField: z.ZodType<AgentcliField> = z.object({
-  skills: z.array(z.string().min(1)).optional(),
-  docs: z.string().min(1).optional(),
-});
-
-const Declaring = z.object({
-  files: z.array(z.string()).optional(),
-  agentcli: AgentcliField.optional(),
-});
 
 export type Declaration =
   | {
       readonly kind: "read";
       readonly skills: readonly string[];
-      readonly files: readonly string[] | undefined;
+      readonly files: readonly string[] | null;
     }
   | { readonly kind: "invalid"; readonly issues: readonly string[] };
 
-const issueLine = (path: string, issue: z.core.$ZodIssue): string =>
-  `${path}: ${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`;
-
-export function readDeclaration(packageDir: string): Declaration {
-  const path = join(packageDir, "package.json");
-  const text = deniedSync(path, () => readFileSync(path, "utf8"));
-  const json = parseJson(text);
-  if (json.kind === "not-json") {
-    return { kind: "invalid", issues: [`${path} is not JSON: ${json.error.message}`] };
-  }
-  const parsed = Declaring.safeParse(json.value);
-  if (!parsed.success) {
-    return { kind: "invalid", issues: parsed.error.issues.map((issue) => issueLine(path, issue)) };
-  }
-  return {
-    kind: "read",
-    skills: parsed.data.agentcli?.skills ?? [],
-    files: parsed.data.files,
-  };
+export function declarationOf(read: ManifestRead): Declaration {
+  if (read.kind === "invalid") return read;
+  const { skills, files } = read.manifest;
+  return skills.kind === "invalid" ? skills : { kind: "read", skills: skills.paths, files };
 }
+
+export const readPackageJson = (packageDir: string): ManifestRead =>
+  deniedSync(join(packageDir, "package.json"), () => readManifest(packageDir));
+
+export const readDeclaration = (packageDir: string): Declaration =>
+  declarationOf(readPackageJson(packageDir));
 
 const PARENT = "..";
 

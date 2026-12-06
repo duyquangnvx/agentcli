@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { type Cli, isShipped } from "../index.ts";
+import type { Cli } from "../index.ts";
+import { isShipped } from "../internal/manifest.ts";
 import {
+  type Declaration,
   declaredSkillIssues,
   pathIssue,
   readDeclaration,
@@ -39,7 +41,7 @@ const skillFileKind = (skillFile: string): SkillFileKind => {
 
 const fileIssues = (
   packageDir: string,
-  files: readonly string[] | undefined,
+  files: readonly string[] | null,
   skill: string,
 ): string[] => {
   const dir = join(packageDir, skill);
@@ -70,8 +72,10 @@ export function skillIssuesAt(packageDir: string): string[] {
   ];
 }
 
-export function installedSkills(packageDir: string): readonly string[] {
-  const declaration = readDeclaration(packageDir);
+export const installedSkills = (packageDir: string): readonly string[] =>
+  installedSkillsOf(packageDir, readDeclaration(packageDir));
+
+export function installedSkillsOf(packageDir: string, declaration: Declaration): readonly string[] {
   if (declaration.kind === "invalid") {
     throw skillInvalid(declaration.issues, `The installed ${packageDir}`);
   }

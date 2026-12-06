@@ -1,57 +1,16 @@
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
-import { z } from "zod";
-
-import type { ListShape } from "./command.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
 import { BUG_HINT, type CliError, type Failure, frameworkError } from "./errors.ts";
 import { createNew, moveFile, openTemporary, removeFile } from "./internal/atomic-file.ts";
 import { isRecord } from "./internal/guards.ts";
-import { OUTPUT_DIR, type OutputFile, outputNameOf, type Saving } from "./output-file.ts";
+import { type OutputFile, outputNameOf, type Saving } from "./output-file.ts";
 import { serialized } from "./output.ts";
-
-/** The field the framework adds to a List Command's input: write every page into one JSONL Output File. */
-export const EXPORT = "export";
-
-/** The most items `--export` writes when `--limit` is not given. */
-export const EXPORT_LIMIT = 10_000;
 
 const EXPORT_TYPE = "application/jsonl";
 
-export const OUTPUT_DIR_HINT = "--output-dir names where --export writes; add --export";
-
-/** Whether a List Command's input names an Output Folder that nothing would write to. */
-export const strayOutputDir = (
-  input: Readonly<Record<string, unknown>>,
-  savesFiles: boolean,
-): boolean => !savesFiles && input[OUTPUT_DIR] !== undefined && input[EXPORT] !== true;
 const EXPORT_EXTENSION = "jsonl";
-
-/** The fields `list` adds to a List Command's input, `limit` defaulting to `limit`. */
-export const listShape = (limit: number): ListShape => ({
-  limit: z
-    .number()
-    .int()
-    .min(1)
-    .default(limit)
-    .describe(
-      `The maximum number of items to return; under --${EXPORT}, the total to write, ${EXPORT_LIMIT} by default`,
-    ),
-  cursor: z
-    .string()
-    .optional()
-    .describe("Where to continue, taken from a previous call's next.cursor"),
-});
-
-export const exportShape: { readonly [EXPORT]: z.ZodOptional<z.ZodBoolean> } = {
-  [EXPORT]: z
-    .boolean()
-    .optional()
-    .describe(
-      "Write every page as JSONL into an Output File, one item per line, and print its count and file instead of the items",
-    ),
-};
 
 /** One page of a List Command: its items, checked and as they print, and the cursor when more remain. */
 export interface ExportPage {

@@ -1,22 +1,44 @@
-import { randomInt, randomUUID } from "node:crypto";
-import { mkdir, open } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { randomInt } from "node:crypto";
+import { join } from "node:path";
 
 import { z } from "zod";
 
+import type { Clock } from "./clock.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
-import { frameworkError } from "./errors.ts";
-import { extensionOf, typeOfExtension } from "./files.ts";
-import {
-  DIR_MODE,
-  FILE_MODE,
-  type FileContent,
-  placeNew,
-  removeFile,
-} from "./internal/atomic-file.ts";
-import { errnoOf } from "./internal/guards.ts";
-import { OUTPUT_DIR_ENV, OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
-import type { Clock } from "./job.ts";
+import { type FileContent, placeNew } from "./internal/atomic-file.ts";
+import { OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
+
+const TYPE_BY_EXTENSION = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".svg", "image/svg+xml"],
+  [".avif", "image/avif"],
+  [".pdf", "application/pdf"],
+  [".txt", "text/plain"],
+  [".md", "text/markdown"],
+  [".csv", "text/csv"],
+  [".json", "application/json"],
+  [".xml", "application/xml"],
+  [".html", "text/html"],
+  [".mp3", "audio/mpeg"],
+  [".wav", "audio/wav"],
+  [".ogg", "audio/ogg"],
+  [".mp4", "video/mp4"],
+  [".webm", "video/webm"],
+  [".mov", "video/quicktime"],
+  [".zip", "application/zip"],
+  [".gz", "application/gzip"],
+]);
+
+/** The MIME type the table gives `extension`, written without its dot, or "". */
+export const typeOfExtension = (extension: string): string =>
+  TYPE_BY_EXTENSION.get(`.${extension.toLowerCase()}`) ?? "";
+
+const extensionOf = (type: string): string | undefined =>
+  [...TYPE_BY_EXTENSION].find(([, each]) => each === type.toLowerCase())?.[0].slice(1);
 
 /** An Output File as a command's `output` declares it, such as `z.object({ image: outputFile })`. */
 export const outputFile: z.ZodObject<{
@@ -75,91 +97,9 @@ export interface SaveFileContext {
   saveFile(data: SaveData, options?: SaveFileOptions): Promise<OutputFile>;
 }
 
-/** The variable every CLI on agentcli reads for the Output Folder. */
-export const OutputDirEnv: z.ZodObject<{ AGENTCLI_OUTPUT_DIR: z.ZodOptional<z.ZodString> }> =
-  z.object({
-    AGENTCLI_OUTPUT_DIR: z
-      .string()
-      .optional()
-      .describe(
-        "Folder to write Output Files into, instead of .<bin>/output/ in the working folder; a relative one counts from the working folder",
-      ),
-  });
-
-/** The input field `savesFiles` adds: `--output-dir`. */
-export const OUTPUT_DIR = "outputDir";
-
-export const outputDirShape: { readonly outputDir: z.ZodOptional<z.ZodString> } = {
-  outputDir: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      `Folder to write Output Files into; a relative one counts from the working folder. Default ${OUTPUT_DIR_ENV}, else .<bin>/output/ in the working folder`,
-    ),
-};
-
-const REFUSED: ReadonlySet<string> = new Set(["EPERM", "EROFS", "EACCES"]);
-const NOT_A_FOLDER: ReadonlySet<string> = new Set(["EEXIST", "ENOTDIR"]);
-const IGNORE_EVERYTHING = "*\n";
 const NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const NAME_RANDOM_LENGTH = 4;
 const EXTENSION = /^[A-Za-z0-9]+(?:[.+-][A-Za-z0-9]+)*$/;
-
-function notWritable(folder: string, error: unknown): unknown {
-  const code = errnoOf(error) ?? "";
-  if (!REFUSED.has(code) && !NOT_A_FOLDER.has(code)) return error;
-  const why = NOT_A_FOLDER.has(code) ? "a file is in the way" : code;
-  return frameworkError("OUTPUT_NOT_WRITABLE", `Cannot write Output Files to ${folder} (${why}).`, {
-    hint: `Set ${OUTPUT_DIR_ENV} or pass --output-dir to a folder this call can write, then re-run.`,
-    details: { folder },
-    cause: error,
-  });
-}
-
-async function ignoreAll(folder: string): Promise<void> {
-  let file: Awaited<ReturnType<typeof open>>;
-  try {
-    file = await open(join(folder, ".gitignore"), "wx", FILE_MODE);
-  } catch (error) {
-    if (errnoOf(error) === "EEXIST") return;
-    throw error;
-  }
-  try {
-    await file.writeFile(IGNORE_EVERYTHING);
-  } finally {
-    await file.close();
-  }
-}
-
-async function probeOnce(folder: string): Promise<void> {
-  const path = join(folder, `.probe-${randomUUID()}.tmp`);
-  const file = await open(path, "wx", FILE_MODE);
-  await file.close();
-  await removeFile(path);
-}
-
-/** `flag` is `--output-dir` and `env` is `AGENTCLI_OUTPUT_DIR`, each when given. */
-export interface FolderChoice {
-  readonly flag: string | undefined;
-  readonly env: string | undefined;
-  readonly cwd: string;
-  readonly bin: string;
-}
-
-/** The Output Folder a call writes to, made and checked writable before the command's work starts. */
-export async function outputFolder({ flag, env, cwd, bin }: FolderChoice): Promise<string> {
-  const named = flag ?? env;
-  const folder = named === undefined ? join(cwd, `.${bin}`, "output") : resolve(cwd, named);
-  try {
-    await mkdir(folder, { recursive: true, mode: DIR_MODE });
-    if (named === undefined) await ignoreAll(folder);
-    await probeOnce(folder);
-  } catch (error) {
-    throw notWritable(folder, error);
-  }
-  return folder;
-}
 
 const stampOf = (ms: number): string =>
   `${new Date(ms).toISOString().slice(0, "YYYY-MM-DDTHH:MM:SS".length).replaceAll(/[-:]/g, "")}Z`;

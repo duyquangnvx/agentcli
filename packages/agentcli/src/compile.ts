@@ -1,5 +1,18 @@
 import { z } from "zod";
 
+import {
+  type Adds,
+  type CalledInput,
+  calledInput,
+  type Confirm,
+  type Declaration,
+  type InputField,
+  inputIssues,
+  type JobInput,
+  type JobParts,
+  type ListParts,
+  type Parts,
+} from "./called-input.ts";
 import type {
   AgainContext,
   AppliedContext,
@@ -8,20 +21,20 @@ import type {
   CommandTree,
   Context,
   Example,
-  JobShape,
   ListContext,
   ListInput,
   Resume,
   ResumeContext,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
-import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
-import { EXPORT, exportShape, listShape, OUTPUT_DIR_HINT, strayOutputDir } from "./export.ts";
+import { type CompiledEnv, type EnvValues, envOf } from "./env.ts";
+import type { ErrorCodeDef, ErrorCodes } from "./errors.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import type { GlobalName, Refusal } from "./global-flags.ts";
 import { isRecord } from "./internal/guards.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
-import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
-import { OUTPUT_DIR, OutputDirEnv, outputDirShape, outputFileIdIssues } from "./output-file.ts";
+import { outputFileIdIssues } from "./output-file.ts";
+import { folderEnv } from "./output-folder.ts";
 import { statedRequirements } from "./requirement.ts";
 import {
   type DisposeContext,
@@ -32,51 +45,9 @@ import {
   type Uses,
 } from "./resource.ts";
 import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
-import { fieldSchema } from "./shape.ts";
-
-/** Flags the framework owns. Input schemas may not use these keys. */
-export const GLOBAL_FLAGS = {
-  help: { takesValue: false, description: "Show help for the CLI or a command" },
-  schema: { takesValue: false, description: "Print commands with input/output JSON Schema" },
-  json: {
-    takesValue: false,
-    description: "Print JSON: data on stdout, errors on stderr (default when stdout is not a TTY)",
-  },
-  input: {
-    takesValue: true,
-    description: "Whole input as JSON from @file or - (stdin). Flags override it",
-  },
-  fields: {
-    takesValue: true,
-    description:
-      "Comma-separated dot-paths to keep in the result, checked against the output schema (not checked in a dry run)",
-  },
-  dryRun: {
-    takesValue: false,
-    description: "Print what would change and the call that makes it, without changing anything",
-  },
-  version: { takesValue: false, description: "Print the version and the docs folder" },
-} as const;
-
-export type GlobalName = keyof typeof GLOBAL_FLAGS;
-
-/** A global flag that takes a value, such as `--input @file.json`. */
-export type OptionName = {
-  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends true ? K : never;
-}[GlobalName];
-
-export type SwitchName = Exclude<GlobalName, OptionName>;
-
-/** A global flag a command does not take, failing with its own error instead of UNKNOWN_FLAG. */
-export interface Refusal {
-  readonly flag: SwitchName;
-  readonly code: FrameworkCode;
-  /** Follows the command's label: `"todo list" <reason>.` */
-  readonly reason: string;
-  readonly hint: string;
-}
 
 const NO_DRY_RUN: Refusal = {
+  kind: "global",
   flag: "dryRun",
   code: "DRY_RUN_UNSUPPORTED",
   reason: "only reads, so it has no dry run",
@@ -85,11 +56,13 @@ const NO_DRY_RUN: Refusal = {
 
 interface ReadShape {
   readonly kind: "read";
+  readonly called: CalledInput<Parts>;
   readonly run: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes, EnvValues>) => unknown;
 }
 
 interface ListRunShape {
   readonly kind: "list";
+  readonly called: CalledInput<ListParts>;
   /** The default of `--limit`. */
   readonly limit: number;
   readonly run: (
@@ -100,6 +73,7 @@ interface ListRunShape {
 
 interface WriteShape {
   readonly kind: "write";
+  readonly called: CalledInput<Parts>;
   readonly plan: (input: z.output<z.ZodObject>, ctx: Context<ErrorCodes, EnvValues>) => unknown;
   /** Gets `again` only on a write command; a destructive one's Context has no such field. */
   readonly apply: (
@@ -113,55 +87,32 @@ interface WriteShape {
 
 interface ReadJobShape {
   readonly kind: "readJob";
+  readonly called: JobInput;
   readonly done: (status: unknown) => boolean;
   readonly run: ReadShape["run"];
 }
 
 interface WriteJobShape {
   readonly kind: "writeJob";
+  readonly called: CalledInput<JobParts>;
   readonly plan: WriteShape["plan"];
   readonly apply: (
     changes: unknown,
     ctx: Context<ErrorCodes, EnvValues> & ResumeContext<z.ZodObject>,
   ) => Resume | Promise<Resume>;
   /** The read job that reports on the job `apply` starts. */
-  readonly resume: Compiled;
+  readonly resume: StatusCommand;
 }
 
-export type EnvValues = Readonly<Record<string, unknown>>;
+type StatusCommand = Compiled & { readonly shape: ReadJobShape };
 
-/** The environment a command reads, joined from every declaration it takes part in. */
-export interface CompiledEnv {
-  /** Parsed one by one, so a refinement across one declaration's variables keeps working. */
-  readonly schemas: readonly z.ZodObject[];
-  /** Every variable, once. */
-  readonly variables: readonly FieldSpec[];
-}
+const isStatus = (command: Compiled | undefined): command is StatusCommand =>
+  command?.shape.kind === "readJob";
 
 /** How a call runs the command: one runner per kind. */
 export type Shape = ReadShape | ListRunShape | ReadJobShape | WriteShape | WriteJobShape;
 
-/** The field the framework adds to a Job Command's input: how long the call waits for the job. */
-export const WAIT = "wait";
-
-/** An input field, and who adds it: the command's author, the framework, as `list` adds `limit` and `cursor`, or a resource the command uses. */
-export interface InputField extends FieldSpec {
-  readonly shownRequired: boolean;
-  readonly owner: "author" | "framework" | "resource";
-}
-
 export type { Effect } from "./resource.ts";
-
-/** The field the framework adds to a destructive command's input, repeating its Target. */
-export const CONFIRM = "confirm";
-
-/** What a destructive command's `--confirm` repeats: its Target's input field. */
-export interface Confirm {
-  readonly target: FieldSpec;
-}
-
-/** How `--confirm` is written with the Target's flag spelling, never a value: `--confirm <id>`. */
-export const confirmForm = (target: FieldSpec): string => `--confirm <${target.flag.slice(2)}>`;
 
 /** A resource's field on a Context, and the resource that fills it. */
 export type Used = readonly [key: string, resource: Resource];
@@ -201,6 +152,7 @@ export interface Compiled {
   readonly env: CompiledEnv;
   /** What the command's own `env` declares, and a write job's status command's, without their resources'. */
   readonly ownEnv: readonly z.ZodObject[];
+  readonly listedEnv: CompiledEnv;
   /** The resources on its Context. */
   readonly uses: readonly Used[];
   /** The resources a call reaches from: its own `uses`, and a write job's status command's. */
@@ -220,32 +172,12 @@ export interface Compiled {
   readonly refused: readonly Refusal[];
 }
 
-export function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
-  const byName = new Map(
-    schemas.flatMap(fieldsFrom).map((variable) => [variable.key, variable] as const),
-  );
-  return { schemas, variables: [...byName.values()] };
-}
-
-const jobShape = (): JobShape => ({
-  [WAIT]: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_WAIT_S)
-    .default(DEFAULT_WAIT_S)
-    .describe("Seconds to wait for the job to finish before handing back next; 0 checks once"),
-});
-
 /** A command compiled, or why its definition cannot be. */
 type Compilation =
   | { readonly ok: true; readonly compiled: Compiled }
   | { readonly ok: false; readonly issues: readonly string[] };
 
 function listIssues(definition: Command, limit: number): string[] {
-  const added = [...Object.keys(listShape(limit)), EXPORT, OUTPUT_DIR].filter((key) =>
-    Object.hasOwn(definition.input.shape, key),
-  );
   return [
     ...((definition.effect ?? "read") === "read"
       ? []
@@ -253,12 +185,6 @@ function listIssues(definition: Command, limit: number): string[] {
     ...(definition.output?._zod.def.type === "array"
       ? []
       : ["A List Command's output must be a z.array()."]),
-    ...added.map((key) => `Input field "${key}" is added by list; remove it from input.`),
-    ...((definition.examples ?? []).some((example) =>
-      strayOutputDir(example.input, definition.savesFiles === true),
-    )
-      ? [`An example gives outputDir without export: ${OUTPUT_DIR_HINT}.`]
-      : []),
     ...(Number.isInteger(limit) && limit >= 1
       ? []
       : [`list.limit must be an integer of at least 1, got ${limit}.`]),
@@ -278,13 +204,7 @@ function targetIssues(definition: Command, effect: Effect): string[] {
   if (effect === "read") return ["A read command has no target; it changes nothing."];
   const field = fieldsFrom(definition.input).find((each) => each.key === target);
   const named = `Target ${JSON.stringify(target)}`;
-  if (!field) return [`${named} is not an input field.`];
-  return [
-    ...targetFieldIssues(field, named),
-    ...(effect === "destructive" && Object.hasOwn(definition.input.shape, CONFIRM)
-      ? [`Input field "${CONFIRM}" is added by destructive; remove it from input.`]
-      : []),
-  ];
+  return field ? targetFieldIssues(field, named) : [`${named} is not an input field.`];
 }
 
 /** Why a caller could not name `field` on every call, or repeat it in `--confirm`. */
@@ -344,14 +264,10 @@ function jobIssues(
   statusOf: (definition: unknown) => Compiled | undefined,
 ): string[] {
   if (job.kind === "none") return [];
-  const added = Object.hasOwn(definition.input.shape, WAIT)
-    ? [`Input field "${WAIT}" is added by job; remove it from input.`]
-    : [];
-  if (definition.list) return ["A List Command cannot be a job; drop job or list.", ...added];
+  if (definition.list) return ["A List Command cannot be a job; drop job or list."];
   if (job.kind === "malformed") {
     return [
       "job must be { done } on a read command, or { resume } on a write or destructive command.",
-      ...added,
     ];
   }
   if (job.kind === "done") {
@@ -364,23 +280,20 @@ function jobIssues(
       ...(!isChange(definition) && !definition.output
         ? ["A read job must declare output, the status run returns."]
         : []),
-      ...added,
     ];
   }
   if (!isChange(definition)) {
     return [
       "job: { resume } is for a write or destructive command that starts the job; a read job declares job: { done }.",
-      ...added,
     ];
   }
   return [
     ...(definition.output
       ? ["A write job declares no output; its output is its status command's."]
       : []),
-    ...(statusOf(job.resume)?.shape.kind === "readJob"
+    ...(isStatus(statusOf(job.resume))
       ? []
       : ["job.resume must be a read job in this CLI, a command with job: { done }."]),
-    ...added,
   ];
 }
 
@@ -394,34 +307,6 @@ function effectIssues(definition: Command, job: JobDecl): string[] {
   return [...changeIssues(definition, effect, job), ...targetIssues(definition, effect)];
 }
 
-/** A destructive command's input as it is called: its own fields plus `confirm`, parsed by the Target's own schema. */
-function confirmed(input: z.ZodObject, target: string): z.ZodObject {
-  const schema = fieldSchema(input, target);
-  if (!schema) throw new Error(`Target "${target}" was compiled without its input field.`);
-  return input.extend({
-    [CONFIRM]: schema
-      .optional()
-      .describe("The Target repeated, to run the command; a dry run hands back the call with it"),
-  });
-}
-
-function inputFields(
-  own: z.ZodObject,
-  called: z.ZodObject,
-  added: ReadonlySet<string>,
-  requiredByEffect: ReadonlySet<string>,
-): InputField[] {
-  const ownerOf = (key: string): InputField["owner"] => {
-    if (Object.hasOwn(own.shape, key)) return "author";
-    return added.has(key) ? "resource" : "framework";
-  };
-  return fieldsFrom(called).map((field) => ({
-    ...field,
-    shownRequired: field.required || requiredByEffect.has(field.key),
-    owner: ownerOf(field.key),
-  }));
-}
-
 function requiredOnEffect(resources: readonly JoinedResource[], effect: Effect): Set<string> {
   return new Set(
     resources.flatMap(({ resource }) =>
@@ -432,80 +317,60 @@ function requiredOnEffect(resources: readonly JoinedResource[], effect: Effect):
   );
 }
 
-function resourceInput(
-  resources: readonly JoinedResource[],
-  input: z.ZodObject,
-): { readonly shape: z.ZodRawShape; readonly issues: readonly string[] } {
-  const owners = new Map<string, string[]>();
-  const shape: Record<string, z.ZodType> = {};
-  for (const { input: added, name } of resources) {
-    for (const [key, schema] of Object.entries<z.ZodType>(added?.shape ?? {})) {
-      owners.set(key, [...(owners.get(key) ?? []), `resource "${name}"`]);
-      shape[key] = schema;
-    }
-  }
-  const issues = [...owners].flatMap(([key, by]) => {
-    if (by.length > 1) {
-      return [`Input field "${key}" is added by both ${by.join(" and ")}; rename one.`];
-    }
-    return Object.hasOwn(input.shape, key)
-      ? [`Input field "${key}" is added by ${by.join("")}; remove it from input.`]
-      : [];
-  });
-  return { shape, issues };
-}
-
-function confirmOf(definition: Command, fields: readonly InputField[]): Confirm | undefined {
-  const target = fields.find((field) => field.key === definition.target);
-  return definition.effect === "destructive" && target ? { target } : undefined;
-}
-
-/** A destructive command's input gains `confirm`. */
-function withConfirm(definition: Command, input: z.ZodObject): z.ZodObject {
-  return definition.effect === "destructive" && definition.target !== undefined
-    ? confirmed(input, definition.target)
-    : input;
-}
-
 /** How the command runs, and the input it is called with. */
 function shapeOf(
   definition: Command,
   job: JobDecl,
-  status: Compiled | undefined,
-): { readonly shape: Shape; readonly input: z.ZodObject } {
+  status: StatusCommand | undefined,
+  declared: Declaration,
+): Shape {
   if (definition.list) {
     const { limit } = definition.list;
     return {
-      shape: { kind: "list", limit, run: definition.run },
-      input: definition.input.extend(listShape(limit)).extend(exportShape),
+      kind: "list",
+      limit,
+      run: definition.run,
+      called: calledInput({ ...declared, adds: { kind: "list", limit } }),
     };
   }
   if (definition.effect === "write" || definition.effect === "destructive") {
     if (definition.job) {
       if (!status) throw new Error("A write job was compiled without its status command.");
       return {
-        shape: { kind: "writeJob", plan: definition.plan, apply: definition.apply, resume: status },
-        input: withConfirm(definition, definition.input.extend(jobShape())),
+        kind: "writeJob",
+        plan: definition.plan,
+        apply: definition.apply,
+        resume: status,
+        called: calledInput({ ...declared, adds: { kind: "job" } }),
       };
     }
     return {
-      shape: {
-        kind: "write",
-        plan: definition.plan,
-        apply: definition.apply,
-        applied: definition.applied,
-      },
-      input: withConfirm(definition, definition.input),
+      kind: "write",
+      plan: definition.plan,
+      apply: definition.apply,
+      applied: definition.applied,
+      called: calledInput({ ...declared, adds: { kind: "none" } }),
     };
   }
   if (job.kind === "done") {
     return {
-      shape: { kind: "readJob", done: job.done, run: definition.run },
-      input: definition.input.extend(jobShape()),
+      kind: "readJob",
+      done: job.done,
+      run: definition.run,
+      called: calledInput({ ...declared, adds: { kind: "job" } }),
     };
   }
-  return { shape: { kind: "read", run: definition.run }, input: definition.input };
+  return {
+    kind: "read",
+    run: definition.run,
+    called: calledInput({ ...declared, adds: { kind: "none" } }),
+  };
 }
+
+const addsOf = (definition: Command, job: JobDecl): Adds => {
+  if (definition.list) return { kind: "list", limit: definition.list.limit };
+  return job.kind === "none" ? { kind: "none" } : { kind: "job" };
+};
 
 const isReserved = (key: string): boolean => RESERVED_KEYS.some((reserved) => reserved === key);
 
@@ -602,7 +467,7 @@ function joinErrors(declared: readonly Declared[]): { errors: ErrorCodes; issues
 }
 
 /** Every input key is a declared field with a flag, so an input that keeps unknown keys cannot be called as typed. */
-function inputIssues(input: z.ZodObject): string[] {
+function catchallIssues(input: z.ZodObject): string[] {
   const { catchall } = input.def;
   return catchall === undefined || catchall._zod.def.type === "never"
     ? []
@@ -614,24 +479,17 @@ function inputIssues(input: z.ZodObject): string[] {
 function savesFilesIssues(definition: Command): string[] {
   const savesFiles: unknown = definition.savesFiles;
   if (savesFiles === undefined || savesFiles === false) return [];
-  if (savesFiles !== true)
-    return [`savesFiles must be true or false, got ${JSON.stringify(savesFiles)}.`];
-  return Object.hasOwn(definition.input.shape, OUTPUT_DIR)
-    ? [`Input field "${OUTPUT_DIR}" is added by savesFiles; remove it from input.`]
-    : [];
+  return savesFiles === true
+    ? []
+    : [`savesFiles must be true or false, got ${JSON.stringify(savesFiles)}.`];
 }
 
-const savesFilesOf = (definition: Command, status: Compiled | undefined): boolean =>
+const savesFilesOf = (definition: Command, status: StatusCommand | undefined): boolean =>
   definition.savesFiles === true || status?.savesFiles === true;
 
-const ownEnvOf = (
-  definition: Command,
-  status: Compiled | undefined,
-  writesFiles: boolean,
-): z.ZodObject[] => [
+const ownEnvOf = (definition: Command, status: StatusCommand | undefined): z.ZodObject[] => [
   ...(definition.env ? [definition.env] : []),
   ...(status?.ownEnv ?? []),
-  ...(writesFiles ? [OutputDirEnv] : []),
 ];
 
 function definitionIssues(
@@ -640,7 +498,7 @@ function definitionIssues(
   statusOf: (definition: unknown) => Compiled | undefined,
 ): string[] {
   return [
-    ...inputIssues(definition.input),
+    ...catchallIssues(definition.input),
     ...savesFilesIssues(definition),
     ...outputFileIdIssues({
       input: definition.input,
@@ -670,7 +528,8 @@ function compile(
   statusOf: (definition: unknown) => Compiled | undefined = () => undefined,
 ): Compilation {
   const job = jobOf(definition);
-  const status = job.kind === "resume" ? statusOf(job.resume) : undefined;
+  const named = job.kind === "resume" ? statusOf(job.resume) : undefined;
+  const status = isStatus(named) ? named : undefined;
   const direct = usedOf(definition.uses, "");
   const reaches = [...direct.used, ...(status?.uses ?? [])];
   const joined = joinResources(reaches);
@@ -682,32 +541,33 @@ function compile(
     ),
   ]);
   const stated = statedRequirements(definition.requires, joined.resources);
+  const effect = definition.effect ?? "read";
+  const savesFiles = savesFilesOf(definition, status);
+  const declared: Declaration = {
+    own: definition.input,
+    adds: addsOf(definition, job),
+    confirms: definition.effect === "destructive" ? definition.target : undefined,
+    savesFiles,
+    resources: joined.resources,
+    shownRequired: requiredOnEffect(joined.resources, effect),
+    examples: (definition.examples ?? []).map((example) => example.input),
+  };
   const issues = [
     ...definitionIssues(definition, job, statusOf),
+    ...inputIssues(declared),
     ...direct.issues,
     ...joined.issues,
     ...errorIssues,
     ...stated.issues,
   ];
   if (issues.length) return { ok: false, issues };
-  const { shape, input: shapedInput } = shapeOf(definition, job, status);
-  const savesFiles = savesFilesOf(definition, status);
+  const shape = shapeOf(definition, job, status, declared);
+  const { called } = shape;
   const writesFiles = savesFiles || shape.kind === "list";
-  const ownInput = writesFiles ? shapedInput.extend(outputDirShape) : shapedInput;
-  const added = resourceInput(joined.resources, ownInput);
-  if (added.issues.length) return { ok: false, issues: added.issues };
-  const input = ownInput.extend(added.shape);
-  const ownEnv = ownEnvOf(definition, status, writesFiles);
+  const ownEnv = ownEnvOf(definition, status);
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
-  const effect = definition.effect ?? "read";
-  const fields = inputFields(
-    definition.input,
-    input,
-    new Set(Object.keys(added.shape)),
-    requiredOnEffect(joined.resources, effect),
-  );
   return {
     ok: true,
     compiled: {
@@ -716,13 +576,14 @@ function compile(
       effect,
       target: definition.target,
       shape,
-      input,
-      fields,
-      confirm: confirmOf(definition, fields),
-      flagOnly: definition.effect === "destructive" ? [CONFIRM] : [],
+      input: called.schema,
+      fields: called.fields,
+      confirm: called.confirm,
+      flagOnly: called.flagOnly,
       positionals: definition.positionals ?? [],
       errors,
       env: envOf([...ownEnv, ...resourceEnv]),
+      listedEnv: envOf([...ownEnv, ...folderEnv(writesFiles), ...resourceEnv]),
       ownEnv,
       uses: direct.used,
       reaches,
@@ -744,7 +605,7 @@ function compile(
         "fields",
         ...(changes ? (["dryRun"] as const) : []),
       ],
-      refused: changes ? [] : [NO_DRY_RUN],
+      refused: [...(changes ? [] : [NO_DRY_RUN]), ...called.refused],
     },
   };
 }
@@ -758,7 +619,7 @@ export interface CompiledTree {
   of(definition: Command): Compiled | undefined;
 }
 
-function entriesOf(
+export function entriesOf(
   tree: CommandTree,
   prefix: readonly string[],
 ): (readonly [Command, readonly string[]])[] {

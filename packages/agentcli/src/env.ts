@@ -4,21 +4,39 @@ import { parseEnv } from "node:util";
 
 import type { z } from "zod";
 
-import type { CompiledEnv, EnvValues } from "./compile.ts";
 import { ConfigDirEnv, configDir, type EnvSource } from "./config-dir.ts";
 import { frameworkError } from "./errors.ts";
 import { errnoOf } from "./internal/guards.ts";
 import { withAbsoluteHome } from "./internal/home.ts";
 import { agreeing } from "./internal/sentence.ts";
+import { type FieldSpec, fieldsFrom } from "./schema.ts";
 
 const ENV_FILE = ".env";
+
+export type EnvValues = Readonly<Record<string, unknown>>;
+
+/** The environment a command reads, joined from every declaration it takes part in. */
+export interface CompiledEnv {
+  /** Parsed one by one, so a refinement across one declaration's variables keeps working. */
+  readonly schemas: readonly z.ZodObject[];
+  /** Every variable, once. */
+  readonly variables: readonly FieldSpec[];
+}
+
+export function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
+  const byName = new Map(
+    schemas.flatMap(fieldsFrom).map((variable) => [variable.key, variable] as const),
+  );
+  return { schemas, variables: [...byName.values()] };
+}
 
 /** Where `main` reads the env file from. */
 export const envFilePath = (cli: { readonly name: string }, env: EnvSource): string =>
   join(configDir(cli, env), ENV_FILE);
 
 // Shells and CI pass an unset secret as an empty value.
-const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
+export const isSet = (value: string | undefined): value is string =>
+  value !== undefined && value !== "";
 
 async function fileContent(path: string): Promise<string> {
   try {

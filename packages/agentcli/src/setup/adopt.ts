@@ -1,11 +1,11 @@
-import { cp, mkdir, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import type { Document, Scalar } from "yaml";
 
-import { errnoOf } from "../internal/guards.ts";
-import { deniedAsWriteDenied, skillConflict } from "./errors.ts";
-import { type Claim, clearStaged, hashOf, linksTo, type SkillPlace, siblingOf } from "./skills.ts";
+import { deniedAsWriteDenied } from "./errors.ts";
+import type { SkillPlace } from "./skill-places.ts";
+import { type Claim, hashOf, linksTo } from "./skill-standing.ts";
 import { isRegularFile, presentAt } from "./what-is-at.ts";
 
 const SKILL_FILE = "SKILL.md";
@@ -103,69 +103,3 @@ const adoptionAt = async ({ name, copy, links }: SkillPlace): Promise<Adoption> 
 
 export const adoptionOf = (place: SkillPlace): Promise<Adoption> =>
   deniedAsWriteDenied(place.copy, () => adoptionAt(place));
-
-const BACKUP_FOLDER = "skills-backup";
-
-export const backupRootIn = (configDir: string): string => join(configDir, BACKUP_FOLDER);
-
-const HASH_IN_NAME = 12;
-
-export const backupPathOf = (backupRoot: string, name: string, hash: string): string =>
-  join(backupRoot, `${name}-${hash.slice(0, HASH_IN_NAME)}`);
-
-export const copyBackupIn = (backup: string): string => join(backup, "copy");
-
-export const linkBackupIn = (backup: string, index: number): string =>
-  join(backup, "links", String(index));
-
-export const assertBackupFolders = (backup: string, cliName: string): Promise<void> =>
-  deniedAsWriteDenied(backup, async () => {
-    const root = dirname(backup);
-    const present = presentAt(root);
-    if (present !== null && present.kind !== "folder") throw skillConflict(root, cliName);
-  });
-
-export const assertBackupFree = async (backup: string, cliName: string): Promise<void> => {
-  await assertBackupFolders(backup, cliName);
-  if (presentAt(backup) !== null) throw skillConflict(backup, cliName);
-};
-
-const PRESERVING = {
-  recursive: true,
-  verbatimSymlinks: true,
-  preserveTimestamps: true,
-  errorOnExist: true,
-  force: false,
-} as const;
-
-const moveByCopy = async (from: string, to: string): Promise<void> => {
-  await clearStaged(to);
-  const staged = siblingOf(to, "new");
-  try {
-    await cp(from, staged, PRESERVING);
-    await rename(staged, to);
-  } finally {
-    await rm(staged, { recursive: true, force: true });
-  }
-  const aside = siblingOf(from, "old");
-  await rename(from, aside);
-  await rm(aside, { recursive: true, force: true });
-};
-
-export const moveIntoBackup = (
-  from: string,
-  to: string,
-  backup: string,
-  cliName: string,
-): Promise<void> =>
-  deniedAsWriteDenied(to, async () => {
-    await assertBackupFolders(backup, cliName);
-    if (presentAt(to) !== null) throw skillConflict(to, cliName);
-    await mkdir(dirname(to), { recursive: true });
-    try {
-      await rename(from, to);
-    } catch (error) {
-      if (errnoOf(error) !== "EXDEV") throw error;
-      await moveByCopy(from, to);
-    }
-  });

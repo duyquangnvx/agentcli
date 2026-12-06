@@ -76,8 +76,7 @@ export const SERVER_ERRORS = {
   },
 } as const;
 
-/** The codes only `login` declares, beside those of the token store and the provider it shares with `auth`. */
-export const LOGIN_ONLY_ERRORS = {
+const LOGIN_ONLY_ERRORS = {
   LOGIN_DENIED: {
     exit: "failure",
     description:
@@ -109,8 +108,15 @@ export type LoginErrors = Pick<
 > &
   typeof LOGIN_ONLY_ERRORS;
 
-export const STORE_BUSY =
-  "Another call held the token store's lock or one of its files too long, or the wait was cancelled.";
+/** The codes `login` declares: those of the token store and the provider it shares with `auth`, and its own; a listener's failure crosses back as any of them. */
+export const LOGIN_ERRORS: LoginErrors = {
+  TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+  TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+  TOKEN_STORE_UNAVAILABLE: AUTH_ERRORS.TOKEN_STORE_UNAVAILABLE,
+  AUTH_PROVIDER_INVALID: AUTH_ERRORS.AUTH_PROVIDER_INVALID,
+  ...LOGIN_ONLY_ERRORS,
+};
+
 export const PROVIDER_INVALID = "The sign-in provider gave an answer that cannot be used.";
 export const PROVIDER_UNAVAILABLE =
   "The sign-in provider turned the request away for now, such as for a rate limit.";

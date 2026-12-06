@@ -1,20 +1,19 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 
+import type { InputField } from "./called-input.ts";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
+import type { Compiled } from "./compile.ts";
+import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
+import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
+import { firstIssue } from "./first-issue.ts";
 import {
-  CONFIRM,
-  type Compiled,
   GLOBAL_FLAGS,
   type GlobalName,
-  type InputField,
   type OptionName,
-  type Refusal,
+  type GlobalRefusal,
   type SwitchName,
-} from "./compile.ts";
-import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
-import { EXPORT } from "./export.ts";
-import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
-import { firstIssue } from "./internal/first-issue.ts";
+  type SwitchedRefusal,
+} from "./global-flags.ts";
 import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -22,17 +21,13 @@ const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_
 
 const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name].takesValue;
 
-const isConfirm = (field: InputField): boolean =>
-  field.owner === "framework" && field.key === CONFIRM;
-
 /** A boolean field is a switch, `--name` or `--no-name`; `--confirm` always takes the Target's value, whatever its type. */
-const isSwitch = (field: InputField): boolean => field.kind === "boolean" && !isConfirm(field);
+const isSwitch = (field: InputField): boolean =>
+  field.kind === "boolean" && field.restates === undefined;
 
-/** What the parser reads words against: a command's fields and the global flags it takes. */
-export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
+type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
 
-/** A group of commands takes no input, only the global flags. */
-export const GROUP_GRAMMAR: Grammar = {
+const GROUP_GRAMMAR: Grammar = {
   fields: [],
   positionals: [],
   globals: ["help", "schema", "json", "version"],
@@ -40,7 +35,7 @@ export const GROUP_GRAMMAR: Grammar = {
 };
 
 export interface Parsed {
-  /** The input fields' values. `--json` is read before parsing, by `switchedOn`. */
+  /** The input fields' values. */
   readonly values: Readonly<Record<string, unknown>>;
   /** The global switches the words turned on. */
   readonly switches: ReadonlySet<SwitchName>;
@@ -48,15 +43,12 @@ export interface Parsed {
   readonly options: Readonly<Partial<Record<OptionName, string>>>;
 }
 
-export interface Resolved {
+interface Walked {
   readonly path: readonly string[];
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
   readonly helpAlias: boolean;
-}
-
-interface Walked extends Resolved {
   /** The first name that matched no command, with the names that would have. */
   readonly unknown?: { readonly name: string; readonly available: readonly string[] };
 }
@@ -119,18 +111,17 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
 }
 
-/** The command the words name, or the group they stop at. */
-export function resolve(tree: CommandTree, argv: readonly string[], cliName: string): Resolved {
-  const { unknown, ...resolved } = walk(tree, argv);
-  if (unknown) {
-    const at = (name: string) => [...resolved.path, name].join(" ");
-    const guess = suggest(unknown.name, unknown.available);
-    throw frameworkError("UNKNOWN_COMMAND", `Unknown command "${cliName} ${at(unknown.name)}".`, {
-      hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
-      details: { available: unknown.available },
-    });
-  }
-  return resolved;
+function unknownCommand(
+  cliName: string,
+  path: readonly string[],
+  unknown: NonNullable<Walked["unknown"]>,
+): CliError {
+  const at = (name: string) => [...path, name].join(" ");
+  const guess = suggest(unknown.name, unknown.available);
+  return frameworkError("UNKNOWN_COMMAND", `Unknown command "${cliName} ${at(unknown.name)}".`, {
+    hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
+    details: { available: unknown.available },
+  });
 }
 
 type Token =
@@ -139,7 +130,7 @@ type Token =
   | { readonly type: "global"; readonly name: SwitchName; readonly on: boolean }
   | { readonly type: "option"; readonly name: OptionName; readonly raw: string }
   | { readonly type: "loose"; readonly raw: string }
-  | { readonly type: "refused"; readonly refusal: Refusal }
+  | { readonly type: "refused"; readonly refusal: GlobalRefusal }
   | { readonly type: "missingValue"; readonly name: string }
   | { readonly type: "short"; readonly raw: string }
   | { readonly type: "switchValue"; readonly flag: string; readonly raw: string }
@@ -149,7 +140,6 @@ type Token =
 // A negative number such as -3 stays a positional value.
 const SHORT_FLAG = /^-[A-Za-z]/;
 
-/** Classifies words without failing, so the parser and `switchedOn` read flags the same way. */
 function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
   const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const tokens: Token[] = [];
@@ -213,7 +203,9 @@ function longFlag(
   if (negated && isSwitch(negated)) {
     return switched({ type: "flag", field: negated, value: false }, negated.flag);
   }
-  const refusal = refused.find((each) => each.flag === globalName);
+  const refusal = refused.find(
+    (each): each is GlobalRefusal => each.kind === "global" && each.flag === globalName,
+  );
   if (refusal) return done({ type: "refused", refusal });
   if (!isGlobalName(globalName) || !globals.includes(globalName)) {
     return done({ type: "unknown", name });
@@ -260,14 +252,11 @@ function lookalikes(
   return close && (!synonym || valid.includes(synonym.flag)) ? [close] : [];
 }
 
-const PAGE_SIZE_FLAGS: readonly string[] = ["--per-page", "--page-size"];
-
-const asksForExport = (tokens: readonly Token[], { fields }: Grammar): boolean =>
-  fields.some((field) => field.key === EXPORT && field.owner === "framework") &&
+const turnedOn = (tokens: readonly Token[], key: string): boolean =>
   tokens
     .filter(
       (token): token is Extract<Token, { type: "flag" }> =>
-        token.type === "flag" && token.field.key === EXPORT,
+        token.type === "flag" && token.field.key === key,
     )
     .at(-1)?.value === true;
 
@@ -275,13 +264,17 @@ function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
   grammar: Grammar,
   label: string,
-  exporting: boolean,
+  tokens: readonly Token[],
 ): CliError {
   const valid = validFlags(grammar);
   const typed = token.type === "short" ? token.raw : `--${token.name}`;
-  if (exporting && PAGE_SIZE_FLAGS.includes(typed)) {
+  const refusal = grammar.refused.find(
+    (each): each is SwitchedRefusal =>
+      each.kind === "switched" && each.flags.includes(typed) && turnedOn(tokens, each.under),
+  );
+  if (refusal) {
     return frameworkError("UNKNOWN_FLAG", `Unknown flag ${typed} for "${label}".`, {
-      hint: `Under --${EXPORT}, --limit is the total number of items to write, and each page is the command's own size; drop ${typed}.`,
+      hint: refusal.hint(typed),
       details: { valid },
     });
   }
@@ -329,10 +322,13 @@ function unexpected(raw: string, positionals: readonly string[], label: string):
   });
 }
 
-/** What the parser read: the parsed words, or why it stopped with the global switches it had turned on by then. */
-export type Read =
+type Read =
   | { readonly ok: true; readonly parsed: Parsed }
-  | { readonly ok: false; readonly failure: unknown; readonly switches: ReadonlySet<SwitchName> };
+  | {
+      readonly ok: false;
+      readonly failure: unknown;
+      readonly switchesSoFar: ReadonlySet<SwitchName>;
+    };
 
 function withPositionals(
   { fields, positionals }: Grammar,
@@ -357,8 +353,7 @@ function withPositionals(
   return values;
 }
 
-/** The flags and positionals after the command path; `label` names the command in errors. */
-export function read(grammar: Grammar, rest: readonly string[], label: string): Read {
+function read(grammar: Grammar, tokens: readonly Token[], label: string): Read {
   const switches = new Set<SwitchName>();
   try {
     const values: Record<string, unknown> = {};
@@ -377,7 +372,6 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       once(flag, `Give ${flag} once.`);
     };
 
-    const tokens = tokenize(rest, grammar);
     for (const token of tokens) {
       switch (token.type) {
         case "loose":
@@ -425,31 +419,52 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           });
         case "short":
         case "unknown":
-          throw rejectFlag(token, grammar, label, asksForExport(tokens, grammar));
+          throw rejectFlag(token, grammar, label, tokens);
       }
     }
 
     const placed = withPositionals(grammar, loose, { values, given }, label);
     return { ok: true, parsed: { values: placed, switches, options } };
   } catch (failure) {
-    return { ok: false, failure, switches: new Set(switches) };
+    return { ok: false, failure, switchesSoFar: new Set(switches) };
   }
 }
 
-/** Whether the words turn on the global switch `name`, read without failing, so a call that fails to parse still tells. */
-export function switchedOn(
+const jsonOf = (tokens: readonly Token[]): boolean =>
+  tokens.reduce(
+    (on, token) => (token.type === "global" && token.name === "json" ? token.on : on),
+    false,
+  );
+
+/** One call's words, read once: the command or group they name as far as they resolve, what the parser read after it, and whether `--json` is on, read without failing so a call that fails to parse still tells. */
+export interface Words {
+  readonly path: readonly string[];
+  readonly command: Compiled | undefined;
+  readonly helpAlias: boolean;
+  readonly json: boolean;
+  readonly read: Read;
+}
+
+/** Reads `argv` against the tree, `compiledAt` giving the command at a path; `cliName` names the command in errors. */
+export function readWords(
   tree: CommandTree,
   argv: readonly string[],
-  grammarOf: (path: readonly string[]) => Grammar | undefined,
-  name: SwitchName,
-): boolean {
-  const { path, node, rest } = walk(tree, argv);
-  const grammar = (isCommand(node) ? grammarOf(path) : undefined) ?? GROUP_GRAMMAR;
-  let on = false;
-  for (const token of tokenize(rest, grammar)) {
-    if (token.type === "global" && token.name === name) on = token.on;
-  }
-  return on;
+  cliName: string,
+  compiledAt: (path: readonly string[]) => Compiled | undefined,
+): Words {
+  const { path, node, rest, helpAlias, unknown } = walk(tree, argv);
+  const command = isCommand(node) ? compiledAt(path) : undefined;
+  const grammar = command ?? GROUP_GRAMMAR;
+  const tokens = tokenize(rest, grammar);
+  return {
+    path,
+    command,
+    helpAlias,
+    json: jsonOf(tokens),
+    read: unknown
+      ? { ok: false, failure: unknownCommand(cliName, path, unknown), switchesSoFar: new Set() }
+      : read(grammar, tokens, [cliName, ...path].join(" ")),
+  };
 }
 
 function renderPositionals(
@@ -500,7 +515,7 @@ const render = (command: Compiled, input: Readonly<Record<string, unknown>>): st
   renderFields(
     command,
     input,
-    command.fields.filter((field) => !isConfirm(field)),
+    command.fields.filter((field) => field.restates === undefined),
   );
 
 /** Every field `input` holds, `--confirm` included: what a dry run hands back, and what the round trip checks. */
@@ -632,7 +647,7 @@ function roundTrip(
   if (unrenderable) return unrenderable;
   const uncarriable = shellIssue(command, input);
   if (uncarriable) return uncarriable;
-  const words = read(command, renderConfirmed(command, input), label);
+  const words = read(command, tokenize(renderConfirmed(command, input), command), label);
   if (!words.ok) {
     if (words.failure instanceof CliError) return words.failure.message;
     throw words.failure;
@@ -727,8 +742,7 @@ function handedInput(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const target = purpose.kind === "dryRun" ? command.confirm?.target : undefined;
-  return target ? { ...input, [CONFIRM]: input[target.key] } : input;
+  return purpose.kind === "dryRun" && command.confirm ? command.confirm.restate(input) : input;
 }
 
 /** The Command Line that calls `command` with `input`, checked to parse back to it, or the failure `purpose` makes of an input that does not. */

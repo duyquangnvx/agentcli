@@ -1,3 +1,4 @@
+import { CANCEL_GRACE_MS, SIGNAL_EXIT, type SignalName } from "./deadline.ts";
 import {
   BUG_HINT,
   CANCELLED,
@@ -11,18 +12,10 @@ import {
 } from "./errors.ts";
 import { openedPath } from "./files.ts";
 import { messageOf } from "./internal/message.ts";
+import type { AppliedPart, Continued, DryRun, Next, Outcome } from "./outcome.ts";
 import { kebab } from "./schema.ts";
 
 const MS_PER_SECOND = 1000;
-
-/** The signals that cancel a call. */
-export type SignalName = "SIGINT" | "SIGTERM";
-
-// A shell's exit code for a process ended by a signal: 128 plus the signal's number.
-export const SIGNAL_EXIT: Readonly<Record<SignalName, number>> = { SIGINT: 130, SIGTERM: 143 };
-
-/** How long a call may take to end on its own after a signal, before it exits with its signal's `SIGNAL_EXIT`. */
-export const CANCEL_GRACE_MS = 2000;
 
 /** What every call prints, stated once in root help. */
 export const OUTPUT_CONTRACT: string =
@@ -45,40 +38,11 @@ export const OUTPUT_CONTRACT: string =
     .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
     .join(", ")}.`;
 
-/** The rest of a result: the call that continues it, and for a List Command the cursor it takes. */
-export interface Next {
-  readonly command: string;
-  readonly cursor?: string;
-}
-
-/** What a dry run hands back: the call that makes the changes it printed. */
-export interface DryRun {
-  readonly command: string;
-}
-
-/** Why a result continues: a list with more items, a job still running, or a write still waiting. */
-interface Continued {
-  readonly by: "page" | "job" | "again";
-  readonly next: Next;
-}
-
 const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
   page: "more",
   job: "still running",
   again: "waiting",
 };
-
-/** How a call ended; only this module turns it into streams and an exit code. */
-export type Outcome =
-  | { readonly kind: "done"; readonly data: unknown; readonly continued?: Continued | undefined }
-  | { readonly kind: "dryRun"; readonly changes: unknown; readonly dryRun: DryRun }
-  | { readonly kind: "help"; readonly text: string }
-  | { readonly kind: "failed"; readonly failure: Failure }
-  | { readonly kind: "cancelled"; readonly signal: SignalName };
-
-export type AppliedPart =
-  | { readonly kind: "valid"; readonly value: unknown }
-  | { readonly kind: "invalid"; readonly why: string };
 
 const APPLIED_HINT =
   "applied lists what the call had changed before it stopped; to finish, re-run with only the rest.";
@@ -118,7 +82,10 @@ export interface Printed {
   readonly next?: Next;
   readonly dryRun?: DryRun;
   readonly failed?: Pick<Failure, "code" | "message">;
+  readonly cancelledQuietly: boolean;
 }
+
+type Lines = Omit<Printed, "cancelledQuietly">;
 
 function printableFile(file: File): unknown {
   const path = openedPath(file);
@@ -179,7 +146,7 @@ function hinted(failure: Failure, mode: Mode): Failure {
   return mode.applied?.kind === "valid" ? withHint(usage, APPLIED_HINT) : usage;
 }
 
-function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): Printed {
+function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): Lines {
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
   const failed = { code: failure.code, message: failure.message };
@@ -212,7 +179,7 @@ export function serialized(data: unknown, label: string, indent?: number): strin
   }
 }
 
-function printData(data: unknown, mode: Mode): Printed {
+function printData(data: unknown, mode: Mode): Lines {
   try {
     if (mode.json) {
       const line = serialized(data, mode.label);
@@ -231,7 +198,7 @@ function printData(data: unknown, mode: Mode): Printed {
 }
 
 /** The data, with the Framework Line `next` on stderr when the result continues. */
-function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Printed {
+function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Lines {
   const printed = printData(data, mode);
   if (!continued || printed.exitCode !== ExitCode.ok) return printed;
   const { next } = continued;
@@ -241,7 +208,7 @@ function printDone(data: unknown, continued: Continued | undefined, mode: Mode):
 }
 
 /** The changes, with the Framework Line `dryRun` naming the call that makes them. */
-function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
+function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Lines {
   const printed = printData(changes, { ...mode, render: undefined });
   if (printed.exitCode !== ExitCode.ok) return printed;
   return mode.json
@@ -257,7 +224,7 @@ function cancelledAfter(mode: Mode): string | undefined {
 }
 
 /** No Framework Line, unless the call started a job or reported its Applied Part: then an Error Line names the way back to it or carries it. */
-function printCancelled(signal: SignalName, mode: Mode): Printed {
+function printCancelled(signal: SignalName, mode: Mode): Lines {
   const exitCode = SIGNAL_EXIT[signal];
   const after = cancelledAfter(mode);
   if (!after) {
@@ -275,7 +242,15 @@ function printCancelled(signal: SignalName, mode: Mode): Printed {
   return { ...printFailure(failure, mode), exitCode };
 }
 
+/** The streams an outcome prints, the code and message of its failure, and whether a cancelled call ends with no Framework Line. */
 export function print(outcome: Outcome, mode: Mode): Printed {
+  return {
+    ...linesOf(outcome, mode),
+    cancelledQuietly: outcome.kind === "cancelled" && cancelledAfter(mode) === undefined,
+  };
+}
+
+function linesOf(outcome: Outcome, mode: Mode): Lines {
   switch (outcome.kind) {
     case "done":
       return printDone(outcome.data, outcome.continued, mode);

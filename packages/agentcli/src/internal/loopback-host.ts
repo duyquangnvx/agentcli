@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 import { z } from "zod";
 
+import { ListenerFailed, type ListenerFailure } from "./listener-failure.ts";
 import { ServerUrl } from "./server-url.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./surroundings.ts";
 
@@ -12,23 +13,11 @@ const LISTENER_START_MS = 20_000;
 /** What the listener reports: where to sign in, or the error that kept it from building that URL, such as an issuer whose metadata could not be read. */
 export type Listening =
   | { readonly kind: "listening"; readonly authorizationUrl: string }
-  | {
-      readonly kind: "failed";
-      readonly code: string;
-      readonly message: string;
-      readonly hint?: string | undefined;
-      readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
-    };
+  | ListenerFailure;
 
-const ListeningMessage: z.ZodType<Listening> = z.discriminatedUnion("kind", [
+const ListeningMessage: z.ZodType<Listening> = z.union([
   z.object({ kind: z.literal("listening"), authorizationUrl: ServerUrl }),
-  z.object({
-    kind: z.literal("failed"),
-    code: z.string(),
-    message: z.string(),
-    hint: z.string().optional(),
-    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-  }),
+  ListenerFailed,
 ]);
 
 /** The processes a Loopback Grant's `login` runs: `launch` runs the call again as the listener, which tells it where to sign in, or why it cannot, with `report`, and `openBrowser` hands a URL to the OS's browser. */

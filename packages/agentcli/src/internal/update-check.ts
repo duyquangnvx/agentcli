@@ -1,10 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import { z } from "zod";
 
+import { replaceWith } from "./atomic-file.ts";
 import { jsonOrUndefined } from "./json.ts";
-import { SEMVER } from "./version.ts";
+import { compareVersions, parseVersion, SEMVER, type Version } from "./version.ts";
 import { xdgDir } from "./xdg.ts";
 
 export const UPDATE_CHECK: unique symbol = Symbol("agentcli.updateCheck");
@@ -35,33 +37,49 @@ export const UpdateCheckFound: z.ZodType<UpdateCheckFound> = z.object({
   global: z.boolean().describe("Whether the running CLI is npm's global install"),
 });
 
-export interface UpdateCheckEntry {
+interface Entry {
   readonly checkedAt: string;
   readonly latest: string | null;
   readonly global: boolean | null;
   readonly error: string | null;
 }
 
-const Entry: z.ZodType<UpdateCheckEntry> = z.object({
+const Entry: z.ZodType<Entry> = z.object({
   checkedAt: z.iso.datetime(),
   latest: z.string().regex(SEMVER).nullable(),
   global: z.boolean().nullable(),
   error: z.string().nullable(),
 });
 
+/** What `--version` says of the latest version: both null when there is no answer. */
+export type LatestKnown =
+  | { readonly latest: string; readonly upToDate: boolean }
+  | { readonly latest: null; readonly upToDate: null };
+
+export const NO_LATEST: LatestKnown = { latest: null, upToDate: null };
+
+export const isUpToDate = (running: Version, latest: string): boolean =>
+  compareVersions(running, parseVersion(latest)) >= 0;
+
+interface CachedLatest {
+  readonly known: LatestKnown;
+  readonly due: boolean;
+}
+
+/**
+ * The Update Check's cache, one file under the CLI's XDG cache folder. `read` takes a missing, unreadable or malformed
+ * file for none, and is `due` when it is that or a day old; a record replaces the file atomically, or rejects.
+ */
+export interface UpdateCache {
+  readonly path: string;
+  read(running: string, now: number): CachedLatest;
+  recordFound(found: UpdateCheckFound, now: number): Promise<void>;
+  recordFailed(why: string, now: number): Promise<void>;
+}
+
 type Env = Readonly<Record<string, string | undefined>>;
 
-export const updateCachePath = (
-  name: string,
-  env: Env,
-  home: string | undefined,
-): string | undefined => {
-  const dir = xdgDir("cache", name, env, home);
-  return dir === undefined ? undefined : join(dir, CACHE_FILE);
-};
-
-/** The cache at `path`; `undefined` when it is missing, unreadable or not an entry. */
-export function readUpdateCache(path: string): UpdateCheckEntry | undefined {
+function readEntry(path: string): Entry | undefined {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -73,34 +91,45 @@ export function readUpdateCache(path: string): UpdateCheckEntry | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Writes beside the cache and renames into place, so a reader never sees half a file. */
-export function writeUpdateCache(path: string, entry: UpdateCheckEntry): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const partial = `${path}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify(entry, null, 2)}\n`);
-  renameSync(partial, path);
+async function writeEntry(path: string, entry: Entry): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await replaceWith(dirname(path), basename(path), `${JSON.stringify(entry, null, 2)}\n`);
 }
 
-export const foundEntry = (now: number, found: UpdateCheckFound): UpdateCheckEntry => ({
-  checkedAt: new Date(now).toISOString(),
-  ...found,
-  error: null,
-});
-
-/** A failed check's entry, which keeps the latest the previous one knew. */
-export const failedEntry = (
-  now: number,
-  previous: UpdateCheckEntry | undefined,
-  error: string,
-): UpdateCheckEntry => ({
-  checkedAt: new Date(now).toISOString(),
-  latest: previous?.latest ?? null,
-  global: previous?.global ?? null,
-  error,
-});
-
-/** Older than a day, or dated ahead of `now` by a clock set back since. */
-export const isStale = (entry: UpdateCheckEntry, now: number): boolean => {
+const isStale = (entry: Entry, now: number): boolean => {
   const age = now - Date.parse(entry.checkedAt);
   return age < 0 || age > UPDATE_CHECK_STALE_MS;
 };
+
+const latestOf = (entry: Entry | undefined, running: string): LatestKnown => {
+  if (entry?.global !== true || entry.latest === null || !SEMVER.test(running)) return NO_LATEST;
+  return { latest: entry.latest, upToDate: isUpToDate(parseVersion(running), entry.latest) };
+};
+
+export function updateCacheOf(
+  name: string,
+  env: Env,
+  home: string | undefined,
+): UpdateCache | undefined {
+  const dir = xdgDir("cache", name, env, home);
+  if (dir === undefined) return undefined;
+  const path = join(dir, CACHE_FILE);
+  return {
+    path,
+    read: (running, now) => {
+      const entry = readEntry(path);
+      return { known: latestOf(entry, running), due: entry === undefined || isStale(entry, now) };
+    },
+    recordFound: (found, now) =>
+      writeEntry(path, { checkedAt: new Date(now).toISOString(), ...found, error: null }),
+    recordFailed: async (why, now) => {
+      const previous = readEntry(path);
+      await writeEntry(path, {
+        checkedAt: new Date(now).toISOString(),
+        latest: previous?.latest ?? null,
+        global: previous?.global ?? null,
+        error: why,
+      });
+    },
+  };
+}

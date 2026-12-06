@@ -1,50 +1,27 @@
+import { createConnection, Socket } from "node:net";
 import { text } from "node:stream/consumers";
 import { isatty } from "node:tty";
 
-import { hasHelpAlias, switchedOn } from "./command-line.ts";
+import { callerOf, type Ended, type Host } from "./call.ts";
+import { type Clock, monotonicClock, systemClock } from "./clock.ts";
 import type { CommandTree } from "./command.ts";
-import { type Compiled, compileTree, type SwitchName } from "./compile.ts";
-import { configDir, type EnvSource } from "./config-dir.ts";
-import { signalOf, watchDeadline } from "./deadline.ts";
-import { envFilePath, envSource } from "./env.ts";
-import { createFetch } from "./fetch.ts";
-import {
-  type CliDescription,
-  commandHelp,
-  describeCommand,
-  describeGroup,
-  type GroupMeta,
-  groupHelp,
-  usageHint,
-} from "./help.ts";
+import { compileTree } from "./compile.ts";
+import type { EnvSource } from "./config-dir.ts";
+import { SIGNAL_EXIT, type SignalName, signalOf } from "./deadline.ts";
+import { envFilePath } from "./env.ts";
+import { type CliError, frameworkError } from "./errors.ts";
+import type { CliDescription } from "./help.ts";
 import type { ReadStdin } from "./input.ts";
+import { errnoOf } from "./internal/guards.ts";
 import { homeFolder, withUserHome } from "./internal/home.ts";
-import { READY_SOCKET_VARIABLE } from "./internal/ready.ts";
+import { READY_BYTE, READY_SOCKET_VARIABLE, readySocketOf } from "./internal/ready.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
-import { type CallHost, call, type Catalog, labelOf, type Reply } from "./invoke.ts";
-import { type Clock, monotonicClock, systemClock } from "./job.ts";
-import {
-  type DryRun,
-  type ErrorBody,
-  type Next,
-  print,
-  SIGNAL_EXIT,
-  type SignalName,
-} from "./output.ts";
+import type { DryRun, Next } from "./outcome.ts";
+import type { ErrorBody } from "./output.ts";
 import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
-import { signalReady } from "./ready.ts";
 import type { Replacement } from "./resource.ts";
-import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
-import { guardOutput } from "./stdio.ts";
-import {
-  isUpdateCheckCall,
-  type LatestKnown,
-  latestForVersion,
-  runUpdateCheck,
-  type UpdateCheckSite,
-  updateCheckIn,
-} from "./update-check.ts";
+import type { OnRunEnd } from "./run-end.ts";
 import { commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read with its docs folder from the nearest `package.json` above `packageFrom`, usually `import.meta.url`. */
@@ -104,34 +81,6 @@ export interface Cli {
   readonly info: CliInfo;
 }
 
-interface Io {
-  out(text: string): void;
-  err(text: string): void;
-  /** Settles once what `err` wrote has left, so the data never overtakes it under `2>&1`. */
-  flushed(): Promise<void>;
-}
-
-interface Host extends Pick<
-  CallHost,
-  | "readStdin"
-  | "env"
-  | "envFile"
-  | "signal"
-  | "replaced"
-  | "clock"
-  | "waitClock"
-  | "failedBeforeCall"
-  | "cwd"
-> {
-  readonly isTTY: boolean;
-  readonly relaunch: Relaunch | undefined;
-  readonly home: string | undefined;
-  readonly sendWith: (log: (message: string) => void) => typeof fetch;
-}
-
-type Ended = Omit<RunResult, "stdout" | "stderr">;
-
-/** A CLI given a `version` has no package to read. */
 function knownPackage(config: CliConfig): CliPackage {
   if (config.packageFrom === undefined) {
     const info = {
@@ -154,30 +103,10 @@ const issueSection = (title: string, issues: readonly string[]): string[] =>
 const stdinOf = (stdin: string | undefined): ReadStdin =>
   stdin === undefined ? undefined : async () => stdin;
 
-const versionReply = (
-  { name, version, docs, changelog }: CliInfo,
-  known: LatestKnown,
-  site: UpdateCheckSite | undefined,
-): Reply => ({
-  outcome: { kind: "done", data: { version, docs, changelog, ...known } },
-  render: () =>
-    [
-      version,
-      ...(docs === null ? [] : [`docs ${docs}`]),
-      ...(changelog === null ? [] : [`changelog ${changelog}`]),
-      ...(known.upToDate === false && site
-        ? [`latest ${known.latest} — run \`${[name, ...site.path].join(" ")}\``]
-        : []),
-    ].join("\n"),
-});
-
-const UPDATE_CHECK_PATH = "check";
-
 export function createCli(config: CliConfig): Cli {
   const known = knownPackage(config);
   const tree = compileTree(config.commands);
-  const { commands } = tree;
-  const issues = [...tree.issues, ...commandIssues(commands)];
+  const issues = [...tree.issues, ...commandIssues(config.commands, tree)];
   if (issues.length > 0 || known.kind === "invalid") {
     throw new Error(
       [
@@ -187,225 +116,41 @@ export function createCli(config: CliConfig): Cli {
     );
   }
   const cli = known.info;
-  const { description } = config;
-  /** What a group's help and `--schema` say besides its commands: the docs folder only at the root. */
-  const groupMeta = (path: readonly string[]): GroupMeta => ({
-    ...cli,
-    description,
-    docs: path.length ? null : known.docs,
-  });
-  const byPath = new Map(commands.map((command) => [command.path.join(" "), command]));
-  const compiledAt = (path: readonly string[]): Compiled | undefined => byPath.get(path.join(" "));
-  const helpAlias = hasHelpAlias(config.commands);
-  const site = updateCheckIn(config.commands);
-  const under = (path: readonly string[]): Compiled[] =>
-    commands.filter((command) => path.every((name, i) => command.path[i] === name));
-
-  /** A group path is answered without a call: its help, its `--schema`, or `--version`. */
-  const groupReplyFor =
-    (host: Host) =>
-    (
-      path: readonly string[],
-      switches: ReadonlySet<SwitchName>,
-      envFile: string | undefined,
-    ): Reply => {
-      if (switches.has("version")) {
-        const known = latestForVersion(cli, site, {
-          env: host.env,
-          home: host.home,
-          now: () => host.clock.now(),
-          relaunch: host.relaunch,
-        });
-        return versionReply(cli, known, site);
-      }
-      if (switches.has("schema")) {
-        return {
-          outcome: { kind: "done", data: describeGroup(groupMeta(path), under(path)) },
-        };
-      }
-      return {
-        outcome: {
-          kind: "help",
-          text: groupHelp({ ...groupMeta(path), helpAlias, envFile }, path, under(path)),
-        },
-      };
-    };
-
-  /** `--schema` and `--help` on a command, answered from the Compiled command without a call. */
-  function commandReply(
-    command: Compiled,
-    switches: ReadonlySet<SwitchName>,
-    envFile: string | undefined,
-  ): Reply | undefined {
-    if (switches.has("schema")) {
-      return { outcome: { kind: "done", data: describeCommand(cli, command) } };
-    }
-    if (switches.has("help")) {
-      return { outcome: { kind: "help", text: commandHelp({ ...cli, envFile }, command) } };
-    }
-    return undefined;
-  }
-
-  const catalogFor = (host: Host): Catalog => ({
+  const caller = callerOf({
     cli,
+    description: config.description,
+    docs: known.docs,
     commands: config.commands,
-    compiledAt,
-    compiledOf: (definition) => tree.of(definition),
-    groupReply: groupReplyFor(host),
-    commandReply,
+    tree,
+    onRunEnd: config.onRunEnd,
   });
-
-  async function checkForUpdate(checkSite: UpdateCheckSite, host: Host): Promise<void> {
-    const checkTree = { [UPDATE_CHECK_PATH]: checkSite.check };
-    const compiled = compileTree(checkTree);
-    const checkCatalog: Catalog = {
-      cli,
-      commands: checkTree,
-      compiledAt: (path) =>
-        path.length === 1 && path[0] === UPDATE_CHECK_PATH
-          ? compiled.of(checkSite.check)
-          : undefined,
-      compiledOf: (definition) => compiled.of(definition),
-      groupReply: () => ({ outcome: { kind: "help", text: "" } }),
-      commandReply: () => undefined,
-    };
-    const ignore = () => undefined;
-    await runUpdateCheck(cli, checkSite, {
-      env: host.env,
-      home: host.home,
-      signal: host.signal,
-      clock: host.clock,
-      waitClock: host.waitClock,
-      run: async (signal) => {
-        const argv = [UPDATE_CHECK_PATH];
-        const { outcome } = await call(argv, checkCatalog, {
-          ...host,
-          signal,
-          surroundings: {
-            argv,
-            env: host.env,
-            isTTY: false,
-            relaunch: undefined,
-            fallbackHome: host.home,
-          },
-          log: ignore,
-          fetch: host.sendWith(ignore),
-          deadline: watchDeadline(signal, host.waitClock),
-        });
-        return outcome;
-      },
-    });
-  }
-
-  async function execute(argv: readonly string[], io: Io, host: Host): Promise<Ended> {
-    if (site && cli.packageDir !== null && isUpdateCheckCall(argv, host.env)) {
-      await checkForUpdate(site, host);
-      return { exitCode: 0 };
-    }
-    const catalog = catalogFor(host);
-    const { onRunEnd } = config;
-    const timed = onRunEnd && { startedAt: host.clock.now(), startedWait: host.waitClock.now() };
-    const json = !host.isTTY || switchedOn(config.commands, argv, compiledAt, "json");
-    let ended = false;
-    // A task the command left running may still log; the framework's own line must stay last on stderr.
-    const log = (message: string) => {
-      if (!ended) io.err(message);
-    };
-    const deadline = watchDeadline(host.signal, host.waitClock);
-    const { outcome, path, command, render, wayBack, applied, dryRun } = await call(argv, catalog, {
-      ...host,
-      surroundings: {
-        argv,
-        env: host.env,
-        isTTY: host.isTTY,
-        relaunch: host.relaunch,
-        fallbackHome: host.home,
-      },
-      log,
-      fetch: host.sendWith(log),
-      deadline,
-    });
-    ended = true;
-    const { stdout, stderr, failed, ...rest } = print(outcome, {
-      json,
-      render,
-      errors: command?.errors ?? {},
-      label: labelOf(cli, command?.path ?? []),
-      usage: usageHint(cli, path, command),
-      started: wayBack,
-      applied,
-    });
-    if (onRunEnd && timed) {
-      const runOutcome: RunEndOutcome = failed
-        ? { kind: "error", ...failed, exitCode: rest.exitCode }
-        : { kind: "ok" };
-      const grace = await deadline.runEnd({
-        cancelled: outcome.kind === "cancelled",
-        endsWithErrorLine: wayBack !== undefined || applied?.kind === "valid",
-      });
-      await reportRunEnd(
-        onRunEnd,
-        {
-          command: command?.path ?? null,
-          outcome: runOutcome,
-          cliVersion: cli.version,
-          startedAt: timed.startedAt,
-          dryRun,
-        },
-        {
-          startedWait: timed.startedWait,
-          clock: host.clock,
-          configDir: async () => {
-            const source = await envSource(host.env, host.envFile, host.cwd);
-            return () => configDir(cli, source);
-          },
-          log: io.err,
-          fetchUnder: (signal, hookLog) => createFetch(host.sendWith(hookLog), signal, cli),
-          measure: host.waitClock,
-          grace,
-        },
-      );
-    }
-    stderr.forEach(io.err);
-    if (stdout.length) await io.flushed();
-    stdout.forEach(io.out);
-    return rest;
-  }
 
   return {
     info: cli,
-    schema: () => describeGroup(groupMeta([]), commands),
+    schema: caller.schema,
 
     async run(argv, options = {}) {
-      const out: string[] = [];
       const err: string[] = [];
       const env = options.env ?? {};
       const cwd = options.cwd ?? process.cwd();
-      const ended = await execute(
-        argv,
-        {
-          out: (text) => out.push(text),
-          err: (text) => err.push(text),
-          flushed: async () => undefined,
-        },
-        {
-          isTTY: options.isTTY ?? false,
-          relaunch: undefined,
-          home: homeFolder(env, cwd),
-          readStdin: stdinOf(options.stdin),
-          env,
-          envFile: options.envFile,
-          sendWith: () => options.fetch ?? fetch,
-          signal: options.signal ?? new AbortController().signal,
-          replaced: new Map(
-            (options.resources ?? []).map(({ resource, value }) => [resource, value]),
-          ),
-          clock: options.clock ?? systemClock,
-          waitClock: options.clock ?? monotonicClock,
-          cwd,
-        },
-      );
-      return { ...ended, stdout: out.join("\n"), stderr: err.join("\n") };
+      const { stdout, stderr, ...ended } = await caller.call(argv, {
+        isTTY: options.isTTY ?? false,
+        relaunch: undefined,
+        home: homeFolder(env, cwd),
+        readStdin: stdinOf(options.stdin),
+        env,
+        envFile: options.envFile,
+        sendWith: () => options.fetch ?? fetch,
+        signal: options.signal ?? new AbortController().signal,
+        replaced: new Map(
+          (options.resources ?? []).map(({ resource, value }) => [resource, value]),
+        ),
+        clock: options.clock ?? systemClock,
+        waitClock: options.clock ?? monotonicClock,
+        cwd,
+        log: (line) => err.push(line),
+      });
+      return { ...ended, stdout: stdout.join("\n"), stderr: [...err, ...stderr].join("\n") };
     },
 
     async main(argv = process.argv.slice(2)) {
@@ -431,31 +176,29 @@ export function createCli(config: CliConfig): Cli {
           process.exit(SIGNAL_EXIT[signalOf(cancel.signal)]);
         }
       };
+      const write = (stream: NodeJS.WriteStream) => (line: string) => stream.write(`${line}\n`);
       const env = withUserHome(process.env, process.cwd());
       try {
-        const { exitCode } = await execute(
-          argv,
-          {
-            out: (text) => process.stdout.write(`${text}\n`),
-            err: (text) => process.stderr.write(`${text}\n`),
-            flushed: () => settled(process.stderr),
-          },
-          {
-            isTTY: isatty(process.stdout.fd),
-            relaunch: relaunchOf(process.argv[1]),
-            home: env.HOME,
-            readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
-            env,
-            envFile: envFilePath(config, env),
-            sendWith: (log) => fetchThroughEnvProxy(process.env, log),
-            signal: cancel.signal,
-            replaced: new Map(),
-            clock: systemClock,
-            waitClock: monotonicClock,
-            cwd: process.cwd(),
-            ...(notReady && { failedBeforeCall: notReady }),
-          },
-        );
+        const host: Host = {
+          isTTY: isatty(process.stdout.fd),
+          relaunch: relaunchOf(process.argv[1]),
+          home: env.HOME,
+          readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),
+          env,
+          envFile: envFilePath(config, env),
+          sendWith: (log) => fetchThroughEnvProxy(process.env, log),
+          signal: cancel.signal,
+          replaced: new Map(),
+          clock: systemClock,
+          waitClock: monotonicClock,
+          cwd: process.cwd(),
+          log: write(process.stderr),
+          ...(notReady && { failedBeforeCall: notReady }),
+        };
+        const { stdout, stderr, exitCode }: Ended = await caller.call(argv, host);
+        stderr.forEach(write(process.stderr));
+        if (stdout.length) await settled(process.stderr);
+        stdout.forEach(write(process.stdout));
         process.exitCode = exitCode;
         await Promise.all([settled(process.stdout), settled(process.stderr)]);
         // What the call left running, a cancelled command or a dispose past its grace, must not keep the process alive.
@@ -473,10 +216,8 @@ const relaunchOf = (entry: string | undefined): Relaunch | undefined =>
     ? undefined
     : { command: process.execPath, args: [...process.execArgv, entry] };
 
-/** How long output waits for a reader to take what was written before it, so one that never reads cannot hold the call. */
 const FLUSH_GRACE_MS = 500;
 
-/** Settles once everything written to `stream` so far has left or could not, once `FLUSH_GRACE_MS` passes, or once the signal fires meanwhile. */
 function flushedWithin(
   stream: NodeJS.WriteStream,
   signal: AbortSignal,
@@ -491,5 +232,87 @@ function flushedWithin(
   }).finally(() => {
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);
+  });
+}
+
+const IS_WINDOWS = process.platform === "win32";
+const SYNC_WRITES = ["_write", "_writev"] as const;
+const CLOSED_BY_READER: ReadonlySet<string> = new Set(IS_WINDOWS ? ["EPIPE", "EAGAIN"] : ["EPIPE"]);
+
+interface BlockingHandle {
+  setBlocking(blocking: boolean): number;
+}
+
+const isBlockingHandle = (handle: unknown): handle is BlockingHandle =>
+  typeof handle === "object" &&
+  handle !== null &&
+  "setBlocking" in handle &&
+  typeof handle.setBlocking === "function";
+
+const guarded = new WeakSet<NodeJS.WriteStream>();
+
+function guardOutput(stream: NodeJS.WriteStream): void {
+  if (guarded.has(stream)) return;
+  guarded.add(stream);
+  if (IS_WINDOWS) writeAsynchronously(stream);
+  stream.on("error", (error) => {
+    if (!CLOSED_BY_READER.has(errnoOf(error) ?? "")) throw error;
+  });
+}
+
+// Node writes to a stdout or stderr pipe synchronously on Windows (https://nodejs.org/api/process.html#a-note-on-process-io), so a full pipe blocks the flush grace; this restores the asynchronous writes of every other platform, see ADR 0020.
+function writeAsynchronously(stream: NodeJS.WriteStream): void {
+  if (!(stream instanceof Socket)) return;
+  const handle: unknown = Reflect.get(stream, "_handle");
+  const madeSync = SYNC_WRITES.every(
+    (key) => Object.hasOwn(stream, key) && typeof Reflect.get(Socket.prototype, key) === "function",
+  );
+  if (!madeSync || !isBlockingHandle(handle) || handle.setBlocking(false) !== 0) return;
+  for (const key of SYNC_WRITES) Reflect.deleteProperty(stream, key);
+}
+
+const READY_HINT = `Set ${READY_SOCKET_VARIABLE} to the absolute path of a Unix socket that is listening, or unset it.`;
+
+async function signalReady(value: string, signal: AbortSignal): Promise<CliError | undefined> {
+  const path = readySocketOf(value);
+  if (path === undefined) {
+    return frameworkError(
+      "ENV_INVALID",
+      `${READY_SOCKET_VARIABLE} is ${JSON.stringify(value)}, not an absolute path to a socket.`,
+      { hint: READY_HINT },
+    );
+  }
+  const failure = await sentReady(path, signal);
+  return (
+    failure &&
+    frameworkError(
+      "ENV_INVALID",
+      `${READY_SOCKET_VARIABLE} names ${path}, which could not be reached: ${failure.message}`,
+      { hint: READY_HINT, cause: failure },
+    )
+  );
+}
+
+function sentReady(path: string, signal: AbortSignal): Promise<Error | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise<Error | undefined>((resolve, reject) => {
+    let socket: Socket;
+    const done = (failure: Error | undefined) => {
+      signal.removeEventListener("abort", onAbort);
+      socket.destroy();
+      resolve(failure);
+    };
+    const onAbort = () => done(undefined);
+    try {
+      socket = createConnection({ path }, () => {
+        socket.write(Buffer.of(READY_BYTE), (error) => done(error ?? undefined));
+      });
+    } catch (error) {
+      if (error instanceof Error) resolve(error);
+      else reject(error);
+      return;
+    }
+    socket.once("error", done);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }

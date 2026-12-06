@@ -270,6 +270,21 @@ test.each([
   },
 );
 
+test("--per-page without a typed --export, as with --export=false or --export in --input, gets the plain hint toward --limit", async () => {
+  for (const argv of [
+    ["items", "--export=false", "--per-page", "5"],
+    ["items", "--input", "-", "--per-page", "5"],
+  ]) {
+    const r = await itemsCli(5).run(argv, { stdin: '{"export":true}' });
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "UNKNOWN_FLAG",
+      message: 'Unknown flag --per-page for "x items".',
+      hint: "Did you mean --limit?",
+    });
+  }
+});
+
 test("--max, --count and -n under --export still lead to --limit", async () => {
   for (const flag of ["--max", "--count", "-n"]) {
     const r = await itemsCli(5).run(["items", "--export", flag, "5"]);
@@ -321,6 +336,7 @@ test.each([
   expect(r.exitCode).toBe(2);
   expect(r.error).toMatchObject({
     code: "INVALID_INPUT",
+    message: '"x items" got --output-dir without --export.',
     hint: "--output-dir names where --export writes; add --export",
     details: { flag: "--output-dir" },
   });

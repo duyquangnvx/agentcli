@@ -1,6 +1,6 @@
+import type { Clock } from "./clock.ts";
 import { type Grace, LATE } from "./deadline.ts";
 import type { CtxFetch } from "./fetch.ts";
-import type { Clock } from "./job.ts";
 
 /** How a run ended, as its exit code and Error Line tell it. */
 export type RunEndOutcome =
