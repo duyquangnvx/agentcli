@@ -1,3 +1,5 @@
+import type { UpdateCache } from "./update-check.ts";
+
 export const SURROUNDINGS: unique symbol = Symbol("agentcli.surroundings");
 
 export interface Relaunch {
@@ -11,4 +13,5 @@ export interface CallSurroundings {
   readonly isTTY: boolean;
   readonly relaunch: Relaunch | undefined;
   readonly fallbackHome: string | undefined;
+  readonly updateCache: UpdateCache | undefined;
 }

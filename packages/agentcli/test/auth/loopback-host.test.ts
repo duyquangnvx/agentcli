@@ -18,6 +18,7 @@ test("launch runs the entry again with the call's words and environment, not the
     isTTY: false,
     relaunch: { command: process.execPath, args: [entry] },
     fallbackHome: undefined,
+    updateCache: undefined,
   });
 
   const listening = await host.launch("flow-1");
@@ -37,6 +38,7 @@ test("launch fails, naming main(), when the call has no entry to run again", asy
     isTTY: false,
     relaunch: undefined,
     fallbackHome: undefined,
+    updateCache: undefined,
   });
   await expect(host.launch("flow-1")).rejects.toThrow(/main\(\)/);
 });

@@ -13,14 +13,12 @@ import {
 import { messageOf } from "../internal/message.ts";
 import { SURROUNDINGS } from "../internal/surroundings.ts";
 import {
-  foundEntry,
+  isUpToDate,
   UPDATE_CHECK,
   UpdateCheckFound,
   type UpdateCheckMarked,
-  updateCachePath,
-  writeUpdateCache,
 } from "../internal/update-check.ts";
-import { compareVersions, parseVersion } from "../internal/version.ts";
+import { parseVersion } from "../internal/version.ts";
 import { declaredSkillIssues } from "./declared.ts";
 import {
   deniedSync,
@@ -224,13 +222,12 @@ const updateCheckCommand = defineCommand({
 const updateCache = defineResource({
   create: (ctx) => ({
     recordLatest: async (latest: string): Promise<void> => {
-      const { env, fallbackHome } = ctx[SURROUNDINGS];
-      const path = updateCachePath(ctx.cli.name, env, fallbackHome);
-      if (path === undefined) return;
+      const cache = ctx[SURROUNDINGS].updateCache;
+      if (cache === undefined) return;
       try {
-        await writeUpdateCache(path, foundEntry(ctx.clock.now(), { latest, global: true }));
+        await cache.recordFound({ latest, global: true }, ctx.clock.now());
       } catch (error) {
-        ctx.log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
+        ctx.log(`Could not record the latest version in ${cache.path}: ${messageOf(error)}`);
       }
     },
   }),
@@ -255,7 +252,7 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
         throw notGlobalInstall(pkg.name, packageDir, setupLineFor(pkg));
       }
       const latest = await calls.latestVersion();
-      const upToDate = compareVersions(running, parseVersion(latest)) >= 0;
+      const upToDate = isUpToDate(running, latest);
       const target = {
         package: pkg.name,
         from: pkg.version,
