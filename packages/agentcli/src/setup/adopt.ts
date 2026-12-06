@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { Document, Scalar } from "yaml";
 
 import { deniedAsWriteDenied } from "./errors.ts";
-import { type Claim, hashOf, linksTo, type SkillPlace } from "./skills.ts";
+import type { SkillPlace } from "./skill-places.ts";
+import { type Claim, hashOf, linksTo } from "./skill-standing.ts";
 import { isRegularFile, presentAt } from "./what-is-at.ts";
 
 const SKILL_FILE = "SKILL.md";

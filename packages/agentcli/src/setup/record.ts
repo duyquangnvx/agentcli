@@ -7,8 +7,7 @@ import { replaceWith } from "../internal/atomic-file.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { isSkillName } from "./declared.ts";
 import { deniedAsWriteDenied, recordInvalid } from "./errors.ts";
-import { isWithin } from "./paths.ts";
-import { followedAt } from "./what-is-at.ts";
+import { followedAt, isWithin } from "./what-is-at.ts";
 
 export interface RecordedLink {
   readonly path: string;

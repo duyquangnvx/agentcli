@@ -1,11 +1,11 @@
 import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
-import { dirname, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 import { errnoOf } from "../internal/guards.ts";
 
 export type BlockedWhy = "file above" | "dangling link" | "loop" | "name too long";
 
-export interface Blocked {
+interface Blocked {
   readonly kind: "blocked";
   readonly path: string;
   readonly why: BlockedWhy;
@@ -15,7 +15,7 @@ type Absent = { readonly kind: "missing" } | Blocked;
 
 type Found = { readonly kind: "folder" } | { readonly kind: "file"; readonly regular: boolean };
 
-export type Followed = Absent | Found;
+type Followed = Absent | Found;
 
 export type Present = Found | { readonly kind: "link"; readonly target: () => Followed };
 
@@ -99,7 +99,7 @@ export function whatIsAt(path: string): WhatIsAt {
   return { kind: "link", target: () => targetOf(path) };
 }
 
-export const nameTooLong = (path: string): Error =>
+const nameTooLong = (path: string): Error =>
   new Error(`${path} has a path component longer than the file system allows.`);
 
 export function presentAt(path: string): Present | null {
@@ -128,3 +128,49 @@ export const jsRealpathOf = (path: string): string | null => {
   if (resolved.code === "ENAMETOOLONG") throw nameTooLong(path);
   return null;
 };
+
+export const isWithin = (path: string, folder: string): boolean => {
+  const rest = relative(folder, path);
+  return rest === "" || (!isAbsolute(rest) && rest.split(sep)[0] !== "..");
+};
+
+export function realpathLoose(path: string): string {
+  const real = realpathOf(path);
+  if (real !== null) return real;
+  const parent = dirname(path);
+  if (parent === path) throw new Error(`The root ${path} does not resolve.`);
+  return join(realpathLoose(parent), basename(path));
+}
+
+export interface InTheWay {
+  readonly path: string;
+  readonly kind: "dangling link" | "not a folder";
+}
+
+const blockedBy = ({ path, why }: Blocked): InTheWay => {
+  if (why === "name too long") throw nameTooLong(path);
+  return { path, kind: why === "dangling link" ? "dangling link" : "not a folder" };
+};
+
+const linkInTheWay = (path: string, target: Followed): InTheWay | null => {
+  if (target.kind === "folder") return null;
+  if (target.kind === "file") return { path, kind: "not a folder" };
+  if (target.kind === "missing") return { path, kind: "dangling link" };
+  if (target.why === "name too long") throw nameTooLong(target.path);
+  return { path, kind: target.why === "loop" ? "not a folder" : "dangling link" };
+};
+
+export function inTheWayOf(folder: string): InTheWay | null {
+  const answer = whatIsAt(folder);
+  switch (answer.kind) {
+    case "missing":
+    case "folder":
+      return null;
+    case "file":
+      return { path: folder, kind: "not a folder" };
+    case "blocked":
+      return blockedBy(answer);
+    case "link":
+      return linkInTheWay(folder, answer.target());
+  }
+}
