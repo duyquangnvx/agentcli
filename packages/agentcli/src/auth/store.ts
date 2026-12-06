@@ -7,6 +7,7 @@ import type { CliError, Clock } from "../index.ts";
 import { FileBusy, replaceWith } from "../internal/atomic-file.ts";
 import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { ListenerFailed, type ListenerFailure } from "../internal/listener-failure.ts";
 import { ServerUrl } from "../internal/server-url.ts";
 import { type Account, AccountSchema } from "./account.ts";
 import { type CredentialItem, CredentialStoreUnavailable } from "./credential-store.ts";
@@ -56,13 +57,7 @@ export interface StoredFlow<F> extends DeviceFlow<F> {
 /** What the listener of a Loopback Grant's flow recorded: the sign-in it stored, or the failure that ended it, as the error the call reporting it fails with. */
 export type LoopbackOutcome =
   | { readonly kind: "signed-in"; readonly account?: Account | undefined }
-  | {
-      readonly kind: "failed";
-      readonly code: string;
-      readonly message: string;
-      readonly hint?: string | undefined;
-      readonly details?: Readonly<Record<string, string | number | boolean>> | undefined;
-    };
+  | ListenerFailure;
 
 /**
  * A Loopback Grant's pending flow as its server's folder keeps it: `id` is unique to each flow started, and `expiresAt` and `heartbeatAt`, when its listener last showed it runs, are in epoch milliseconds.
@@ -80,15 +75,9 @@ export interface ListeningFlow extends LoopbackFlow {
   readonly authorizationUrl: string;
 }
 
-const Outcome: z.ZodType<LoopbackOutcome> = z.discriminatedUnion("kind", [
+const Outcome: z.ZodType<LoopbackOutcome> = z.union([
   z.object({ kind: z.literal("signed-in"), account: AccountSchema.optional() }),
-  z.object({
-    kind: z.literal("failed"),
-    code: z.string().min(1),
-    message: z.string(),
-    hint: z.string().optional(),
-    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-  }),
+  ListenerFailed,
 ]);
 
 const loopbackFile = (server: string): z.ZodType<LoopbackFlow> =>
@@ -255,12 +244,23 @@ export interface AccountWriter<T> extends ClearingWriter {
 
 /**
  * What `locked` hands its work on a Server's store. `writeTokens` stores the Server's Token Set or, given `account`, which a CLI with Accounts must give and no other may, that Account's,
- * taking the Account's lock while this one is held and waiting for it as this one's wait did, so the locks are always taken in that order.
+ * taking the Account's lock while this one is held and waiting for it as this one's wait did, so the locks are always taken in that order. `flows` writes the Server's pending flows.
  */
 export interface ServerWriter<F, T> extends ClearingWriter {
   writeTokens(set: TokenSet<T>, account?: Account): Promise<StoredSet<T>>;
+  readonly flows: FlowWriter<F>;
+}
+
+interface FlowReader<F> {
+  device(): Promise<StoredFlow<F> | null>;
+  loopback(): Promise<LoopbackFlow | null>;
+}
+
+interface FlowWriter<F> {
   writeDevice(flow: StoredFlow<F>): Promise<void>;
+  clearDevice(): Promise<string | null>;
   writeLoopback(flow: LoopbackFlow): Promise<void>;
+  clearLoopback(): Promise<string | null>;
 }
 
 interface StoreInspection<F, T> {
@@ -288,7 +288,7 @@ type AccountsRead =
 
 /**
  * One Token Set store, for a Server or one of its Accounts. Each of its problems fails the call as its `StoreCall`'s `errors` say: a damaged file as `TOKEN_STORE_UNREADABLE`, a lock or file held past the wait as `TOKEN_STORE_BUSY`.
- * - `tokens`, `device` and `loopback` read a file, null when there is none; `inspect` reads them all without throwing on a damaged one.
+ * - `tokens` reads `tokens.json`, null when there is none; `inspect` reads it and the folder's pending flows without throwing on a damaged one.
  * - `complete` answers a stored set with its refresh token, read from where `tokens.json` recorded it: `missing` when its item in the credential store is gone, `unreachable` with the `error` that is when the store cannot be reached.
  * - `damaged` is the error for data read from it that cannot be trusted, as a Grant's `ProviderCall` reports it.
  * - `locked` runs `work` holding the lock, waiting for it until `signal` (the call's by default) aborts or the wait ends; the writer refuses once `work` settles.
@@ -296,8 +296,6 @@ type AccountsRead =
  */
 export interface TokenStore<F, T, W> {
   tokens(): Promise<StoredSet<T> | null>;
-  device(): Promise<StoredFlow<F> | null>;
-  loopback(): Promise<LoopbackFlow | null>;
   mayHoldTokens(): Promise<boolean>;
   inspect(): Promise<StoreInspection<F, T>>;
   complete(set: StoredSet<T>): Promise<CompletedSet<T>>;
@@ -306,8 +304,9 @@ export interface TokenStore<F, T, W> {
   repair(): Promise<string[]>;
 }
 
-/** A Server's store, which on a CLI with Accounts lists them: `accounts` fails as unreadable when a Token Set is damaged, where `listAccounts` answers `damaged`. */
+/** A Server's store, whose `flows` reads its pending flows, `device.json` and `loopback.json`, one of each per Server whether or not it has Accounts, and which on a CLI with Accounts lists them: `accounts` fails as unreadable when a Token Set is damaged, where `listAccounts` answers `damaged`. */
 export interface ServerStore<F, T> extends TokenStore<F, T, ServerWriter<F, T>> {
+  readonly flows: FlowReader<F>;
   accounts(): Promise<readonly StoredAccount[]>;
   listAccounts(): Promise<AccountsRead>;
 }
@@ -378,10 +377,8 @@ const tokensFileOf = <T>(
     : { ...set, refreshTokenIn: held.in };
 };
 
-interface FolderWriter<F, T> extends ClearingWriter {
+interface FolderWriter<F, T> extends ClearingWriter, FlowWriter<F> {
   writeOwnTokens(set: TokenSet<T>): Promise<StoredSet<T>>;
-  writeDevice(flow: StoredFlow<F>): Promise<void>;
-  writeLoopback(flow: LoopbackFlow): Promise<void>;
 }
 
 type WriterShape<F, T, W> = (folder: FolderWriter<F, T>, lockSignal: AbortSignal) => W;
@@ -400,6 +397,7 @@ function folderStore<F, T, W>(
   shape: WriterShape<F, T, W>,
 ): {
   readonly store: TokenStore<F, T, W>;
+  readonly flows: FlowReader<F>;
   readonly reported: <R>(work: () => Promise<R>) => Promise<R>;
 } {
   const { dir, root, accountKey } = at;
@@ -500,8 +498,6 @@ function folderStore<F, T, W>(
   };
   const store: TokenStore<F, T, W> = {
     tokens: () => read(TOKENS_FILE, tokenSet),
-    device: () => read(DEVICE_FILE, deviceFlow),
-    loopback: () => read(LOOPBACK_FILE, loopbackFlow),
     mayHoldTokens: async () =>
       !((await isLockAbsent(dir)) && (await isEntryAbsent(join(dir, TOKENS_FILE)))),
     inspect: () =>
@@ -541,7 +537,11 @@ function folderStore<F, T, W>(
         return stray === null ? repairLock(dir) : [];
       }),
   };
-  return { store, reported };
+  const flows: FlowReader<F> = {
+    device: () => read(DEVICE_FILE, deviceFlow),
+    loopback: () => read(LOOPBACK_FILE, loopbackFlow),
+  };
+  return { store, flows, reported };
 }
 
 const accountWriter = <F, T>(folder: FolderWriter<F, T>): AccountWriter<T> => ({
@@ -568,8 +568,12 @@ function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStor
     lockSignal: AbortSignal,
   ): ServerWriter<F, T> => ({
     ...clearing(folder),
-    writeDevice: folder.writeDevice,
-    writeLoopback: folder.writeLoopback,
+    flows: {
+      writeDevice: folder.writeDevice,
+      clearDevice: folder.clearDevice,
+      writeLoopback: folder.writeLoopback,
+      clearLoopback: folder.clearLoopback,
+    },
     writeTokens: (set, account) => {
       if ((account !== undefined) !== place.accounts) {
         return Promise.reject(new Error(ACCOUNT_MISMATCH));
@@ -581,7 +585,7 @@ function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStor
       );
     },
   });
-  const { store, reported } = folderStore(place, at, undefined, call, serverWriter);
+  const { store, flows, reported } = folderStore(place, at, undefined, call, serverWriter);
   const tokenSet = tokenFile(place.server, place.tokenData, AccountSchema);
   const listAccounts = (): Promise<AccountsRead> => reported(listed);
   const listed = async (): Promise<AccountsRead> => {
@@ -607,6 +611,7 @@ function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStor
   };
   return {
     ...store,
+    flows,
     listAccounts,
     accounts: async () => {
       const read = await listAccounts();

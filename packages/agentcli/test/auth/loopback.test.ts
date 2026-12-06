@@ -5,7 +5,7 @@ import type { Cli } from "@duyquangnvx/agentcli";
 import { signIn } from "@duyquangnvx/agentcli/testkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
+import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/sign-in-loopback.ts";
 import { codeAccessOf, codeRefreshOf, fakeCodeProvider } from "./code-provider.ts";
 import { authDir, PROD, scratch } from "./fixture.ts";
 import {
