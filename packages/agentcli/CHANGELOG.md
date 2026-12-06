@@ -2,6 +2,12 @@
 
 What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`. A breaking change is written as the [workflows Conventions](https://github.com/duyquangnvx/workflows#conventions) say. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 
+## 0.19.2
+
+### Patch Changes
+
+- [#121](https://github.com/duyquangnvx/agentcli/pull/121) [`6134ff4`](https://github.com/duyquangnvx/agentcli/commit/6134ff41be55f889118c5e0c9f034b92195d7687) Thanks [@duyquangnvx](https://github.com/duyquangnvx)! - A rule across a Resource's input fields, from `.refine()`, `.superRefine()` or `.check()` on its `input` object, runs on every command that uses the Resource, directly or through another Resource: input that breaks it fails `INVALID_INPUT` (exit 2) before `create`, where agentcli dropped the rule without a word. Its message stands on the Error Line as `Invalid input: <message>`, after any broken rule of the command's own. See the [defineResource reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-resource.md#what-a-resource-declares).
+
 ## 0.19.1
 
 ### Patch Changes
