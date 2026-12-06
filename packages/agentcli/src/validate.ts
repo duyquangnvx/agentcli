@@ -2,9 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
+import type { InputField } from "./called-input.ts";
 import { commandLineIssue } from "./command-line.ts";
 import type { Command, CommandTree } from "./command.ts";
-import { type Compiled, type CompiledTree, entriesOf, type InputField } from "./compile.ts";
+import { type Compiled, type CompiledTree, entriesOf } from "./compile.ts";
 import { envOf } from "./env.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { GLOBAL_FLAGS } from "./global-flags.ts";
@@ -77,7 +78,7 @@ function acceptsStrings(schema: z.ZodType): boolean {
 
 type Checkable = Pick<
   Compiled,
-  "path" | "description" | "fields" | "env" | "errors" | "positionals"
+  "path" | "description" | "fields" | "listedEnv" | "errors" | "positionals"
 >;
 
 const uncompiledOf = (definition: Command, path: readonly string[]): Checkable => ({
@@ -87,8 +88,9 @@ const uncompiledOf = (definition: Command, path: readonly string[]): Checkable =
     ...field,
     shownRequired: field.required,
     owner: "author",
+    restates: undefined,
   })),
-  env: envOf(definition.env ? [definition.env] : []),
+  listedEnv: envOf(definition.env ? [definition.env] : []),
   errors: definition.errors ?? {},
   positionals: definition.positionals ?? [],
 });
@@ -111,7 +113,7 @@ export function commandIssues(definitions: CommandTree, tree: CompiledTree): str
 }
 
 function envIssues(command: Checkable): string[] {
-  return command.env.schemas.flatMap((schema) =>
+  return command.listedEnv.schemas.flatMap((schema) =>
     fieldEntries(schema).flatMap(([name, variable]) => [
       ...(UPPER_SNAKE.test(name) ? [] : [`Env variable "${name}" is not UPPER_SNAKE_CASE.`]),
       ...(variable.description?.trim() ? [] : [`Env variable "${name}" has no .describe().`]),
@@ -127,7 +129,7 @@ function envSchemaIssues(commands: readonly Checkable[]): string[] {
   const first = new Map<string, { readonly schema: JsonSchema; readonly at: string }>();
   return commands.flatMap((command) => {
     const at = command.path.join(" ");
-    return command.env.schemas.flatMap((declaration) =>
+    return command.listedEnv.schemas.flatMap((declaration) =>
       fieldEntries(declaration).flatMap(([name, variable]) => {
         const schema = toJsonSchema(variable, "input");
         const earlier = first.get(name);

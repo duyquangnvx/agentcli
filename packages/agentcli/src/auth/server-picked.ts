@@ -6,8 +6,7 @@ import type { Account, Identify } from "./account.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import type { Grant, ProviderCall } from "./grant.ts";
 import { type Server, serverOf } from "./server.ts";
-import { configFolder, storeAt, tokenStoreChoice } from "./store-dir.ts";
-import type { StoreAt } from "./store.ts";
+import { configFolder, type StorePlace, storePlace, tokenStoreChoice } from "./store-place.ts";
 
 type CallResource<O> = Resource<O, object, Readonly<Record<never, never>>>;
 
@@ -15,7 +14,7 @@ type CallResource<O> = Resource<O, object, Readonly<Record<never, never>>>;
 export interface PickedServer<F, T> extends Server {
   readonly name?: string | undefined;
   readonly grant: Grant<F, T>;
-  readonly store: StoreAt<F, T>;
+  readonly store: StorePlace<F, T>;
   readonly identify?: ((token: string, call: ProviderCall) => Promise<Account>) | undefined;
 }
 
@@ -194,7 +193,13 @@ export function serverPicker<E extends z.ZodObject, F, T, G extends z.ZodObject,
           const origin = ctx.envFrom(variable);
           return origin?.from === "environment" && !origin.matchesFile;
         }),
-        store: storeAt(ctx.configFolder, signInServer, deviceGrant, ctx.tokenStore),
+        store: storePlace(
+          ctx.configFolder,
+          signInServer.url,
+          deviceGrant,
+          ctx.tokenStore,
+          identify !== undefined,
+        ),
         ...(identify === undefined
           ? {}
           : { identify: (token, call) => identify(token, { ...call, env: signingIn }) }),

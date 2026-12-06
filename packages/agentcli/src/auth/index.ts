@@ -27,4 +27,4 @@ export type { DeviceMetadata, DeviceGrantOptions } from "./device-grant.ts";
 export { deviceGrant } from "./device-grant.ts";
 export type { LoopbackMetadata, LoopbackGrantOptions } from "./loopback-grant.ts";
 export { loopbackGrant } from "./loopback-grant.ts";
-export type { StoreEnv } from "./store-dir.ts";
+export type { StoreEnv } from "./store-place.ts";

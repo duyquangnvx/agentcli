@@ -3,7 +3,6 @@ import { type BigIntStats, constants } from "node:fs";
 import { chmod, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
-import type { CliError } from "../index.ts";
 import {
   DIR_MODE,
   FileBusy,
@@ -12,6 +11,7 @@ import {
   retryTransient,
 } from "../internal/atomic-file.ts";
 import { errnoOf } from "../internal/guards.ts";
+import { StoreFault } from "./store-problem.ts";
 
 const lstatEntry = (path: string): Promise<BigIntStats> =>
   retryTransient([path], () => lstat(path, { bigint: true }));
@@ -51,40 +51,28 @@ export const strayFolder = async (
 export const storeFolder = async (dir: string, root?: string): Promise<StoreFolder> =>
   (await strayFolder(dir, root))?.kind ?? "folder";
 
-/** Whether `dir` is there as a real directory; anything else in its place is unreadable. */
-export const isStoreDir = async (
-  dir: string,
-  unreadable: () => CliError,
-  root?: string,
-): Promise<boolean> => {
+/** Whether `dir` is there as a real directory; anything else in its place fails as an unreadable `StoreFault`. */
+export const isStoreDir = async (dir: string, root?: string): Promise<boolean> => {
   const folder = await storeFolder(dir, root);
-  if (folder === "other") throw unreadable();
+  if (folder === "other") throw new StoreFault({ kind: "unreadable" });
   return folder === "folder";
 };
 
-export interface DirFailures {
-  readonly unreadable: () => CliError;
-  readonly unavailable?: ((errno: string, cause: unknown) => CliError) | undefined;
-}
-
-const makeDir = async (dir: string, unavailable: DirFailures["unavailable"]): Promise<void> => {
+const makeDir = async (dir: string): Promise<void> => {
   try {
     await mkdir(dir, { recursive: true, mode: DIR_MODE });
   } catch (error) {
-    const code = errnoOf(error);
-    if (unavailable === undefined || code === undefined) throw error;
-    throw unavailable(code, error);
+    const errno = errnoOf(error);
+    if (errno === undefined) throw error;
+    throw new StoreFault({ kind: "folder-unavailable", dir, errno }, { cause: error });
   }
 };
 
-export const ensureDir = async (
-  dir: string,
-  { unreadable, unavailable }: DirFailures,
-  root?: string,
-): Promise<void> => {
-  if (!(await isStoreDir(dir, unreadable, root))) {
-    await makeDir(dir, unavailable);
-    await isStoreDir(dir, unreadable, root);
+/** Makes `dir` a real directory of mode 0700, failing as a `StoreFault` when something else stands there or it cannot be made. */
+export const ensureDir = async (dir: string, root?: string): Promise<void> => {
+  if (!(await isStoreDir(dir, root))) {
+    await makeDir(dir);
+    await isStoreDir(dir, root);
   }
   await chmod(dir, DIR_MODE);
 };
@@ -155,13 +143,9 @@ export const readRegular = async (path: string): Promise<Regular> => {
 
 /**
  * Removes the entry `name` in `dir`: a regular file or a symlink itself, never a link's target.
- * Anything else, such as a directory, is moved aside within `dir` to `.<name>-damaged-<uuid>`, keeping what it holds; that path is returned.
+ * Anything else, such as a directory, is moved aside within `dir` to `.<name>-damaged-<uuid>`, keeping what it holds; that path is returned, and a move that fails is an unreadable `StoreFault`.
  */
-export const removeEntry = async (
-  dir: string,
-  name: string,
-  unreadable: () => CliError,
-): Promise<string | null> => {
+export const removeEntry = async (dir: string, name: string): Promise<string | null> => {
   const path = join(dir, name);
   let info: BigIntStats;
   try {
@@ -178,7 +162,7 @@ export const removeEntry = async (
   try {
     await moveFile(path, aside);
   } catch (error) {
-    throw Object.assign(unreadable(), { cause: error });
+    throw new StoreFault({ kind: "unreadable" }, { cause: error });
   }
   return aside;
 };

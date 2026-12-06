@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import { confirmForm, type InputField } from "./called-input.ts";
 import { exampleCall, spelledFlag, usage } from "./command-line.ts";
-import { CONFIRM, type Compiled, confirmForm, type Effect, type InputField } from "./compile.ts";
+import type { Compiled, Effect } from "./compile.ts";
 import type { CompiledEnv } from "./env.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { severalPairs, severalValues } from "./field-words.ts";
@@ -99,7 +100,7 @@ function severalNote(field: FieldSpec): string {
 }
 
 function flagRow(field: InputField, command: Compiled): [string, string] {
-  const target = field.key === CONFIRM ? command.confirm?.target : undefined;
+  const target = field.restates;
   const at = command.positionals.indexOf(field.key);
   const notes = [
     target ? "required without --dry-run" : presence(field.shownRequired, field.default),
@@ -131,7 +132,7 @@ function usersOfEach(commands: readonly Compiled[]): Users[] {
   const byName = new Map<string, Users>();
   for (const command of commands) {
     const name = command.path.join(" ");
-    for (const variable of command.env.variables) {
+    for (const variable of command.listedEnv.variables) {
       const known = byName.get(variable.key) ?? { variable, required: [], read: [] };
       byName.set(variable.key, {
         ...known,
@@ -194,7 +195,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
       command.fields.map((field) => flagRow(field, command)),
     ),
     environment(
-      command.env.variables.map((variable) => ({
+      command.listedEnv.variables.map((variable) => ({
         variable,
         note: presence(variable.required, variable.default),
       })),
@@ -326,8 +327,8 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(applied
       ? { applied: embedded(cli, command, "applied", toJsonSchema(applied, "output")) }
       : {}),
-    ...(command.env.variables.length
-      ? { env: embedded(cli, command, "env", envSchema(command.env)) }
+    ...(command.listedEnv.variables.length
+      ? { env: embedded(cli, command, "env", envSchema(command.listedEnv)) }
       : {}),
     ...(Object.keys(command.requires).length ? { requires: command.requires } : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
