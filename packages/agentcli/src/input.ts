@@ -76,9 +76,16 @@ interface Issue {
 
 function invalidInput(issues: readonly Issue[]): never {
   const listed = issues
-    .map((i) => `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`)
+    .map((i) =>
+      i.flag === ""
+        ? i.message
+        : `${i.flag}${i.path.includes(".") ? ` (${i.path})` : ""}: ${i.message}`,
+    )
     .join("; ");
-  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}.`, { details: { issues } });
+  const ending = listed.endsWith(".") ? "" : ".";
+  throw frameworkError("INVALID_INPUT", `Invalid input: ${listed}${ending}`, {
+    details: { issues },
+  });
 }
 
 function itemsOf(kind: Kind, value: unknown): (readonly [string | number, unknown])[] {
