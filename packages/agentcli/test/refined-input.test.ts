@@ -125,7 +125,7 @@ test("a refined input still takes --limit, --export and --output-dir on a list c
 
 const WINDOW_ORDER = "Give --from before --to.";
 
-const window = defineResource({
+const timeWindow = defineResource({
   input: z
     .object({
       from: z.number().optional().describe("Start of the window"),
@@ -138,8 +138,17 @@ const window = defineResource({
 });
 
 const span = defineResource({
-  uses: { window },
-  create: (ctx) => ctx.window,
+  uses: { timeWindow },
+  create: (ctx) => ctx.timeWindow,
+});
+
+const windowStatus = defineCommand({
+  description: "Check a window's tally.",
+  input: z.object({}),
+  output: z.object({ done: z.boolean() }),
+  job: { done: (status) => status.done },
+  uses: { timeWindow },
+  run: () => ({ done: true }),
 });
 
 const windowed = createCli({
@@ -149,15 +158,15 @@ const windowed = createCli({
     report: defineCommand({
       description: "Report on a window.",
       input: z.object({}),
-      uses: { window },
-      run: (_input, ctx) => ctx.window,
+      uses: { timeWindow },
+      run: (_input, ctx) => ctx.timeWindow,
     }),
     tally: defineCommand({
       description: "Tally a window.",
       input: z.object({}),
       output: z.object({ done: z.boolean() }),
       job: { done: (status) => status.done },
-      uses: { window },
+      uses: { timeWindow },
       run: () => ({ done: true }),
     }),
     events: defineCommand({
@@ -165,15 +174,24 @@ const windowed = createCli({
       input: z.object({}),
       output: z.array(z.object({ id: z.number() })),
       list: { limit: 5 },
-      uses: { window },
+      uses: { timeWindow },
       run: () => [{ id: 1 }],
     }),
     share: defineCommand({
       description: "Share a post over a window.",
       input: withRules(z.object(postFields)),
-      uses: { window },
-      run: (input, ctx) => ({ input, window: ctx.window }),
+      uses: { timeWindow },
+      run: (input, ctx) => ({ input, timeWindow: ctx.timeWindow }),
     }),
+    start: defineCommand({
+      description: "Start a tally whose status command reads a window.",
+      input: z.object({}),
+      effect: "write",
+      job: { resume: windowStatus },
+      plan: () => ({}),
+      apply: (_changes, ctx) => ctx.resume({}),
+    }),
+    status: windowStatus,
     spanned: defineCommand({
       description: "Report on a window through another Resource.",
       input: z.object({}),
@@ -189,6 +207,7 @@ const windowCalls = [
   { kind: "a list command", argv: ["events"] },
   { kind: "a command with its own refined input", argv: ["share", "--message", "hi"] },
   { kind: "a command that reaches it through another Resource", argv: ["spanned"] },
+  { kind: "a write job whose status command uses it", argv: ["start", "--wait", "0"] },
 ];
 
 test.each(windowCalls)(
