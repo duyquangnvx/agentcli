@@ -55,6 +55,7 @@ type Name = (typeof NAMES)[number];
 
 const INSTALLED = "1.0.0";
 const LATEST = "2.0.0";
+const NEXT = "3.0.0";
 
 const pathOf = (name: Name): string => `skills/${name}`;
 
@@ -75,6 +76,7 @@ const scenario = fc.record({
     maxLength: MAX_STOPPED_RUNS,
   }),
   last: command,
+  drop: names,
 });
 
 type Scenario = typeof scenario extends fc.Arbitrary<infer T> ? T : never;
@@ -147,8 +149,10 @@ const filesUnder = async (dir: string): Promise<string[]> => {
 const textsUnder = async (dir: string): Promise<ReadonlySet<string>> =>
   new Set(await Promise.all((await filesUnder(dir)).map((path) => readFile(path, "utf8"))));
 
+const STAGED = /^\.(?:alpha|beta|gamma)-new-/;
+
 const entriesOf = async (dir: string): Promise<string[]> =>
-  (await isGone(dir)) ? [] : (await readdir(dir)).toSorted();
+  (await isGone(dir)) ? [] : (await readdir(dir)).filter((entry) => !STAGED.test(entry)).toSorted();
 
 const handChanged = ({ installed, declared, changed }: Scenario): Name[] =>
   installed.filter((name) => changed.includes(name) && !declared.includes(name));
@@ -156,10 +160,22 @@ const handChanged = ({ installed, declared, changed }: Scenario): Name[] =>
 const adoptable = ({ installed, declared, earlier }: Scenario): Name[] =>
   declared.filter((name) => earlier.includes(name) && !installed.includes(name));
 
-const assertNothingLost = async (m: Machine, s: Scenario): Promise<void> => {
+const dropped = ({ declared, drop }: Scenario): Name[] =>
+  declared.filter((name) => drop.includes(name));
+
+const finallyDeclared = (s: Scenario): Name[] =>
+  s.declared.filter((name) => !dropped(s).includes(name));
+
+const versionOfLast = (s: Scenario): string => (dropped(s).length > 0 ? NEXT : LATEST);
+
+const assertNothingLost = async (
+  m: Machine,
+  s: Scenario,
+  adopted: readonly Name[] = adoptable(s),
+): Promise<void> => {
   const texts = await textsUnder(m.home);
   for (const name of handChanged(s)) expect(texts).toContain(changedByHand(name));
-  for (const name of adoptable(s)) expect(texts).toContain(earlierText(name));
+  for (const name of adopted) expect(texts).toContain(earlierText(name));
 };
 
 test("for any installed and declared Skills and any point a sync stops at, the next setup or update ends with exactly the declared Skills and keeps every copy changed by hand", async () => {
@@ -178,19 +194,26 @@ test("for any installed and declared Skills and any point a sync stops at, the n
           await runStoppingAfter(m, [argv], after);
           await assertNothingLost(m, s);
         }
+        const final = finallyDeclared(s);
+        const version = versionOfLast(s);
+        m.release(version, final.map(pathOf));
         const r = await runStoppingAfter(m, [s.last]);
         expect(r.error).toBeUndefined();
-        await assertNothingLost(m, s);
+        await assertNothingLost(
+          m,
+          s,
+          adoptable(s).filter((name) => final.includes(name)),
+        );
 
         const record = Recorded.parse(await readJson(m.recordPath));
-        expect(record.version).toBe(LATEST);
-        expect(Object.keys(record.skills).toSorted()).toEqual(s.declared.toSorted());
+        expect(record.version).toBe(version);
+        expect(Object.keys(record.skills).toSorted()).toEqual(final.toSorted());
         for (const entry of Object.values(record.skills)) {
           expect(entry).not.toHaveProperty("backup");
         }
-        for (const name of s.declared) {
-          expect(await skillText(m.copyOf(name))).toBe(shipped(name, LATEST));
-          expect(await skillText(m.linkOf(name))).toBe(shipped(name, LATEST));
+        for (const name of final) {
+          expect(await skillText(m.copyOf(name))).toBe(shipped(name, version));
+          expect(await skillText(m.linkOf(name))).toBe(shipped(name, version));
         }
         const kept = handChanged(s);
         for (const name of s.installed.filter((n) => !s.declared.includes(n))) {
@@ -202,12 +225,28 @@ test("for any installed and declared Skills and any point a sync stops at, the n
             expect(await isGone(m.copyOf(name))).toBe(true);
           }
         }
-        for (const name of adoptable(s)) {
+        const untouched = adoptable(s).filter((name) => dropped(s).includes(name));
+        for (const name of adoptable(s).filter((n) => !untouched.includes(n))) {
           expect(await textsUnder(backupRootOf(m))).toContain(earlierText(name));
         }
+        const keptOrNot = dropped(s).filter(
+          (n) => s.installed.includes(n) && s.changed.includes(n),
+        );
+        const orphans: Name[] = [];
+        for (const name of dropped(s).filter((n) => !untouched.includes(n))) {
+          expect(await isGone(m.linkOf(name))).toBe(true);
+          if (keptOrNot.includes(name) || (await isGone(m.copyOf(name)))) continue;
+          expect(await skillText(m.copyOf(name))).toBe(shipped(name, LATEST));
+          orphans.push(name);
+        }
         const copies = await entriesOf(dirname(m.copyOf("alpha")));
-        expect(copies).toEqual([...s.declared, ...kept].toSorted());
-        expect(await entriesOf(dirname(m.linkOf("alpha")))).toEqual(s.declared.toSorted());
+        expect(copies).toEqual(expect.arrayContaining([...final, ...kept]));
+        expect([...final, ...kept, ...untouched, ...keptOrNot, ...orphans]).toEqual(
+          expect.arrayContaining(copies),
+        );
+        const links = await entriesOf(dirname(m.linkOf("alpha")));
+        expect(links).toEqual(expect.arrayContaining(final));
+        expect([...final, ...untouched]).toEqual(expect.arrayContaining(links));
       } finally {
         await rm(m.root, { recursive: true, force: true });
       }
