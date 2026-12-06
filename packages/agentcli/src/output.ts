@@ -82,7 +82,10 @@ export interface Printed {
   readonly next?: Next;
   readonly dryRun?: DryRun;
   readonly failed?: Pick<Failure, "code" | "message">;
+  readonly cancelledQuietly: boolean;
 }
+
+type Lines = Omit<Printed, "cancelledQuietly">;
 
 function printableFile(file: File): unknown {
   const path = openedPath(file);
@@ -143,7 +146,7 @@ function hinted(failure: Failure, mode: Mode): Failure {
   return mode.applied?.kind === "valid" ? withHint(usage, APPLIED_HINT) : usage;
 }
 
-function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): Printed {
+function printFailure(failure: Failure, mode: Pick<Mode, "json" | "applied">): Lines {
   const exitCode = ExitCode[failure.exit];
   const stack = failure.stack === undefined ? [] : [failure.stack];
   const failed = { code: failure.code, message: failure.message };
@@ -176,7 +179,7 @@ export function serialized(data: unknown, label: string, indent?: number): strin
   }
 }
 
-function printData(data: unknown, mode: Mode): Printed {
+function printData(data: unknown, mode: Mode): Lines {
   try {
     if (mode.json) {
       const line = serialized(data, mode.label);
@@ -195,7 +198,7 @@ function printData(data: unknown, mode: Mode): Printed {
 }
 
 /** The data, with the Framework Line `next` on stderr when the result continues. */
-function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Printed {
+function printDone(data: unknown, continued: Continued | undefined, mode: Mode): Lines {
   const printed = printData(data, mode);
   if (!continued || printed.exitCode !== ExitCode.ok) return printed;
   const { next } = continued;
@@ -205,7 +208,7 @@ function printDone(data: unknown, continued: Continued | undefined, mode: Mode):
 }
 
 /** The changes, with the Framework Line `dryRun` naming the call that makes them. */
-function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Printed {
+function printDryRun(changes: unknown, dryRun: DryRun, mode: Mode): Lines {
   const printed = printData(changes, { ...mode, render: undefined });
   if (printed.exitCode !== ExitCode.ok) return printed;
   return mode.json
@@ -221,7 +224,7 @@ function cancelledAfter(mode: Mode): string | undefined {
 }
 
 /** No Framework Line, unless the call started a job or reported its Applied Part: then an Error Line names the way back to it or carries it. */
-function printCancelled(signal: SignalName, mode: Mode): Printed {
+function printCancelled(signal: SignalName, mode: Mode): Lines {
   const exitCode = SIGNAL_EXIT[signal];
   const after = cancelledAfter(mode);
   if (!after) {
@@ -239,7 +242,15 @@ function printCancelled(signal: SignalName, mode: Mode): Printed {
   return { ...printFailure(failure, mode), exitCode };
 }
 
+/** The streams an outcome prints, what `onRunEnd` learns of a failure, and whether a cancelled call ends with no Framework Line. */
 export function print(outcome: Outcome, mode: Mode): Printed {
+  return {
+    ...linesOf(outcome, mode),
+    cancelledQuietly: outcome.kind === "cancelled" && cancelledAfter(mode) === undefined,
+  };
+}
+
+function linesOf(outcome: Outcome, mode: Mode): Lines {
   switch (outcome.kind) {
     case "done":
       return printDone(outcome.data, outcome.continued, mode);

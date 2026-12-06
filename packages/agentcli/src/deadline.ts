@@ -39,8 +39,7 @@ export interface CancelledOutcome {
 }
 
 interface CallEnd {
-  readonly cancelled: boolean;
-  readonly endsWithErrorLine: boolean;
+  readonly cancelledQuietly: boolean;
 }
 
 /**
@@ -126,8 +125,8 @@ export function watchDeadline(signal: AbortSignal, clock: Pick<Clock, "now">): C
       works = [...works, work];
     },
     disposing: () => grace(DISPOSE_GRACE_MS),
-    async runEnd({ cancelled, endsWithErrorLine }) {
-      const endMs = cancelled && !endsWithErrorLine ? QUIET_END_MS : CANCEL_GRACE_MS;
+    async runEnd({ cancelledQuietly }) {
+      const endMs = cancelledQuietly ? QUIET_END_MS : CANCEL_GRACE_MS;
       await grace(leftOf(endMs)).within(drained());
       return grace(Math.min(RUN_END_GRACE_MS, leftOf(endMs)));
     },

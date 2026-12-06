@@ -28,8 +28,7 @@ const isSwitch = (field: InputField): boolean =>
 /** What the parser reads words against: a command's fields and the global flags it takes. */
 export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
 
-/** A group of commands takes no input, only the global flags. */
-export const GROUP_GRAMMAR: Grammar = {
+const GROUP_GRAMMAR: Grammar = {
   fields: [],
   positionals: [],
   globals: ["help", "schema", "json", "version"],
@@ -37,7 +36,7 @@ export const GROUP_GRAMMAR: Grammar = {
 };
 
 export interface Parsed {
-  /** The input fields' values. `--json` is read before parsing, by `switchedOn`. */
+  /** The input fields' values. */
   readonly values: Readonly<Record<string, unknown>>;
   /** The global switches the words turned on. */
   readonly switches: ReadonlySet<SwitchName>;
@@ -45,15 +44,12 @@ export interface Parsed {
   readonly options: Readonly<Partial<Record<OptionName, string>>>;
 }
 
-export interface Resolved {
+interface Walked {
   readonly path: readonly string[];
   readonly node: Command | CommandTree;
   /** The words after the command path, with any flags typed before it. */
   readonly rest: readonly string[];
   readonly helpAlias: boolean;
-}
-
-interface Walked extends Resolved {
   /** The first name that matched no command, with the names that would have. */
   readonly unknown?: { readonly name: string; readonly available: readonly string[] };
 }
@@ -116,18 +112,17 @@ function walk(tree: CommandTree, argv: readonly string[]): Walked {
   return { path, node, rest: [...rest, ...argv.slice(i)], helpAlias };
 }
 
-/** The command the words name, or the group they stop at. */
-export function resolve(tree: CommandTree, argv: readonly string[], cliName: string): Resolved {
-  const { unknown, ...resolved } = walk(tree, argv);
-  if (unknown) {
-    const at = (name: string) => [...resolved.path, name].join(" ");
-    const guess = suggest(unknown.name, unknown.available);
-    throw frameworkError("UNKNOWN_COMMAND", `Unknown command "${cliName} ${at(unknown.name)}".`, {
-      hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
-      details: { available: unknown.available },
-    });
-  }
-  return resolved;
+function unknownCommand(
+  cliName: string,
+  path: readonly string[],
+  unknown: NonNullable<Walked["unknown"]>,
+): CliError {
+  const at = (name: string) => [...path, name].join(" ");
+  const guess = suggest(unknown.name, unknown.available);
+  return frameworkError("UNKNOWN_COMMAND", `Unknown command "${cliName} ${at(unknown.name)}".`, {
+    hint: guess ? `Did you mean "${at(guess)}"?` : `Available: ${unknown.available.join(", ")}.`,
+    details: { available: unknown.available },
+  });
 }
 
 type Token =
@@ -146,7 +141,6 @@ type Token =
 // A negative number such as -3 stays a positional value.
 const SHORT_FLAG = /^-[A-Za-z]/;
 
-/** Classifies words without failing, so the parser and `switchedOn` read flags the same way. */
 function tokenize(rest: readonly string[], grammar: Grammar): Token[] {
   const byKey = new Map(grammar.fields.map((field) => [field.key, field]));
   const tokens: Token[] = [];
@@ -329,10 +323,13 @@ function unexpected(raw: string, positionals: readonly string[], label: string):
   });
 }
 
-/** What the parser read: the parsed words, or why it stopped with the global switches it had turned on by then. */
-export type Read =
+type Read =
   | { readonly ok: true; readonly parsed: Parsed }
-  | { readonly ok: false; readonly failure: unknown; readonly switches: ReadonlySet<SwitchName> };
+  | {
+      readonly ok: false;
+      readonly failure: unknown;
+      readonly switchesSoFar: ReadonlySet<SwitchName>;
+    };
 
 function withPositionals(
   { fields, positionals }: Grammar,
@@ -357,8 +354,7 @@ function withPositionals(
   return values;
 }
 
-/** The flags and positionals after the command path; `label` names the command in errors. */
-export function read(grammar: Grammar, rest: readonly string[], label: string): Read {
+function read(grammar: Grammar, tokens: readonly Token[], label: string): Read {
   const switches = new Set<SwitchName>();
   try {
     const values: Record<string, unknown> = {};
@@ -377,7 +373,6 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
       once(flag, `Give ${flag} once.`);
     };
 
-    const tokens = tokenize(rest, grammar);
     for (const token of tokens) {
       switch (token.type) {
         case "loose":
@@ -432,24 +427,45 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
     const placed = withPositionals(grammar, loose, { values, given }, label);
     return { ok: true, parsed: { values: placed, switches, options } };
   } catch (failure) {
-    return { ok: false, failure, switches: new Set(switches) };
+    return { ok: false, failure, switchesSoFar: new Set(switches) };
   }
 }
 
-/** Whether the words turn on the global switch `name`, read without failing, so a call that fails to parse still tells. */
-export function switchedOn(
+const jsonOf = (tokens: readonly Token[]): boolean =>
+  tokens.reduce(
+    (on, token) => (token.type === "global" && token.name === "json" ? token.on : on),
+    false,
+  );
+
+/** One call's words, read once: the command or group they name as far as they resolve, what the parser read after it, and whether `--json` is on, read without failing so a call that fails to parse still tells. */
+export interface Words<G extends Grammar> {
+  readonly path: readonly string[];
+  readonly command: G | undefined;
+  readonly helpAlias: boolean;
+  readonly json: boolean;
+  readonly read: Read;
+}
+
+/** Reads `argv` against the tree, `grammarOf` giving the command at a path; `cliName` names the command in errors. */
+export function readWords<G extends Grammar>(
   tree: CommandTree,
   argv: readonly string[],
-  grammarOf: (path: readonly string[]) => Grammar | undefined,
-  name: SwitchName,
-): boolean {
-  const { path, node, rest } = walk(tree, argv);
-  const grammar = (isCommand(node) ? grammarOf(path) : undefined) ?? GROUP_GRAMMAR;
-  let on = false;
-  for (const token of tokenize(rest, grammar)) {
-    if (token.type === "global" && token.name === name) on = token.on;
-  }
-  return on;
+  cliName: string,
+  grammarOf: (path: readonly string[]) => G | undefined,
+): Words<G> {
+  const { path, node, rest, helpAlias, unknown } = walk(tree, argv);
+  const command = isCommand(node) ? grammarOf(path) : undefined;
+  const grammar = command ?? GROUP_GRAMMAR;
+  const tokens = tokenize(rest, grammar);
+  return {
+    path,
+    command,
+    helpAlias,
+    json: jsonOf(tokens),
+    read: unknown
+      ? { ok: false, failure: unknownCommand(cliName, path, unknown), switchesSoFar: new Set() }
+      : read(grammar, tokens, [cliName, ...path].join(" ")),
+  };
 }
 
 function renderPositionals(
@@ -632,7 +648,7 @@ function roundTrip(
   if (unrenderable) return unrenderable;
   const uncarriable = shellIssue(command, input);
   if (uncarriable) return uncarriable;
-  const words = read(command, renderConfirmed(command, input), label);
+  const words = read(command, tokenize(renderConfirmed(command, input), command), label);
   if (!words.ok) {
     if (words.failure instanceof CliError) return words.failure.message;
     throw words.failure;
