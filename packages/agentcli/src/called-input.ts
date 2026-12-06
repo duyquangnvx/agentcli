@@ -261,8 +261,7 @@ function baseOf(declared: Declaration): Base {
 
 const objectLike = <T extends z.ZodRawShape>(own: z.ZodObject, shape: T) => {
   const schema = z.object(shape);
-  const { catchall } = own.def;
-  return catchall === undefined ? schema : schema.catchall(catchall);
+  return schema.clone({ ...schema.def, checks: own.def.checks, catchall: own.def.catchall });
 };
 
 function fieldsOf(declared: Declaration, schema: z.ZodObject, base: Base): InputField[] {
