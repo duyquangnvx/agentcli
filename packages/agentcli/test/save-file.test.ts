@@ -434,3 +434,71 @@ testWithFileModes("an Output File is 0600 and the folders made for it 0700", asy
   expect(await mode(join(cwd, ".notes"))).toBe(0o700);
   expect(await mode(join(cwd, ".notes", "output"))).toBe(0o700);
 });
+
+const reportStatus = defineCommand({
+  description: "Show a report, saving it once it is ready.",
+  input: z.object({ id: z.string().describe("The report's id") }),
+  output: z.object({ id: z.string(), outputDir: z.string().optional() }),
+  savesFiles: true,
+  job: { done: () => true },
+  examples: [{ input: { id: "r1" } }],
+  run: (input) => input,
+});
+
+test("an input field named outputDir on a write job whose status command saves files is a createCli issue", () => {
+  const start = defineCommand({
+    description: "Start a report.",
+    input: z.object({ outputDir: z.string().describe("Mine") }),
+    effect: "write",
+    job: { resume: reportStatus },
+    plan: () => null,
+    apply: (_changes, ctx) => ctx.resume({ id: "r1" }),
+  });
+  expect(() =>
+    createCli({
+      name: "notes",
+      version: "1.0.0",
+      commands: { report: { status: reportStatus, start } },
+    }),
+  ).toThrow('report start: Input field "outputDir" is added by savesFiles; remove it from input.');
+});
+
+test("a status command's run gets no outputDir, whether called itself or through the write job that resumes it", async () => {
+  const start = defineCommand({
+    description: "Start a report.",
+    input: z.object({}),
+    effect: "write",
+    job: { resume: reportStatus },
+    plan: () => null,
+    apply: (_changes, ctx) => ctx.resume({ id: "r1" }),
+  });
+  const reports = createCli({
+    name: "notes",
+    version: "1.0.0",
+    commands: { report: { status: reportStatus, start } },
+  });
+  const cwd = await scratch();
+  const direct = await reports.run(["report", "status", "--id", "r1", "--output-dir", "out"], {
+    cwd,
+  });
+  const resumed = await reports.run(["report", "start", "--output-dir", "out"], { cwd });
+  expect(direct.data).toEqual({ id: "r1" });
+  expect(resumed.data).toEqual({ id: "r1" });
+});
+
+test("an input field named outputDir on a List Command that saves files is one createCli issue", () => {
+  const items = defineCommand({
+    description: "List items.",
+    input: z.object({ outputDir: z.string().optional().describe("Mine") }),
+    output: z.array(z.number()),
+    list: { limit: 10 },
+    savesFiles: true,
+    examples: [{ input: {} }],
+    run: () => [],
+  });
+  expect(() => createCli({ name: "notes", version: "1.0.0", commands: { items } })).toThrow(
+    new Error(
+      'Invalid command definitions:\n  items: Input field "outputDir" is added by list; remove it from input.',
+    ),
+  );
+});

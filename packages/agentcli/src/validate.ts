@@ -2,9 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
 
+import type { InputField } from "./called-input.ts";
 import { commandLineIssue } from "./command-line.ts";
 import type { Command, CommandTree } from "./command.ts";
-import { type Compiled, type CompiledTree, entriesOf, type InputField } from "./compile.ts";
+import { type Compiled, type CompiledTree, entriesOf } from "./compile.ts";
 import { envOf } from "./env.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { GLOBAL_FLAGS } from "./global-flags.ts";
@@ -87,6 +88,7 @@ const uncompiledOf = (definition: Command, path: readonly string[]): Checkable =
     ...field,
     shownRequired: field.required,
     owner: "author",
+    restates: undefined,
   })),
   env: envOf(definition.env ? [definition.env] : []),
   errors: definition.errors ?? {},

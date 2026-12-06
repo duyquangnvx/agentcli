@@ -4,8 +4,16 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { z } from "zod";
 
+import {
+  type CalledInput,
+  type Check,
+  type Confirm,
+  confirmForm,
+  type Parts,
+  type Values,
+} from "./called-input.ts";
 import type { Parsed } from "./command-line.ts";
-import { CONFIRM, type Compiled, type Confirm, confirmForm } from "./compile.ts";
+import type { Compiled } from "./compile.ts";
 import { frameworkError } from "./errors.ts";
 import { errnoOf, isRecord } from "./internal/guards.ts";
 import { parseJson } from "./internal/json.ts";
@@ -93,10 +101,7 @@ function refuseNotANumbers(command: Compiled, values: Readonly<Record<string, un
 }
 
 /** Checks the values against the input schema, naming every bad flag at once. */
-function checked(
-  command: Compiled,
-  values: Readonly<Record<string, unknown>>,
-): z.output<z.ZodObject> {
+function checked<S extends z.ZodObject>(command: Compiled, schema: S, values: Values): z.output<S> {
   const known = command.fields.map((field) => field.key);
   const unknown = Object.keys(values).filter((key) => !known.includes(key));
   if (unknown.length) {
@@ -109,7 +114,7 @@ function checked(
       },
     );
   }
-  const result = command.input.safeParse(values);
+  const result = schema.safeParse(values);
   if (result.success) return result.data;
   const flagOf = (key: string) => command.fields.find((field) => field.key === key)?.flag ?? key;
   const issues = result.error.issues.map((issue) => {
@@ -124,15 +129,20 @@ function checked(
   return invalidInput(issues);
 }
 
-export interface Input {
-  /** The values as the caller gave them, before the schema transformed them. */
-  readonly given: Readonly<Record<string, unknown>>;
-  readonly parsed: z.output<z.ZodObject>;
-}
+/** Checks values against a schema of `command`'s input, naming every bad flag at once. */
+export const checkerOf =
+  (command: Compiled): Check =>
+  (schema, values) =>
+    checked(command, schema, values);
 
 /** A destructive call names its Target in `--confirm`, unless it only previews. */
-function requireConfirm({ target }: Confirm, { values, switches }: Parsed, label: string): void {
-  if (switches.has("dryRun") || values[CONFIRM] !== undefined) return;
+function requireConfirm(
+  { target }: Confirm,
+  restated: unknown,
+  { switches }: Parsed,
+  label: string,
+): void {
+  if (switches.has("dryRun") || restated !== undefined) return;
   const form = confirmForm(target);
   throw frameworkError(
     "CONFIRMATION_REQUIRED",
@@ -148,12 +158,12 @@ function checkConfirm(
   command: Compiled,
   { target }: Confirm,
   confirm: unknown,
-  { given, parsed }: Input,
+  { given, own }: Parts,
 ): void {
   if (confirm === undefined) return;
   const { key, flag } = target;
   const restated = fieldSchema(command.input, key)?.safeParse(confirm);
-  if (restated?.success && isDeepStrictEqual(restated.data, parsed[key])) return;
+  if (restated?.success && isDeepStrictEqual(restated.data, own[key])) return;
   throw frameworkError(
     "CONFIRMATION_MISMATCH",
     `--confirm ${JSON.stringify(confirm)} does not match the Target, ${flag} ${JSON.stringify(given[key])}.`,
@@ -165,30 +175,34 @@ function checkConfirm(
 }
 
 /**
- * The command's input: `--input` merged under the flags, which win, then checked against the schema.
+ * The command's input, split into its parts: `--input` merged under the flags, which win, then checked against the schema.
  * A destructive call's `--confirm` is required before `--input` is read and checked against the Target after.
  */
-export async function inputOf(
+export async function inputOf<P extends Parts>(
   command: Compiled,
+  called: CalledInput<P>,
   call: Parsed,
   label: string,
   from: InputSources,
-): Promise<Input> {
-  const { confirm } = command;
-  if (confirm) requireConfirm(confirm, call, label);
-  const { [CONFIRM]: restated, ...flags } = call.values;
-  refuseNotANumbers(command, flags);
-  const input = await merged(command, confirm ? flags : call.values, call.options.input, from);
-  if (confirm) checkConfirm(command, confirm, asWritten(restated), input);
-  return input;
+): Promise<P> {
+  const { confirm } = called;
+  const { restated, rest } = confirm
+    ? confirm.take(call.values)
+    : { restated: undefined, rest: call.values };
+  if (confirm) requireConfirm(confirm, restated, call, label);
+  refuseNotANumbers(command, rest);
+  const given = await merged(command, rest, call.options.input, from);
+  const parts = called.split(given, checkerOf(command), label);
+  if (confirm) checkConfirm(command, confirm, asWritten(restated), parts);
+  return parts;
 }
 
 async function merged(
   command: Compiled,
-  values: Readonly<Record<string, unknown>>,
+  values: Values,
   spec: string | undefined,
   from: InputSources,
-): Promise<Input> {
+): Promise<Values> {
   const fromInput = spec === undefined ? {} : await readInput(spec, from);
   const flagOnly = command.flagOnly.filter((key) => Object.hasOwn(fromInput, key));
   if (flagOnly.length) {
@@ -198,6 +212,5 @@ async function merged(
       `--input cannot set ${flagOnly.join(", ")}; pass ${flags.join(", ")} on the command line.`,
     );
   }
-  const given = { ...fromInput, ...values };
-  return { given, parsed: checked(command, given) };
+  return { ...fromInput, ...values };
 }

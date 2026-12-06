@@ -1,7 +1,8 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 
+import type { InputField } from "./called-input.ts";
 import { type Command, type CommandTree, isCommand } from "./command.ts";
-import { CONFIRM, type Compiled, type InputField } from "./compile.ts";
+import type { Compiled } from "./compile.ts";
 import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
 import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
 import { firstIssue } from "./first-issue.ts";
@@ -20,11 +21,9 @@ const isGlobalName = (name: string): name is GlobalName => Object.hasOwn(GLOBAL_
 
 const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name].takesValue;
 
-const isConfirm = (field: InputField): boolean =>
-  field.owner === "framework" && field.key === CONFIRM;
-
 /** A boolean field is a switch, `--name` or `--no-name`; `--confirm` always takes the Target's value, whatever its type. */
-const isSwitch = (field: InputField): boolean => field.kind === "boolean" && !isConfirm(field);
+const isSwitch = (field: InputField): boolean =>
+  field.kind === "boolean" && field.restates === undefined;
 
 /** What the parser reads words against: a command's fields and the global flags it takes. */
 export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
@@ -501,7 +500,7 @@ const render = (command: Compiled, input: Readonly<Record<string, unknown>>): st
   renderFields(
     command,
     input,
-    command.fields.filter((field) => !isConfirm(field)),
+    command.fields.filter((field) => field.restates === undefined),
   );
 
 /** Every field `input` holds, `--confirm` included: what a dry run hands back, and what the round trip checks. */
@@ -728,8 +727,7 @@ function handedInput(
   command: Compiled,
   input: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const target = purpose.kind === "dryRun" ? command.confirm?.target : undefined;
-  return target ? { ...input, [CONFIRM]: input[target.key] } : input;
+  return purpose.kind === "dryRun" && command.confirm ? command.confirm.restate(input) : input;
 }
 
 /** The Command Line that calls `command` with `input`, checked to parse back to it, or the failure `purpose` makes of an input that does not. */
