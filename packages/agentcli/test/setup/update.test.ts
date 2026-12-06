@@ -72,6 +72,19 @@ test("update --dry-run shows what it would install and installs nothing", async 
   expect(m.calls.some(isInstall)).toBe(false);
 });
 
+test("update refuses a latest version whose agentcli field on the registry declares an invalid docs folder, and installs nothing", async () => {
+  const m = await machine({
+    answer: (args) =>
+      isView(args) && args.includes("agentcli")
+        ? { code: 0, stdout: '{"skills":[],"docs":5}\n', stderr: "" }
+        : undefined,
+  });
+  const r = await runOn(m, ["update"]);
+  expect(r.error?.code).toBe("SKILL_INVALID");
+  expect(r.error?.details).toEqual({ issues: [expect.stringMatching(/^agentcli\.docs: /)] });
+  expect(m.calls.some(isInstall)).toBe(false);
+});
+
 test("update installs the latest version globally from the package's registry", async () => {
   const m = await machine();
   const r = await runOn(m, ["update"]);

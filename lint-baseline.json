@@ -25,7 +25,7 @@
   "packages/agentcli/src/invoke.ts local(no-comments)": 23,
   "packages/agentcli/src/job.ts local(no-comments)": 5,
   "packages/agentcli/src/output.ts local(no-comments)": 11,
-  "packages/agentcli/src/package.ts local(no-comments)": 9,
+  "packages/agentcli/src/package.ts local(no-comments)": 8,
   "packages/agentcli/src/resource.ts local(no-comments)": 14,
   "packages/agentcli/src/schema.ts local(no-comments)": 3,
   "packages/agentcli/src/scope.ts local(no-comments)": 9,

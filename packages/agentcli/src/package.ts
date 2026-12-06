@@ -1,11 +1,8 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, parse, posix, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { z } from "zod";
-
-import { errnoOf } from "./internal/guards.ts";
-import { parseJson } from "./internal/json.ts";
+import { DOCS_ENTRY, isShipped, normalizePackagePath, readManifest } from "./internal/manifest.ts";
 
 /** What a CLI knows about itself, on every command's `ctx.cli`. */
 export interface CliInfo {
@@ -35,50 +32,10 @@ export interface Docs {
   readonly files: readonly DocFile[];
 }
 
-// `agentcli.skills` belongs to the setup package, so a plain object drops it unread, whatever its shape.
-export const AgentcliFields: z.ZodObject<{
-  docs: z.ZodOptional<z.ZodString>;
-  changelog: z.ZodOptional<z.ZodString>;
-}> = z.object({
-  docs: z.string().min(1).optional(),
-  changelog: z.string().min(1).optional(),
-});
-
-const Manifest = z.object({
-  name: z.string().min(1).optional(),
-  version: z.string().min(1),
-  files: z.array(z.string()).optional(),
-  publishConfig: z.object({ registry: z.string().min(1).optional() }).optional(),
-  agentcli: AgentcliFields.optional(),
-});
-
 /** A package read whole, or the issues that kept it from being read. */
 export type CliPackage =
   | { readonly kind: "read"; readonly info: CliInfo; readonly docs: Docs | null }
   | { readonly kind: "invalid"; readonly issues: readonly string[] };
-
-const issueLine = (issue: z.core.$ZodIssue): string =>
-  `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`;
-
-/** A path relative to the package root, as `package.json` declares it, without `./` or a trailing slash. */
-export const normalizePackagePath = (path: string): string =>
-  posix.normalize(path).replace(/\/$/, "");
-
-/** The file in the docs folder a Skill Header sends agents to first, unless the Skill names another. */
-export const DOCS_ENTRY = "README.md";
-
-const GLOB = /[*?[\]{}!]/;
-
-/** Whether npm ships `path`, relative to the package root: a `files` entry is it or a folder above it, any glob counts as covering it unmatched, and no `files` field ships everything. */
-export function isShipped(path: string, files: readonly string[] | undefined): boolean {
-  if (files === undefined) return true;
-  const shipped = normalizePackagePath(path);
-  return files.some((entry) => {
-    if (GLOB.test(entry)) return true;
-    const folder = normalizePackagePath(entry);
-    return shipped === folder || shipped.startsWith(`${folder}/`);
-  });
-}
 
 const isInside = (path: string, folder: string): boolean =>
   realpathSync(path).startsWith(`${realpathSync(folder)}${sep}`);
@@ -88,24 +45,6 @@ const isFolder = (path: string): boolean =>
 
 const isFile = (path: string): boolean =>
   statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
-
-type Parsed =
-  | { readonly kind: "parsed"; readonly json: unknown }
-  | { readonly kind: "invalid"; readonly issue: string };
-
-function parseFile(path: string): Parsed {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    if (errnoOf(error) !== "ENOENT") throw error;
-    return { kind: "invalid", issue: `${path} cannot be read: it does not exist.` };
-  }
-  const parsed = parseJson(text);
-  return parsed.kind === "json"
-    ? { kind: "parsed", json: parsed.value }
-    : { kind: "invalid", issue: `${path} is not JSON: ${parsed.error.message}` };
-}
 
 // CommonMark: an ATX heading is up to six `#` and a space, a closing `#` run counts only after whitespace, a fence opens with three backticks or tildes, and only a bare run of the same character, as long or longer, closes it.
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
@@ -154,7 +93,7 @@ const placementIssues = (
   declared: string,
   path: string,
   packageDir: string,
-  files: readonly string[] | undefined,
+  files: readonly string[] | null,
 ): string[] => {
   if (!isInside(path, packageDir)) {
     return [`${label} "${declared}" is outside the package, so it cannot ship.`];
@@ -164,11 +103,7 @@ const placementIssues = (
     : [`"${declared}" is not in "files", so the published package lacks it.`];
 };
 
-function checkDocs(
-  packageDir: string,
-  files: readonly string[] | undefined,
-  given: string,
-): Checked {
+function checkDocs(packageDir: string, files: readonly string[] | null, given: string): Checked {
   const declared = normalizePackagePath(given);
   const path = join(packageDir, declared);
   if (!isFolder(path)) return { path, issues: [`Docs folder "${declared}" does not exist.`] };
@@ -185,7 +120,7 @@ function checkDocs(
 
 function checkChangelog(
   packageDir: string,
-  files: readonly string[] | undefined,
+  files: readonly string[] | null,
   given: string,
 ): Checked {
   const declared = normalizePackagePath(given);
@@ -241,20 +176,18 @@ export function readPackage(
 }
 
 function readPackageAt(name: string, packageDir: string, registry: string | undefined): CliPackage {
-  const path = join(packageDir, "package.json");
-  const file = parseFile(path);
-  if (file.kind === "invalid") return { kind: "invalid", issues: [file.issue] };
-  const parsed = Manifest.safeParse(file.json);
-  if (!parsed.success) {
-    return {
-      kind: "invalid",
-      issues: parsed.error.issues.map((issue) => `${path}: ${issueLine(issue)}`),
-    };
-  }
-  const { name: packageName = null, version, files, publishConfig, agentcli = {} } = parsed.data;
-  const docs = agentcli.docs === undefined ? null : checkDocs(packageDir, files, agentcli.docs);
+  const read = readManifest(packageDir);
+  if (read.kind === "invalid") return read;
+  const {
+    name: packageName,
+    version,
+    files,
+    docs: declaredDocs,
+    changelog: declaredChangelog,
+  } = read.manifest;
+  const docs = declaredDocs === null ? null : checkDocs(packageDir, files, declaredDocs);
   const changelog =
-    agentcli.changelog === undefined ? null : checkChangelog(packageDir, files, agentcli.changelog);
+    declaredChangelog === null ? null : checkChangelog(packageDir, files, declaredChangelog);
   const issues = [...(docs?.issues ?? []), ...(changelog?.issues ?? [])];
   if (issues.length) return { kind: "invalid", issues };
   const info = {
@@ -262,7 +195,7 @@ function readPackageAt(name: string, packageDir: string, registry: string | unde
     version,
     packageName,
     packageDir,
-    registry: registry ?? publishConfig?.registry ?? null,
+    registry: registry ?? read.manifest.registry,
     docs: docs?.path ?? null,
     changelog: changelog?.path ?? null,
   };
