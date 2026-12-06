@@ -33,7 +33,8 @@ import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
 import type { GlobalName, Refusal } from "./global-flags.ts";
 import { isRecord } from "./internal/guards.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
-import { OutputDirEnv, outputFileIdIssues } from "./output-file.ts";
+import { outputFileIdIssues } from "./output-file.ts";
+import { folderEnv } from "./output-folder.ts";
 import { statedRequirements } from "./requirement.ts";
 import {
   type DisposeContext,
@@ -151,6 +152,7 @@ export interface Compiled {
   readonly env: CompiledEnv;
   /** What the command's own `env` declares, and a write job's status command's, without their resources'. */
   readonly ownEnv: readonly z.ZodObject[];
+  readonly listedEnv: CompiledEnv;
   /** The resources on its Context. */
   readonly uses: readonly Used[];
   /** The resources a call reaches from: its own `uses`, and a write job's status command's. */
@@ -485,14 +487,9 @@ function savesFilesIssues(definition: Command): string[] {
 const savesFilesOf = (definition: Command, status: StatusCommand | undefined): boolean =>
   definition.savesFiles === true || status?.savesFiles === true;
 
-const ownEnvOf = (
-  definition: Command,
-  status: StatusCommand | undefined,
-  writesFiles: boolean,
-): z.ZodObject[] => [
+const ownEnvOf = (definition: Command, status: StatusCommand | undefined): z.ZodObject[] => [
   ...(definition.env ? [definition.env] : []),
   ...(status?.ownEnv ?? []),
-  ...(writesFiles ? [OutputDirEnv] : []),
 ];
 
 function definitionIssues(
@@ -567,7 +564,7 @@ function compile(
   const shape = shapeOf(definition, job, status, declared);
   const { called } = shape;
   const writesFiles = savesFiles || shape.kind === "list";
-  const ownEnv = ownEnvOf(definition, status, writesFiles);
+  const ownEnv = ownEnvOf(definition, status);
   const resourceEnv = joined.resources.flatMap(({ env }) => (env ? [env] : []));
   const output = status ? status.output : definition.output;
   const changes = shape.kind === "write" || shape.kind === "writeJob";
@@ -586,6 +583,7 @@ function compile(
       positionals: definition.positionals ?? [],
       errors,
       env: envOf([...ownEnv, ...resourceEnv]),
+      listedEnv: envOf([...ownEnv, ...folderEnv(writesFiles), ...resourceEnv]),
       ownEnv,
       uses: direct.used,
       reaches,
