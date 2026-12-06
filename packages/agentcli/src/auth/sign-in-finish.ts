@@ -1,9 +1,9 @@
 import type { Context } from "../index.ts";
 import { type Account, AccountSchema } from "./account.ts";
-import { signInOf } from "./auth.ts";
 import type { LoginErrors } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer } from "./server-picked.ts";
+import { signInOf } from "./signed-in.ts";
 import { expiryOf, openStore, type ServerStore, type ServerWriter, storeCall } from "./store.ts";
 
 /** What `login` gives a sign-in of its call: the clock, signal, log and `fetch` it acts with, `fail` for the codes it declares, and the Server it signs in to. */

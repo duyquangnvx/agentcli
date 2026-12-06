@@ -75,16 +75,19 @@ export const notFound = (
 export const NAME_AN_ACCOUNT =
   "Run it again with --account <key>, one of the keys above, or its label.";
 
-export type AccountNamed =
-  | { readonly kind: "found"; readonly account: Account }
-  | { readonly kind: "ambiguous"; readonly candidates: readonly Account[] }
+export type AccountNamed<A extends Account = Account> =
+  | { readonly kind: "found"; readonly account: A }
+  | { readonly kind: "ambiguous"; readonly candidates: readonly A[] }
   | { readonly kind: "none" };
 
 /** `text` as a name a person reads compares in any case (ADR 0032). */
 export const folded = (text: string): string => text.normalize("NFC").toLowerCase();
 
 /** The Account `--account <value>` names among `signedIn`: by its key, matched exactly, or by its label, matched in any case and Unicode normalization form, an empty label never matching. */
-export const accountNamed = (signedIn: readonly Account[], value: string): AccountNamed => {
+export const accountNamed = <A extends Account>(
+  signedIn: readonly A[],
+  value: string,
+): AccountNamed<A> => {
   const wanted = folded(value);
   const candidates = signedIn.filter(
     ({ key, label }) => key === value || (label !== "" && folded(label) === wanted),
