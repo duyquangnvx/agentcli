@@ -302,10 +302,9 @@ export interface TokenStore<F, T, W> {
   repair(): Promise<string[]>;
 }
 
-/** A Server's store, whose `flows` reads its pending flows, `device.json` and `loopback.json`, one of each per Server whether or not it has Accounts, and which on a CLI with Accounts lists them: `accounts` fails as unreadable when a Token Set is damaged, where `listAccounts` answers `damaged`. */
+/** A Server's store, whose `flows` reads its pending flows, `device.json` and `loopback.json`, one of each per Server whether or not it has Accounts, and which on a CLI with Accounts lists them: `listAccounts` answers `damaged` when a Token Set is damaged. */
 export interface ServerStore<F, T> extends TokenStore<F, T, ServerWriter<F, T>> {
   readonly flows: FlowReader<F>;
-  accounts(): Promise<readonly StoredAccount[]>;
   listAccounts(): Promise<AccountsRead>;
 }
 
@@ -607,11 +606,6 @@ function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStor
     ...store,
     flows,
     listAccounts,
-    accounts: async () => {
-      const read = await listAccounts();
-      if (read.kind === "damaged") throw store.damaged();
-      return read.accounts;
-    },
   };
 }
 

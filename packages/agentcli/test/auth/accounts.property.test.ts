@@ -9,9 +9,17 @@ import type { Account } from "../../src/auth/index.ts";
 import { accountFolder } from "../../src/auth/store-names.ts";
 import { createCli, type RunResult, defineCommand } from "../../src/index.ts";
 import { acmeAuth } from "./accounts-fixture.ts";
-import { authDir, fakeClock, PROD, PROD_ENDPOINTS, scratch, TOKEN_ENV } from "./fixture.ts";
+import {
+  authDir,
+  fakeClock,
+  PROD,
+  PROD_ENDPOINTS,
+  SERVER_ENV,
+  scratch,
+  TOKEN_ENV,
+} from "./fixture.ts";
 
-const RUNS = 60;
+const RUNS = 100;
 const TIMEOUT_MS = 120_000;
 
 const { auth, login, logout, status } = acmeAuth;
@@ -59,19 +67,58 @@ const namesOf = (accounts: readonly Account[]): string[] => [
   ...accounts.flatMap(({ label }) => (label === "" ? [] : [flippedCase(label)])),
 ];
 
+const TOKEN_SOURCES = ["none", "environment", "env-file", "env-file-ignored"] as const;
+type TokenSource = (typeof TOKEN_SOURCES)[number];
+
 const call = stored.chain((accounts) =>
   fc.record({
     accounts: fc.constant(accounts),
+    damaged: fc.boolean(),
     named: fc.oneof(
       fc.constant(undefined),
       name,
       ...(accounts.length === 0 ? [] : [fc.constantFrom(...namesOf(accounts))]),
     ),
-    tokenInEnv: fc.boolean(),
+    source: fc.constantFrom(...TOKEN_SOURCES),
   }),
 );
 
-const plant = async (home: string, accounts: readonly Account[]): Promise<void> => {
+const OTHER_SERVER = "https://other.example.com";
+const ENV_TOKEN = "env-token";
+
+const surroundings = async (
+  home: string,
+  source: TokenSource,
+): Promise<{ env: Record<string, string>; envFile?: string }> => {
+  const env = { XDG_CONFIG_HOME: home };
+  switch (source) {
+    case "none":
+      return { env };
+    case "environment":
+      return { env: { ...env, [TOKEN_ENV]: ENV_TOKEN } };
+    case "env-file":
+    case "env-file-ignored": {
+      const envFile = join(home, ".env");
+      const picked = source === "env-file" ? "" : `${SERVER_ENV}=${OTHER_SERVER}\n`;
+      await writeFile(envFile, `${picked}${TOKEN_ENV}=${ENV_TOKEN}\n`);
+      return {
+        env: source === "env-file" ? env : { ...env, [SERVER_ENV]: PROD },
+        envFile,
+      };
+    }
+  }
+};
+
+const DAMAGED_FOLDER = "damaged";
+const plant = async (
+  home: string,
+  accounts: readonly Account[],
+  damaged: boolean,
+): Promise<void> => {
+  if (damaged) {
+    await mkdir(join(authDir(home), DAMAGED_FOLDER), { recursive: true });
+    await writeFile(join(authDir(home), DAMAGED_FOLDER, "tokens.json"), "{");
+  }
   for (const [i, account] of accounts.entries()) {
     const dir = join(authDir(home), accountFolder(account.key));
     await mkdir(dir, { recursive: true });
@@ -111,33 +158,39 @@ test(
   "for any stored Token Sets, Token Variable and --account, auth, status and logout agree on the Account the call acts on",
   async () => {
     await fc.assert(
-      fc.asyncProperty(call, async ({ accounts, named, tokenInEnv }) => {
+      fc.asyncProperty(call, async ({ accounts, damaged, named, source }) => {
         const home = await scratch();
-        await plant(home, accounts);
-        const run = (argv: readonly string[], token: boolean) =>
-          cli.run(argv, {
-            env: { XDG_CONFIG_HOME: home, ...(token ? { [TOKEN_ENV]: "env-token" } : {}) },
-            clock: fakeClock().clock,
-          });
+        await plant(home, accounts, damaged);
+        const run = async (argv: readonly string[], from: TokenSource = source) =>
+          cli.run(argv, { ...(await surroundings(home, from)), clock: fakeClock().clock });
         const flag = named === undefined ? [] : ["--account", named];
-        const read = actedOf(await run(["read", ...flag], tokenInEnv));
-        const write = actedOf(
-          await run(["write", "--server", PROD, ...flag, "--dry-run"], tokenInEnv),
-        );
-        const shown = StatusOut.parse((await run(["auth", "status"], tokenInEnv)).data);
-        const signedOut = actedOf(await run(["auth", "logout", ...flag, "--dry-run"], tokenInEnv));
+        const read = actedOf(await run(["read", ...flag]));
+        const write = actedOf(await run(["write", "--server", PROD, ...flag, "--dry-run"]));
+        const status = await run(["auth", "status"]);
+        const signedOut = actedOf(await run(["auth", "logout", ...flag, "--dry-run"]));
         const listed = accounts.map(({ key }) => key).toSorted();
 
-        if (tokenInEnv) {
-          expect(shown).toEqual({ source: "env", variable: TOKEN_ENV });
+        expect(signedOut).toEqual(
+          actedOf(await run(["auth", "logout", ...flag, "--dry-run"], "none")),
+        );
+        if (source === "environment" || source === "env-file") {
+          expect(StatusOut.parse(status.data)).toEqual({ source: "env", variable: TOKEN_ENV });
           const acted =
             named === undefined ? { account: undefined } : { code: "ACCOUNT_WITH_TOKEN" };
           expect([read, write]).toEqual([acted, acted]);
-          expect(signedOut).toEqual(
-            actedOf(await run(["auth", "logout", ...flag, "--dry-run"], false)),
-          );
           return;
         }
+        if (damaged) {
+          const unreadable = { code: "TOKEN_STORE_UNREADABLE" };
+          expect([read, write, { code: status.error?.code }]).toEqual([
+            unreadable,
+            unreadable,
+            unreadable,
+          ]);
+          expect(signedOut).toEqual(named === undefined ? unreadable : { account: named });
+          return;
+        }
+        const shown = StatusOut.parse(status.data);
         expect(shown).toEqual({
           source: "store",
           signedIn: accounts.length > 0,

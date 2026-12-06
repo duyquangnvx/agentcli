@@ -19,17 +19,19 @@ import {
   signedInAs,
 } from "./account.ts";
 import { storedAuth } from "./auth-stored.ts";
-import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, type SERVER_ERRORS } from "./errors.ts";
+import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors } from "./errors.ts";
 import { providerCall, SCOPE_TOKEN } from "./grant.ts";
 import { logoutLineOf } from "./logout.ts";
+import type { serverFlag } from "./server-flag.ts";
+import type { ServerPicker, SigningInEnv, SigningInServer } from "./server-picked.ts";
 import {
+  decideSignIn,
   type EnvToken,
   NO_TOKEN,
-  type ServerPicker,
-  type SigningInEnv,
-  type SigningInServer,
-} from "./server-picked.ts";
-import { decideSignIn, readSignIns, type Refused } from "./signed-in.ts";
+  readSignIns,
+  type Refused,
+  type TokenVariable,
+} from "./signed-in.ts";
 import type { StoreEnv } from "./store-place.ts";
 import { openStore, type StoreCall, storeCall } from "./store.ts";
 
@@ -49,7 +51,7 @@ const scopeTokens = (scope: string): string[] => scope.split(" ");
 
 /** What `ctx.auth` holds on a command that uses `auth`: its tokens, the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too, and the Account the stored token signs in as on a CLI that signs in as several. */
 export interface Auth<V = unknown> {
-  /** A fresh access token to send, refreshed once as it nears expiry; inside `plan`, which may only read, the token as it is. */
+  /** A fresh access token to send, refreshed once within a minute of expiry; inside `plan`, which may only read, the token as it is. */
   token(): Promise<string>;
   /** The error to throw when the API answered 401 to `token`, the one `token()` returned for that request: `TOKEN_REJECTED` once a fresh set is stored, else `AUTH_REQUIRED`. */
   rejected(token: string): Promise<CliError>;
@@ -69,12 +71,7 @@ export interface AuthResourceOptions<V, F, T> extends Pick<
   ServerPicker<V, F, T>,
   "server" | "envToken"
 > {
-  readonly restated: Resource<
-    undefined,
-    object,
-    Partial<typeof SERVER_ERRORS>,
-    { server?: string | undefined }
-  >;
+  readonly restated: ReturnType<typeof serverFlag>;
   readonly login: Command;
   readonly logout: Command;
   readonly accounts: boolean;
@@ -138,7 +135,7 @@ export function authResource<E extends z.ZodObject, G extends z.ZodObject, F, T>
     readonly offered: EnvToken;
   }
 
-  const refused = ({ ctx, call, offered }: Picked, decision: Refused): CliError => {
+  const refused = ({ ctx, offered }: Picked, decision: Refused): CliError => {
     const { url } = ctx.server;
     switch (decision.kind) {
       case "account-with-token": {
@@ -156,12 +153,12 @@ export function authResource<E extends z.ZodObject, G extends z.ZodObject, F, T>
         });
       }
       case "unreadable":
-        return openStore(ctx.server.store, call).damaged();
+        return decision.error;
       case "account-required": {
         const listed = signedInAs(decision.signedIn, url);
         return ctx.fail(
           "ACCOUNT_REQUIRED",
-          ctx.effect === "read"
+          decision.acting === "read"
             ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
             : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
           { hint: NAME_AN_ACCOUNT, details: accountsDetails(decision.signedIn) },
@@ -183,7 +180,7 @@ export function authResource<E extends z.ZodObject, G extends z.ZodObject, F, T>
 
   const fromTokenVariable = (
     ctx: AuthContext,
-    { variable, token }: { readonly variable: string; readonly token: string },
+    { variable, token }: TokenVariable,
   ): Auth<SigningInEnv<E, G>> => ({
     env: ctx.server.env,
     token: async () => token,

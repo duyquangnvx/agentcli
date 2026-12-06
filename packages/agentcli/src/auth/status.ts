@@ -1,11 +1,12 @@
 import { z } from "zod";
 
-import { type Command, defineCommand, type Resource } from "../index.ts";
-import { AUTH_ERRORS, type SERVER_ERRORS } from "./errors.ts";
+import { type Command, defineCommand } from "../index.ts";
+import { AUTH_ERRORS } from "./errors.ts";
 import { logoutLineOf } from "./logout.ts";
+import type { serverFlag } from "./server-flag.ts";
 import { type ServerPicker, type Where, whereFields, whereOf } from "./server-picked.ts";
 import { readSignIns, type SignIns, signInOf, type StoredSignIn } from "./signed-in.ts";
-import { openStore, storeCall } from "./store.ts";
+import { storeCall } from "./store.ts";
 
 const Where = whereFields(
   "The origin of the sign-in server the environment picks, which status reports on",
@@ -99,12 +100,12 @@ const signInFields = ({
   ...(scope === undefined ? {} : { scope }),
 });
 
-const statusOf = (signIns: SignIns, where: Where, now: number): Status | "unreadable" => {
+const statusOf = (signIns: SignIns, where: Where, now: number): Status => {
   switch (signIns.kind) {
     case "token-variable":
       return { signedIn: true, ...where, source: "env", variable: signIns.variable };
     case "unreadable":
-      return "unreadable";
+      throw signIns.error;
     case "server": {
       const { set } = signIns;
       if (set === null) return { signedIn: false, ...where };
@@ -131,17 +132,12 @@ const statusOf = (signIns: SignIns, where: Where, now: number): Status | "unread
 };
 
 export interface StatusOptions<V, F, T> extends Pick<ServerPicker<V, F, T>, "server" | "envToken"> {
-  readonly restated: Resource<
-    undefined,
-    object,
-    Partial<typeof SERVER_ERRORS>,
-    { server?: string | undefined }
-  >;
+  readonly restated: ReturnType<typeof serverFlag>;
   readonly logout: Command;
   readonly accounts: boolean;
 }
 
-/** The `status` command: what the call would sign in with, the Token Variable's token or each stored Token Set, as `readSignIns` reads it, without calling the provider. */
+/** The `status` command: what a call would sign in with, the Token Variable's token or each stored Token Set and whether it is Signed In, without calling the provider. */
 export function statusCommand<V, F, T>({
   server,
   envToken,
@@ -168,7 +164,6 @@ export function statusCommand<V, F, T>({
         whereOf(ctx.server),
         ctx.clock.now(),
       );
-      if (status === "unreadable") throw openStore(ctx.server.store, call).damaged();
       return status;
     },
   });

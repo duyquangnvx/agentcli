@@ -6,6 +6,7 @@ import type { Account, Identify } from "./account.ts";
 import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 import type { Grant, ProviderCall } from "./grant.ts";
 import { type Server, serverOf } from "./server.ts";
+import { type EnvToken, envTokenOf } from "./signed-in.ts";
 import { configFolder, type StorePlace, storePlace, tokenStoreChoice } from "./store-place.ts";
 
 type CallResource<O> = Resource<O, object, Readonly<Record<never, never>>>;
@@ -58,19 +59,6 @@ export interface SigningInServer<V, F, T> extends PickedServer<F, T> {
   readonly env: V;
   readonly pickedByEnvironment: readonly string[];
 }
-
-export type EnvToken =
-  | { readonly kind: "used"; readonly variable: string; readonly token: string }
-  | {
-      readonly kind: "ignored";
-      readonly variable: string;
-      readonly envFile: string;
-      readonly by: readonly string[];
-    }
-  | { readonly kind: "absent"; readonly variable: string }
-  | { readonly kind: "none" };
-
-export const NO_TOKEN: EnvToken = { kind: "none" };
 
 export interface ServerPicking<
   E extends z.ZodObject,
@@ -230,14 +218,12 @@ export function serverPicker<E extends z.ZodObject, F, T, G extends z.ZodObject,
     uses: { server, tokenVariable },
     create: (ctx): EnvToken => {
       const variable = ctx.tokenVariable;
-      if (variable === undefined) return NO_TOKEN;
-      const token = variableIn(ctx.env, variable);
-      if (token === undefined) return { kind: "absent", variable };
-      const origin = ctx.envFrom(variable);
-      const by = ctx.server.pickedByEnvironment;
-      return origin?.from === "env-file" && by.length > 0
-        ? { kind: "ignored", variable, envFile: origin.path, by }
-        : { kind: "used", variable, token };
+      return envTokenOf({
+        variable,
+        token: variable === undefined ? undefined : variableIn(ctx.env, variable),
+        origin: variable === undefined ? undefined : ctx.envFrom(variable),
+        by: ctx.server.pickedByEnvironment,
+      });
     },
   });
   return { server, envToken, serverVariables };

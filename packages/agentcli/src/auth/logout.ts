@@ -19,7 +19,7 @@ import {
 import { ACCOUNT_ERRORS, AUTH_ERRORS } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server-picked.ts";
-import { decideSignIn, readSignIns } from "./signed-in.ts";
+import { decideSignIn, readAccountSignIns } from "./signed-in.ts";
 import {
   openStore,
   type StoreCall,
@@ -83,7 +83,7 @@ const revocable = <T>(
 const withoutRefreshToken = <T>({ refreshToken: _unread, ...rest }: StoredSet<T>): TokenSet<T> =>
   rest;
 
-/** The command line of `logout` for a call, signing out `key`'s Account, or the Server's one sign-in for none, as a store's unreadable error names it. */
+/** The command line of `logout` for a call, signing out `key`'s Account, or the Server's one sign-in for none. */
 export const logoutLineOf =
   (logout: Command, ctx: Pick<ResourceContext, "commandLine">) =>
   (key?: string): string =>
@@ -123,7 +123,7 @@ function accountKey<F, T>(
     create: async (ctx): Promise<string> => {
       const named = ctx.input.account;
       const call = logoutCall(ctx);
-      const decision = decideSignIn(await readSignIns(ctx.server.store, call), {
+      const decision = decideSignIn(await readAccountSignIns(ctx.server.store, call), {
         named,
         acting: "change",
       });
@@ -146,12 +146,8 @@ function accountKey<F, T>(
           if (decision.named === undefined) throw accountRequired(ctx, []);
           return decision.named;
         case "unreadable":
-          if (named === undefined) throw openStore(ctx.server.store, call).damaged();
+          if (named === undefined) throw decision.error;
           return named;
-        case "token-set":
-          throw new Error(
-            "A CLI with Accounts lists a Token Set per Account, never one for its Server.",
-          );
       }
     },
   });
