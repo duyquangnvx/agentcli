@@ -1,21 +1,12 @@
-import { randomInt, randomUUID } from "node:crypto";
-import { mkdir, open } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { randomInt } from "node:crypto";
+import { join } from "node:path";
 
 import { z } from "zod";
 
 import type { Clock } from "./clock.ts";
 import { Cancelled, signalOf } from "./deadline.ts";
-import { frameworkError } from "./errors.ts";
-import {
-  DIR_MODE,
-  FILE_MODE,
-  type FileContent,
-  placeNew,
-  removeFile,
-} from "./internal/atomic-file.ts";
-import { errnoOf } from "./internal/guards.ts";
-import { OUTPUT_DIR_ENV, OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
+import { type FileContent, placeNew } from "./internal/atomic-file.ts";
+import { OUTPUT_FILE_ID } from "./internal/output-file-names.ts";
 
 const TYPE_BY_EXTENSION = new Map([
   [".png", "image/png"],
@@ -106,78 +97,9 @@ export interface SaveFileContext {
   saveFile(data: SaveData, options?: SaveFileOptions): Promise<OutputFile>;
 }
 
-/** The variable every CLI on agentcli reads for the Output Folder. */
-export const OutputDirEnv: z.ZodObject<{ AGENTCLI_OUTPUT_DIR: z.ZodOptional<z.ZodString> }> =
-  z.object({
-    AGENTCLI_OUTPUT_DIR: z
-      .string()
-      .optional()
-      .describe(
-        "Folder to write Output Files into, instead of .<bin>/output/ in the working folder; a relative one counts from the working folder",
-      ),
-  });
-
-const REFUSED: ReadonlySet<string> = new Set(["EPERM", "EROFS", "EACCES"]);
-const NOT_A_FOLDER: ReadonlySet<string> = new Set(["EEXIST", "ENOTDIR"]);
-const IGNORE_EVERYTHING = "*\n";
 const NAME_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const NAME_RANDOM_LENGTH = 4;
 const EXTENSION = /^[A-Za-z0-9]+(?:[.+-][A-Za-z0-9]+)*$/;
-
-function notWritable(folder: string, error: unknown): unknown {
-  const code = errnoOf(error) ?? "";
-  if (!REFUSED.has(code) && !NOT_A_FOLDER.has(code)) return error;
-  const why = NOT_A_FOLDER.has(code) ? "a file is in the way" : code;
-  return frameworkError("OUTPUT_NOT_WRITABLE", `Cannot write Output Files to ${folder} (${why}).`, {
-    hint: `Set ${OUTPUT_DIR_ENV} or pass --output-dir to a folder this call can write, then re-run.`,
-    details: { folder },
-    cause: error,
-  });
-}
-
-async function ignoreAll(folder: string): Promise<void> {
-  let file: Awaited<ReturnType<typeof open>>;
-  try {
-    file = await open(join(folder, ".gitignore"), "wx", FILE_MODE);
-  } catch (error) {
-    if (errnoOf(error) === "EEXIST") return;
-    throw error;
-  }
-  try {
-    await file.writeFile(IGNORE_EVERYTHING);
-  } finally {
-    await file.close();
-  }
-}
-
-async function probeOnce(folder: string): Promise<void> {
-  const path = join(folder, `.probe-${randomUUID()}.tmp`);
-  const file = await open(path, "wx", FILE_MODE);
-  await file.close();
-  await removeFile(path);
-}
-
-/** `flag` is `--output-dir` and `env` is `AGENTCLI_OUTPUT_DIR`, each when given. */
-export interface FolderChoice {
-  readonly flag: string | undefined;
-  readonly env: string | undefined;
-  readonly cwd: string;
-  readonly bin: string;
-}
-
-/** The Output Folder a call writes to, made and checked writable before the command's work starts. */
-export async function outputFolder({ flag, env, cwd, bin }: FolderChoice): Promise<string> {
-  const named = flag ?? env;
-  const folder = named === undefined ? join(cwd, `.${bin}`, "output") : resolve(cwd, named);
-  try {
-    await mkdir(folder, { recursive: true, mode: DIR_MODE });
-    if (named === undefined) await ignoreAll(folder);
-    await probeOnce(folder);
-  } catch (error) {
-    throw notWritable(folder, error);
-  }
-  return folder;
-}
 
 const stampOf = (ms: number): string =>
   `${new Date(ms).toISOString().slice(0, "YYYY-MM-DDTHH:MM:SS".length).replaceAll(/[-:]/g, "")}Z`;

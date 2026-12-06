@@ -83,6 +83,33 @@ test("AGENTCLI_OUTPUT_DIR writes straight into its folder, a relative one counte
   expect(await readdir(cwd)).toEqual(["shared"]);
 });
 
+test("AGENTCLI_OUTPUT_DIR is also read from the env file, under the environment", async () => {
+  const cwd = await scratch();
+  const envFile = join(await scratch(), "env");
+  await writeFile(envFile, "AGENTCLI_OUTPUT_DIR=from-file\n");
+  const fromFile = await cli.run(["note", "render", "--text", "hi"], { cwd, envFile });
+  expect(dirname(Rendered.parse(fromFile.data).note.path)).toBe(join(cwd, "from-file"));
+  const fromEnv = await cli.run(["note", "render", "--text", "hi"], {
+    cwd,
+    envFile,
+    env: { AGENTCLI_OUTPUT_DIR: "from-env" },
+  });
+  expect(dirname(Rendered.parse(fromEnv.data).note.path)).toBe(join(cwd, "from-env"));
+});
+
+test("a command that saves files and declares AGENTCLI_OUTPUT_DIR with another schema is a createCli issue", () => {
+  const clash = defineCommand({
+    description: "Clash.",
+    input: z.object({}),
+    env: z.object({ AGENTCLI_OUTPUT_DIR: z.string().describe("Mine, required") }),
+    savesFiles: true,
+    run: () => null,
+  });
+  expect(() => createCli({ name: "notes", version: "1.0.0", commands: { clash } })).toThrow(
+    'clash: Env variable "AGENTCLI_OUTPUT_DIR" is declared with two different schemas; export one schema and reuse it.',
+  );
+});
+
 test("--output-dir wins over AGENTCLI_OUTPUT_DIR", async () => {
   const cwd = await scratch();
   const elsewhere = await scratch();

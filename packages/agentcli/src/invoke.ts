@@ -2,7 +2,7 @@ import { inspect } from "node:util";
 
 import type { z } from "zod";
 
-import type { CalledInput, Files, JobParts, ListParts, Parts, Values } from "./called-input.ts";
+import type { CalledInput, JobParts, ListParts, Parts, Values } from "./called-input.ts";
 import type { Clock } from "./clock.ts";
 import {
   type Carried,
@@ -25,7 +25,7 @@ import {
 import type { Compiled, Shape } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
 import { beforeSignal, type CallDeadline, Cancelled } from "./deadline.ts";
-import { type EnvValues, type ReadEnv, readEnv } from "./env.ts";
+import { type EnvValues, readEnv } from "./env.ts";
 import {
   BUG_HINT,
   CliError,
@@ -47,17 +47,11 @@ import { firstIssue } from "./first-issue.ts";
 import type { SwitchName } from "./global-flags.ts";
 import { checkerOf, inputOf, type ReadStdin } from "./input.ts";
 import { jsonOrUndefined } from "./internal/json.ts";
-import { OUTPUT_DIR_ENV } from "./internal/output-file-names.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
 import { poll } from "./job.ts";
 import type { AppliedPart, DryRun, Next, Outcome } from "./outcome.ts";
-import {
-  OutputDirEnv,
-  outputFolder,
-  type SaveFileContext,
-  saverOf,
-  undeclaredSaver,
-} from "./output-file.ts";
+import type { SaveFileContext } from "./output-file.ts";
+import { type Destination, destinationOf } from "./output-folder.ts";
 import { printable } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
@@ -211,58 +205,6 @@ function cursorOf(cursor: unknown, label: string): string {
     `"${label}" returned a cursor that is not a non-empty string: ${inspect(cursor)}.`,
     { hint: BUG_HINT },
   );
-}
-
-type Destination =
-  | { readonly kind: "none" }
-  | { readonly kind: "saves"; readonly folder: string }
-  | { readonly kind: "exports"; readonly folder: string; readonly total: number };
-
-async function folderFor(
-  flag: string | undefined,
-  env: ReadEnv,
-  runtime: Runtime,
-): Promise<string> {
-  const fromEnv = env.values.get(OutputDirEnv)?.[OUTPUT_DIR_ENV];
-  return beforeSignal(
-    outputFolder({
-      flag,
-      env: typeof fromEnv === "string" ? fromEnv : undefined,
-      cwd: runtime.cwd,
-      bin: runtime.cli.name,
-    }),
-    runtime.signal,
-  );
-}
-
-async function destinationOf(files: Files, env: ReadEnv, runtime: Runtime): Promise<Destination> {
-  switch (files.kind) {
-    case "none":
-      return files;
-    case "saves":
-      return { kind: "saves", folder: await folderFor(files.outputDir, env, runtime) };
-    case "exports":
-      return {
-        kind: "exports",
-        folder: await folderFor(files.outputDir, env, runtime),
-        total: files.total,
-      };
-  }
-}
-
-function saverFor(
-  command: Compiled,
-  destination: Destination,
-  label: string,
-  runtime: Runtime,
-): SaveFileContext["saveFile"] {
-  if (!command.savesFiles || destination.kind === "none") return undeclaredSaver(label);
-  return saverOf({
-    folder: destination.folder,
-    commandPath: command.path,
-    clock: runtime.clock,
-    signal: runtime.signal,
-  });
 }
 
 /** A call with its input and environment read, which each runner finishes. */
@@ -619,8 +561,18 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile, runtime.cwd),
     runtime.signal,
   );
-  const destination = await destinationOf(dispatch.parts.files, env, runtime);
-  const saveFile = saverFor(command, destination, label, runtime);
+  const destination = await destinationOf({
+    files: dispatch.parts.files,
+    savesFiles: command.savesFiles,
+    commandPath: command.path,
+    label,
+    bin: runtime.cli.name,
+    cwd: runtime.cwd,
+    env: runtime.env,
+    envFile: runtime.envFile,
+    clock: runtime.clock,
+    signal: runtime.signal,
+  });
   const fail: Context<ErrorCodes, EnvValues>["fail"] = (code, message, options) =>
     new CliError(code, message, options);
   const commandLine = (definition: Command, called: Readonly<Record<string, unknown>>): string => {
@@ -649,9 +601,9 @@ async function invoke(
     {
       resources,
       replaced: runtime.replaced,
-      env: new Map([...env.values].filter(([schema]) => schema !== OutputDirEnv)),
+      env: env.values,
       envFrom: env.from,
-      saveFile,
+      saveFile: destination.saveFile,
       input: dispatch.parts.resources,
       effect: command.effect,
       surroundings: runtime.surroundings,

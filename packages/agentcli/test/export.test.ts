@@ -336,6 +336,7 @@ test.each([
   expect(r.exitCode).toBe(2);
   expect(r.error).toMatchObject({
     code: "INVALID_INPUT",
+    message: '"x items" got --output-dir without --export.',
     hint: "--output-dir names where --export writes; add --export",
     details: { flag: "--output-dir" },
   });

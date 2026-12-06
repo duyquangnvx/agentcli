@@ -35,7 +35,8 @@ export const envFilePath = (cli: { readonly name: string }, env: EnvSource): str
   join(configDir(cli, env), ENV_FILE);
 
 // Shells and CI pass an unset secret as an empty value.
-const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
+export const isSet = (value: string | undefined): value is string =>
+  value !== undefined && value !== "";
 
 async function fileContent(path: string): Promise<string> {
   try {

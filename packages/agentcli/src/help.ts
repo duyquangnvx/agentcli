@@ -132,7 +132,7 @@ function usersOfEach(commands: readonly Compiled[]): Users[] {
   const byName = new Map<string, Users>();
   for (const command of commands) {
     const name = command.path.join(" ");
-    for (const variable of command.env.variables) {
+    for (const variable of command.listedEnv.variables) {
       const known = byName.get(variable.key) ?? { variable, required: [], read: [] };
       byName.set(variable.key, {
         ...known,
@@ -195,7 +195,7 @@ export function commandHelp(cli: HelpMeta, command: Compiled): string {
       command.fields.map((field) => flagRow(field, command)),
     ),
     environment(
-      command.env.variables.map((variable) => ({
+      command.listedEnv.variables.map((variable) => ({
         variable,
         note: presence(variable.required, variable.default),
       })),
@@ -327,8 +327,8 @@ export function describeCommand(cli: CliMeta, command: Compiled): CommandDescrip
     ...(applied
       ? { applied: embedded(cli, command, "applied", toJsonSchema(applied, "output")) }
       : {}),
-    ...(command.env.variables.length
-      ? { env: embedded(cli, command, "env", envSchema(command.env)) }
+    ...(command.listedEnv.variables.length
+      ? { env: embedded(cli, command, "env", envSchema(command.listedEnv)) }
       : {}),
     ...(Object.keys(command.requires).length ? { requires: command.requires } : {}),
     ...(Object.keys(command.errors).length ? { errors: publishErrors(command.errors) } : {}),
