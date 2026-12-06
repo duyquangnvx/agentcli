@@ -42,7 +42,7 @@ import {
   whereOf,
 } from "./server-picked.ts";
 import type { StoreEnv } from "./store-place.ts";
-import { expiryOf, openStore, type StoreCall } from "./store.ts";
+import { expiryOf, openStore, type StoreCall, storeCall } from "./store.ts";
 
 /**
  * `env` holds the Server Variables, those that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server).
@@ -254,12 +254,7 @@ export function oauth<
           ),
       };
     }
-    const call = {
-      clock: ctx.clock,
-      signal: ctx.signal,
-      log: (message: string) => ctx.log(message),
-      errors: { command: "auth", fail: ctx.fail, logoutLine: logoutLine(ctx) },
-    } as const;
+    const call = storeCall(ctx, { command: "auth", fail: ctx.fail, logoutLine: logoutLine(ctx) });
     const accountNow = async (): Promise<Account | undefined> => {
       if (!accounts) return undefined;
       const signedIn = await openStore(picked.store, call).accounts();
@@ -366,12 +361,8 @@ export function oauth<
     TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
     TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
   } as const;
-  const statusCall = (ctx: Context<typeof statusErrors>): StoreCall => ({
-    clock: ctx.clock,
-    signal: ctx.signal,
-    log: (message) => ctx.log(message),
-    errors: { command: "status", fail: ctx.fail, logoutLine: logoutLine(ctx) },
-  });
+  const statusCall = (ctx: Context<typeof statusErrors>): StoreCall =>
+    storeCall(ctx, { command: "status", fail: ctx.fail, logoutLine: logoutLine(ctx) });
   const status = accounts
     ? defineCommand({
         description:

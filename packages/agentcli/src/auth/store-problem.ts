@@ -4,8 +4,7 @@ import { TOKEN_STORE_ENV, type TokenStoreKind } from "./credential-store.ts";
 /** What went wrong in a store's files, before the store says which folder: the lock and file helpers throw it as a `StoreFault`. */
 export type FaultKind =
   | { readonly kind: "unreadable" }
-  | { readonly kind: "busy" }
-  | { readonly kind: "folder-unavailable"; readonly dir: string; readonly errno: string };
+  | Extract<StoreProblem, { readonly kind: "busy" | "folder-unavailable" }>;
 
 export class StoreFault extends Error {
   readonly fault: FaultKind;

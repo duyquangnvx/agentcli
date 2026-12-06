@@ -43,6 +43,7 @@ import {
 } from "./store-problem.ts";
 import {
   type HeldRefreshToken,
+  IN_CREDENTIAL_STORE,
   type RefreshTokenHome,
   refreshTokenHome,
 } from "./store-refresh-token.ts";
@@ -127,8 +128,6 @@ type CompletedSet<T> =
       readonly reason: string;
       readonly error: Error;
     };
-
-const IN_CREDENTIAL_STORE = { in: "credential-store" } as const;
 
 const tokenFile = <T>(
   server: string,
@@ -230,6 +229,17 @@ export interface StoreCall {
   readonly log: (message: string) => void;
   readonly errors: StoreErrors;
 }
+
+/** The `StoreCall` of a command's or Resource's `ctx`, whose store problems fail as `errors` say. */
+export const storeCall = (
+  ctx: { readonly clock: Clock; readonly signal: AbortSignal; log(message: string): void },
+  errors: StoreErrors,
+): StoreCall => ({
+  clock: ctx.clock,
+  signal: ctx.signal,
+  log: (message) => ctx.log(message),
+  errors,
+});
 
 /** What `locked` hands its work on any store: clearing, each answering the path an entry that was not a regular file was moved aside to, if any. `clearTokens` removes `tokens.json` before the refresh token's item, and logs an item the credential store could not remove. */
 export interface ClearingWriter {
@@ -352,22 +362,46 @@ const accountFolderOf = (server: Folder, key: string): Folder => {
   };
 };
 
+type TokensFile<T> = Omit<StoredSet<T>, "refreshToken"> &
+  (
+    | { readonly refreshToken?: string; readonly refreshTokenIn?: undefined }
+    | { readonly refreshToken?: undefined; readonly refreshTokenIn: "credential-store" }
+  );
+
 const tokensFileOf = <T>(
   set: Omit<StoredSet<T>, "refreshToken">,
   held: HeldRefreshToken | undefined,
-): object => {
+): TokensFile<T> => {
   if (held === undefined) return set;
   return held.in === "file"
     ? { ...set, refreshToken: held.token }
     : { ...set, refreshTokenIn: held.in };
 };
 
-function folderStore<F, T>(
+interface FolderWriter<F, T> extends ClearingWriter {
+  writeOwnTokens(set: TokenSet<T>): Promise<StoredSet<T>>;
+  writeDevice(flow: StoredFlow<F>): Promise<void>;
+  writeLoopback(flow: LoopbackFlow): Promise<void>;
+}
+
+type WriterShape<F, T, W> = (folder: FolderWriter<F, T>, lockSignal: AbortSignal) => W;
+
+const clearing = <F, T>({
+  clearTokens,
+  clearDevice,
+  clearLoopback,
+}: FolderWriter<F, T>): ClearingWriter => ({ clearTokens, clearDevice, clearLoopback });
+
+function folderStore<F, T, W>(
   place: StorePlace<F, T>,
   at: Folder,
   account: Account | undefined,
   call: StoreCall,
-): TokenStore<F, T, ServerWriter<F, T>> {
+  shape: WriterShape<F, T, W>,
+): {
+  readonly store: TokenStore<F, T, W>;
+  readonly reported: <R>(work: () => Promise<R>) => Promise<R>;
+} {
   const { dir, root, accountKey } = at;
   const { server } = place;
   const report = (problem: StoreProblem, cause?: unknown): Error =>
@@ -427,7 +461,10 @@ function folderStore<F, T>(
         };
     }
   };
-  const write = async (name: string, value: object): Promise<void> => {
+  const write = async (
+    name: string,
+    value: TokensFile<T> | StoredFlow<F> | LoopbackFlow,
+  ): Promise<void> => {
     await ensureDir(dir, root);
     await replaceWith(dir, name, JSON.stringify({ server, ...value }));
   };
@@ -447,33 +484,21 @@ function folderStore<F, T>(
     if (held !== undefined) await refreshTokens.forget(held);
     return movedAside;
   };
-  const writerUntil = (released: () => boolean, lockSignal: AbortSignal): ServerWriter<F, T> => {
-    const held = <R>(change: () => Promise<R>): Promise<R> =>
+  const writerUntil = (released: () => boolean): FolderWriter<F, T> => {
+    const whileHeld = <R>(change: () => Promise<R>): Promise<R> =>
       released()
         ? Promise.reject(new Error("A store writer was used after its lock was released."))
         : reported(change);
-    const writeTokens = (set: TokenSet<T>, signingIn?: Account): Promise<StoredSet<T>> => {
-      if ((signingIn !== undefined) !== (place.accounts && accountKey === undefined)) {
-        return Promise.reject(
-          new Error(
-            "A Token Set is stored for an Account through its Server's store exactly when the CLI signs in as several Accounts.",
-          ),
-        );
-      }
-      if (signingIn === undefined) return held(() => writeOwnTokens(set));
-      const accountStore = folderStore(place, accountFolderOf(at, signingIn.key), signingIn, call);
-      return held(() => accountStore.locked((writer) => writer.writeTokens(set), lockSignal));
-    };
     return {
-      writeTokens,
-      clearTokens: () => held(clearTokens),
-      writeDevice: (flow) => held(() => write(DEVICE_FILE, flow)),
-      clearDevice: () => held(() => clear(DEVICE_FILE)),
-      writeLoopback: (flow) => held(() => write(LOOPBACK_FILE, flow)),
-      clearLoopback: () => held(() => clear(LOOPBACK_FILE)),
+      writeOwnTokens: (set) => whileHeld(() => writeOwnTokens(set)),
+      clearTokens: () => whileHeld(clearTokens),
+      writeDevice: (flow) => whileHeld(() => write(DEVICE_FILE, flow)),
+      clearDevice: () => whileHeld(() => clear(DEVICE_FILE)),
+      writeLoopback: (flow) => whileHeld(() => write(LOOPBACK_FILE, flow)),
+      clearLoopback: () => whileHeld(() => clear(LOOPBACK_FILE)),
     };
   };
-  return {
+  const store: TokenStore<F, T, W> = {
     tokens: () => read(TOKENS_FILE, tokenSet),
     device: () => read(DEVICE_FILE, deviceFlow),
     loopback: () => read(LOOPBACK_FILE, loopbackFlow),
@@ -498,7 +523,12 @@ function folderStore<F, T>(
           refreshTokens = homeOf();
           let released = false;
           try {
-            return await work(writerUntil(() => released, lockSignal));
+            return await work(
+              shape(
+                writerUntil(() => released),
+                lockSignal,
+              ),
+            );
           } finally {
             released = true;
           }
@@ -511,22 +541,49 @@ function folderStore<F, T>(
         return stray === null ? repairLock(dir) : [];
       }),
   };
+  return { store, reported };
 }
+
+const accountWriter = <F, T>(folder: FolderWriter<F, T>): AccountWriter<T> => ({
+  ...clearing(folder),
+  writeTokens: folder.writeOwnTokens,
+});
+
+const accountStore = <F, T>(place: StorePlace<F, T>, call: StoreCall, account: Account) =>
+  folderStore(
+    place,
+    accountFolderOf(serverFolderOf(place), account.key),
+    account,
+    call,
+    accountWriter,
+  ).store;
+
+const ACCOUNT_MISMATCH =
+  "A Token Set is stored for an Account through its Server's store exactly when the CLI signs in as several Accounts.";
 
 function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStore<F, T> {
   const at = serverFolderOf(place);
-  const store = folderStore(place, at, undefined, call);
-  const tokenSet = tokenFile(place.server, place.tokenData, AccountSchema);
-  const listAccounts = async (): Promise<AccountsRead> => {
-    try {
-      return await listed();
-    } catch (error) {
-      if (error instanceof FileBusy) {
-        throw storeError({ kind: "busy" }, call.errors, error);
+  const serverWriter = (
+    folder: FolderWriter<F, T>,
+    lockSignal: AbortSignal,
+  ): ServerWriter<F, T> => ({
+    ...clearing(folder),
+    writeDevice: folder.writeDevice,
+    writeLoopback: folder.writeLoopback,
+    writeTokens: (set, account) => {
+      if ((account !== undefined) !== place.accounts) {
+        return Promise.reject(new Error(ACCOUNT_MISMATCH));
       }
-      throw error;
-    }
-  };
+      if (account === undefined) return folder.writeOwnTokens(set);
+      return accountStore(place, call, account).locked(
+        (writer) => writer.writeTokens(set),
+        lockSignal,
+      );
+    },
+  });
+  const { store, reported } = folderStore(place, at, undefined, call, serverWriter);
+  const tokenSet = tokenFile(place.server, place.tokenData, AccountSchema);
+  const listAccounts = (): Promise<AccountsRead> => reported(listed);
   const listed = async (): Promise<AccountsRead> => {
     const folder = await storeFolder(at.dir, at.root);
     if (folder === "other") return { kind: "damaged" };
@@ -580,7 +637,7 @@ export function openStore<F, T>(
   account?: Account | string,
 ): ServerStore<F, T> | TokenStore<F, T, AccountWriter<T>> | TokenStore<F, T, ClearingWriter> {
   if (account === undefined) return serverStore(place, call);
-  const key = typeof account === "string" ? account : account.key;
-  const at = accountFolderOf(serverFolderOf(place), key);
-  return folderStore(place, at, typeof account === "string" ? undefined : account, call);
+  if (typeof account !== "string") return accountStore(place, call, account);
+  const at = accountFolderOf(serverFolderOf(place), account);
+  return folderStore(place, at, undefined, call, clearing).store;
 }

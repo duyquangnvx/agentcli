@@ -44,7 +44,7 @@ const inFile: Adapter<Extract<HeldRefreshToken, { in: "file" }>> = {
   forget: async () => undefined,
 };
 
-const IN_CREDENTIAL_STORE = { in: "credential-store" } as const;
+export const IN_CREDENTIAL_STORE = { in: "credential-store" } as const;
 
 const reasonOrRethrow = (error: unknown): string => {
   if (error instanceof CredentialStoreUnavailable) return error.message;

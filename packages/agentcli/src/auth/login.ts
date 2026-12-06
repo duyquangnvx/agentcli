@@ -23,6 +23,7 @@ import {
   type ListeningFlow,
   openStore,
   type ServerWriter,
+  storeCall,
   type StoredFlow,
 } from "./store.ts";
 
@@ -155,16 +156,14 @@ export function loginCommand<F, T>({
 
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
-    const tokenStore = openStore(ctx.server.store, {
-      clock: ctx.clock,
-      signal: ctx.signal,
-      log: (message) => ctx.log(message),
-      errors: {
+    const tokenStore = openStore(
+      ctx.server.store,
+      storeCall(ctx, {
         command: "login",
         fail: ctx.fail,
         logoutLine: (key) => ctx.commandLine(logout, key === undefined ? {} : { account: key }),
-      },
-    });
+      }),
+    );
     const call = providerCall(
       ctx.fetch,
       (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),

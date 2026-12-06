@@ -23,6 +23,7 @@ import {
   type ClearingWriter,
   openStore,
   type StoreCall,
+  storeCall,
   type StoredSet,
   type StoreFile,
   type TokenStore,
@@ -84,12 +85,7 @@ const withoutRefreshToken = <T>({ refreshToken: _unread, ...rest }: StoredSet<T>
 
 const logoutCall = (
   ctx: Pick<ResourceContext<StoreErrors>, "fail" | "clock" | "signal" | "log">,
-): StoreCall => ({
-  clock: ctx.clock,
-  signal: ctx.signal,
-  log: (message) => ctx.log(message),
-  errors: { command: "logout", fail: ctx.fail },
-});
+): StoreCall => storeCall(ctx, { command: "logout", fail: ctx.fail });
 
 function accountKey<F, T>(
   server: ServerResource<F, T>,
