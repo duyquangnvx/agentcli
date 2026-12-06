@@ -245,7 +245,6 @@ function callHostOf(
     env: host.env,
     isTTY: host.isTTY,
     relaunch: host.relaunch,
-    fallbackHome: host.home,
     updateCache,
   };
   return {

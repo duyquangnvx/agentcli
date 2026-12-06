@@ -56,7 +56,7 @@ export type LatestKnown =
   | { readonly latest: string; readonly upToDate: boolean }
   | { readonly latest: null; readonly upToDate: null };
 
-const UNKNOWN: LatestKnown = { latest: null, upToDate: null };
+export const NO_LATEST: LatestKnown = { latest: null, upToDate: null };
 
 export const isUpToDate = (running: Version, latest: string): boolean =>
   compareVersions(running, parseVersion(latest)) >= 0;
@@ -102,7 +102,7 @@ const isStale = (entry: Entry, now: number): boolean => {
 };
 
 const latestOf = (entry: Entry | undefined, running: string): LatestKnown => {
-  if (entry?.global !== true || entry.latest === null || !SEMVER.test(running)) return UNKNOWN;
+  if (entry?.global !== true || entry.latest === null || !SEMVER.test(running)) return NO_LATEST;
   return { latest: entry.latest, upToDate: isUpToDate(parseVersion(running), entry.latest) };
 };
 

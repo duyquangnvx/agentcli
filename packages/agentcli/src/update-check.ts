@@ -9,6 +9,7 @@ import { npxLatest } from "./internal/registry.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import {
   type LatestKnown,
+  NO_LATEST,
   UPDATE_CHECK,
   UPDATE_CHECK_VARIABLE,
   type UpdateCache,
@@ -69,8 +70,6 @@ export function updateCheckIn(
   return undefined;
 }
 
-const UNKNOWN: LatestKnown = { latest: null, upToDate: null };
-
 interface UpdateCheckPlace {
   readonly env: EnvSource;
   readonly cache: UpdateCache | undefined;
@@ -103,7 +102,7 @@ export async function latestForVersion(
   ask: VersionAsk,
 ): Promise<LatestKnown> {
   const cache = cacheOf(cli, site, ask);
-  if (cache === undefined) return UNKNOWN;
+  if (cache === undefined) return NO_LATEST;
   const { known, due } = cache.read(cli.version, ask.now());
   if (ask.relaunch && due) await startInBackground(ask.relaunch, ask.env, cache, ask.now());
   return known;
