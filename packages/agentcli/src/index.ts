@@ -37,7 +37,6 @@ export { outputFile } from "./output-file.ts";
 export type { CliInfo } from "./package.ts";
 export type { OnRunEnd, RunEnd, RunEndContext, RunEndOutcome } from "./run-end.ts";
 export { cliTooOld } from "./update-check.ts";
-export { AgentcliFields, DOCS_ENTRY, isShipped, normalizePackagePath } from "./package.ts";
 export type {
   DisposeContext,
   Effect,

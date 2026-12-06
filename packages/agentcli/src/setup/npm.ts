@@ -7,9 +7,9 @@ import { z } from "zod";
 import { CliError, defineResource, type Resource } from "../index.ts";
 import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
+import { skillsIn } from "../internal/manifest.ts";
 import { messageOf } from "../internal/message.ts";
 import { SEMVER } from "../internal/version.ts";
-import { AgentcliField } from "./declared.ts";
 import { packageNotFound, skillInvalid, writeDenied } from "./errors.ts";
 import type { Package } from "./package.ts";
 
@@ -239,15 +239,11 @@ export const packageNpm = ({ run, pkg, signal, cliName }: NpmCalls): PackageNpm 
       const json = jsonOrUndefined(stdout);
       if (json === undefined) throw unreadable(args, "the agentcli field as JSON", stdout);
       const field: unknown = Array.isArray(json) && json.length === 1 ? json[0] : json;
-      const parsed = AgentcliField.safeParse(field);
-      if (!parsed.success) {
-        const issues = parsed.error.issues.map(
-          (issue) =>
-            `agentcli${issue.path.map((key) => `.${String(key)}`).join("")}: ${issue.message}`,
-        );
-        throw skillInvalid(issues, `${pkg.name}@${version} on the registry`);
+      const skills = skillsIn(field);
+      if (skills.kind === "invalid") {
+        throw skillInvalid(skills.issues, `${pkg.name}@${version} on the registry`);
       }
-      return parsed.data.skills ?? [];
+      return skills.paths;
     },
     globalPrefix: async () => {
       const stdout = (await stdoutOf(PRINT_GLOBAL_PREFIX)).replace(LAST_NEWLINE, "");
