@@ -5,7 +5,7 @@
     "reason": "Platform: Windows cannot run the eval's real runs, and the eval-runs project is left out there."
   },
   {
-    "file": "packages/agentcli/src/stdio.ts",
+    "file": "packages/agentcli/src/cli.ts",
     "comment": "Node writes to a stdout or stderr pipe synchronously on Windows (https://nodejs.org/api/process.html#a-note-on-process-io), so a full pipe blocks the flush grace; this restores the asynchronous writes of every other platform, see ADR 0020.",
     "reason": "Platform and dependency: Node's synchronous stdio pipes on Windows force reaching into its internals."
   },
