@@ -11,7 +11,7 @@ import {
   finishSignIn,
   type Prompt,
   type SignedIn,
-  type SignIn,
+  type GrantSignIn,
   type SignInCall,
   type SignInStore,
   STORING_OUTLIVES_CANCEL,
@@ -57,7 +57,7 @@ export function deviceSignIn<F, T>(
   call: SignInCall<F, T>,
   grant: DeviceGrant<F, T>,
   store: SignInStore<F, T>,
-): SignIn {
+): GrantSignIn {
   type Flow = StoredFlow<F>;
   type Writer = ServerWriter<F, T>;
   const checkedGrant = checkGrant(grant, store.call, call.clock);

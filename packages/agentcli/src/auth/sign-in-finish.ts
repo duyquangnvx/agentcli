@@ -66,7 +66,7 @@ export type Settled = SignedIn | { readonly kind: "pending"; readonly prompt: Pr
  * Signing in with one Grant, for one call of `login`. `planned` reads, for `plan`, the step `settle` takes; `settle` takes it, waiting up to the call's wait for the Operator,
  * and answers signed in, or the prompt the next call waits on. Each failure is one of `LoginErrors` or the framework's.
  */
-export interface SignIn {
+export interface GrantSignIn {
   planned(): Promise<SignInStep>;
   settle(step: SignInStep): Promise<Settled>;
 }

@@ -6,7 +6,7 @@ import { LOGIN_ERRORS, type LoginErrors } from "./errors.ts";
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type ServerResource, type Where, whereFields, whereOf } from "./server-picked.ts";
 import { deviceSignIn } from "./sign-in-device.ts";
-import { type Settled, type SignIn, type SignInStep, signInStore } from "./sign-in-finish.ts";
+import { type Settled, type GrantSignIn, type SignInStep, signInStore } from "./sign-in-finish.ts";
 import { type LoopbackSignInCall, loopbackSignIn } from "./sign-in-loopback.ts";
 
 interface Plan {
@@ -84,9 +84,9 @@ export function loginCommand<F, T>({
       ? "Run next in the same environment as this call."
       : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${agreeing(serverVariables, "it", "them")} for the whole session rather than per command.`;
 
-  const signInOf = (
+  const adapterFor = (
     ctx: LoopbackSignInCall<F, T> & Pick<Context<LoginErrors>, "commandLine">,
-  ): SignIn => {
+  ): GrantSignIn => {
     const store = signInStore(ctx, (key) =>
       ctx.commandLine(logout, key === undefined ? {} : { account: key }),
     );
@@ -104,9 +104,9 @@ export function loginCommand<F, T>({
     output: Login,
     uses: { server, loopback: loopbackHost, loopbackCall },
     errors: LOGIN_ERRORS,
-    plan: async (_input, ctx): Promise<Plan> => ({ step: await signInOf(ctx).planned() }),
+    plan: async (_input, ctx): Promise<Plan> => ({ step: await adapterFor(ctx).planned() }),
     apply: async ({ step }, ctx) => {
-      const settled = await signInOf(ctx).settle(step);
+      const settled = await adapterFor(ctx).settle(step);
       const output = outputOf(settled, whereOf(ctx.server), sameEnvironment);
       return settled.kind === "pending" ? ctx.again(output) : output;
     },

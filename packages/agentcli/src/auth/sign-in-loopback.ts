@@ -20,7 +20,7 @@ import { REGISTERED_ERRORS } from "./oauth-wire.ts";
 import {
   finishSignIn,
   type SignedIn,
-  type SignIn,
+  type GrantSignIn,
   type SignInCall,
   type SignInStore,
   STORING_OUTLIVES_CANCEL,
@@ -114,7 +114,7 @@ export function loopbackSignIn<F, T>(
   ctx: LoopbackSignInCall<F, T>,
   grant: LoopbackGrant<T>,
   store: SignInStore<F, T>,
-): SignIn {
+): GrantSignIn {
   const expired = (flow: LoopbackFlow): boolean => ctx.clock.now() >= flow.expiresAt;
   const signedIn: SignedIn = { kind: "signed-in" };
 
