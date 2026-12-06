@@ -6,11 +6,9 @@ import {
   type Manifest,
   type ManifestRead,
   normalizePackagePath,
-  readManifest,
 } from "../internal/manifest.ts";
 import { npxLatest, registryFlag } from "../internal/registry.ts";
-import { type Declaration, declarationOf } from "./declared.ts";
-import { deniedSync } from "./errors.ts";
+import { type Declaration, declarationOf, readPackageJson } from "./declared.ts";
 
 export interface Package {
   readonly name: string;
@@ -25,9 +23,6 @@ export interface InstalledPackage {
   readonly version: () => string;
   readonly changelog: () => string | null;
 }
-
-const readPackageJson = (dir: string): ManifestRead =>
-  deniedSync(join(dir, "package.json"), () => readManifest(dir));
 
 function manifestOf(read: ManifestRead, reader: string): Manifest {
   if (read.kind === "invalid") {

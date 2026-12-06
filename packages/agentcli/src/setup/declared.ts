@@ -17,8 +17,11 @@ export function declarationOf(read: ManifestRead): Declaration {
   return skills.kind === "invalid" ? skills : { kind: "read", skills: skills.paths, files };
 }
 
+export const readPackageJson = (packageDir: string): ManifestRead =>
+  deniedSync(join(packageDir, "package.json"), () => readManifest(packageDir));
+
 export const readDeclaration = (packageDir: string): Declaration =>
-  declarationOf(deniedSync(join(packageDir, "package.json"), () => readManifest(packageDir)));
+  declarationOf(readPackageJson(packageDir));
 
 const PARENT = "..";
 

@@ -386,19 +386,20 @@ export function skillSync(
       if (when.kind === "always" || proving || anyLeftovers(cleared)) await assertFolders();
       if (proving && anyLeftovers(cleared)) await judge(await read(), before);
       const proven = proving ? await provenCopies(before, read) : NOTHING_PROVEN;
-      const installed = readInstalled(await install());
-      const { packageDir } = installed;
+      const installedDir = await install();
       const record = await recorded();
-      const installedPackage = once(async () => ({
+      const installed = readInstalled(installedDir);
+      const { packageDir } = installed;
+      const installedDeclared = once(async () => ({
         packageDir,
         skills: installedSkillsOf(packageDir, installed.declaration),
       }));
       const after: SyncWhen =
         when.kind === "always" ? when : { kind: "versionChanged", version: installed.version() };
-      if (!(await syncs(after, record, installedPackage))) {
+      if (!(await syncs(after, record, installedDeclared))) {
         return { skills: { ...NO_SKILL_CHANGES, leftovers: cleared }, installed };
       }
-      const declaring = await installedPackage();
+      const declaring = await installedDeclared();
       await assertFolders();
       const changes = await planned(declaring, record, { kind: "proven", copies: proven });
       await assertShipped([...changes.add, ...changes.adopt, ...changes.replace]);
