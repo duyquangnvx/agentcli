@@ -237,6 +237,8 @@ interface Base {
   readonly own: ReadonlySet<string>;
   readonly resourceKeys: ReadonlySet<string>;
   readonly untypedShape: z.ZodRawShape;
+  readonly checks: NonNullable<z.ZodObject["def"]["checks"]>;
+  readonly catchall: z.ZodObject["def"]["catchall"];
   readonly shared: Omit<CalledInput<Parts>, "split" | "schema" | "fields">;
 }
 
@@ -251,6 +253,11 @@ function baseOf(declared: Declaration): Base {
     own: new Set(Object.keys(own.shape)),
     resourceKeys: new Set(Object.keys(resourceShape)),
     untypedShape: { ...outputDir, ...confirmed?.shape, ...resourceShape },
+    checks: [
+      ...(own.def.checks ?? []),
+      ...resources.flatMap(({ input }) => input?.def.checks ?? []),
+    ],
+    catchall: own.def.catchall,
     shared: {
       confirm: confirmed?.confirm,
       flagOnly: confirmed ? [CONFIRM] : [],
@@ -259,9 +266,9 @@ function baseOf(declared: Declaration): Base {
   };
 }
 
-const objectLike = <T extends z.ZodRawShape>(own: z.ZodObject, shape: T) => {
+const calledSchema = <T extends z.ZodRawShape>({ checks, catchall }: Base, shape: T) => {
   const schema = z.object(shape);
-  return schema.clone({ ...schema.def, checks: own.def.checks, catchall: own.def.catchall });
+  return schema.clone({ ...schema.def, checks, catchall });
 };
 
 function fieldsOf(declared: Declaration, schema: z.ZodObject, base: Base): InputField[] {
@@ -307,7 +314,7 @@ export function calledInput(
 
 function plainInput(declared: Declaration): CalledInput<Parts> {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, { ...declared.own.shape, ...base.untypedShape });
+  const schema = calledSchema(base, { ...declared.own.shape, ...base.untypedShape });
   return {
     ...base.shared,
     schema,
@@ -318,7 +325,7 @@ function plainInput(declared: Declaration): CalledInput<Parts> {
 
 function jobInput(declared: Declaration): JobInput {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, {
+  const schema = calledSchema(base, {
     ...declared.own.shape,
     ...waitShape(),
     ...base.untypedShape,
@@ -342,7 +349,7 @@ function jobInput(declared: Declaration): JobInput {
 
 function listInput(declared: Declaration, limit: number): CalledInput<ListParts> {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, {
+  const schema = calledSchema(base, {
     ...declared.own.shape,
     ...listShape(limit),
     ...exportShape,

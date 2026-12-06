@@ -122,3 +122,113 @@ test("a refined input still takes --limit, --export and --output-dir on a list c
   expect(r.error).toBeUndefined();
   expect(r.data).toMatchObject({ count: 1 });
 });
+
+const WINDOW_ORDER = "Give --from before --to.";
+
+const timeWindow = defineResource({
+  input: z
+    .object({
+      from: z.number().optional().describe("Start of the window"),
+      to: z.number().optional().describe("End of the window"),
+    })
+    .refine(({ from, to }) => from === undefined || to === undefined || from < to, {
+      error: WINDOW_ORDER,
+    }),
+  create: (ctx) => ({ from: ctx.input.from, to: ctx.input.to }),
+});
+
+const span = defineResource({
+  uses: { timeWindow },
+  create: (ctx) => ctx.timeWindow,
+});
+
+const windowStatus = defineCommand({
+  description: "Check a window's tally.",
+  input: z.object({}),
+  output: z.object({ done: z.boolean() }),
+  job: { done: (status) => status.done },
+  uses: { timeWindow },
+  run: () => ({ done: true }),
+});
+
+const windowed = createCli({
+  name: "w",
+  version: "1.0.0",
+  commands: {
+    report: defineCommand({
+      description: "Report on a window.",
+      input: z.object({}),
+      uses: { timeWindow },
+      run: (_input, ctx) => ctx.timeWindow,
+    }),
+    tally: defineCommand({
+      description: "Tally a window.",
+      input: z.object({}),
+      output: z.object({ done: z.boolean() }),
+      job: { done: (status) => status.done },
+      uses: { timeWindow },
+      run: () => ({ done: true }),
+    }),
+    events: defineCommand({
+      description: "List a window's events.",
+      input: z.object({}),
+      output: z.array(z.object({ id: z.number() })),
+      list: { limit: 5 },
+      uses: { timeWindow },
+      run: () => [{ id: 1 }],
+    }),
+    share: defineCommand({
+      description: "Share a post over a window.",
+      input: withRules(z.object(postFields)),
+      uses: { timeWindow },
+      run: (input, ctx) => ({ input, timeWindow: ctx.timeWindow }),
+    }),
+    start: defineCommand({
+      description: "Start a tally whose status command reads a window.",
+      input: z.object({}),
+      effect: "write",
+      job: { resume: windowStatus },
+      plan: () => ({}),
+      apply: (_changes, ctx) => ctx.resume({}),
+    }),
+    status: windowStatus,
+    spanned: defineCommand({
+      description: "Report on a window through another Resource.",
+      input: z.object({}),
+      uses: { span },
+      run: (_input, ctx) => ctx.span,
+    }),
+  },
+});
+
+const windowCalls = [
+  { kind: "a plain command", argv: ["report"] },
+  { kind: "a job command", argv: ["tally", "--wait", "0"] },
+  { kind: "a list command", argv: ["events"] },
+  { kind: "a command with its own refined input", argv: ["share", "--message", "hi"] },
+  { kind: "a command that reaches it through another Resource", argv: ["spanned"] },
+  { kind: "a write job whose status command uses it", argv: ["start", "--wait", "0"] },
+];
+
+test.each(windowCalls)(
+  "a rule on a Resource's input refuses $kind's input that breaks it with INVALID_INPUT, exit 2, its message on the Error Line",
+  async ({ argv }) => {
+    const r = await windowed.run([...argv, "--from", "5", "--to", "1"]);
+    expect(r.exitCode).toBe(2);
+    expect(r.error?.code).toBe("INVALID_INPUT");
+    expect(r.error?.message).toBe(`Invalid input: ${WINDOW_ORDER}`);
+    expect(errorLineOf(r.stderr)).toContain(WINDOW_ORDER);
+  },
+);
+
+test("a call that breaks both its command's rule and a Resource's names both, the command's first", async () => {
+  const r = await windowed.run(["share", "--from", "5", "--to", "1"]);
+  expect(r.exitCode).toBe(2);
+  expect(r.error?.message).toBe(`Invalid input: ${AT_LEAST_ONE}; ${WINDOW_ORDER}`);
+});
+
+test("input that keeps a Resource's rule reaches its create", async () => {
+  const r = await windowed.run(["report", "--from", "1", "--to", "5"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toEqual({ from: 1, to: 5 });
+});
