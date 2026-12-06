@@ -51,7 +51,7 @@ import type { CallSurroundings } from "./internal/surroundings.ts";
 import { poll } from "./job.ts";
 import type { AppliedPart, DryRun, Next, Outcome } from "./outcome.ts";
 import type { SaveFileContext } from "./output-file.ts";
-import { type OutputFolder, outputFolderOf } from "./output-folder.ts";
+import { type Destination, destinationOf } from "./output-folder.ts";
 import { printable } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
@@ -456,7 +456,7 @@ async function runExport(
   call: Call,
   shape: ShapeOf<"list">,
   parts: ListParts,
-  { folder, total }: Extract<OutputFolder, { readonly kind: "exports" }>,
+  { folder, total }: Extract<Destination, { readonly kind: "exports" }>,
 ): Promise<Outcome> {
   const { command, label, paths, runtime } = call;
   const ctx = { ...call.ctx, page: <T>(items: T, cursor: string) => new Page(items, cursor) };
@@ -515,13 +515,13 @@ async function runExport(
   };
 }
 
-function runDispatched(call: Call, dispatch: Dispatch, folder: OutputFolder): Promise<Outcome> {
+function runDispatched(call: Call, dispatch: Dispatch, destination: Destination): Promise<Outcome> {
   switch (dispatch.kind) {
     case "read":
       return runRead(call, dispatch.shape, dispatch.parts);
     case "list":
-      return folder.kind === "exports"
-        ? runExport(call, dispatch.shape, dispatch.parts, folder)
+      return destination.kind === "exports"
+        ? runExport(call, dispatch.shape, dispatch.parts, destination)
         : runList(call, dispatch.shape, dispatch.parts);
     case "readJob":
       return follow(call, {
@@ -561,7 +561,7 @@ async function invoke(
     readEnv(activeEnv(command, resources), runtime.env, runtime.envFile, runtime.cwd),
     runtime.signal,
   );
-  const folder = await outputFolderOf({
+  const destination = await destinationOf({
     files: dispatch.parts.files,
     savesFiles: command.savesFiles,
     commandPath: command.path,
@@ -603,7 +603,7 @@ async function invoke(
       replaced: runtime.replaced,
       env: env.values,
       envFrom: env.from,
-      saveFile: folder.saveFile,
+      saveFile: destination.saveFile,
       input: dispatch.parts.resources,
       effect: command.effect,
       surroundings: runtime.surroundings,
@@ -630,12 +630,12 @@ async function invoke(
         scope,
         carried,
       };
-      return runDispatched(call, dispatch, folder);
+      return runDispatched(call, dispatch, destination);
     },
   );
   return {
     outcome,
-    render: paths || folder.kind === "exports" ? undefined : command.render,
+    render: paths || destination.kind === "exports" ? undefined : command.render,
   };
 }
 

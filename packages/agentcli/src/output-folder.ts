@@ -17,15 +17,11 @@ import { type SaveFileContext, saverOf, undeclaredSaver } from "./output-file.ts
 
 type SaveFile = SaveFileContext["saveFile"];
 
-export type OutputFolder =
-  | { readonly kind: "none"; readonly saveFile: SaveFile }
-  | { readonly kind: "saves"; readonly folder: string; readonly saveFile: SaveFile }
-  | {
-      readonly kind: "exports";
-      readonly folder: string;
-      readonly total: number;
-      readonly saveFile: SaveFile;
-    };
+export type Destination = { readonly saveFile: SaveFile } & (
+  | { readonly kind: "none" }
+  | { readonly kind: "saves"; readonly folder: string }
+  | { readonly kind: "exports"; readonly folder: string; readonly total: number }
+);
 
 export interface FolderCall {
   readonly files: Files;
@@ -40,7 +36,7 @@ export interface FolderCall {
   readonly signal: AbortSignal;
 }
 
-const OutputDirEnv: z.ZodObject<{ [OUTPUT_DIR_ENV]: z.ZodOptional<z.ZodString> }> = z.object({
+const OutputDirEnv = z.object({
   [OUTPUT_DIR_ENV]: z
     .string()
     .optional()
@@ -106,7 +102,7 @@ async function madeFolder(
   return folder;
 }
 
-export async function outputFolderOf(call: FolderCall): Promise<OutputFolder> {
+export async function destinationOf(call: FolderCall): Promise<Destination> {
   const { files, savesFiles, label } = call;
   if (files.kind === "none") return { kind: "none", saveFile: undeclaredSaver(label) };
   const folder = await beforeSignal(madeFolder(files.outputDir, call), call.signal);
