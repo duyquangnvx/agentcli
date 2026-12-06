@@ -712,7 +712,7 @@ export interface CompiledTree {
   of(definition: Command): Compiled | undefined;
 }
 
-function entriesOf(
+export function entriesOf(
   tree: CommandTree,
   prefix: readonly string[],
 ): (readonly [Command, readonly string[]])[] {

@@ -3,13 +3,16 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { commandLineIssue } from "./command-line.ts";
-import type { Compiled, InputField } from "./compile.ts";
+import type { Command, CommandTree } from "./command.ts";
+import { type Compiled, type CompiledTree, entriesOf, type InputField } from "./compile.ts";
+import { envOf } from "./env.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { GLOBAL_FLAGS } from "./global-flags.ts";
 import { joinedNames } from "./internal/sentence.ts";
 import {
   dereferenced,
   type FieldSpec,
+  fieldsFrom,
   isSchema,
   type JsonSchema,
   type RefScope,
@@ -72,16 +75,42 @@ function acceptsStrings(schema: z.ZodType): boolean {
   return admitsString(root, refScope(root, "The env check that a variable takes strings"));
 }
 
+type Checkable = Pick<
+  Compiled,
+  "path" | "description" | "fields" | "env" | "errors" | "positionals"
+>;
+
+const uncompiledOf = (definition: Command, path: readonly string[]): Checkable => ({
+  path,
+  description: definition.description,
+  fields: fieldsFrom(definition.input).map((field) => ({
+    ...field,
+    shownRequired: field.required,
+    owner: "author",
+  })),
+  env: envOf(definition.env ? [definition.env] : []),
+  errors: definition.errors ?? {},
+  positionals: definition.positionals ?? [],
+});
+
 /** Why a command is not callable or not self-explanatory to an agent reading only its help, one line each. */
-export function commandIssues(commands: readonly Compiled[]): string[] {
+export function commandIssues(definitions: CommandTree, tree: CompiledTree): string[] {
+  const byPath = new Map(tree.commands.map((command) => [JSON.stringify(command.path), command]));
+  const checked = entriesOf(definitions, []).map(([definition, path]) => {
+    const compiled = byPath.get(JSON.stringify(path));
+    return compiled
+      ? { command: compiled, examples: exampleIssues(compiled) }
+      : { command: uncompiledOf(definition, path), examples: [] };
+  });
+  const commands = checked.map(({ command }) => command);
   return [
     ...nameIssues(commands),
-    ...commands.flatMap(definitionIssues),
+    ...checked.flatMap(({ command, examples }) => definitionIssues(command, examples)),
     ...envSchemaIssues(commands),
   ];
 }
 
-function envIssues(command: Compiled): string[] {
+function envIssues(command: Checkable): string[] {
   return command.env.schemas.flatMap((schema) =>
     fieldEntries(schema).flatMap(([name, variable]) => [
       ...(UPPER_SNAKE.test(name) ? [] : [`Env variable "${name}" is not UPPER_SNAKE_CASE.`]),
@@ -94,7 +123,7 @@ function envIssues(command: Compiled): string[] {
 }
 
 /** A variable declared with two JSON Schemas, by two commands or within one command's join, which one help line and one env file cannot both serve. */
-function envSchemaIssues(commands: readonly Compiled[]): string[] {
+function envSchemaIssues(commands: readonly Checkable[]): string[] {
   const first = new Map<string, { readonly schema: JsonSchema; readonly at: string }>();
   return commands.flatMap((command) => {
     const at = command.path.join(" ");
@@ -120,7 +149,7 @@ function envSchemaIssues(commands: readonly Compiled[]): string[] {
 }
 
 /** Each command or group name that is not one word a caller can type, once per path. */
-function nameIssues(commands: readonly Compiled[]): string[] {
+function nameIssues(commands: readonly Checkable[]): string[] {
   const paths = new Map<string, string>();
   for (const { path } of commands) {
     path.forEach((name, index) => {
@@ -133,8 +162,7 @@ function nameIssues(commands: readonly Compiled[]): string[] {
   return [...paths.values()];
 }
 
-function definitionIssues(command: Compiled): string[] {
-  const label = command.path.join(" ");
+function definitionIssues(command: Checkable, examples: readonly string[]): string[] {
   return [
     ...(command.description?.trim() ? [] : ["Command has no description."]),
     ...fieldIssues(command.fields),
@@ -144,8 +172,8 @@ function definitionIssues(command: Compiled): string[] {
       command.fields.filter((field) => field.owner === "author"),
       command.positionals,
     ),
-    ...exampleIssues(command, label),
-  ].map((issue) => `${label}: ${issue}`);
+    ...examples,
+  ].map((issue) => `${command.path.join(" ")}: ${issue}`);
 }
 
 /** Issues with the author's input fields; the framework's own, such as `limit`, are not the author's to fix. */
@@ -177,7 +205,7 @@ function fieldIssues(fields: readonly InputField[]): string[] {
   });
 }
 
-function errorCodeIssues(command: Compiled): string[] {
+function errorCodeIssues(command: Checkable): string[] {
   return Object.entries(command.errors).flatMap(([code, { description }]) => [
     ...(UPPER_SNAKE.test(code) ? [] : [`Error code "${code}" is not UPPER_SNAKE_CASE.`]),
     ...(description?.trim() ? [] : [`Error code "${code}" has no description.`]),
@@ -215,7 +243,8 @@ function positionalIssues(fields: readonly FieldSpec[], positionals: readonly st
   });
 }
 
-function exampleIssues(command: Compiled, label: string): string[] {
+function exampleIssues(command: Compiled): string[] {
+  const label = command.path.join(" ");
   const requiredByEffect = command.fields.filter((field) => field.shownRequired && !field.required);
   return (command.examples ?? []).flatMap((example, index) => {
     const issue = commandLineIssue(command, example.input, label);
