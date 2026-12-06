@@ -1,15 +1,24 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
 
 import { tempDir } from "../../../../scripts/temp-dir.ts";
 import { type Auth, oauth, deviceGrant } from "../../src/auth/index.ts";
-import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/lock.ts";
 import { originServer } from "../../src/auth/server.ts";
-import { type Cli, type Clock, type CtxFetch, createCli, defineCommand } from "../../src/index.ts";
+import { LOCK_POLL_MS, LOCK_WAIT_MS } from "../../src/auth/store-lock.ts";
+import { storePlace } from "../../src/auth/store-place.ts";
+import { openStore } from "../../src/auth/store.ts";
+import {
+  type Cli,
+  CliError,
+  type Clock,
+  type CtxFetch,
+  createCli,
+  defineCommand,
+} from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import { memoryCredentials } from "./memory-credentials.ts";
 import { API_URL } from "./provider.ts";
@@ -132,19 +141,30 @@ const endpointsAt = (origin: string) => ({
 
 const prodGrant = deviceGrant({ clientId: "acme-cli", metadata: endpointsAt(PROD) });
 
-/** Where the store in `dir` is for a server at `PROD` that signs in with `deviceGrant`. */
-export const prodStoreAt = (dir: string) => ({
-  dir,
-  root: dirname(dir),
-  server: originServer("fixture", PROD),
-  flowData: prodGrant.flowData,
-  tokenData: prodGrant.tokenData,
-  refreshTokens: {
-    kind: "file" as const,
-    credentials: memoryCredentials().store,
-    item: { service: `agentcli:${CLI_NAME}`, account: "https_id.example.com" },
-  },
-});
+/** The store, under the config folder `configFolder`, of a server at `PROD` that signs in with `deviceGrant`, keeping refresh tokens in files, opened for a call on `clock` that cancels on `signal`. */
+export const prodStore = (
+  configFolder: string,
+  { clock = fakeClock().clock, signal = new AbortController().signal } = {},
+) =>
+  openStore(
+    storePlace(
+      () => configFolder,
+      originServer("fixture", PROD),
+      prodGrant,
+      { kind: "file", credentials: memoryCredentials().store, service: `agentcli:${CLI_NAME}` },
+      false,
+    ),
+    {
+      clock,
+      signal,
+      log: () => undefined,
+      errors: {
+        command: "auth",
+        fail: (code, message, options) => new CliError(code, message, options),
+        logoutLine: () => `${CLI_NAME} auth logout`,
+      },
+    },
+  );
 
 const { login, logout, status, auth } = oauth({
   env: z.object({

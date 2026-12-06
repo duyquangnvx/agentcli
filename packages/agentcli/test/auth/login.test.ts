@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
-import { LOCK_POLL_MS } from "../../src/auth/lock.ts";
+import { LOCK_POLL_MS } from "../../src/auth/store-lock.ts";
 import { type Clock, DEFAULT_WAIT_S } from "../../src/index.ts";
 import { urlOf } from "../fetch-input.ts";
 import {
