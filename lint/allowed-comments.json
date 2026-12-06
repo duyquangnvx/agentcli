@@ -88,5 +88,10 @@
     "file": "examples/github/src/github.ts",
     "comment": "GitHub sends a spent primary rate limit as a 403 with `x-ratelimit-remaining: 0`, and when it resets as epoch seconds.",
     "reason": "Vendor: GitHub's REST API signals a spent rate limit with a 403 rather than a 429, so the refine hook must read its headers."
+  },
+  {
+    "file": "packages/agentcli/src/setup/skill-journal.ts",
+    "comment": "Windows without developer mode refuses symlinks with EPERM, and some file systems have none.",
+    "reason": "Platform: Windows without developer mode and some file systems cannot make symlinks, so a link falls back to a copy."
   }
 ]

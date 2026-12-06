@@ -1,23 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  cp,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
-  rename,
-  rm,
-  symlink,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, readdir, readFile, readlink } from "node:fs/promises";
+import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 
-import { errnoOf } from "../internal/guards.ts";
 import { homeFolder } from "../internal/home.ts";
-import { messageOf } from "../internal/message.ts";
 import { skillNameOf } from "./declared.ts";
 import {
   claudeConfigInCopies,
@@ -26,14 +11,11 @@ import {
   deniedAsWriteDenied,
   deniedSync,
   folderInTheWay,
-  skillConflict,
   skillMissing,
 } from "./errors.ts";
 import { inTheWayOf, isWithin, realpathLoose } from "./paths.ts";
-import type { RecordedLink } from "./record.ts";
 import {
   type BlockedWhy,
-  followedAt,
   isRegularFile,
   type Present,
   presentAt,
@@ -187,8 +169,6 @@ export const placesOf = (
     };
   });
 
-const exists = (path: string): boolean => presentAt(path) !== null;
-
 const SKILL_FILE = "SKILL.md";
 
 export async function assertShipped(skills: readonly SkillPlace[]): Promise<void> {
@@ -255,7 +235,7 @@ async function standingOf(
   return (await hashOf(at)) === claim.hash ? "ours" : "changed";
 }
 
-const standingIfThere = async (
+export const standingIfThere = async (
   path: string,
   claim: Claim | undefined,
 ): Promise<Standing | null> => {
@@ -263,246 +243,5 @@ const standingIfThere = async (
   return present === null ? null : standingOf(path, present, claim);
 };
 
-const standingAside = async (
-  backup: string,
-  path: string,
-  claim: Claim | undefined,
-): Promise<Standing> => {
-  try {
-    const standing = await standingIfThere(backup, claim);
-    if (standing === null) throw new Error(`${backup} was gone right after it was moved aside.`);
-    return standing;
-  } catch (error) {
-    await rename(backup, path);
-    throw error;
-  }
-};
-
 export const standingAt = (path: string, claim: Claim | undefined): Promise<Standing | null> =>
   deniedAsWriteDenied(path, () => standingIfThere(path, claim));
-
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-
-const siblingName = (path: string, role: "new" | "old", id: string): string =>
-  `.${basename(path)}-${role}-${id}`;
-
-export const siblingOf = (path: string, role: "new" | "old"): string =>
-  join(dirname(path), siblingName(path, role, randomUUID()));
-
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const siblingPattern = (path: string, role: "new" | "old"): RegExp =>
-  new RegExp(`^${escapeRegExp(siblingName(path, role, ""))}${UUID}$`);
-
-const entriesOf = async (folder: string): Promise<readonly string[]> =>
-  followedAt(folder)?.kind === "folder" ? readdir(folder) : [];
-
-const siblingsOf = async (target: string, role: "new" | "old"): Promise<readonly string[]> => {
-  const pattern = siblingPattern(target, role);
-  return (await entriesOf(dirname(target)))
-    .filter((entry) => pattern.test(entry))
-    .map((entry) => join(dirname(target), entry));
-};
-
-const removeAll = async (paths: readonly string[]): Promise<void> => {
-  for (const path of paths) await rm(path, { recursive: true, force: true });
-};
-
-export const clearStaged = (target: string): Promise<void> =>
-  deniedAsWriteDenied(dirname(target), async () => removeAll(await siblingsOf(target, "new")));
-
-const lastModifiedOf = async (paths: readonly string[]): Promise<string | undefined> => {
-  const dated = await Promise.all(
-    paths.map(async (path) => ({ path, mtime: (await lstat(path)).mtimeMs })),
-  );
-  return dated.toSorted((a, b) => b.mtime - a.mtime || (a.path < b.path ? 1 : -1))[0]?.path;
-};
-
-interface Restore {
-  readonly aside: string;
-  readonly path: string;
-}
-
-export interface Leftovers {
-  readonly restore: readonly Restore[];
-  readonly delete: readonly string[];
-}
-
-export const NO_LEFTOVERS: Leftovers = { restore: [], delete: [] };
-
-const leftoversAt = async (target: string): Promise<Leftovers> => {
-  const asides = await siblingsOf(target, "old");
-  const aside = exists(target) ? undefined : await lastModifiedOf(asides);
-  return {
-    restore: aside === undefined ? [] : [{ aside, path: target }],
-    delete: asides.filter((path) => path !== aside),
-  };
-};
-
-export const leftoversOf = async (targets: readonly string[]): Promise<Leftovers> => {
-  const found = await Promise.all(
-    targets.map((target) => deniedAsWriteDenied(dirname(target), () => leftoversAt(target))),
-  );
-  return {
-    restore: found.flatMap(({ restore }) => restore),
-    delete: found.flatMap((leftovers) => leftovers.delete),
-  };
-};
-
-export async function clearLeftovers(leftovers: Leftovers): Promise<void> {
-  for (const { aside, path } of leftovers.restore) {
-    await deniedAsWriteDenied(path, () => rename(aside, path));
-  }
-  for (const path of leftovers.delete) {
-    await deniedAsWriteDenied(path, () => rm(path, { recursive: true, force: true }));
-  }
-}
-
-const moveAside = async (path: string, backup: string): Promise<boolean> => {
-  if (!exists(path)) return false;
-  await rename(path, backup);
-  return true;
-};
-
-export interface Swap {
-  readonly aside: string | null;
-  readonly overwrote: boolean;
-}
-
-async function swapIn(
-  staged: string,
-  target: string,
-  claim: Claim | undefined,
-  cliName: string,
-): Promise<Swap> {
-  const backup = siblingOf(target, "old");
-  if (!(await moveAside(target, backup))) {
-    await rename(staged, target);
-    return { aside: null, overwrote: false };
-  }
-  const standing = await standingAside(backup, target, claim);
-  if (standing === "theirs") {
-    await rename(backup, target);
-    throw skillConflict(target, cliName);
-  }
-  try {
-    await rename(staged, target);
-  } catch (error) {
-    await rename(backup, target);
-    throw error;
-  }
-  return { aside: backup, overwrote: standing === "changed" };
-}
-
-export const undoSwap = (target: string, { aside }: Swap): Promise<void> =>
-  deniedAsWriteDenied(target, async () => {
-    const placed = siblingOf(target, "new");
-    await rename(target, placed);
-    if (aside !== null) await rename(aside, target);
-    await rm(placed, { recursive: true, force: true });
-  });
-
-export const discardAside = async (
-  aside: string | null,
-  log: (message: string) => void,
-): Promise<void> => {
-  if (aside === null) return;
-  try {
-    await rm(aside, { recursive: true, force: true });
-  } catch (error) {
-    const reason = messageOf(error);
-    log(`Could not delete ${aside}, which the sync replaced (${reason}); delete it by hand.`);
-  }
-};
-
-const staging = async <T>(target: string, step: (staged: string) => Promise<T>): Promise<T> =>
-  deniedAsWriteDenied(target, async () => {
-    await mkdir(dirname(target), { recursive: true });
-    const staged = siblingOf(target, "new");
-    try {
-      return await step(staged);
-    } finally {
-      await rm(staged, { recursive: true, force: true });
-    }
-  });
-
-// Windows without developer mode refuses symlinks with EPERM, and some file systems have none.
-const NO_SYMLINK = new Set(["EPERM", "EACCES", "ENOTSUP", "EINVAL"]);
-
-const trySymlink = async (target: string, path: string): Promise<boolean> => {
-  try {
-    await symlink(target, path, "dir");
-    return true;
-  } catch (error) {
-    if (NO_SYMLINK.has(errnoOf(error) ?? "")) return false;
-    throw error;
-  }
-};
-
-const linkOrCopy = async (source: string, path: string, folder: string): Promise<boolean> => {
-  const target = relative(folder, await realpath(source));
-  const linked = !isAbsolute(target) && (await trySymlink(target, path));
-  if (!linked) await cp(source, path, { recursive: true, dereference: true });
-  return linked;
-};
-
-const COPYING = { recursive: true, dereference: true } as const;
-
-export const placedHashOf = async (from: string): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), "agentcli-skill-"));
-  try {
-    await cp(from, join(dir, "skill"), COPYING);
-    return await hashOf(join(dir, "skill"));
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-};
-
-export interface PlacedCopy extends Swap {
-  readonly hash: string;
-}
-
-export const placeCopy = (
-  { from, copy }: SkillPlace,
-  claim: Claim | undefined,
-  cliName: string,
-): Promise<PlacedCopy> =>
-  staging(copy, async (staged) => {
-    await cp(from, staged, COPYING);
-    const hash = await hashOf(staged);
-    return { ...(await swapIn(staged, copy, claim, cliName)), hash };
-  });
-
-export interface PlacedLink extends Swap {
-  readonly link: RecordedLink;
-}
-
-export const placeLink = (
-  copy: string,
-  link: string,
-  claim: Claim | undefined,
-  cliName: string,
-): Promise<PlacedLink> =>
-  staging(link, async (staged) => {
-    const linked = await linkOrCopy(copy, staged, await realpath(dirname(link)));
-    const hash = linked ? null : await hashOf(staged);
-    return { ...(await swapIn(staged, link, claim, cliName)), link: { path: link, hash } };
-  });
-
-export type Removal = "removed" | "kept" | "gone";
-
-export const removeOwned = (
-  path: string,
-  claim: Claim,
-  log: (message: string) => void,
-): Promise<Removal> =>
-  deniedAsWriteDenied(path, async () => {
-    const backup = siblingOf(path, "old");
-    if (!(await moveAside(path, backup))) return "gone";
-    if ((await standingAside(backup, path, claim)) === "ours") {
-      await discardAside(backup, log);
-      return "removed";
-    }
-    await rename(backup, path);
-    return "kept";
-  });
