@@ -103,7 +103,7 @@ interface WriteJobShape {
   readonly resume: StatusCommand;
 }
 
-export type StatusCommand = Compiled & { readonly shape: ReadJobShape };
+type StatusCommand = Compiled & { readonly shape: ReadJobShape };
 
 const isStatus = (command: Compiled | undefined): command is StatusCommand =>
   command?.shape.kind === "readJob";

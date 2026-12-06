@@ -280,7 +280,6 @@ interface Call {
 
 type ShapeOf<K extends Shape["kind"]> = Extract<Shape, { readonly kind: K }>;
 
-/** A command's shape with its input split for it, and the Command Line it hands back, checked before any work. */
 type Dispatch =
   | { readonly kind: "read"; readonly shape: ShapeOf<"read">; readonly parts: Parts }
   | { readonly kind: "list"; readonly shape: ShapeOf<"list">; readonly parts: ListParts }
@@ -312,7 +311,7 @@ async function dispatchOf(
 ): Promise<Dispatch> {
   const from = { readStdin: runtime.readStdin, cwd: runtime.cwd };
   const read = async <P extends Parts>(called: CalledInput<P>): Promise<P> =>
-    beforeSignal(inputOf(command, called, parsed, label, from), runtime.signal);
+    beforeSignal(inputOf(called, parsed, label, from), runtime.signal);
   // The call a dry run hands back: the input as given, with no global flag.
   const dryRunOf = (given: Values): DryRun | undefined =>
     parsed.switches.has("dryRun")
@@ -433,7 +432,7 @@ async function runWriteJob(
   return follow(call, {
     status,
     shape: status.shape,
-    input: called.split(given, checkerOf(status), label).own,
+    input: called.split(given, checkerOf(called), label).own,
     waitS: parts.waitS,
     line,
   });

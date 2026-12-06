@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { z } from "zod";
 
 import type { JobShape, ListInput, ListShape } from "./command.ts";
@@ -21,7 +23,7 @@ export type Adds =
   | { readonly kind: "list"; readonly limit: number }
   | { readonly kind: "job" };
 
-export interface ResourceInput {
+interface ResourceInput {
   readonly name: string;
   readonly input: z.ZodObject | undefined;
 }
@@ -64,6 +66,7 @@ export type Check = <S extends z.ZodObject>(schema: S, values: Values) => z.outp
 export interface Confirm {
   readonly target: FieldSpec;
   take(values: Values): { readonly restated: unknown; readonly rest: Values };
+  matches(restated: unknown, own: Values): boolean;
   restate(input: Values): Values;
 }
 
@@ -217,6 +220,10 @@ function confirmOf(
       target,
       take: ({ [CONFIRM]: restated, ...rest }) => ({ restated, rest }),
       restate: (input) => ({ ...input, [CONFIRM]: input[key] }),
+      matches: (restated, input) => {
+        const parsed = schema.safeParse(restated);
+        return parsed.success && isDeepStrictEqual(parsed.data, input[key]);
+      },
     },
     shape: {
       [CONFIRM]: schema
@@ -229,8 +236,8 @@ function confirmOf(
 interface Base {
   readonly own: ReadonlySet<string>;
   readonly resourceKeys: ReadonlySet<string>;
-  readonly loose: z.ZodRawShape;
-  readonly common: Omit<CalledInput<Parts>, "split" | "schema" | "fields">;
+  readonly untypedShape: z.ZodRawShape;
+  readonly shared: Omit<CalledInput<Parts>, "split" | "schema" | "fields">;
 }
 
 function baseOf(declared: Declaration): Base {
@@ -243,8 +250,8 @@ function baseOf(declared: Declaration): Base {
   return {
     own: new Set(Object.keys(own.shape)),
     resourceKeys: new Set(Object.keys(resourceShape)),
-    loose: { ...outputDir, ...confirmed?.shape, ...resourceShape },
-    common: {
+    untypedShape: { ...outputDir, ...confirmed?.shape, ...resourceShape },
+    shared: {
       confirm: confirmed?.confirm,
       flagOnly: confirmed ? [CONFIRM] : [],
       refused: declared.adds.kind === "list" ? [PAGE_SIZE_UNDER_EXPORT] : [],
@@ -267,12 +274,19 @@ function fieldsOf(declared: Declaration, schema: z.ZodObject, base: Base): Input
     ...field,
     shownRequired: field.required || declared.shownRequired.has(field.key),
     owner: ownerOf(field.key),
-    restates: field.key === CONFIRM ? base.common.confirm?.target : undefined,
+    restates: field.key === CONFIRM ? base.shared.confirm?.target : undefined,
   }));
 }
 
 const filesOf = (savesFiles: boolean, outputDir: string | undefined): Files =>
   savesFiles ? { kind: "saves", outputDir } : { kind: "none" };
+
+const plainParts = (declared: Declaration, base: Base, given: Values, parsed: Values): Parts => ({
+  own: pick(parsed, base.own),
+  resources: pick(parsed, base.resourceKeys),
+  given,
+  files: filesOf(declared.savesFiles, outputDirOf(parsed)),
+});
 
 export function calledInput(declared: Declaration<{ readonly kind: "none" }>): CalledInput<Parts>;
 export function calledInput(declared: Declaration<{ readonly kind: "job" }>): JobInput;
@@ -294,38 +308,31 @@ export function calledInput(
 
 function plainInput(declared: Declaration): CalledInput<Parts> {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, { ...declared.own.shape, ...base.loose });
+  const schema = objectLike(declared.own, { ...declared.own.shape, ...base.untypedShape });
   return {
-    ...base.common,
+    ...base.shared,
     schema,
     fields: fieldsOf(declared, schema, base),
-    split: (given, check) => {
-      const parsed = check(schema, given);
-      return {
-        own: pick(parsed, base.own),
-        resources: pick(parsed, base.resourceKeys),
-        given,
-        files: filesOf(declared.savesFiles, outputDirOf(parsed)),
-      };
-    },
+    split: (given, check) => plainParts(declared, base, given, check(schema, given)),
   };
 }
 
 function jobInput(declared: Declaration): JobInput {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, { ...declared.own.shape, ...waitShape(), ...base.loose });
+  const schema = objectLike(declared.own, {
+    ...declared.own.shape,
+    ...waitShape(),
+    ...base.untypedShape,
+  });
   const carriedKeys = new Set([...base.resourceKeys, ...(declared.savesFiles ? [OUTPUT_DIR] : [])]);
   return {
-    ...base.common,
+    ...base.shared,
     schema,
     fields: fieldsOf(declared, schema, base),
     split: (given, check) => {
       const parsed = check(schema, given);
       return {
-        own: pick(parsed, base.own),
-        resources: pick(parsed, base.resourceKeys),
-        given,
-        files: filesOf(declared.savesFiles, outputDirOf(parsed)),
+        ...plainParts(declared, base, given, parsed),
         waitS: parsed[WAIT],
         recheck: withoutKey(given, WAIT),
       };
@@ -341,10 +348,10 @@ function listInput(declared: Declaration, limit: number): CalledInput<ListParts>
     ...listShape(limit),
     ...exportShape,
     ...outputDirShape,
-    ...base.loose,
+    ...base.untypedShape,
   });
   return {
-    ...base.common,
+    ...base.shared,
     schema,
     fields: fieldsOf(declared, schema, base),
     split: (given, check, label) => {

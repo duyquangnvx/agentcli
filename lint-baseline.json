@@ -22,7 +22,7 @@
   "packages/agentcli/src/input.ts local(no-comments)": 4,
   "packages/agentcli/src/internal/atomic-file.ts local(no-comments)": 2,
   "packages/agentcli/src/internal/version.ts local(no-comments)": 1,
-  "packages/agentcli/src/invoke.ts local(no-comments)": 20,
+  "packages/agentcli/src/invoke.ts local(no-comments)": 19,
   "packages/agentcli/src/job.ts local(no-comments)": 5,
   "packages/agentcli/src/output.ts local(no-comments)": 11,
   "packages/agentcli/src/package.ts local(no-comments)": 9,
