@@ -56,7 +56,7 @@ export const cli = createCli({
 2. It copies each declared Skill of the installed version, as the package ships it, to `~/.agents/skills/<folder name>/`. It then links each copy into `$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills` when `CLAUDE_CONFIG_DIR` is unset, or into the folders given in `links`. `~` is the home folder, read from `HOME` as [the config folder](create-cli.md#the-config-folder) reads it.
 
    Before npm installs anything, it checks the folders the Skills go into, as [Checking the Skill folders](#checking-the-skill-folders) describes.
-3. It records what it placed in `<config folder>/skills.json`, and drops a path from the record only once it is removed or kept. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone, unless it is the same Skill, which it adopts, or a link path of a recorded Skill that holds exactly what `setup` places there, a link to the recorded copy or a copy of it, which a run stopped before recording it leaves.
+3. It records what it placed in `<config folder>/skills.json`, and drops a path from the record only once it is removed or kept. The next `setup` or `update` then replaces or removes only what it placed. A path it did not place fails as `SKILL_CONFLICT` and is left alone, unless it is the same Skill, which it adopts, or a link path of a recorded Skill that holds exactly what `setup` places there, a link to the recorded copy or a copy of it, which a run stopped before recording it leaves. Before placing a copy it notes in `skills.json` the copy it is about to place, so a copy a stopped run placed but did not record counts as placed only while it holds exactly those files.
 
 ### Checking the Skill folders
 

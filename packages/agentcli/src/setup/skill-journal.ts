@@ -24,6 +24,7 @@ import {
   type RecordedLink,
   type RecordedSkill,
   type SkillsRecord,
+  type StoredRecord,
   writeRecord,
 } from "./record.ts";
 import {
@@ -54,7 +55,7 @@ export interface SyncPlan {
   readonly kept: readonly string[];
 }
 
-export interface Applied {
+interface Applied {
   readonly kept: readonly string[];
   readonly overwritten: readonly string[];
 }
@@ -288,10 +289,12 @@ const placeCopy = (
   { from, copy }: SkillPlace,
   claim: Claim | undefined,
   cliName: string,
+  beforeSwap: (hash: string) => Promise<void>,
 ): Promise<PlacedCopy> =>
   staging(copy, async (staged) => {
     await cp(from, staged, COPYING);
     const hash = await hashOf(staged);
+    await beforeSwap(hash);
     return { ...(await swapIn(staged, copy, claim, cliName)), hash };
   });
 
@@ -446,10 +449,9 @@ const isUnclaimed = (path: string, links: readonly RecordedLink[]): boolean => {
 };
 
 const withPlacedLinks = async (
-  record: SkillsRecord | null,
+  record: SkillsRecord,
   linkFolders: readonly string[],
-): Promise<SkillsRecord | null> => {
-  if (record === null) return null;
+): Promise<SkillsRecord> => {
   const skills: Record<string, RecordedSkill> = {};
   for (const [name, entry] of Object.entries(record.skills)) {
     let links = entry.links;
@@ -498,6 +500,20 @@ const withoutPath = (record: SkillsRecord, path: string): SkillsRecord => ({
     ),
   ),
 });
+
+const withPendingCopy = async (
+  { version, skills, pending }: StoredRecord,
+  copyRoot: string,
+): Promise<SkillsRecord> => {
+  const record = { version, skills };
+  if (pending === undefined) return record;
+  const copy = join(copyRoot, pending.name);
+  const placed = await deniedAsWriteDenied(
+    copy,
+    async () => presentAt(copy)?.kind === "folder" && (await hashOf(copy)) === pending.hash,
+  );
+  return placed ? withCopy(record, pending.name, copy, pending.hash) : record;
+};
 
 const withCopy = (record: SkillsRecord, name: string, copy: string, hash: string): SkillsRecord => {
   const earlier = record.skills[name];
@@ -578,12 +594,14 @@ export function skillJournal({
 }: JournalPlaces): SkillJournal {
   const recordPath = recordPathIn(configDir);
   const backupRoot = join(configDir, BACKUP_FOLDER);
-  const recorded = async () =>
-    withPlacedLinks(await readRecord(recordPath, cliName, copyRoot), linkFolders);
+  const recorded = async (): Promise<SkillsRecord | null> => {
+    const record = await readRecord(recordPath, cliName, copyRoot);
+    if (record === null) return null;
+    return withPlacedLinks(await withPendingCopy(record, copyRoot), linkFolders);
+  };
 
   const leftovers = async (): Promise<Leftovers> => {
-    const record = await recorded();
-    const paths = Object.entries(record?.skills ?? {}).flatMap(([name, entry]) => [
+    const paths = Object.entries((await recorded())?.skills ?? {}).flatMap(([name, entry]) => [
       ...pathsOf(entry),
       ...linkPathsOf(linkFolders, name),
     ]);
@@ -661,7 +679,9 @@ export function skillJournal({
       if (adopting !== null) await moveAside(skill, adopting, cliName);
       const claim =
         adopting === null ? claims.get(skill.copy) : adoptingClaim(adopting, skill.name);
-      const copy = await placeCopy(skill, claim, cliName);
+      const copy = await placeCopy(skill, claim, cliName, (hash) =>
+        writeRecord(recordPath, { ...current, pending: { name: skill.name, hash } }),
+      );
       await claimPlaced(withCopy(current, skill.name, skill.copy, copy.hash), skill.copy, copy);
       if (copy.overwrote) overwritten.push(skill.copy);
       for (const path of skill.links) {
