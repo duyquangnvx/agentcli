@@ -2,6 +2,12 @@
 
 What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`. A breaking change is written as the [workflows Conventions](https://github.com/duyquangnvx/workflows#conventions) say. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 
+## 0.19.1
+
+### Patch Changes
+
+- [#119](https://github.com/duyquangnvx/agentcli/pull/119) [`c305fd8`](https://github.com/duyquangnvx/agentcli/commit/c305fd8bd9ca3741f14752b620c06d415aa65fbe) Thanks [@duyquangnvx](https://github.com/duyquangnvx)! - A rule across a command's input fields, from `.refine()`, `.superRefine()` or `.check()` on its `input` object, runs again on a plain, job and List Command alike: input that breaks it fails `INVALID_INPUT` (exit 2) before `run` or `plan`, where 0.19.0 dropped the rule without a word. Its message stands on the Error Line as `Invalid input: <message>`, with no empty flag in front. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#fields-every-command-has).
+
 ## 0.19.0
 
 ### Minor Changes
