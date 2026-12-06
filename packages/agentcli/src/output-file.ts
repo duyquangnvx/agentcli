@@ -117,19 +117,6 @@ export const OutputDirEnv: z.ZodObject<{ AGENTCLI_OUTPUT_DIR: z.ZodOptional<z.Zo
       ),
   });
 
-/** The input field `savesFiles` adds: `--output-dir`. */
-export const OUTPUT_DIR = "outputDir";
-
-export const outputDirShape: { readonly outputDir: z.ZodOptional<z.ZodString> } = {
-  outputDir: z
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      `Folder to write Output Files into; a relative one counts from the working folder. Default ${OUTPUT_DIR_ENV}, else .<bin>/output/ in the working folder`,
-    ),
-};
-
 const REFUSED: ReadonlySet<string> = new Set(["EPERM", "EROFS", "EACCES"]);
 const NOT_A_FOLDER: ReadonlySet<string> = new Set(["EEXIST", "ENOTDIR"]);
 const IGNORE_EVERYTHING = "*\n";

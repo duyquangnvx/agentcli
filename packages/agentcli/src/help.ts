@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import { confirmForm, type InputField } from "./called-input.ts";
 import { exampleCall, spelledFlag, usage } from "./command-line.ts";
-import { CONFIRM, type Compiled, confirmForm, type Effect, type InputField } from "./compile.ts";
+import type { Compiled, Effect } from "./compile.ts";
 import type { CompiledEnv } from "./env.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { severalPairs, severalValues } from "./field-words.ts";
@@ -99,7 +100,7 @@ function severalNote(field: FieldSpec): string {
 }
 
 function flagRow(field: InputField, command: Compiled): [string, string] {
-  const target = field.key === CONFIRM ? command.confirm?.target : undefined;
+  const target = field.restates;
   const at = command.positionals.indexOf(field.key);
   const notes = [
     target ? "required without --dry-run" : presence(field.shownRequired, field.default),
