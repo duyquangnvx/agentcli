@@ -1,15 +1,7 @@
 import { CliError, type Clock } from "../index.ts";
 import type { Account } from "./account.ts";
 import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./grant.ts";
-import {
-  openAccountStore,
-  openStore,
-  type SignInExpiry,
-  type StoreAt,
-  type StoredSet,
-  type StoreUnavailable,
-  type StoreWriter,
-} from "./store.ts";
+import type { AccountWriter, SignInExpiry, StoredSet, TokenStore } from "./store.ts";
 
 /** How close to `expiresAt` a stored access token is refreshed before it is sent. */
 const REFRESH_MARGIN_S = 60;
@@ -43,14 +35,11 @@ export interface Auth<V = unknown> {
   readonly account?: Account | undefined;
 }
 
-/** The failures `auth` raises, each made by the Resource's `fail` captured in `create`. */
+/** The sign-in failures `auth` raises besides its store's, each made by the Resource's `fail` captured in `create`. */
 interface AuthFailures {
   readonly signedOut: () => CliError;
   readonly signInAgain: () => CliError;
   readonly rejected: () => CliError;
-  readonly unreadable: () => CliError;
-  readonly busy: () => CliError;
-  readonly unavailable: (problem: StoreUnavailable, cause?: unknown) => CliError;
 }
 
 export interface StoredAuth {
@@ -59,34 +48,24 @@ export interface StoredAuth {
 }
 
 export interface StoredAuthOptions<F, T> {
-  readonly at: StoreAt<F, T>;
-  readonly account: Account | undefined;
+  readonly store: TokenStore<F, T, AccountWriter<T>>;
   readonly grant: Grant<F, T>;
   readonly call: ProviderCall;
   readonly clock: Clock;
-  readonly signal: AbortSignal;
-  readonly log: (message: string) => void;
   readonly fail: AuthFailures;
 }
 
 /** `auth` for the Token Set in the store: refreshed under the lock, after reading it again, whenever it nears expiry. */
 export async function storedAuth<F, T>({
-  at,
-  account,
+  store,
   grant,
   call,
   clock,
-  signal,
-  log,
   fail,
 }: StoredAuthOptions<F, T>): Promise<StoredAuth> {
   const checkedGrant = checkRefresh(grant, call, clock);
-  const store =
-    account === undefined
-      ? openStore(at, fail, { clock, signal, log })
-      : openAccountStore(at, account, fail, { clock, signal, log });
   type Stored = StoredSet<T>;
-  type Writer = StoreWriter<F, T>;
+  type Writer = AccountWriter<T>;
   // A token that lives less than twice the margin is refreshed halfway, not on every call.
   const marginOf = ({ expiresAt, issuedAt }: Stored & { expiresAt: number }): number =>
     issuedAt === undefined
@@ -108,8 +87,7 @@ export async function storedAuth<F, T>({
   const refreshingOf = async (stored: Stored): Promise<Refresh<T> | undefined | null> => {
     if (!checkedGrant.refreshes || stored.refreshToken === undefined) return undefined;
     const completed = await store.complete(stored);
-    if (completed.kind === "unreachable")
-      throw fail.unavailable({ in: "credential-store", reason: completed.reason });
+    if (completed.kind === "unreachable") throw completed.error;
     if (completed.kind === "missing") return null;
     return checkedGrant.refresher(completed.set);
   };

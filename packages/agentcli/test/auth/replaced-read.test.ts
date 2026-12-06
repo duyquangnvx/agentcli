@@ -1,11 +1,9 @@
 import { lstat, mkdir, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { afterEach, expect, test, vi } from "vitest";
 
-import { openStore } from "../../src/auth/store.ts";
-import { CliError } from "../../src/index.ts";
-import { authDir, fakeClock, prodStoreAt, scratch } from "./fixture.ts";
+import { authDir, prodStore, scratch } from "./fixture.ts";
 import { setUp } from "./stored.ts";
 
 const SHORT_LIFETIME_HALF_MS = 16_000;
@@ -18,9 +16,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 afterEach(() => {
   vi.mocked(lstat).mockRestore();
 });
-
-const busy = () => new CliError("TOKEN_STORE_BUSY", "The lock stayed held.");
-const unreadable = () => new CliError("TOKEN_STORE_UNREADABLE", "The store cannot be read.");
 
 test("a lock file another call replaces between every lstat and open fails a locked call TOKEN_STORE_BUSY", async () => {
   const dir = authDir(await scratch());
@@ -36,11 +31,7 @@ test("a lock file another call replaces between every lstat and open fails a loc
     replacements += 1;
     return Object.assign(seen, { ino: seen.ino + BigInt(replacements) });
   });
-  const store = openStore(
-    prodStoreAt(dir),
-    { unreadable, busy },
-    { clock: fakeClock().clock, signal: new AbortController().signal, log: () => undefined },
-  );
+  const store = prodStore(dirname(dirname(dir)));
   await expect(store.locked(async () => "taken")).rejects.toMatchObject({
     code: "TOKEN_STORE_BUSY",
   });

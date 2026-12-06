@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 import {
-  type CliError,
   type CliErrorOptions,
   type Command,
+  type Context,
   defineCommand,
   defineResource,
   type EnvOf,
@@ -25,7 +25,7 @@ import {
 } from "./account.ts";
 import { type Auth, signInOf, storedAuth } from "./auth.ts";
 import type { TokenStoreKind } from "./credential-store.ts";
-import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors, STORE_BUSY } from "./errors.ts";
+import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors } from "./errors.ts";
 import { type Grant, providerCall } from "./grant.ts";
 import { loginCommand } from "./login.ts";
 import { logoutCommand } from "./logout.ts";
@@ -41,8 +41,8 @@ import {
   whereFields,
   whereOf,
 } from "./server-picked.ts";
-import { STORE_UNREADABLE, type StoreEnv, storeUnavailable } from "./store-dir.ts";
-import { expiryOf, readAccounts, readStore, type StoredAccount } from "./store.ts";
+import type { StoreEnv } from "./store-place.ts";
+import { expiryOf, openStore, type StoreCall } from "./store.ts";
 
 /**
  * `env` holds the Server Variables, those that pick the server, declared and checked as any command's `env` (`z.object({})` for a CLI with one server).
@@ -191,12 +191,10 @@ export function oauth<
   const accounts = identify !== undefined;
   const restated = serverFlag(server, serverVariables, serverName !== undefined);
   const logout = logoutCommand({ server, accounts });
-  const signOut = (
-    ctx: Pick<ResourceContext, "commandLine">,
-    key: string | undefined,
-  ): CliErrorOptions => ({
-    hint: `Run: ${ctx.commandLine(logout, key === undefined ? {} : { account: key })}`,
-  });
+  const logoutLine =
+    (ctx: Pick<ResourceContext, "commandLine">) =>
+    (key?: string): string =>
+      ctx.commandLine(logout, key === undefined ? {} : { account: key });
   const login = loginCommand({
     server,
     serverVariables,
@@ -256,16 +254,15 @@ export function oauth<
           ),
       };
     }
-    const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
+    const call = {
+      clock: ctx.clock,
+      signal: ctx.signal,
+      log: (message: string) => ctx.log(message),
+      errors: { command: "auth", fail: ctx.fail, logoutLine: logoutLine(ctx) },
+    } as const;
     const accountNow = async (): Promise<Account | undefined> => {
       if (!accounts) return undefined;
-      const signedIn = await readAccounts(picked.store, {
-        unreadable: () =>
-          ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-            hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${picked.store.dir} by hand.`,
-          }),
-        busy,
-      });
+      const signedIn = await openStore(picked.store, call).accounts();
       const listed = signedInAs(signedIn, picked.url);
       if (signedIn.length === 0) {
         const as = named === undefined ? "" : ` as ${named}`;
@@ -296,26 +293,17 @@ export function oauth<
     };
     const account = await accountNow();
     const as = account === undefined ? "" : ` as ${account.key}`;
+    const store = openStore(picked.store, call, account);
     const { tokens, scope } = await storedAuth({
-      at: picked.store,
-      account,
+      store,
       grant: picked.grant,
       call: providerCall(
         ctx.fetch,
         (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),
-        () => ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
+        () => store.damaged(),
       ),
       clock: ctx.clock,
-      signal: ctx.signal,
-      log: (message) => ctx.log(message),
       fail: {
-        unavailable: (problem, cause) =>
-          storeUnavailable(
-            (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
-            picked.store,
-            problem,
-            cause,
-          ),
         signedOut: () =>
           ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.url}${as}.`, signInHere()),
         signInAgain: () =>
@@ -328,9 +316,6 @@ export function oauth<
           ctx.fail("TOKEN_REJECTED", "The API rejected the access token; a fresh one is stored.", {
             hint: "Re-run the same call.",
           }),
-        unreadable: (): CliError =>
-          ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, account?.key)),
-        busy,
       },
     });
     const needed = ctx.requires?.scope ?? [];
@@ -377,6 +362,16 @@ export function oauth<
         create: (ctx) => authAs(ctx, undefined),
       });
 
+  const statusErrors = {
+    TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
+    TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
+  } as const;
+  const statusCall = (ctx: Context<typeof statusErrors>): StoreCall => ({
+    clock: ctx.clock,
+    signal: ctx.signal,
+    log: (message) => ctx.log(message),
+    errors: { command: "status", fail: ctx.fail, logoutLine: logoutLine(ctx) },
+  });
   const status = accounts
     ? defineCommand({
         description:
@@ -384,23 +379,13 @@ export function oauth<
         input: z.object({}),
         output: AccountsStatus,
         uses: { restated, server, envToken },
-        errors: {
-          TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
-          TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
-        },
+        errors: statusErrors,
         run: async (_input, ctx): Promise<z.input<typeof AccountsStatus>> => {
-          const { store } = ctx.server;
           const where = whereOf(ctx.server);
           if (ctx.envToken.kind === "used") {
             return { signedIn: true, ...where, source: "env", variable: ctx.envToken.variable };
           }
-          const stored: readonly StoredAccount[] = await readAccounts(store, {
-            unreadable: () =>
-              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-                hint: `Run logout --account with the key of the damaged Account, or remove what is not a plain file in ${store.dir} by hand.`,
-              }),
-            busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-          });
+          const stored = await openStore(ctx.server.store, statusCall(ctx)).accounts();
           const now = ctx.clock.now();
           const accounts = stored.map((account) => ({ account, signIn: signInOf(account, now) }));
           return {
@@ -423,21 +408,13 @@ export function oauth<
         input: z.object({}),
         output: Status,
         uses: { restated, server, envToken },
-        errors: {
-          TOKEN_STORE_UNREADABLE: AUTH_ERRORS.TOKEN_STORE_UNREADABLE,
-          TOKEN_STORE_BUSY: AUTH_ERRORS.TOKEN_STORE_BUSY,
-        },
+        errors: statusErrors,
         run: async (_input, ctx): Promise<z.input<typeof Status>> => {
           const where = whereOf(ctx.server);
           if (ctx.envToken.kind === "used") {
             return { signedIn: true, ...where, source: "env", variable: ctx.envToken.variable };
           }
-          const store = readStore(ctx.server.store, {
-            unreadable: () =>
-              ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(ctx, undefined)),
-            busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
-          });
-          const stored = await store.tokens();
+          const stored = await openStore(ctx.server.store, statusCall(ctx)).tokens();
           if (stored === null) return { signedIn: false, ...where };
           const signIn = signInOf(expiryOf(stored), ctx.clock.now());
           if (signIn.kind === "expired") {

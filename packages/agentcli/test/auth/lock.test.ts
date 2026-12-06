@@ -26,18 +26,19 @@ import {
   type LockContext,
   type LockStep,
   withLock,
-} from "../../src/auth/lock.ts";
-import { openStore } from "../../src/auth/store.ts";
+} from "../../src/auth/store-lock.ts";
+import { StoreFault } from "../../src/auth/store-problem.ts";
 import { CliError, type Clock } from "../../src/index.ts";
 import { testWithFileModes } from "../platform.ts";
 import {
   authDir,
+  CLI_NAME,
   cli,
   EPOCH_MS,
   fakeClock,
   lockDeadlineClock,
   PROD_ENDPOINTS,
-  prodStoreAt,
+  prodStore,
   scratch,
 } from "./fixture.ts";
 
@@ -47,8 +48,7 @@ const MODE_BITS = 0o777;
 const MS_PER_S = 1000;
 const TAKERS = 16;
 const HELD_PAST_DEADLINE_TEST_MS = 15_000;
-const busy = () => new CliError("TOKEN_STORE_BUSY", "The lock stayed held.");
-const unreadable = () => new CliError("TOKEN_STORE_UNREADABLE", "The store cannot be read.");
+const BUSY = { fault: { kind: "busy" } };
 const never = new AbortController().signal;
 
 const modeOf = async (path: string): Promise<number> => (await stat(path)).mode & MODE_BITS;
@@ -105,22 +105,15 @@ const steppedClock = () => {
   return { clock, pass: (ms: number) => (now += ms), nextSleep };
 };
 
-const storeIn = (dir: string) =>
-  openStore(
-    prodStoreAt(dir),
-    { unreadable, busy },
-    { clock: fakeClock().clock, signal: never, log: () => undefined },
-  );
+const storeIn = (home: string) => prodStore(join(home, CLI_NAME));
 
-const writeTokens = async (dir: string, set: TokenSet<RecordedEndpoints>): Promise<void> => {
-  await storeIn(dir).locked((writer) => writer.writeTokens(set));
+const writeTokens = async (home: string, set: TokenSet<RecordedEndpoints>): Promise<void> => {
+  await storeIn(home).locked((writer) => writer.writeTokens(set));
 };
 
 const lockCtx = (clock: Clock, extra: Partial<LockContext> = {}): LockContext => ({
   clock,
   signal: never,
-  busy,
-  unreadable,
   ...extra,
 });
 
@@ -139,7 +132,7 @@ testWithFileModes(
   "auth/ is made 0700, also when it already existed as 0755, and tokens.json is 0600",
   async () => {
     const fresh = await scratch();
-    await writeTokens(authDir(fresh), {
+    await writeTokens(fresh, {
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
@@ -151,7 +144,7 @@ testWithFileModes(
     const loose = await scratch();
     await mkdir(authDir(loose), { recursive: true });
     await chmod(authDir(loose), 0o755);
-    await writeTokens(authDir(loose), {
+    await writeTokens(loose, {
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
@@ -171,7 +164,7 @@ testWithFileModes(
     await mkdir(authDir(home), { recursive: true });
     const before = process.umask(0o277);
     try {
-      await writeTokens(authDir(home), {
+      await writeTokens(home, {
         accessToken: "a-1",
         id: "set-1",
         afterRejection: false,
@@ -208,12 +201,15 @@ const symlinkedAuthDir = async (): Promise<{ home: string; target: string }> => 
 const codeOf = (failing: Promise<unknown>): Promise<unknown> =>
   failing.then(
     () => "resolved",
-    (error: unknown) => (error instanceof CliError ? error.code : error),
+    (error: unknown) => {
+      if (error instanceof CliError) return error.code;
+      return error instanceof StoreFault ? error.fault.kind : error;
+    },
   );
 
 const writeThenLock = async (home: string): Promise<unknown[]> => [
   await codeOf(
-    writeTokens(authDir(home), {
+    writeTokens(home, {
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
@@ -225,7 +221,7 @@ const writeThenLock = async (home: string): Promise<unknown[]> => [
 
 test("an auth/ that is a symlink fails writes and the lock as unreadable, writing nothing in its target", async () => {
   const { home, target } = await symlinkedAuthDir();
-  expect(await writeThenLock(home)).toEqual(["TOKEN_STORE_UNREADABLE", "TOKEN_STORE_UNREADABLE"]);
+  expect(await writeThenLock(home)).toEqual(["TOKEN_STORE_UNREADABLE", "unreadable"]);
   expect(await readdir(target)).toEqual([]);
 });
 
@@ -243,7 +239,7 @@ test("concurrent writes each use a temporary name of their own: one whole file i
     afterRejection: false,
     data: PROD_ENDPOINTS,
   }));
-  await storeIn(authDir(home)).locked(async (writer) => {
+  await storeIn(home).locked(async (writer) => {
     await Promise.all(sets.map((set) => writer.writeTokens(set)));
   });
   expect(await readdir(authDir(home))).toEqual(["tokens.json"]);
@@ -263,10 +259,10 @@ test.runIf(process.platform === "win32")(
       afterRejection: false,
       data: PROD_ENDPOINTS,
     };
-    await writeTokens(authDir(home), set);
+    await writeTokens(home, set);
     const held = await open(join(authDir(home), "tokens.json"), "r");
     try {
-      await expect(writeTokens(authDir(home), set)).rejects.toMatchObject({
+      await expect(writeTokens(home, set)).rejects.toMatchObject({
         code: "TOKEN_STORE_BUSY",
       });
     } finally {
@@ -281,7 +277,7 @@ test("a write whose rename fails leaves no temporary file behind", async () => {
   const home = await scratch();
   await mkdir(join(authDir(home), "tokens.json"), { recursive: true });
   await expect(
-    writeTokens(authDir(home), {
+    writeTokens(home, {
       accessToken: "a-1",
       id: "set-1",
       afterRejection: false,
@@ -319,7 +315,7 @@ test("an empty lock file, as a process killed right after creating it leaves, is
   await mkdir(dir, { recursive: true });
   await writeFile(lockPath(dir), "");
   const fresh = withLock(dir, lockCtx(lockDeadlineClock().clock), async () => "ran");
-  await expect(fresh).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+  await expect(fresh).rejects.toMatchObject(BUSY);
 
   const old = (Date.now() - LOCK_STALE_MS - MS_PER_S) / MS_PER_S;
   await utimes(lockPath(dir), old, old);
@@ -399,7 +395,7 @@ test("a holder releasing its lock never deletes the lock of a call that took it 
 
   expect(existsSync(lockPath(dir))).toBe(true);
   const third = withLock(dir, lockCtx(lockDeadlineClock(clock.now()).clock), async () => "third");
-  await expect(third).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+  await expect(third).rejects.toMatchObject(BUSY);
   leaveSecond.open();
   await second;
 });
@@ -450,7 +446,7 @@ test("a held lock fails as busy after LOCK_WAIT_MS, polling every LOCK_POLL_MS, 
   const taken = withLock(authDir(home), lockCtx(clock), async () => {
     ran = true;
   });
-  await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+  await expect(taken).rejects.toMatchObject(BUSY);
   expect(ran).toBe(false);
   expect(new Set(sleeps)).toEqual(new Set([LOCK_POLL_MS]));
   expect(sleeps.length * LOCK_POLL_MS).toBe(LOCK_WAIT_MS);
@@ -475,7 +471,7 @@ test("waiting for a held lock stops on cancel, through the signal its sleep is g
   };
   await writeRecord(lockPath(authDir(home)), { pid: process.pid, takenAt: EPOCH_MS });
   const taken = withLock(authDir(home), lockCtx(clock, { signal: cancel.signal }), async () => {});
-  await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+  await expect(taken).rejects.toMatchObject(BUSY);
   expect(sleeps).toHaveLength(3);
 });
 
@@ -500,7 +496,7 @@ test("a call cancelled, or past its wait, as it takes the lock releases it and f
         ran = true;
       },
     );
-    await expect(taken).rejects.toMatchObject({ code: "TOKEN_STORE_BUSY" });
+    await expect(taken).rejects.toMatchObject(BUSY);
     expect(ran).toBe(false);
     expect(existsSync(lockPath(dir))).toBe(false);
   }
@@ -508,7 +504,7 @@ test("a call cancelled, or past its wait, as it takes the lock releases it and f
 
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("the store writes and clears a token set or device flow only inside locked", async () => {
-  const store = storeIn(authDir(await scratch()));
+  const store = storeIn(await scratch());
   // @ts-expect-error writing exists only on what locked hands its work
   store.writeTokens;
   // @ts-expect-error clearing exists only on what locked hands its work
@@ -525,7 +521,7 @@ test("the store writes and clears a token set or device flow only inside locked"
 });
 
 test("a writer kept past its locked work refuses to write or clear", async () => {
-  const store = storeIn(authDir(await scratch()));
+  const store = storeIn(await scratch());
   const kept = await store.locked(async (writer) => writer);
   const set = { accessToken: "a-1", id: "set-1", afterRejection: false, data: PROD_ENDPOINTS };
   await expect(kept.writeTokens(set)).rejects.toThrow(/lock/);
@@ -536,7 +532,7 @@ test("a writer kept past its locked work refuses to write or clear", async () =>
 test("inspect reads a store whose folder's parent is a file as absent, without throwing", async () => {
   const home = await scratch();
   await writeFile(join(home, "config"), "");
-  const store = storeIn(join(home, "config", "auth", "https_id.example.com"));
+  const store = prodStore(join(home, "config"));
   expect(await store.inspect()).toEqual({
     folder: "absent",
     tokens: { kind: "absent" },

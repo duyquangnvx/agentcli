@@ -4,18 +4,18 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import type { CliError, Clock } from "../index.ts";
+import type { Clock } from "../index.ts";
 import { moveFile, publish, removeFile } from "../internal/atomic-file.ts";
 import { errnoOf } from "../internal/guards.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import {
-  type DirFailures,
   ensureDir,
   isDamagedEntry,
   isEntryAbsent,
   readRegular,
   removeEntry,
-} from "./files.ts";
+} from "./store-files.ts";
+import { StoreFault } from "./store-problem.ts";
 
 export const LOCK_STALE_MS = 60_000;
 export const LOCK_POLL_MS = 50;
@@ -35,10 +35,10 @@ type HolderRecord = z.infer<typeof HolderRecord>;
 /** Where a test may stop a lock call to order it against another. */
 export type LockStep = "guard-judged" | "guarded" | "release-checked" | "acquired";
 
-export interface LockContext extends DirFailures {
+/** The call a lock waits within: a wait that ends, by `signal` or after `LOCK_WAIT_MS`, fails as a busy `StoreFault`. */
+export interface LockContext {
   readonly clock: Clock;
   readonly signal: AbortSignal;
-  readonly busy: () => CliError;
   readonly pause?: ((step: LockStep) => Promise<void>) | undefined;
   readonly root?: string | undefined;
 }
@@ -84,20 +84,19 @@ export const lockDamaged = async (dir: string): Promise<boolean> =>
   (await isDamagedEntry(join(dir, LOCK_FILE))) || (await isDamagedEntry(join(dir, GUARD_FILE)));
 
 /** Removes a lock or guard entry that is not a regular file, which no call ever holds, so the lock can be taken; returns the paths moved aside. */
-export async function repairLock(dir: string, unreadable: () => CliError): Promise<string[]> {
+export async function repairLock(dir: string): Promise<string[]> {
   const moved: string[] = [];
   for (const name of [LOCK_FILE, GUARD_FILE]) {
     if (!(await isDamagedEntry(join(dir, name)))) continue;
-    const aside = await removeEntry(dir, name, unreadable);
+    const aside = await removeEntry(dir, name);
     if (aside !== null) moved.push(aside);
   }
   return moved;
 }
 
-const lockIn = (
-  dir: string,
-  { clock, signal, busy, unreadable, unavailable, pause, root }: LockContext,
-) => {
+const busy = (): StoreFault => new StoreFault({ kind: "busy" });
+
+const lockIn = (dir: string, { clock, signal, pause, root }: LockContext) => {
   const stop = async (step: LockStep): Promise<void> => {
     await pause?.(step);
   };
@@ -116,7 +115,7 @@ const lockIn = (
   /** For taking the lock or guard: a record, or none; anything but a regular file there makes the store damaged. */
   const lookStrict = async (path: string): Promise<Held | null> => {
     const seen = await look(path);
-    if (seen === "damaged") throw unreadable();
+    if (seen === "damaged") throw new StoreFault({ kind: "unreadable" });
     return seen;
   };
   /** For releasing: a record, or none, since what is not a regular file is never this call's. */
@@ -216,7 +215,7 @@ const lockIn = (
   const ended = (deadline: number): boolean => signal.aborted || clock.now() >= deadline;
 
   const take = async (): Promise<string> => {
-    await ensureDir(dir, { unreadable, unavailable }, root);
+    await ensureDir(dir, root);
     const deadline = clock.now() + LOCK_WAIT_MS;
     for (;;) {
       if (ended(deadline)) throw busy();

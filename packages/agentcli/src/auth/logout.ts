@@ -16,21 +16,16 @@ import {
   NAME_AN_ACCOUNT,
   signedInAs,
 } from "./account.ts";
-import { ACCOUNT_ERRORS, AUTH_ERRORS, STORE_BUSY } from "./errors.ts";
+import { ACCOUNT_ERRORS, AUTH_ERRORS } from "./errors.ts";
 import { type ProviderCall, providerCall, type TokenSet } from "./grant.ts";
 import type { PickedServer, ServerResource } from "./server-picked.ts";
-import { STORE_UNREADABLE } from "./store-dir.ts";
 import {
-  type AccountAt,
-  accountAt,
-  type ClearingStore,
-  listAccounts,
-  openClearingStore,
+  type ClearingWriter,
   openStore,
-  readAccounts,
-  type StoreAt,
+  type StoreCall,
   type StoredSet,
   type StoreFile,
+  type TokenStore,
 } from "./store.ts";
 
 const STORE_ERRORS = {
@@ -84,18 +79,16 @@ const revocable = <T>(
 ): StoredSet<T> | undefined =>
   tokens.kind === "found" && device.kind !== "damaged" ? tokens.value : undefined;
 
-const withoutRefreshToken = <T>({ refreshToken, ...rest }: StoredSet<T>): TokenSet<T> =>
-  refreshToken?.in === "file" ? { ...rest, refreshToken: refreshToken.token } : rest;
+const withoutRefreshToken = <T>({ refreshToken: _unread, ...rest }: StoredSet<T>): TokenSet<T> =>
+  rest;
 
-const failures = <F, T>(
-  ctx: Pick<ResourceContext<StoreErrors>, "fail">,
-  at: StoreAt<F, T> | AccountAt<F, T>,
-) => ({
-  unreadable: (): CliError =>
-    ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-      hint: `Remove what is not a plain file in ${at.dir} by hand, then run logout again.`,
-    }),
-  busy: () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY),
+const logoutCall = (
+  ctx: Pick<ResourceContext<StoreErrors>, "fail" | "clock" | "signal" | "log">,
+): StoreCall => ({
+  clock: ctx.clock,
+  signal: ctx.signal,
+  log: (message) => ctx.log(message),
+  errors: { command: "logout", fail: ctx.fail },
 });
 
 function accountKey<F, T>(
@@ -115,16 +108,16 @@ function accountKey<F, T>(
     errors: ACCOUNT_KEY_ERRORS,
     create: async (ctx): Promise<string> => {
       const value = ctx.input.account;
-      const at = ctx.server.store;
+      const store = openStore(ctx.server.store, logoutCall(ctx));
       if (value === undefined) {
-        const signedIn = await readAccounts(at, failures(ctx, at));
+        const signedIn = await store.accounts();
         throw ctx.fail(
           "ACCOUNT_REQUIRED",
           `logout signs out one Account, named with --account; ${signedInAs(signedIn, ctx.server.url)}.`,
           { hint: NAME_AN_ACCOUNT, details: accountsDetails(signedIn) },
         );
       }
-      const read = await listAccounts(at, failures(ctx, at).busy);
+      const read = await store.listAccounts();
       if (read.kind === "damaged") return value;
       const named = accountNamed(read.accounts, value);
       switch (named.kind) {
@@ -150,14 +143,11 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
   ): ((call: ProviderCall) => Promise<void>) | undefined =>
     set === undefined ? undefined : ctx.server.grant.revocation?.(set);
 
-  const storeOf = (ctx: Ctx, key: string | undefined): ClearingStore<F, T> => {
-    if (key === undefined) {
-      return openStore(ctx.server.store, failures(ctx, ctx.server.store), ctx);
-    }
-    const at = accountAt(ctx.server.store, key);
-    return openClearingStore(at, failures(ctx, at), ctx);
-  };
-  type Store = ClearingStore<F, T>;
+  type Store = TokenStore<F, T, ClearingWriter>;
+  const storeOf = (ctx: Ctx, key: string | undefined): Store =>
+    key === undefined
+      ? openStore(ctx.server.store, logoutCall(ctx))
+      : openStore(ctx.server.store, logoutCall(ctx), key);
 
   const revocationIn = async (
     ctx: Ctx,
@@ -171,7 +161,7 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
     if (completed.kind === "complete") return revocationOf(ctx, completed.set);
     if (completed.kind === "unreachable") {
       ctx.log(
-        `Could not read the refresh token from ${ctx.server.store.refreshTokens.credentials.name}: ${completed.reason}. Only the access token can be revoked.`,
+        `Could not read the refresh token from ${completed.store}: ${completed.reason}. Only the access token can be revoked.`,
       );
     }
     return revocationOf(ctx, withoutRefreshToken(set));
@@ -180,12 +170,13 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
   /** Runs the Device Grant's revocation; a failure is logged, since clearing the store signs out either way. */
   const revoke = async (
     ctx: Ctx,
+    store: Store,
     revocation: (call: ProviderCall) => Promise<void>,
   ): Promise<boolean> => {
     const call = providerCall(
       ctx.fetch,
       (message, options) => new CliError("AUTH_PROVIDER_INVALID", message, options),
-      () => new CliError("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE),
+      () => store.damaged(),
     );
     try {
       await revocation(call);
@@ -231,7 +222,7 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
       return store.locked(async (writer) => {
         const { tokens, device, loopback } = await store.inspect();
         const revocation = await revocationIn(ctx, store, tokens, device);
-        const revoked = revocation === undefined ? false : await revoke(ctx, revocation);
+        const revoked = revocation === undefined ? false : await revoke(ctx, store, revocation);
         movedAside(await writer.clearTokens());
         movedAside(await writer.clearDevice());
         movedAside(await writer.clearLoopback());

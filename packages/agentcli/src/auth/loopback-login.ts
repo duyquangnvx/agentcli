@@ -19,13 +19,13 @@ import {
 import type { LoopbackCall, LoopbackHost } from "./loopback-host.ts";
 import { REGISTERED_ERRORS } from "./oauth-wire.ts";
 import type { PickedServer } from "./server-picked.ts";
-import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
+import { identified, STORING_OUTLIVES_CANCEL } from "./sign-in.ts";
 import type {
   ListeningFlow,
   LoopbackFlow,
   LoopbackOutcome,
-  StoreWriter,
-  TokenStore,
+  ServerStore,
+  ServerWriter,
 } from "./store.ts";
 
 export const LOOPBACK_FLOW_MS = 600_000;
@@ -55,10 +55,9 @@ export type LoopbackContext<F, T> = Context<LoginErrors> & {
   readonly loopbackCall: LoopbackCall;
 };
 
-export interface LoginStore<F, T> extends TokenStore<F, T> {
+export interface LoginStore<F, T> extends ServerStore<F, T> {
   readonly call: ProviderCall;
   isSignedIn(): Promise<boolean>;
-  accountStore(account: Account): TokenStore<F, T>;
 }
 
 type LoopbackSettled =
@@ -204,7 +203,7 @@ export function loopbackLogin<F, T>(
     ctx.clock.now() - flow.heartbeatAt > LISTENER_STALE_MS;
 
   const concluded = async (
-    writer: StoreWriter<F, T>,
+    writer: ServerWriter<F, T>,
     current: LoopbackFlow,
   ): Promise<LoopbackSettled> => {
     const { outcome } = current;
@@ -217,7 +216,7 @@ export function loopbackLogin<F, T>(
     throw expired(current) ? timedOut() : listenerStopped();
   };
 
-  const started = async (writer: StoreWriter<F, T>): Promise<ListeningFlow> => {
+  const started = async (writer: ServerWriter<F, T>): Promise<ListeningFlow> => {
     const now = ctx.clock.now();
     const flow = { id: randomUUID(), expiresAt: now + LOOPBACK_FLOW_MS, heartbeatAt: now };
     await writer.writeLoopback(flow);
@@ -308,7 +307,7 @@ export function loopbackLogin<F, T>(
 
   const recorded = async (
     id: string,
-    work: (writer: StoreWriter<F, T>) => Promise<LoopbackOutcome>,
+    work: (writer: ServerWriter<F, T>) => Promise<LoopbackOutcome>,
   ): Promise<LoopbackOutcome | null> =>
     store.locked(async (writer) => {
       const current = await store.loopback();
@@ -323,14 +322,14 @@ export function loopbackLogin<F, T>(
       return outcome;
     }, STORING_OUTLIVES_CANCEL);
 
-  const signIn = async (writer: StoreWriter<F, T>, set: TokenSet<T>): Promise<LoopbackOutcome> => {
+  const signIn = async (writer: ServerWriter<F, T>, set: TokenSet<T>): Promise<LoopbackOutcome> => {
     const { identify } = ctx.server;
     if (identify === undefined) {
       await writer.writeTokens(set);
       return { kind: "signed-in" };
     }
     const account = await identified(identify, set, store.call);
-    await storedUncancelled(store.accountStore(account), set);
+    await writer.writeTokens(set, account);
     return { kind: "signed-in", account };
   };
 

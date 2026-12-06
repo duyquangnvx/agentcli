@@ -1,16 +1,10 @@
 import { z } from "zod";
 
-import {
-  type CliError,
-  type CliErrorOptions,
-  type Command,
-  DEFAULT_WAIT_S,
-  defineCommand,
-} from "../index.ts";
+import { type Command, DEFAULT_WAIT_S, defineCommand } from "../index.ts";
 import { agreeing } from "../internal/sentence.ts";
 import type { Account } from "./account.ts";
 import { signInOf } from "./auth.ts";
-import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors, STORE_BUSY } from "./errors.ts";
+import { AUTH_ERRORS, LOGIN_ONLY_ERRORS, type LoginErrors } from "./errors.ts";
 import {
   checkGrant,
   type DeviceGrant,
@@ -23,16 +17,13 @@ import {
 import { loopbackCall, loopbackHost } from "./loopback-host.ts";
 import { type LoopbackContext, loopbackLogin } from "./loopback-login.ts";
 import { type ServerResource, type Where, whereFields, whereOf } from "./server-picked.ts";
-import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
-import { STORE_UNREADABLE, storeUnavailable } from "./store-dir.ts";
+import { identified, STORING_OUTLIVES_CANCEL } from "./sign-in.ts";
 import {
   expiryOf,
   type ListeningFlow,
-  openAccountStore,
   openStore,
+  type ServerWriter,
   type StoredFlow,
-  type StoreUnavailable,
-  type StoreWriter,
 } from "./store.ts";
 
 const MS_PER_S = 1000;
@@ -160,32 +151,24 @@ export function loginCommand<F, T>({
       : `Run next in the same environment as this call, with ${serverVariables.join(", ")} unchanged, so it polls this server; set ${agreeing(serverVariables, "it", "them")} for the whole session rather than per command.`;
   type Ctx = LoopbackContext<F, T>;
   type Flow = StoredFlow<F>;
-  type Writer = StoreWriter<F, T>;
+  type Writer = ServerWriter<F, T>;
 
   const baseStore = (ctx: Ctx) => {
     const { identify } = ctx.server;
-    const busy = () => ctx.fail("TOKEN_STORE_BUSY", STORE_BUSY);
-    const signOut = (key?: string): CliErrorOptions => ({
-      hint: `Run: ${ctx.commandLine(logout, key === undefined ? {} : { account: key })}`,
+    const tokenStore = openStore(ctx.server.store, {
+      clock: ctx.clock,
+      signal: ctx.signal,
+      log: (message) => ctx.log(message),
+      errors: {
+        command: "login",
+        fail: ctx.fail,
+        logoutLine: (key) => ctx.commandLine(logout, key === undefined ? {} : { account: key }),
+      },
     });
-    const unavailable = (problem: StoreUnavailable, cause: unknown) =>
-      storeUnavailable(
-        (message, options) => ctx.fail("TOKEN_STORE_UNAVAILABLE", message, options),
-        ctx.server.store,
-        problem,
-        cause,
-      );
-    const unreadable = (): CliError =>
-      identify === undefined
-        ? ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut())
-        : ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, {
-            hint: `Remove what is not a plain file in ${ctx.server.store.dir} by hand, then run login again.`,
-          });
-    const tokenStore = openStore(ctx.server.store, { unreadable, busy, unavailable }, ctx);
     const call = providerCall(
       ctx.fetch,
       (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),
-      unreadable,
+      () => tokenStore.damaged(),
     );
     const expired = (flow: Flow): boolean => ctx.clock.now() >= flow.expiresAt;
     const open = (flow: Flow): boolean => !expired(flow) && flow.signedInAs === undefined;
@@ -194,26 +177,12 @@ export function loginCommand<F, T>({
       const stored = await tokenStore.tokens();
       return stored !== null && signInOf(expiryOf(stored), ctx.clock.now()).kind === "signed-in";
     };
-    const accountStore = (account: Account) =>
-      openAccountStore(
-        ctx.server.store,
-        account,
-        {
-          unreadable: (): CliError =>
-            ctx.fail("TOKEN_STORE_UNREADABLE", STORE_UNREADABLE, signOut(account.key)),
-          busy,
-          unavailable,
-        },
-        ctx,
-      );
     return {
       ...tokenStore,
       call,
-      identify,
       expired,
       open,
       isSignedIn: storeSignedIn,
-      accountStore,
     };
   };
   const store = (ctx: Ctx, grant: DeviceGrant<F, T>) => {
@@ -302,7 +271,7 @@ export function loginCommand<F, T>({
         const standing = await flowStanding(s, flow);
         if (standing.kind === "signed-in") return finishAlreadySignedIn(writer, standing);
         if (standing.kind === "cancelled") return standing;
-        const { identify } = s;
+        const { identify } = ctx.server;
         if (identify === undefined) {
           await orClearFlow(writer, () => writer.writeTokens(set));
           await writer.clearDevice();
@@ -310,7 +279,7 @@ export function loginCommand<F, T>({
         }
         const account = await orClearFlow(writer, async () => {
           const identifiedAs = await identified(identify, set, s.call);
-          await storedUncancelled(s.accountStore(identifiedAs), set);
+          await writer.writeTokens(set, identifiedAs);
           return identifiedAs;
         });
         await writer.writeDevice({ ...standing.stored, signedInAs: account });

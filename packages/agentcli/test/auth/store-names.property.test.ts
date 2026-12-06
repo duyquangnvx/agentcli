@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import { expect, test } from "vitest";
 
 import { serverOf } from "../../src/auth/server.ts";
+import { serverFolder } from "../../src/auth/store-names.ts";
 
 const RUNS = 1000;
 const MAX_FOLDER = 100;
@@ -27,13 +28,13 @@ const serverUrl = fc.tuple(origin, path).map(([at, rest]) => `${at}${rest}`);
 test("two Servers, origins or issuers with a path, never share a store folder, even on a file system that ignores case", () => {
   fc.assert(
     fc.property(serverUrl, serverUrl, (a, b) => {
-      const first = serverOf("a", { server: a, issuer: a });
-      const second = serverOf("b", { server: b, issuer: b });
-      if (first.url === second.url) {
-        expect(first.folder).toBe(second.folder);
+      const first = serverOf("a", { server: a, issuer: a }).url;
+      const second = serverOf("b", { server: b, issuer: b }).url;
+      if (first === second) {
+        expect(serverFolder(first)).toBe(serverFolder(second));
         return;
       }
-      expect(first.folder.toLowerCase()).not.toBe(second.folder.toLowerCase());
+      expect(serverFolder(first).toLowerCase()).not.toBe(serverFolder(second).toLowerCase());
     }),
     { numRuns: RUNS },
   );
@@ -42,7 +43,7 @@ test("two Servers, origins or issuers with a path, never share a store folder, e
 test("a Server's store folder is one name of at most 100 characters, never . or ..", () => {
   fc.assert(
     fc.property(serverUrl, (url) => {
-      const { folder } = serverOf("server", { server: url, issuer: url });
+      const folder = serverFolder(serverOf("server", { server: url, issuer: url }).url);
       expect(folder.length).toBeLessThanOrEqual(MAX_FOLDER);
       expect(folder).not.toMatch(/[/\\:*?"<>|]/);
       expect([".", ".."]).not.toContain(folder);
