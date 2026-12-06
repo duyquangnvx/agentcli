@@ -313,6 +313,35 @@ const adoptionsOf = async (
   return { adopt, claims };
 };
 
+const placedLinkClaim = async (
+  link: string,
+  { copy, hash }: RecordedSkill,
+): Promise<Claim | null> => {
+  const present = presentAt(link);
+  if (present?.kind === "link") return (await linksTo(link, copy)) ? { kind: "link", copy } : null;
+  if (present?.kind !== "folder" || presentAt(copy)?.kind !== "folder") return null;
+  if ((await hashOf(copy)) !== hash) return null;
+  const found = await hashOf(link);
+  return found === (await placedHashOf(copy)) ? { kind: "linkCopy", hash: found, copy } : null;
+};
+
+const placedLinkClaims = async (
+  declared: readonly SkillPlace[],
+  record: SkillsRecord | null,
+): Promise<ReadonlyMap<string, Claim>> => {
+  const claims = new Map<string, Claim>();
+  for (const { name, links } of declared) {
+    const entry = record?.skills[name];
+    if (entry === undefined) continue;
+    for (const link of links) {
+      if (entry.links.some(({ path }) => path === link)) continue;
+      const claim = await deniedAsWriteDenied(link, () => placedLinkClaim(link, entry));
+      if (claim !== null) claims.set(link, claim);
+    }
+  }
+  return claims;
+};
+
 const anyAdoptable = async (declared: readonly SkillPlace[]): Promise<boolean> => {
   for (const place of declared) if ((await adoptionOf(place)).kind === "same") return true;
   return false;
@@ -349,7 +378,8 @@ async function planSync(
 ): Promise<SkillChanges> {
   const { cliName } = options;
   const adoptions = await adoptionsOf(declared, record, options);
-  const claims = new Map([...claimsOf(record), ...adoptions.claims]);
+  const placed = await placedLinkClaims(declared, record);
+  const claims = new Map([...claimsOf(record), ...adoptions.claims, ...placed]);
   const overwritten = await overwrittenOf(declared, claims, cliName);
   const recorded = record?.skills ?? {};
   const used = new Set(declared.flatMap(({ copy, links }) => [copy, ...links]));
@@ -449,8 +479,16 @@ const declaredOnly = (record: SkillsRecord, declared: readonly SkillPlace[]): Sk
   ),
 });
 
-const leftoversIn = (record: SkillsRecord | null): Promise<Leftovers> =>
-  leftoversOf(Object.values(record?.skills ?? {}).flatMap(pathsOf));
+const leftoversIn = (
+  record: SkillsRecord | null,
+  linkFolders: readonly string[],
+): Promise<Leftovers> => {
+  const recorded = Object.entries(record?.skills ?? {}).flatMap(([name, entry]) => [
+    ...pathsOf(entry),
+    ...linkFolders.map((folder) => join(folder, name)),
+  ]);
+  return leftoversOf([...new Set(recorded)]);
+};
 
 async function applySync(
   changes: SkillChanges,
@@ -474,6 +512,7 @@ async function applySync(
     ...declared.flatMap(({ copy, links }) => [copy, ...links]),
   ];
   for (const path of touched) await clearStaged(path);
+  const placed = await placedLinkClaims(declared, record);
   let current: SkillsRecord = { ...(record ?? EMPTY_RECORD), version: null };
   const step = async (next: SkillsRecord): Promise<void> => {
     current = next;
@@ -490,7 +529,7 @@ async function applySync(
   };
   await step(current);
   for (const skill of changes.adopt) await step(await withAdopting(current, skill, cliName));
-  const claims = new Map([...claimsOf(record), ...claimsOf(current)]);
+  const claims = new Map([...placed, ...claimsOf(record), ...claimsOf(current)]);
   const kept = [...changes.kept];
   for (const path of changes.remove.flatMap(({ paths }) => paths)) {
     const claim = claims.get(path);
@@ -622,7 +661,7 @@ export function skillSync(
     preview: async (declared) => {
       const read = once(declared);
       const record = await recorded();
-      const leftovers = await leftoversIn(record);
+      const leftovers = await leftoversIn(record, folders);
       if (anyLeftovers(leftovers)) {
         await assertFolders();
         const skills = { ...NO_SKILL_CHANGES, leftovers, deferred: true };
@@ -637,7 +676,7 @@ export function skillSync(
     },
     run: async ({ declared, install, log }) => {
       const read = once(declared);
-      const cleared = await leftoversIn(await recorded());
+      const cleared = await leftoversIn(await recorded(), folders);
       await clearLeftovers(cleared);
       const before = await recorded();
       const proving = before !== null && (await syncs(when, before, read));
