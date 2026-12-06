@@ -8,19 +8,14 @@ import { messageOf } from "./internal/message.ts";
 import { npxLatest } from "./internal/registry.ts";
 import type { Relaunch } from "./internal/surroundings.ts";
 import {
-  failedEntry,
-  foundEntry,
-  isStale,
-  readUpdateCache,
+  type LatestKnown,
+  NO_LATEST,
   UPDATE_CHECK,
   UPDATE_CHECK_VARIABLE,
-  type UpdateCheckEntry,
+  type UpdateCache,
   UpdateCheckFound,
   type UpdateCheckMarked,
-  updateCachePath,
-  writeUpdateCache,
 } from "./internal/update-check.ts";
-import { compareVersions, parseVersion, SEMVER } from "./internal/version.ts";
 import type { Outcome } from "./outcome.ts";
 import type { CliInfo } from "./package.ts";
 
@@ -75,16 +70,9 @@ export function updateCheckIn(
   return undefined;
 }
 
-/** What `--version` says of the latest version: both null when there is no answer. */
-export type LatestKnown =
-  | { readonly latest: string; readonly upToDate: boolean }
-  | { readonly latest: null; readonly upToDate: null };
-
-const UNKNOWN: LatestKnown = { latest: null, upToDate: null };
-
 interface UpdateCheckPlace {
   readonly env: EnvSource;
-  readonly home: string | undefined;
+  readonly cache: UpdateCache | undefined;
 }
 
 const isSet = (value: string | undefined): boolean => value !== undefined && value !== "";
@@ -92,81 +80,76 @@ const isSet = (value: string | undefined): boolean => value !== undefined && val
 function cacheOf(
   cli: CliInfo,
   site: UpdateCheckSite | undefined,
-  { env, home }: UpdateCheckPlace,
-): string | undefined {
+  { env, cache }: UpdateCheckPlace,
+): UpdateCache | undefined {
   if (site === undefined || cli.packageDir === null) return undefined;
   if (isSet(env.CI) || isSet(env.NO_UPDATE_NOTIFIER)) return undefined;
-  return updateCachePath(cli.name, env, home);
+  return cache;
 }
-
-const latestOf = (entry: UpdateCheckEntry | undefined, running: string): LatestKnown => {
-  if (entry?.global !== true || entry.latest === null || !SEMVER.test(running)) return UNKNOWN;
-  const order = compareVersions(parseVersion(running), parseVersion(entry.latest));
-  return { latest: entry.latest, upToDate: order >= 0 };
-};
 
 export interface VersionAsk extends UpdateCheckPlace {
   readonly now: () => number;
   readonly relaunch: Relaunch | undefined;
 }
 
-/** What `--version` gives of the latest version; it starts an Update Check when the cache is missing or stale and one may start. */
-export function latestForVersion(
+/**
+ * What `--version` gives of the latest version. When the cache is missing or stale and a check may start, it starts one
+ * in the background and settles once it has started, or once the cache records why it could not.
+ */
+export async function latestForVersion(
   cli: CliInfo,
   site: UpdateCheckSite | undefined,
   ask: VersionAsk,
-): LatestKnown {
-  const path = cacheOf(cli, site, ask);
-  if (path === undefined) return UNKNOWN;
-  const entry = readUpdateCache(path);
-  if (ask.relaunch && (entry === undefined || isStale(entry, ask.now()))) {
-    startInBackground(ask.relaunch, ask.env, path, entry, ask.now());
-  }
-  return latestOf(entry, cli.version);
+): Promise<LatestKnown> {
+  const cache = cacheOf(cli, site, ask);
+  if (cache === undefined) return NO_LATEST;
+  const { known, due } = cache.read(cli.version, ask.now());
+  if (ask.relaunch && due) await startInBackground(ask.relaunch, ask.env, cache, ask.now());
+  return known;
 }
 
 function startInBackground(
   relaunch: Relaunch,
   env: EnvSource,
-  path: string,
-  previous: UpdateCheckEntry | undefined,
+  cache: UpdateCache,
   now: number,
-): void {
-  const child = spawn(relaunch.command, [...relaunch.args, "--version"], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    env: { ...env, [UPDATE_CHECK_VARIABLE]: "1" },
-  });
-  child.on("error", (error) => {
-    const why = `Could not start the Update Check: ${error.message}`;
-    writeUpdateCache(path, failedEntry(now, previous, why)).catch((unwritten: unknown) => {
-      process.emitWarning(`${why}; nor record that in ${path}: ${messageOf(unwritten)}`);
+): Promise<void> {
+  return new Promise((resolve) => {
+    const child = spawn(relaunch.command, [...relaunch.args, "--version"], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: { ...env, [UPDATE_CHECK_VARIABLE]: "1" },
     });
+    child.once("spawn", resolve);
+    child.on("error", (error) => {
+      const why = `Could not start the Update Check: ${error.message}`;
+      cache
+        .recordFailed(why, now)
+        .catch((unwritten: unknown) => {
+          process.emitWarning(`${why}; nor record that in ${cache.path}: ${messageOf(unwritten)}`);
+        })
+        .finally(resolve);
+    });
+    child.unref();
   });
-  child.unref();
 }
 
 /** Whether this call is the background Update Check `--version` started. */
 export const isUpdateCheckCall = (argv: readonly string[], env: EnvSource): boolean =>
   isSet(env[UPDATE_CHECK_VARIABLE]) && argv.length === 1 && argv[0] === "--version";
 
-function entryOf(
-  outcome: Outcome,
-  late: boolean,
-  previous: UpdateCheckEntry | undefined,
-  now: number,
-): UpdateCheckEntry {
+function record(cache: UpdateCache, outcome: Outcome, late: boolean, now: number): Promise<void> {
   if (late) {
-    return failedEntry(now, previous, `No answer within ${UPDATE_CHECK_DEADLINE_MS / 1000} s.`);
+    return cache.recordFailed(`No answer within ${UPDATE_CHECK_DEADLINE_MS / 1000} s.`, now);
   }
   switch (outcome.kind) {
     case "done":
-      return foundEntry(now, UpdateCheckFound.parse(outcome.data));
+      return cache.recordFound(UpdateCheckFound.parse(outcome.data), now);
     case "failed":
-      return failedEntry(now, previous, outcome.failure.message);
+      return cache.recordFailed(outcome.failure.message, now);
     case "cancelled":
-      return failedEntry(now, previous, `Stopped by ${outcome.signal}.`);
+      return cache.recordFailed(`Stopped by ${outcome.signal}.`, now);
     case "dryRun":
     case "help":
       throw new Error(`The Update Check ended as ${outcome.kind}, not with its result.`);
@@ -186,9 +169,8 @@ export async function runUpdateCheck(
   site: UpdateCheckSite,
   check: CheckRun,
 ): Promise<void> {
-  const path = cacheOf(cli, site, check);
-  if (path === undefined) return;
-  const previous = readUpdateCache(path);
+  const cache = cacheOf(cli, site, check);
+  if (cache === undefined) return;
   const stop = new AbortController();
   let late = false;
   const timer = check.waitClock.sleep(UPDATE_CHECK_DEADLINE_MS, stop.signal).then(() => {
@@ -198,9 +180,9 @@ export async function runUpdateCheck(
   });
   try {
     const outcome = await check.run(AbortSignal.any([check.signal, stop.signal]));
-    await writeUpdateCache(path, entryOf(outcome, late, previous, check.clock.now()));
+    await record(cache, outcome, late, check.clock.now());
   } catch (error) {
-    await writeUpdateCache(path, failedEntry(check.clock.now(), previous, messageOf(error)));
+    await cache.recordFailed(messageOf(error), check.clock.now());
     throw error;
   } finally {
     stop.abort();

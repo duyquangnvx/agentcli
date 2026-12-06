@@ -17,6 +17,7 @@ import {
   usageHint,
 } from "./help.ts";
 import type { CallSurroundings, Relaunch } from "./internal/surroundings.ts";
+import { type LatestKnown, type UpdateCache, updateCacheOf } from "./internal/update-check.ts";
 import { invoke, type Reply, type Runtime } from "./invoke.ts";
 import type { AppliedPart } from "./outcome.ts";
 import { type Mode, type Printed, print } from "./output.ts";
@@ -24,7 +25,6 @@ import type { CliInfo } from "./package.ts";
 import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
   isUpdateCheckCall,
-  type LatestKnown,
   latestForVersion,
   runUpdateCheck,
   type UpdateCheckSite,
@@ -126,17 +126,17 @@ const versionReply = (
     ].join("\n"),
 });
 
-function groupReply(
+async function groupReply(
   catalog: Catalog,
   path: readonly string[],
   switches: ReadonlySet<SwitchName>,
   host: CallHost,
-): Reply {
+): Promise<Reply> {
   const { cli, update } = catalog;
   if (switches.has("version")) {
-    const known = latestForVersion(cli, update, {
+    const known = await latestForVersion(cli, update, {
       env: host.env,
-      home: host.surroundings.fallbackHome,
+      cache: host.surroundings.updateCache,
       now: () => host.clock.now(),
       relaunch: host.surroundings.relaunch,
     });
@@ -192,7 +192,7 @@ async function answer(
     const switches = words.helpAlias
       ? new Set<SwitchName>([...parsed.switches, "help"])
       : parsed.switches;
-    if (!command) return groupReply(catalog, path, switches, host);
+    if (!command) return await groupReply(catalog, path, switches, host);
     const reply = commandReply(cli, command, switches, host.envFile);
     if (reply) return reply;
     return await invoke(command, parsed, labelOf(cli, path), {
@@ -235,13 +235,17 @@ async function recordOf(words: Words, catalog: Catalog, host: CallHost): Promise
   }
 }
 
-function callHostOf(host: Host, argv: readonly string[]): CallHost {
+function callHostOf(
+  host: Host,
+  argv: readonly string[],
+  updateCache: UpdateCache | undefined,
+): CallHost {
   const surroundings: CallSurroundings = {
     argv,
     env: host.env,
     isTTY: host.isTTY,
     relaunch: host.relaunch,
-    fallbackHome: host.home,
+    updateCache,
   };
   return {
     ...host,
@@ -267,7 +271,11 @@ export function callerOf(site: CallSite): Caller {
   const catalog = catalogOf(checked);
   const { cli } = checked;
 
-  async function checkForUpdate(update: UpdateCheckSite, host: Host): Promise<void> {
+  async function checkForUpdate(
+    update: UpdateCheckSite,
+    host: Host,
+    cache: UpdateCache | undefined,
+  ): Promise<void> {
     const checkTree = { [UPDATE_CHECK_PATH]: update.check };
     const checkCatalog = catalogOf({
       ...checked,
@@ -278,14 +286,14 @@ export function callerOf(site: CallSite): Caller {
     const ignore = () => undefined;
     await runUpdateCheck(cli, update, {
       env: host.env,
-      home: host.home,
+      cache,
       signal: host.signal,
       clock: host.clock,
       waitClock: host.waitClock,
       run: async (signal) => {
         const words = readWords(checkTree, argv, cli.name, checkCatalog.compiledAt);
         const quiet = { ...host, signal, isTTY: false, relaunch: undefined, log: ignore };
-        const { outcome } = await recordOf(words, checkCatalog, callHostOf(quiet, argv));
+        const { outcome } = await recordOf(words, checkCatalog, callHostOf(quiet, argv, cache));
         return outcome;
       },
     });
@@ -293,8 +301,9 @@ export function callerOf(site: CallSite): Caller {
 
   async function call(argv: readonly string[], host: Host): Promise<Ended> {
     const { update } = catalog;
+    const updateCache = updateCacheOf(cli.name, host.env, host.home);
     if (update && cli.packageDir !== null && isUpdateCheckCall(argv, host.env)) {
-      await checkForUpdate(update, host);
+      await checkForUpdate(update, host, updateCache);
       return { stdout: [], stderr: [], exitCode: 0 };
     }
     const timed = onRunEnd && {
@@ -307,7 +316,7 @@ export function callerOf(site: CallSite): Caller {
     const log = (message: string) => {
       if (!ended) host.log(message);
     };
-    const callHost = callHostOf({ ...host, log }, argv);
+    const callHost = callHostOf({ ...host, log }, argv, updateCache);
     const record = await recordOf(words, catalog, callHost);
     ended = true;
     const { failed, cancelledQuietly, ...printed } = print(
