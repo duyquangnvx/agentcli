@@ -172,7 +172,7 @@ export function createCli(config: CliConfig): Cli {
   const known = knownPackage(config);
   const tree = compileTree(config.commands);
   const { commands } = tree;
-  const issues = [...tree.issues, ...commandIssues(commands)];
+  const issues = [...tree.issues, ...commandIssues(config.commands, tree)];
   if (issues.length > 0 || known.kind === "invalid") {
     throw new Error(
       [

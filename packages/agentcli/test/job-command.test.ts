@@ -479,15 +479,15 @@ test("createCli reports a job that does not fit its command, and a resume that i
       run: () => "",
     }),
     plain,
-    plainResume: untyped({ ...write, job: { resume: plain }, apply: () => null }),
-    outsideResume: untyped({ ...write, job: { resume: outside }, apply: () => null }),
-    doneWrite: untyped({
+    "plain-resume": untyped({ ...write, job: { resume: plain }, apply: () => null }),
+    "outside-resume": untyped({ ...write, job: { resume: outside }, apply: () => null }),
+    "done-write": untyped({
       ...write,
       output: z.string(),
       job: { done: () => true },
       apply: () => "",
     }),
-    outputWrite: untyped({
+    "output-write": untyped({
       ...write,
       output: z.string(),
       job: { resume: plain },
@@ -500,11 +500,11 @@ test("createCli reports a job that does not fit its command, and a resume that i
       "resumes: job: { resume } is for a write or destructive command that starts the job; a read job declares job: { done }.",
       "blind: A read job must declare output, the status run returns.",
       'waits: Input field "wait" is added by job; remove it from input.',
-      "plainResume: job.resume must be a read job in this CLI, a command with job: { done }.",
-      "outsideResume: job.resume must be a read job in this CLI, a command with job: { done }.",
-      "doneWrite: A write job declares job: { resume: statusCommand }, the read job that reports on it, not done.",
-      "outputWrite: A write job declares no output; its output is its status command's.",
-      "outputWrite: job.resume must be a read job in this CLI, a command with job: { done }.",
+      "plain-resume: job.resume must be a read job in this CLI, a command with job: { done }.",
+      "outside-resume: job.resume must be a read job in this CLI, a command with job: { done }.",
+      "done-write: A write job declares job: { resume: statusCommand }, the read job that reports on it, not done.",
+      "output-write: A write job declares no output; its output is its status command's.",
+      "output-write: job.resume must be a read job in this CLI, a command with job: { done }.",
     ),
   );
 });
