@@ -259,9 +259,13 @@ function baseOf(declared: Declaration): Base {
   };
 }
 
-const objectLike = <T extends z.ZodRawShape>(own: z.ZodObject, shape: T) => {
+const objectLike = <T extends z.ZodRawShape>({ own, resources }: Declaration, shape: T) => {
   const schema = z.object(shape);
-  return schema.clone({ ...schema.def, checks: own.def.checks, catchall: own.def.catchall });
+  const checks = [
+    ...(own.def.checks ?? []),
+    ...resources.flatMap(({ input }) => input?.def.checks ?? []),
+  ];
+  return schema.clone({ ...schema.def, checks, catchall: own.def.catchall });
 };
 
 function fieldsOf(declared: Declaration, schema: z.ZodObject, base: Base): InputField[] {
@@ -307,7 +311,7 @@ export function calledInput(
 
 function plainInput(declared: Declaration): CalledInput<Parts> {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, { ...declared.own.shape, ...base.untypedShape });
+  const schema = objectLike(declared, { ...declared.own.shape, ...base.untypedShape });
   return {
     ...base.shared,
     schema,
@@ -318,7 +322,7 @@ function plainInput(declared: Declaration): CalledInput<Parts> {
 
 function jobInput(declared: Declaration): JobInput {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, {
+  const schema = objectLike(declared, {
     ...declared.own.shape,
     ...waitShape(),
     ...base.untypedShape,
@@ -342,7 +346,7 @@ function jobInput(declared: Declaration): JobInput {
 
 function listInput(declared: Declaration, limit: number): CalledInput<ListParts> {
   const base = baseOf(declared);
-  const schema = objectLike(declared.own, {
+  const schema = objectLike(declared, {
     ...declared.own.shape,
     ...listShape(limit),
     ...exportShape,
