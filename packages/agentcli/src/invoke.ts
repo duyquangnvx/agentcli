@@ -2,6 +2,7 @@ import { inspect } from "node:util";
 
 import type { z } from "zod";
 
+import type { Clock } from "./clock.ts";
 import {
   type Carried,
   GROUP_GRAMMAR,
@@ -21,10 +22,10 @@ import {
   Page,
   Resume,
 } from "./command.ts";
-import { type Compiled, type EnvValues, type Shape, type SwitchName, WAIT } from "./compile.ts";
+import { type Compiled, type Shape, WAIT } from "./compile.ts";
 import type { EnvSource } from "./config-dir.ts";
-import { type CallDeadline, Cancelled } from "./deadline.ts";
-import { type ReadEnv, readEnv } from "./env.ts";
+import { beforeSignal, type CallDeadline, Cancelled } from "./deadline.ts";
+import { type EnvValues, type ReadEnv, readEnv } from "./env.ts";
 import {
   BUG_HINT,
   CliError,
@@ -46,12 +47,14 @@ import {
 } from "./export.ts";
 import { createFetch } from "./fetch.ts";
 import { checkPaths, pathsOf, project } from "./fields.ts";
+import { firstIssue } from "./first-issue.ts";
+import type { SwitchName } from "./global-flags.ts";
 import { inputOf, type ReadStdin } from "./input.ts";
-import { firstIssue } from "./internal/first-issue.ts";
 import { jsonOrUndefined } from "./internal/json.ts";
 import { OUTPUT_DIR_ENV } from "./internal/output-file-names.ts";
 import type { CallSurroundings } from "./internal/surroundings.ts";
-import { type Clock, poll } from "./job.ts";
+import { poll } from "./job.ts";
+import type { AppliedPart, DryRun, Next, Outcome } from "./outcome.ts";
 import {
   OUTPUT_DIR,
   OutputDirEnv,
@@ -60,10 +63,10 @@ import {
   saverOf,
   undeclaredSaver,
 } from "./output-file.ts";
-import { type AppliedPart, type DryRun, type Next, type Outcome, printable } from "./output.ts";
+import { printable } from "./output.ts";
 import type { CliInfo } from "./package.ts";
 import type { Resource } from "./resource.ts";
-import { activeEnv, activeResources, beforeSignal, inScope, type Scope } from "./scope.ts";
+import { activeEnv, activeResources, inScope, type Scope } from "./scope.ts";
 
 /** What surrounds one call: the process under `main`, the options under `cli.run`. */
 export interface CallHost {

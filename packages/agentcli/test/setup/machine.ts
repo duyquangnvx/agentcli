@@ -1,5 +1,6 @@
-import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { expect } from "vitest";
 
@@ -253,6 +254,18 @@ export const earlierInstall = async (m: Machine, text: string | Buffer = OLD): P
   await writeFile(join(m.copyOf("tool"), "SKILL.md"), text);
   await mkdir(dirname(m.linkOf("tool")), { recursive: true });
   await symlink("../../.agents/skills/tool", m.linkOf("tool"), "dir");
+};
+
+const HOLD_MS = 200;
+
+export const heldWhile = async <T>(path: string, run: () => Promise<T>): Promise<T> => {
+  const reader = await open(path, "r");
+  const released = delay(HOLD_MS).then(() => reader.close());
+  try {
+    return await run();
+  } finally {
+    await released;
+  }
 };
 
 export const backupRootOf = (m: Machine): string => join(m.home, ".config/tool/skills-backup");

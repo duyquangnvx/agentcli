@@ -1,4 +1,5 @@
 import { CliError } from "../index.ts";
+import { FileBusy } from "../internal/atomic-file.ts";
 import { frameworkError } from "../internal/errors.ts";
 import { errnoOf } from "../internal/guards.ts";
 import type { InTheWay } from "./paths.ts";
@@ -64,8 +65,10 @@ export const packageNotFound = (name: string, registry: string | null): CliError
     },
   );
 
-export const isDenied = (error: unknown): boolean =>
-  errnoOf(error) === "EACCES" || errnoOf(error) === "EPERM";
+const isDenied = (error: unknown): boolean =>
+  (error instanceof FileBusy && isDenied(error.cause)) ||
+  errnoOf(error) === "EACCES" ||
+  errnoOf(error) === "EPERM";
 
 export const writeDenied = (path: string): CliError =>
   new CliError("WRITE_DENIED", `Access to ${path} was denied.`, {

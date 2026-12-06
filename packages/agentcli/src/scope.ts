@@ -1,23 +1,16 @@
 import type { z } from "zod";
 
 import type { Context } from "./command.ts";
-import {
-  type Compiled,
-  type CompiledEnv,
-  type CompiledResource,
-  type EnvValues,
-  envOf,
-  type Used,
-} from "./compile.ts";
+import type { Compiled, CompiledResource, Used } from "./compile.ts";
 import { type CallDeadline, Cancelled, type Grace, signalOf } from "./deadline.ts";
-import type { EnvOrigin } from "./env.ts";
+import { type CompiledEnv, type EnvOrigin, type EnvValues, envOf } from "./env.ts";
 import type { ErrorCodes } from "./errors.ts";
 import { type CtxFetch, readOnly } from "./fetch.ts";
 import { openFile } from "./files.ts";
 import { messageOf } from "./internal/message.ts";
 import { type CallSurroundings, SURROUNDINGS } from "./internal/surroundings.ts";
+import type { Outcome } from "./outcome.ts";
 import type { SaveFileContext } from "./output-file.ts";
-import type { Outcome } from "./output.ts";
 import type { Effect, Resource, ResourceContext } from "./resource.ts";
 
 /** The resources a call creates: those its command uses, except replaced ones and those only they use. */
@@ -145,17 +138,6 @@ async function disposeAll(
     log(`Resource "${resource.name}" was not disposed within ${grace.ms} ms; moving on.`);
   }
   return released;
-}
-
-/** `work`, unless the signal comes first, as when reading a stdin that never ends. */
-export function beforeSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new Cancelled(signalOf(signal)));
-  let onAbort: () => void = () => undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(new Cancelled(signalOf(signal)));
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
 /**

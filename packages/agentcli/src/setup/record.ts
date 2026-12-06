@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { z } from "zod";
 
+import { replaceWith } from "../internal/atomic-file.ts";
 import { jsonOrUndefined } from "../internal/json.ts";
 import { isSkillName } from "./declared.ts";
 import { deniedAsWriteDenied, recordInvalid } from "./errors.ts";
@@ -105,12 +105,6 @@ export async function readRecord(
 export async function writeRecord(path: string, record: SkillsRecord): Promise<void> {
   await deniedAsWriteDenied(path, async () => {
     await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
-      await rename(temp, path);
-    } finally {
-      await rm(temp, { force: true });
-    }
+    await replaceWith(dirname(path), basename(path), `${JSON.stringify(record, null, 2)}\n`);
   });
 }

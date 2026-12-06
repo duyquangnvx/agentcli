@@ -1,8 +1,8 @@
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 
+import { CANCEL_GRACE_MS } from "../src/deadline.ts";
 import { CliError, createCli, defineCommand } from "../src/index.ts";
-import { CANCEL_GRACE_MS } from "../src/output.ts";
 
 afterEach(() => {
   vi.useRealTimers();

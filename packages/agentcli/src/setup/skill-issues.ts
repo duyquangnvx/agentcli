@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { type Cli, isShipped } from "../index.ts";
+import type { Cli } from "../index.ts";
+import { isShipped } from "../internal/manifest.ts";
 import {
   declaredSkillIssues,
   pathIssue,
@@ -39,7 +40,7 @@ const skillFileKind = (skillFile: string): SkillFileKind => {
 
 const fileIssues = (
   packageDir: string,
-  files: readonly string[] | undefined,
+  files: readonly string[] | null,
   skill: string,
 ): string[] => {
   const dir = join(packageDir, skill);

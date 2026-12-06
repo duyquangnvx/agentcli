@@ -15,9 +15,18 @@ import type {
   ResumeContext,
 } from "./command.ts";
 import { isCommand } from "./command.ts";
-import type { ErrorCodeDef, ErrorCodes, FrameworkCode } from "./errors.ts";
-import { EXPORT, exportShape, listShape, OUTPUT_DIR_HINT, strayOutputDir } from "./export.ts";
+import { type CompiledEnv, type EnvValues, envOf } from "./env.ts";
+import type { ErrorCodeDef, ErrorCodes } from "./errors.ts";
+import {
+  EXPORT,
+  exportShape,
+  listShape,
+  OUTPUT_DIR_HINT,
+  PAGE_SIZE_UNDER_EXPORT,
+  strayOutputDir,
+} from "./export.ts";
 import { ANY_FIELD, type Selectable, selectableOf } from "./fields.ts";
+import type { GlobalName, Refusal } from "./global-flags.ts";
 import { isRecord } from "./internal/guards.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { DEFAULT_WAIT_S, MAX_WAIT_S } from "./job.ts";
@@ -34,49 +43,8 @@ import {
 import { type FieldSpec, fieldsFrom, toJsonSchema } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
-/** Flags the framework owns. Input schemas may not use these keys. */
-export const GLOBAL_FLAGS = {
-  help: { takesValue: false, description: "Show help for the CLI or a command" },
-  schema: { takesValue: false, description: "Print commands with input/output JSON Schema" },
-  json: {
-    takesValue: false,
-    description: "Print JSON: data on stdout, errors on stderr (default when stdout is not a TTY)",
-  },
-  input: {
-    takesValue: true,
-    description: "Whole input as JSON from @file or - (stdin). Flags override it",
-  },
-  fields: {
-    takesValue: true,
-    description:
-      "Comma-separated dot-paths to keep in the result, checked against the output schema (not checked in a dry run)",
-  },
-  dryRun: {
-    takesValue: false,
-    description: "Print what would change and the call that makes it, without changing anything",
-  },
-  version: { takesValue: false, description: "Print the version and the docs folder" },
-} as const;
-
-export type GlobalName = keyof typeof GLOBAL_FLAGS;
-
-/** A global flag that takes a value, such as `--input @file.json`. */
-export type OptionName = {
-  [K in GlobalName]: (typeof GLOBAL_FLAGS)[K]["takesValue"] extends true ? K : never;
-}[GlobalName];
-
-export type SwitchName = Exclude<GlobalName, OptionName>;
-
-/** A global flag a command does not take, failing with its own error instead of UNKNOWN_FLAG. */
-export interface Refusal {
-  readonly flag: SwitchName;
-  readonly code: FrameworkCode;
-  /** Follows the command's label: `"todo list" <reason>.` */
-  readonly reason: string;
-  readonly hint: string;
-}
-
 const NO_DRY_RUN: Refusal = {
+  kind: "global",
   flag: "dryRun",
   code: "DRY_RUN_UNSUPPORTED",
   reason: "only reads, so it has no dry run",
@@ -126,16 +94,6 @@ interface WriteJobShape {
   ) => Resume | Promise<Resume>;
   /** The read job that reports on the job `apply` starts. */
   readonly resume: Compiled;
-}
-
-export type EnvValues = Readonly<Record<string, unknown>>;
-
-/** The environment a command reads, joined from every declaration it takes part in. */
-export interface CompiledEnv {
-  /** Parsed one by one, so a refinement across one declaration's variables keeps working. */
-  readonly schemas: readonly z.ZodObject[];
-  /** Every variable, once. */
-  readonly variables: readonly FieldSpec[];
 }
 
 /** How a call runs the command: one runner per kind. */
@@ -218,13 +176,6 @@ export interface Compiled {
   /** The global flags the command takes besides its input. */
   readonly globals: readonly GlobalName[];
   readonly refused: readonly Refusal[];
-}
-
-export function envOf(schemas: readonly z.ZodObject[]): CompiledEnv {
-  const byName = new Map(
-    schemas.flatMap(fieldsFrom).map((variable) => [variable.key, variable] as const),
-  );
-  return { schemas, variables: [...byName.values()] };
 }
 
 const jobShape = (): JobShape => ({
@@ -744,7 +695,10 @@ function compile(
         "fields",
         ...(changes ? (["dryRun"] as const) : []),
       ],
-      refused: changes ? [] : [NO_DRY_RUN],
+      refused: [
+        ...(changes ? [] : [NO_DRY_RUN]),
+        ...(shape.kind === "list" ? [PAGE_SIZE_UNDER_EXPORT] : []),
+      ],
     },
   };
 }
@@ -758,7 +712,7 @@ export interface CompiledTree {
   of(definition: Command): Compiled | undefined;
 }
 
-function entriesOf(
+export function entriesOf(
   tree: CommandTree,
   prefix: readonly string[],
 ): (readonly [Command, readonly string[]])[] {

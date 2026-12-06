@@ -1,20 +1,18 @@
 import { inspect, isDeepStrictEqual } from "node:util";
 
 import { type Command, type CommandTree, isCommand } from "./command.ts";
+import { CONFIRM, type Compiled, type InputField } from "./compile.ts";
+import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
+import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
+import { firstIssue } from "./first-issue.ts";
 import {
-  CONFIRM,
-  type Compiled,
   GLOBAL_FLAGS,
   type GlobalName,
-  type InputField,
   type OptionName,
-  type Refusal,
+  type GlobalRefusal,
   type SwitchName,
-} from "./compile.ts";
-import { BUG_HINT, CliError, frameworkError } from "./errors.ts";
-import { EXPORT } from "./export.ts";
-import { assigned, booleanOf, repeated, severalValues, spell } from "./field-words.ts";
-import { firstIssue } from "./internal/first-issue.ts";
+  type SwitchedRefusal,
+} from "./global-flags.ts";
 import { type FieldSpec, kebab } from "./schema.ts";
 import { fieldSchema } from "./shape.ts";
 
@@ -139,7 +137,7 @@ type Token =
   | { readonly type: "global"; readonly name: SwitchName; readonly on: boolean }
   | { readonly type: "option"; readonly name: OptionName; readonly raw: string }
   | { readonly type: "loose"; readonly raw: string }
-  | { readonly type: "refused"; readonly refusal: Refusal }
+  | { readonly type: "refused"; readonly refusal: GlobalRefusal }
   | { readonly type: "missingValue"; readonly name: string }
   | { readonly type: "short"; readonly raw: string }
   | { readonly type: "switchValue"; readonly flag: string; readonly raw: string }
@@ -213,7 +211,9 @@ function longFlag(
   if (negated && isSwitch(negated)) {
     return switched({ type: "flag", field: negated, value: false }, negated.flag);
   }
-  const refusal = refused.find((each) => each.flag === globalName);
+  const refusal = refused.find(
+    (each): each is GlobalRefusal => each.kind === "global" && each.flag === globalName,
+  );
   if (refusal) return done({ type: "refused", refusal });
   if (!isGlobalName(globalName) || !globals.includes(globalName)) {
     return done({ type: "unknown", name });
@@ -260,14 +260,11 @@ function lookalikes(
   return close && (!synonym || valid.includes(synonym.flag)) ? [close] : [];
 }
 
-const PAGE_SIZE_FLAGS: readonly string[] = ["--per-page", "--page-size"];
-
-const asksForExport = (tokens: readonly Token[], { fields }: Grammar): boolean =>
-  fields.some((field) => field.key === EXPORT && field.owner === "framework") &&
+const turnedOn = (tokens: readonly Token[], key: string): boolean =>
   tokens
     .filter(
       (token): token is Extract<Token, { type: "flag" }> =>
-        token.type === "flag" && token.field.key === EXPORT,
+        token.type === "flag" && token.field.key === key,
     )
     .at(-1)?.value === true;
 
@@ -275,13 +272,17 @@ function rejectFlag(
   token: Extract<Token, { type: "short" | "unknown" }>,
   grammar: Grammar,
   label: string,
-  exporting: boolean,
+  tokens: readonly Token[],
 ): CliError {
   const valid = validFlags(grammar);
   const typed = token.type === "short" ? token.raw : `--${token.name}`;
-  if (exporting && PAGE_SIZE_FLAGS.includes(typed)) {
+  const refusal = grammar.refused.find(
+    (each): each is SwitchedRefusal =>
+      each.kind === "switched" && each.flags.includes(typed) && turnedOn(tokens, each.under),
+  );
+  if (refusal) {
     return frameworkError("UNKNOWN_FLAG", `Unknown flag ${typed} for "${label}".`, {
-      hint: `Under --${EXPORT}, --limit is the total number of items to write, and each page is the command's own size; drop ${typed}.`,
+      hint: refusal.hint(typed),
       details: { valid },
     });
   }
@@ -425,7 +426,7 @@ export function read(grammar: Grammar, rest: readonly string[], label: string): 
           });
         case "short":
         case "unknown":
-          throw rejectFlag(token, grammar, label, asksForExport(tokens, grammar));
+          throw rejectFlag(token, grammar, label, tokens);
       }
     }
 

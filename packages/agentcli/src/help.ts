@@ -1,18 +1,11 @@
 import { z } from "zod";
 
 import { exampleCall, spelledFlag, usage } from "./command-line.ts";
-import {
-  CONFIRM,
-  type Compiled,
-  type CompiledEnv,
-  confirmForm,
-  type Effect,
-  GLOBAL_FLAGS,
-  type GlobalName,
-  type InputField,
-} from "./compile.ts";
+import { CONFIRM, type Compiled, confirmForm, type Effect, type InputField } from "./compile.ts";
+import type { CompiledEnv } from "./env.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { severalPairs, severalValues } from "./field-words.ts";
+import { GLOBAL_FLAGS, type GlobalName } from "./global-flags.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { OUTPUT_CONTRACT } from "./output.ts";
 import type { Docs } from "./package.ts";

@@ -223,12 +223,12 @@ const updateCheckCommand = defineCommand({
 
 const updateCache = defineResource({
   create: (ctx) => ({
-    recordLatest: (latest: string): void => {
+    recordLatest: async (latest: string): Promise<void> => {
       const { env, fallbackHome } = ctx[SURROUNDINGS];
       const path = updateCachePath(ctx.cli.name, env, fallbackHome);
       if (path === undefined) return;
       try {
-        writeUpdateCache(path, foundEntry(ctx.clock.now(), { latest, global: true }));
+        await writeUpdateCache(path, foundEntry(ctx.clock.now(), { latest, global: true }));
       } catch (error) {
         ctx.log(`Could not record the latest version in ${path}: ${messageOf(error)}`);
       }
@@ -267,7 +267,7 @@ export function updateCommand({ links }: SetupOptions): Command & UpdateCheckMar
       const { skills } = await skillSync(ctx.cli, ctx.env, links, versionChanged(target)).preview(
         runningOrRegistrySkills(target, packageDir, calls),
       );
-      ctx.updateCache.recordLatest(latest);
+      await ctx.updateCache.recordLatest(latest);
       return { ...target, skills, changelog: null };
     },
     apply: async (plan, ctx) => {

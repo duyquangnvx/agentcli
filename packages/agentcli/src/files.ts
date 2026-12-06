@@ -4,45 +4,13 @@ import { basename, extname, resolve } from "node:path";
 
 import { CliError, frameworkError } from "./errors.ts";
 import { errnoOf } from "./internal/guards.ts";
+import { typeOfExtension } from "./output-file.ts";
 
 const DENIED = new Set(["EACCES", "EPERM"]);
 
 const openedAt = new WeakMap<File, string>();
 
-const TYPE_BY_EXTENSION = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"],
-  [".webp", "image/webp"],
-  [".svg", "image/svg+xml"],
-  [".avif", "image/avif"],
-  [".pdf", "application/pdf"],
-  [".txt", "text/plain"],
-  [".md", "text/markdown"],
-  [".csv", "text/csv"],
-  [".json", "application/json"],
-  [".xml", "application/xml"],
-  [".html", "text/html"],
-  [".mp3", "audio/mpeg"],
-  [".wav", "audio/wav"],
-  [".ogg", "audio/ogg"],
-  [".mp4", "video/mp4"],
-  [".webm", "video/webm"],
-  [".mov", "video/quicktime"],
-  [".zip", "application/zip"],
-  [".gz", "application/gzip"],
-]);
-
-/** The MIME type the table gives `extension`, written without its dot, or "". */
-export const typeOfExtension = (extension: string): string =>
-  TYPE_BY_EXTENSION.get(`.${extension.toLowerCase()}`) ?? "";
-
 const typeOf = (path: string): string => typeOfExtension(extname(path).slice(1));
-
-/** The first extension the table gives `type`, without its dot. */
-export const extensionOf = (type: string): string | undefined =>
-  [...TYPE_BY_EXTENSION].find(([, each]) => each === type.toLowerCase())?.[0].slice(1);
 
 /** The failure a caller can act on, or the error unchanged. */
 function openFailure(path: string, error: unknown): unknown {

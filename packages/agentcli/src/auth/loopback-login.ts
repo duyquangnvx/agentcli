@@ -18,7 +18,7 @@ import {
 } from "./grant.ts";
 import type { LoopbackCall, LoopbackHost } from "./loopback-host.ts";
 import { REGISTERED_ERRORS } from "./oauth-wire.ts";
-import type { PickedServer } from "./server.ts";
+import type { PickedServer } from "./server-picked.ts";
 import { identified, STORING_OUTLIVES_CANCEL, storedUncancelled } from "./sign-in.ts";
 import type {
   ListeningFlow,

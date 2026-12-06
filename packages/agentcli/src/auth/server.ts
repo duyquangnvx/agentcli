@@ -2,11 +2,7 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
-import type { Resource } from "../index.ts";
 import { isServerUrl } from "../internal/server-url.ts";
-import type { Account } from "./account.ts";
-import type { Grant, ProviderCall } from "./grant.ts";
-import type { StoreAt } from "./store.ts";
 
 /** The URL that names a Server: its origin, or its issuer with the issuer's path. Only `originServer` and `issuerServer` make one. */
 export type ServerId = string & z.$brand<"ServerId">;
@@ -103,40 +99,3 @@ export function serverOf(
       : issuerServer(`${what}'s issuer`, grant.issuer);
   return { url, folder: folderOf(new URL(url), url) };
 }
-
-/** A server picked for one call, with its Device Grant, where its store is, the name `serverName` gives it, and, on a CLI that signs in as several Accounts, the CLI's `identify` with the call's env. */
-export interface PickedServer<F, T> extends Server {
-  readonly name?: string | undefined;
-  readonly grant: Grant<F, T>;
-  readonly store: StoreAt<F, T>;
-  readonly identify?: ((token: string, call: ProviderCall) => Promise<Account>) | undefined;
-}
-
-/** The Resource that picks the server for one call from the CLI's `env`, and the one place its store is found. */
-export type ServerResource<F, T> = Resource<
-  PickedServer<F, T>,
-  object,
-  Readonly<Record<never, never>>
->;
-
-/** A picked server as `--server` matches it and `login` and `status` print it: its URL, and its name when the CLI gives one. */
-export type NamedServer = Pick<PickedServer<unknown, unknown>, "url" | "name">;
-
-/** The output fields saying where a call acts: `server`, its URL, which `described` describes, and `serverName`. */
-export const whereFields = (
-  described: string,
-): { readonly server: z.ZodString; readonly serverName: z.ZodOptional<z.ZodString> } => ({
-  server: z.string().describe(described),
-  serverName: z
-    .string()
-    .optional()
-    .describe(
-      "What the CLI calls the server, which --server matches too; absent when the CLI gives no name",
-    ),
-});
-
-export type Where = z.input<z.ZodObject<ReturnType<typeof whereFields>>>;
-
-/** Where a call acts, as `whereFields` declares it. */
-export const whereOf = ({ url, name }: NamedServer): Where =>
-  name === undefined ? { server: url } : { server: url, serverName: name };

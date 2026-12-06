@@ -1,23 +1,14 @@
-import { readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-import { z } from "zod";
-
+import type { Cli, CliInfo } from "../index.ts";
 import {
-  AgentcliFields,
-  type Cli,
-  type CliInfo,
   DOCS_ENTRY,
+  type Manifest,
   normalizePackagePath,
-} from "../index.ts";
-import { parseJson } from "../internal/json.ts";
+  readManifest,
+} from "../internal/manifest.ts";
 import { npxLatest, registryFlag } from "../internal/registry.ts";
-import { isDenied, writeDenied } from "./errors.ts";
-
-const InstalledManifest = z.object({
-  version: z.string().min(1),
-  agentcli: AgentcliFields.optional(),
-});
+import { deniedSync } from "./errors.ts";
 
 export interface Package {
   readonly name: string;
@@ -31,36 +22,19 @@ export interface InstalledPackage {
   readonly changelog: string | null;
 }
 
-const readDenied = (path: string): string => {
-  try {
-    return readFileSync(path, "utf8");
-  } catch (error) {
-    if (isDenied(error)) throw writeDenied(path);
-    throw error;
+function manifestIn(dir: string, reader: string): Manifest {
+  const read = deniedSync(join(dir, "package.json"), () => readManifest(dir));
+  if (read.kind === "invalid") {
+    throw new Error(`${reader} needs a valid package.json: ${read.issues.join(" ")}`);
   }
-};
-
-const readManifest = (path: string): unknown => {
-  const parsed = parseJson(readDenied(path));
-  if (parsed.kind === "not-json") {
-    throw new Error(`${path} is not JSON: ${parsed.error.message}`, { cause: parsed.error });
-  }
-  return parsed.value;
-};
+  return read.manifest;
+}
 
 export function readInstalled(dir: string): InstalledPackage {
-  const path = join(dir, "package.json");
-  const parsed = InstalledManifest.safeParse(readManifest(path));
-  if (!parsed.success) {
-    throw new Error(`${path} needs a "version": ${z.prettifyError(parsed.error)}`);
-  }
-  const { version, agentcli } = parsed.data;
+  const { version, changelog } = manifestIn(dir, "Reading the installed version");
   return {
     version,
-    changelog:
-      agentcli?.changelog === undefined
-        ? null
-        : join(dir, normalizePackagePath(agentcli.changelog)),
+    changelog: changelog === null ? null : join(dir, normalizePackagePath(changelog)),
   };
 }
 
@@ -101,11 +75,6 @@ export const setupLineFor = ({ name, registry }: Package): string =>
 export const setupLineOf = ({ info }: Cli): string =>
   setupLineFor(runningPackage(info, "setupLineOf"));
 
-const BinManifest = z.object({
-  name: z.string().min(1),
-  bin: z.union([z.string().min(1), z.record(z.string(), z.string())]).optional(),
-});
-
 export interface SkillHeaderOptions {
   /** The file in the docs folder the agent reads first. */
   readonly start?: string;
@@ -118,15 +87,9 @@ export interface SkillHeader {
   readonly body: string;
 }
 
-const unscoped = (name: string): string => name.replace(/^@[^/]+\//, "");
-
-function assertBin(path: string, bin: string): void {
-  const parsed = BinManifest.safeParse(readManifest(path));
-  if (!parsed.success) {
-    throw new Error(`${path} cannot give a Skill Header: ${z.prettifyError(parsed.error)}`);
-  }
-  const { name, bin: declared } = parsed.data;
-  const bins = typeof declared === "string" ? [unscoped(name)] : Object.keys(declared ?? {});
+function assertBin(packageDir: string, bin: string): void {
+  const { path, bin: declared } = manifestIn(packageDir, "skillHeaderOf");
+  const bins = [...declared.keys()];
   if (bins.length === 0) {
     throw new Error(`${path} declares no "bin", so a Skill has no command to call.`);
   }
@@ -145,7 +108,7 @@ export function skillHeaderOf({ info }: Cli, options: SkillHeaderOptions = {}): 
   const path = join(packageDir, "package.json");
   const bin = info.name;
   const { name } = pkg;
-  assertBin(path, bin);
+  assertBin(packageDir, bin);
   if (info.docs === null) {
     throw new Error(`${path} declares no "agentcli.docs", so a Skill has no docs to point at.`);
   }
