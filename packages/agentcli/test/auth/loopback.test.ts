@@ -1,11 +1,12 @@
-import { access, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Cli } from "@duyquangnvx/agentcli";
 import { signIn } from "@duyquangnvx/agentcli/testkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/loopback-login.ts";
+import { LOGIN_ERRORS } from "../../src/auth/errors.ts";
+import { LISTENER_STALE_MS, LOOPBACK_FLOW_MS } from "../../src/auth/sign-in-loopback.ts";
 import { codeAccessOf, codeRefreshOf, fakeCodeProvider } from "./code-provider.ts";
 import { authDir, PROD, scratch } from "./fixture.ts";
 import {
@@ -200,6 +201,29 @@ describe("login with a Loopback Grant", () => {
     expect(dead.error?.code).toBe("LOGIN_LISTENER_FAILED");
     expect(time.clock.now()).toBe(before);
   });
+
+  it.each([...Object.keys(LOGIN_ERRORS), "UNAVAILABLE"])(
+    "fails %s when the listener recorded a failure with that code",
+    async (code) => {
+      const { run, storeDir, time } = await setUp();
+      await mkdir(storeDir, { recursive: true });
+      const now = time.clock.now();
+      await writeFile(
+        join(storeDir, "loopback.json"),
+        JSON.stringify({
+          server: PROD,
+          id: "flow-1",
+          expiresAt: now + LOOPBACK_FLOW_MS,
+          heartbeatAt: now,
+          authorizationUrl: `${PROD}/authorize`,
+          outcome: { kind: "failed", code, message: "Recorded.", hint: "Do this." },
+        }),
+      );
+      const failed = await run();
+      expect(failed.error).toMatchObject({ code, message: "Recorded.", hint: "Do this." });
+      expect(await isGone(join(storeDir, "loopback.json"))).toBe(true);
+    },
+  );
 
   it("stops the listener when logout clears the pending flow", async () => {
     const { run, listeners } = await setUp();

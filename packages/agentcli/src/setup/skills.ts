@@ -167,6 +167,9 @@ export async function assertLinkFolders(
   }
 }
 
+export const linkPathsOf = (linkFolders: readonly string[], name: string): string[] =>
+  linkFolders.map((folder) => join(folder, name));
+
 export const placesOf = (
   skills: readonly string[],
   packageDir: string,
@@ -180,7 +183,7 @@ export const placesOf = (
       name,
       from: join(packageDir, path),
       copy: join(copyRoot, name),
-      links: linkFolders.map((folder) => join(folder, name)),
+      links: linkPathsOf(linkFolders, name),
     };
   });
 

@@ -237,6 +237,50 @@ test("update puts back a dropped Skill's changed copy an earlier run left moved 
   expect(await isGone(aside)).toBe(true);
 });
 
+test("update stopped while removing the link of a dropped Skill whose changed copy it keeps removes the link on a re-run", async () => {
+  const m = await setUpAt("1.0.0", V1);
+  await writeFile(join(m.copyOf("tracker-old"), "notes.md"), "my own notes");
+  m.release("2.0.0", V2);
+  const actual = await fsActual();
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(from) === m.linkOf("tracker-old")) throw denied("rename");
+    return actual.rename(from, to);
+  });
+  expect((await runOn(m, ["update"])).error?.code).toBe("WRITE_DENIED");
+  vi.mocked(rename).mockImplementation(actual.rename);
+
+  const r = await runOn(m, ["update"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    skills: { remove: [{ name: "tracker-old", paths: [m.linkOf("tracker-old")] }] },
+  });
+  expect(await isGone(m.linkOf("tracker-old"))).toBe(true);
+  expect(await readFile(join(m.copyOf("tracker-old"), "notes.md"), "utf8")).toBe("my own notes");
+});
+
+test("setup puts back a link to the recorded copy that a stopped run moved aside before recording it, and replaces it", async () => {
+  const m = await machine();
+  const actual = await fsActual();
+  let placed = false;
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (placed) throw denied("rename");
+    await actual.rename(from, to);
+    placed = String(to) === m.linkOf("tool");
+  });
+  expect((await runOn(m, ["setup"])).error?.code).toBe("WRITE_DENIED");
+  vi.mocked(rename).mockImplementation(actual.rename);
+  const aside = join(m.home, `.claude/skills/.tool-old-${LEFT}`);
+  await rename(m.linkOf("tool"), aside);
+
+  const r = await runOn(m, ["setup"]);
+  expect(r.error).toBeUndefined();
+  expect(r.data).toMatchObject({
+    skills: { leftovers: { restore: [{ aside, path: m.linkOf("tool") }] }, overwritten: [] },
+  });
+  expect(await readdir(join(m.home, ".claude/skills"))).toEqual(["tool"]);
+  expect(await skillText(m.linkOf("tool"))).toBe("skill of 1.1.0");
+});
+
 const DEFERRED = {
   deferred: true,
   add: [],

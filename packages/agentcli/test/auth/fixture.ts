@@ -141,30 +141,37 @@ const endpointsAt = (origin: string) => ({
 
 const prodGrant = deviceGrant({ clientId: "acme-cli", metadata: endpointsAt(PROD) });
 
+/** The server at `PROD` that signs in with `deviceGrant`, keeping its store under the config folder `configFolder` and refresh tokens in files. */
+export const prodServer = (configFolder: string) => {
+  const url = originServer("fixture", PROD);
+  return {
+    url,
+    grant: prodGrant,
+    store: storePlace(
+      () => configFolder,
+      url,
+      prodGrant,
+      { kind: "file", credentials: memoryCredentials().store, service: `agentcli:${CLI_NAME}` },
+      false,
+    ),
+  };
+};
+
 /** The store, under the config folder `configFolder`, of a server at `PROD` that signs in with `deviceGrant`, keeping refresh tokens in files, opened for a call on `clock` that cancels on `signal`. */
 export const prodStore = (
   configFolder: string,
   { clock = fakeClock().clock, signal = new AbortController().signal } = {},
 ) =>
-  openStore(
-    storePlace(
-      () => configFolder,
-      originServer("fixture", PROD),
-      prodGrant,
-      { kind: "file", credentials: memoryCredentials().store, service: `agentcli:${CLI_NAME}` },
-      false,
-    ),
-    {
-      clock,
-      signal,
-      log: () => undefined,
-      errors: {
-        command: "auth",
-        fail: (code, message, options) => new CliError(code, message, options),
-        logoutLine: () => `${CLI_NAME} auth logout`,
-      },
+  openStore(prodServer(configFolder).store, {
+    clock,
+    signal,
+    log: () => undefined,
+    errors: {
+      command: "auth",
+      fail: (code, message, options) => new CliError(code, message, options),
+      logoutLine: () => `${CLI_NAME} auth logout`,
     },
-  );
+  });
 
 const { login, logout, status, auth } = oauth({
   env: z.object({
