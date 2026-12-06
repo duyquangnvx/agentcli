@@ -1,8 +1,7 @@
-import type { Clock } from "./clock.ts";
 import { hasHelpAlias, readWords, type Words } from "./command-line.ts";
 import type { CommandTree } from "./command.ts";
 import { type Compiled, type CompiledTree, compileTree } from "./compile.ts";
-import { configDir, type EnvSource } from "./config-dir.ts";
+import { configDir } from "./config-dir.ts";
 import { type CallDeadline, Cancelled, watchDeadline } from "./deadline.ts";
 import { envSource } from "./env.ts";
 import { type CliError, classify, type WayBack } from "./errors.ts";
@@ -17,13 +16,11 @@ import {
   groupHelp,
   usageHint,
 } from "./help.ts";
-import type { ReadStdin } from "./input.ts";
 import type { CallSurroundings, Relaunch } from "./internal/surroundings.ts";
 import { invoke, type Reply, type Runtime } from "./invoke.ts";
 import type { AppliedPart } from "./outcome.ts";
 import { type Mode, type Printed, print } from "./output.ts";
 import type { CliInfo } from "./package.ts";
-import type { Resource } from "./resource.ts";
 import { type OnRunEnd, type RunEndOutcome, reportRunEnd } from "./run-end.ts";
 import {
   isUpdateCheckCall,
@@ -34,25 +31,19 @@ import {
   updateCheckIn,
 } from "./update-check.ts";
 
-/** What a call is given by where it runs, the only things `cli.run` and `main` differ in; `log` takes stderr's lines as the call writes them. */
-export interface Host {
+/** What a call is given by where it runs: its streams, signals, environment and files; `log` takes stderr's lines as the call writes them. */
+export interface Host extends Pick<
+  Runtime,
+  "log" | "readStdin" | "env" | "envFile" | "signal" | "replaced" | "clock" | "waitClock" | "cwd"
+> {
   readonly isTTY: boolean;
   readonly relaunch: Relaunch | undefined;
   readonly home: string | undefined;
-  readonly readStdin: ReadStdin;
-  readonly env: EnvSource;
-  readonly envFile: string | undefined;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
-  readonly signal: AbortSignal;
-  readonly replaced: ReadonlyMap<Resource, unknown>;
-  readonly clock: Clock;
-  readonly waitClock: Clock;
   readonly failedBeforeCall?: CliError | undefined;
-  readonly cwd: string;
-  readonly log: (message: string) => void;
 }
 
-/** How a call ended: the lines left to print, stderr's after every line it logged and stdout's once those have left, and what `cli.run` returns of them. */
+/** How a call ended: its exit code, the lines left to print, stderr's after every line it logged and stdout's once those have left, and the Framework Line's value. */
 export type Ended = Omit<Printed, "failed" | "cancelledQuietly">;
 
 /** The CLI calls run in, as `createCli` checked it. */
@@ -79,12 +70,11 @@ interface Catalog extends Omit<CallSite, "onRunEnd"> {
   readonly update: UpdateCheckSite | undefined;
 }
 
-interface CallHost extends Omit<
-  Runtime,
-  "cli" | "compiledOf" | "started" | "applied" | "deadline"
-> {
+interface CallHost
+  extends
+    Omit<Runtime, "cli" | "compiledOf" | "started" | "applied" | "deadline">,
+    Pick<Host, "failedBeforeCall"> {
   readonly deadline: CallDeadline;
-  readonly failedBeforeCall?: CliError | undefined;
 }
 
 interface CallRecord extends Reply {
@@ -184,7 +174,7 @@ function commandReply(
 }
 
 async function answer(
-  words: Words<Compiled>,
+  words: Words,
   catalog: Catalog,
   host: CallHost,
   learn: (facts: Partial<Learnt>) => void,
@@ -219,11 +209,7 @@ async function answer(
   }
 }
 
-async function settle(
-  words: Words<Compiled>,
-  catalog: Catalog,
-  host: CallHost,
-): Promise<CallRecord> {
+async function recordOf(words: Words, catalog: Catalog, host: CallHost): Promise<CallRecord> {
   let learnt: Learnt = {
     path: [],
     command: undefined,
@@ -234,43 +220,33 @@ async function settle(
   const learn = (facts: Partial<Learnt>): void => {
     learnt = { ...learnt, ...facts };
   };
-  const recordOf = (reply: Reply): CallRecord => ({ ...learnt, ...reply });
+  const recorded = (reply: Reply): CallRecord => ({ ...learnt, ...reply });
   try {
     if (host.failedBeforeCall) {
       const failure = classify(host.failedBeforeCall, {}, catalog.cli.name);
-      return recordOf({ outcome: { kind: "failed", failure } });
+      return recorded({ outcome: { kind: "failed", failure } });
     }
     return await Promise.race([
-      answer(words, catalog, host, learn).then(recordOf),
-      host.deadline.expired.then((outcome) => recordOf({ outcome })),
+      answer(words, catalog, host, learn).then(recorded),
+      host.deadline.expired.then((outcome) => recorded({ outcome })),
     ]);
   } finally {
     host.deadline.stop();
   }
 }
 
-interface Through {
-  readonly argv: readonly string[];
-  readonly signal: AbortSignal;
-  readonly isTTY: boolean;
-  readonly relaunch: Relaunch | undefined;
-  readonly log: (message: string) => void;
-}
-
-function callHostOf(host: Host, { argv, signal, isTTY, relaunch, log }: Through): CallHost {
+function callHostOf(host: Host, argv: readonly string[]): CallHost {
   const surroundings: CallSurroundings = {
     argv,
     env: host.env,
-    isTTY,
-    relaunch,
+    isTTY: host.isTTY,
+    relaunch: host.relaunch,
     fallbackHome: host.home,
   };
   return {
     ...host,
-    signal,
-    log,
-    fetch: host.sendWith(log),
-    deadline: watchDeadline(signal, host.waitClock),
+    fetch: host.sendWith(host.log),
+    deadline: watchDeadline(host.signal, host.waitClock),
     surroundings,
   };
 }
@@ -287,13 +263,17 @@ const modeOf = (cli: CliInfo, record: CallRecord, json: boolean): Mode => ({
 
 /** Calls in `site`'s CLI. */
 export function callerOf(site: CallSite): Caller {
-  const { onRunEnd, ...known } = site;
-  const catalog = catalogOf(known);
-  const { cli } = known;
+  const { onRunEnd, ...checked } = site;
+  const catalog = catalogOf(checked);
+  const { cli } = checked;
 
   async function checkForUpdate(update: UpdateCheckSite, host: Host): Promise<void> {
     const checkTree = { [UPDATE_CHECK_PATH]: update.check };
-    const checkCatalog = catalogOf({ ...known, commands: checkTree, tree: compileTree(checkTree) });
+    const checkCatalog = catalogOf({
+      ...checked,
+      commands: checkTree,
+      tree: compileTree(checkTree),
+    });
     const argv = [UPDATE_CHECK_PATH];
     const ignore = () => undefined;
     await runUpdateCheck(cli, update, {
@@ -304,8 +284,8 @@ export function callerOf(site: CallSite): Caller {
       waitClock: host.waitClock,
       run: async (signal) => {
         const words = readWords(checkTree, argv, cli.name, checkCatalog.compiledAt);
-        const through = { argv, signal, isTTY: false, relaunch: undefined, log: ignore };
-        const { outcome } = await settle(words, checkCatalog, callHostOf(host, through));
+        const quiet = { ...host, signal, isTTY: false, relaunch: undefined, log: ignore };
+        const { outcome } = await recordOf(words, checkCatalog, callHostOf(quiet, argv));
         return outcome;
       },
     });
@@ -327,14 +307,8 @@ export function callerOf(site: CallSite): Caller {
     const log = (message: string) => {
       if (!ended) host.log(message);
     };
-    const callHost = callHostOf(host, {
-      argv,
-      signal: host.signal,
-      isTTY: host.isTTY,
-      relaunch: host.relaunch,
-      log,
-    });
-    const record = await settle(words, catalog, callHost);
+    const callHost = callHostOf({ ...host, log }, argv);
+    const record = await recordOf(words, catalog, callHost);
     ended = true;
     const { failed, cancelledQuietly, ...printed } = print(
       record.outcome,

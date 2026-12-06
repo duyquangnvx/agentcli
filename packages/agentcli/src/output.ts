@@ -242,7 +242,7 @@ function printCancelled(signal: SignalName, mode: Mode): Lines {
   return { ...printFailure(failure, mode), exitCode };
 }
 
-/** The streams an outcome prints, what `onRunEnd` learns of a failure, and whether a cancelled call ends with no Framework Line. */
+/** The streams an outcome prints, the code and message of its failure, and whether a cancelled call ends with no Framework Line. */
 export function print(outcome: Outcome, mode: Mode): Printed {
   return {
     ...linesOf(outcome, mode),

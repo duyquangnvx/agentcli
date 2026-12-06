@@ -25,8 +25,7 @@ const isOptionName = (name: GlobalName): name is OptionName => GLOBAL_FLAGS[name
 const isSwitch = (field: InputField): boolean =>
   field.kind === "boolean" && field.restates === undefined;
 
-/** What the parser reads words against: a command's fields and the global flags it takes. */
-export type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
+type Grammar = Pick<Compiled, "fields" | "positionals" | "globals" | "refused">;
 
 const GROUP_GRAMMAR: Grammar = {
   fields: [],
@@ -438,23 +437,23 @@ const jsonOf = (tokens: readonly Token[]): boolean =>
   );
 
 /** One call's words, read once: the command or group they name as far as they resolve, what the parser read after it, and whether `--json` is on, read without failing so a call that fails to parse still tells. */
-export interface Words<G extends Grammar> {
+export interface Words {
   readonly path: readonly string[];
-  readonly command: G | undefined;
+  readonly command: Compiled | undefined;
   readonly helpAlias: boolean;
   readonly json: boolean;
   readonly read: Read;
 }
 
-/** Reads `argv` against the tree, `grammarOf` giving the command at a path; `cliName` names the command in errors. */
-export function readWords<G extends Grammar>(
+/** Reads `argv` against the tree, `compiledAt` giving the command at a path; `cliName` names the command in errors. */
+export function readWords(
   tree: CommandTree,
   argv: readonly string[],
   cliName: string,
-  grammarOf: (path: readonly string[]) => G | undefined,
-): Words<G> {
+  compiledAt: (path: readonly string[]) => Compiled | undefined,
+): Words {
   const { path, node, rest, helpAlias, unknown } = walk(tree, argv);
-  const command = isCommand(node) ? grammarOf(path) : undefined;
+  const command = isCommand(node) ? compiledAt(path) : undefined;
   const grammar = command ?? GROUP_GRAMMAR;
   const tokens = tokenize(rest, grammar);
   return {
