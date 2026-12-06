@@ -262,14 +262,14 @@ const trySymlink = async (target: string, path: string): Promise<boolean> => {
   }
 };
 
+const COPYING = { recursive: true, dereference: true } as const;
+
 const linkOrCopy = async (source: string, path: string, folder: string): Promise<boolean> => {
   const target = relative(folder, await realpath(source));
   const linked = !isAbsolute(target) && (await trySymlink(target, path));
-  if (!linked) await cp(source, path, { recursive: true, dereference: true });
+  if (!linked) await cp(source, path, COPYING);
   return linked;
 };
-
-const COPYING = { recursive: true, dereference: true } as const;
 
 const placedHashOf = async (from: string): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "agentcli-skill-"));
@@ -564,7 +564,7 @@ interface ApplyRun {
 export interface SkillJournal {
   readonly recorded: () => Promise<SkillsRecord | null>;
   readonly leftovers: () => Promise<Leftovers>;
-  readonly recover: (leftovers: Leftovers) => Promise<void>;
+  readonly recover: () => Promise<Leftovers>;
   readonly backupFor: (name: string, hash: string) => Promise<string>;
   readonly provenCopy: (
     place: ResumedPlace,
@@ -697,7 +697,11 @@ export function skillJournal({
   return {
     recorded,
     leftovers,
-    recover: clearLeftovers,
+    recover: async () => {
+      const found = await leftovers();
+      await clearLeftovers(found);
+      return found;
+    },
     backupFor,
     provenCopy,
     apply,

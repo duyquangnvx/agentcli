@@ -376,8 +376,7 @@ export function skillSync(
     },
     run: async ({ declared, install, log }) => {
       const read = once(declared);
-      const cleared = await journal.leftovers();
-      await journal.recover(cleared);
+      const cleared = await journal.recover();
       const before = await recorded();
       const proving = before !== null && (await syncs(when, before, read));
       if (when.kind === "always" || proving || anyLeftovers(cleared)) await assertFolders();
