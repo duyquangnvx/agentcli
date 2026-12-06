@@ -27,6 +27,15 @@ export interface SkillsRecord {
   readonly skills: Readonly<Record<string, RecordedSkill>>;
 }
 
+interface PendingCopy {
+  readonly name: string;
+  readonly hash: string;
+}
+
+export interface StoredRecord extends SkillsRecord {
+  readonly pending?: PendingCopy | undefined;
+}
+
 export const EMPTY_RECORD: SkillsRecord = { version: null, skills: {} };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -59,7 +68,7 @@ const entryIssues = (
   ),
 ];
 
-const recordSchemaFor = (copyRoot: string): z.ZodType<SkillsRecord> =>
+const recordSchemaFor = (copyRoot: string): z.ZodType<StoredRecord> =>
   z
     .object({
       version: z.string().min(1).nullable(),
@@ -72,6 +81,12 @@ const recordSchemaFor = (copyRoot: string): z.ZodType<SkillsRecord> =>
           backup: AbsolutePath.optional(),
         }),
       ),
+      pending: z
+        .object({
+          name: z.string().refine(isSkillName, "is not a Skill name"),
+          hash: Hash,
+        })
+        .optional(),
     })
     .superRefine(({ skills }, ctx) => {
       for (const [name, entry] of Object.entries(skills)) {
@@ -92,7 +107,7 @@ export async function readRecord(
   path: string,
   cliName: string,
   copyRoot: string,
-): Promise<SkillsRecord | null> {
+): Promise<StoredRecord | null> {
   const text = await deniedAsWriteDenied(path, () => textOf(path));
   if (text === null) return null;
   const json = jsonOrUndefined(text);
@@ -102,7 +117,7 @@ export async function readRecord(
   return record.data;
 }
 
-export async function writeRecord(path: string, record: SkillsRecord): Promise<void> {
+export async function writeRecord(path: string, record: StoredRecord): Promise<void> {
   await deniedAsWriteDenied(path, async () => {
     await mkdir(dirname(path), { recursive: true });
     await replaceWith(dirname(path), basename(path), `${JSON.stringify(record, null, 2)}\n`);

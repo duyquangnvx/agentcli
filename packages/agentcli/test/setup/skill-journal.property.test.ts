@@ -205,7 +205,9 @@ test("for any installed and declared Skills and any point a sync stops at, the n
           adoptable(s).filter((name) => final.includes(name)),
         );
 
-        const record = Recorded.parse(await readJson(m.recordPath));
+        const json = await readJson(m.recordPath);
+        expect(json).not.toHaveProperty("pending");
+        const record = Recorded.parse(json);
         expect(record.version).toBe(version);
         expect(Object.keys(record.skills).toSorted()).toEqual(final.toSorted());
         for (const entry of Object.values(record.skills)) {
@@ -232,16 +234,16 @@ test("for any installed and declared Skills and any point a sync stops at, the n
         const keptOrNot = dropped(s).filter(
           (n) => s.installed.includes(n) && s.changed.includes(n),
         );
-        const orphans: Name[] = [];
         for (const name of dropped(s).filter((n) => !untouched.includes(n))) {
           expect(await isGone(m.linkOf(name))).toBe(true);
-          if (keptOrNot.includes(name) || (await isGone(m.copyOf(name)))) continue;
-          expect(await skillText(m.copyOf(name))).toBe(shipped(name, LATEST));
-          orphans.push(name);
+          if (await isGone(m.copyOf(name))) continue;
+          expect(keptOrNot).toContain(name);
+          const notes = await readFile(join(m.copyOf(name), "notes.md"), "utf8");
+          expect(notes).toBe(changedByHand(name));
         }
         const copies = await entriesOf(dirname(m.copyOf("alpha")));
         expect(copies).toEqual(expect.arrayContaining([...final, ...kept]));
-        expect([...final, ...kept, ...untouched, ...keptOrNot, ...orphans]).toEqual(
+        expect([...final, ...kept, ...untouched, ...keptOrNot]).toEqual(
           expect.arrayContaining(copies),
         );
         const links = await entriesOf(dirname(m.linkOf("alpha")));
