@@ -1,6 +1,6 @@
 import { join, posix } from "node:path";
 
-import { readManifest } from "../internal/manifest.ts";
+import { type ManifestRead, readManifest } from "../internal/manifest.ts";
 import { deniedSync } from "./errors.ts";
 
 export type Declaration =
@@ -11,12 +11,14 @@ export type Declaration =
     }
   | { readonly kind: "invalid"; readonly issues: readonly string[] };
 
-export function readDeclaration(packageDir: string): Declaration {
-  const read = deniedSync(join(packageDir, "package.json"), () => readManifest(packageDir));
+export function declarationOf(read: ManifestRead): Declaration {
   if (read.kind === "invalid") return read;
   const { skills, files } = read.manifest;
   return skills.kind === "invalid" ? skills : { kind: "read", skills: skills.paths, files };
 }
+
+export const readDeclaration = (packageDir: string): Declaration =>
+  declarationOf(deniedSync(join(packageDir, "package.json"), () => readManifest(packageDir)));
 
 const PARENT = "..";
 

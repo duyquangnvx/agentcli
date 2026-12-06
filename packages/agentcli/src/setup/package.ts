@@ -4,10 +4,12 @@ import type { Cli, CliInfo } from "../index.ts";
 import {
   DOCS_ENTRY,
   type Manifest,
+  type ManifestRead,
   normalizePackagePath,
   readManifest,
 } from "../internal/manifest.ts";
 import { npxLatest, registryFlag } from "../internal/registry.ts";
+import { type Declaration, declarationOf } from "./declared.ts";
 import { deniedSync } from "./errors.ts";
 
 export interface Package {
@@ -18,23 +20,34 @@ export interface Package {
 }
 
 export interface InstalledPackage {
-  readonly version: string;
-  readonly changelog: string | null;
+  readonly packageDir: string;
+  readonly declaration: Declaration;
+  readonly version: () => string;
+  readonly changelog: () => string | null;
 }
 
-function manifestIn(dir: string, reader: string): Manifest {
-  const read = deniedSync(join(dir, "package.json"), () => readManifest(dir));
+const readPackageJson = (dir: string): ManifestRead =>
+  deniedSync(join(dir, "package.json"), () => readManifest(dir));
+
+function manifestOf(read: ManifestRead, reader: string): Manifest {
   if (read.kind === "invalid") {
     throw new Error(`${reader} needs a valid package.json: ${read.issues.join(" ")}`);
   }
   return read.manifest;
 }
 
-export function readInstalled(dir: string): InstalledPackage {
-  const { version, changelog } = manifestIn(dir, "Reading the installed version");
+const INSTALLED_READER = "Reading the installed version";
+
+export function readInstalled(packageDir: string): InstalledPackage {
+  const read = readPackageJson(packageDir);
   return {
-    version,
-    changelog: changelog === null ? null : join(dir, normalizePackagePath(changelog)),
+    packageDir,
+    declaration: declarationOf(read),
+    version: () => manifestOf(read, INSTALLED_READER).version,
+    changelog: () => {
+      const { changelog } = manifestOf(read, INSTALLED_READER);
+      return changelog === null ? null : join(packageDir, normalizePackagePath(changelog));
+    },
   };
 }
 
@@ -88,7 +101,7 @@ export interface SkillHeader {
 }
 
 function assertBin(packageDir: string, bin: string): void {
-  const { path, bin: declared } = manifestIn(packageDir, "skillHeaderOf");
+  const { path, bin: declared } = manifestOf(readPackageJson(packageDir), "skillHeaderOf");
   const bins = [...declared.keys()];
   if (bins.length === 0) {
     throw new Error(`${path} declares no "bin", so a Skill has no command to call.`);

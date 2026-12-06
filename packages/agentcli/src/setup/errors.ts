@@ -2,7 +2,7 @@ import { CliError } from "../index.ts";
 import { FileBusy } from "../internal/atomic-file.ts";
 import { frameworkError } from "../internal/errors.ts";
 import { errnoOf } from "../internal/guards.ts";
-import type { InTheWay } from "./paths.ts";
+import type { InTheWay } from "./what-is-at.ts";
 
 export const SETUP_ERRORS = {
   NPM_FAILED: {

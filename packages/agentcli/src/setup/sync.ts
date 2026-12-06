@@ -7,9 +7,9 @@ import { adoptionOf } from "./adopt.ts";
 import { skillNameOf } from "./declared.ts";
 import { skillConflict } from "./errors.ts";
 import { once } from "./once.ts";
-import { readInstalled } from "./package.ts";
+import { type InstalledPackage, readInstalled } from "./package.ts";
 import type { SkillsRecord } from "./record.ts";
-import { installedSkills } from "./skill-issues.ts";
+import { installedSkills, installedSkillsOf } from "./skill-issues.ts";
 import {
   type AdoptedPlace,
   type AdoptingSkill,
@@ -29,7 +29,6 @@ import {
 import {
   assertLinkFolders,
   assertShipped,
-  type Claim,
   copyRootOf,
   homeOf,
   linkFoldersFrom,
@@ -38,8 +37,8 @@ import {
   placesOf,
   type SkillEnv,
   type SkillPlace,
-  standingAt,
-} from "./skills.ts";
+} from "./skill-places.ts";
+import { type Claim, standingAt } from "./skill-standing.ts";
 
 const SkillPlaceSchema = z.object({
   name: z.string().describe("The Skill's name, its folder's base name"),
@@ -296,13 +295,18 @@ interface SkillSyncRun {
   readonly log: (message: string) => void;
 }
 
+interface SkillSyncDone {
+  readonly skills: SkillChanges;
+  readonly installed: InstalledPackage;
+}
+
 /**
  * Syncs `always`, or on `versionChanged` only as [ADR 0024](../../../../docs/adr/0024-setup-adopts-the-same-skill-installed-earlier.md) decides for `update`, judged by the preview on `declared` and by the run again on the installed package.
- * Reads the self-validating `declared` at most once, after recovering what a stopped run left; `install` returns the installed package's folder, and the sync never runs npm itself.
+ * Reads the self-validating `declared` at most once, after recovering what a stopped run left; `install` returns the installed package's folder, whose `package.json` the run reads once and returns, and the sync never runs npm itself.
  */
 export interface SkillSync {
   readonly preview: (declared: DeclaredSource) => Promise<SkillPreview>;
-  readonly run: (steps: SkillSyncRun) => Promise<SkillChanges>;
+  readonly run: (steps: SkillSyncRun) => Promise<SkillSyncDone>;
 }
 
 const NOTHING_PROVEN: ProvenCopies = new Map();
@@ -382,24 +386,25 @@ export function skillSync(
       if (when.kind === "always" || proving || anyLeftovers(cleared)) await assertFolders();
       if (proving && anyLeftovers(cleared)) await judge(await read(), before);
       const proven = proving ? await provenCopies(before, read) : NOTHING_PROVEN;
-      const installedDir = await install();
+      const installed = readInstalled(await install());
+      const { packageDir } = installed;
       const record = await recorded();
       const installedPackage = once(async () => ({
-        packageDir: installedDir,
-        skills: installedSkills(installedDir),
+        packageDir,
+        skills: installedSkillsOf(packageDir, installed.declaration),
       }));
-      const versionOf = () => readInstalled(installedDir).version;
       const after: SyncWhen =
-        when.kind === "always" ? when : { kind: "versionChanged", version: versionOf() };
+        when.kind === "always" ? when : { kind: "versionChanged", version: installed.version() };
       if (!(await syncs(after, record, installedPackage))) {
-        return { ...NO_SKILL_CHANGES, leftovers: cleared };
+        return { skills: { ...NO_SKILL_CHANGES, leftovers: cleared }, installed };
       }
-      const installed = await installedPackage();
+      const declaring = await installedPackage();
       await assertFolders();
-      const changes = await planned(installed, record, { kind: "proven", copies: proven });
+      const changes = await planned(declaring, record, { kind: "proven", copies: proven });
       await assertShipped([...changes.add, ...changes.adopt, ...changes.replace]);
-      const applied = await journal.apply(changes, record, versionOf(), { log, proven });
-      return { ...changes, ...applied, leftovers: cleared };
+      const version = installed.version();
+      const applied = await journal.apply(changes, record, version, { log, proven });
+      return { skills: { ...changes, ...applied, leftovers: cleared }, installed };
     },
   };
 }

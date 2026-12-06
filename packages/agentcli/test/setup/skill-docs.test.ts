@@ -1,12 +1,47 @@
-import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { expect, test } from "vitest";
 import { z } from "zod";
 
-// An older setup recorded each copy's hash with the docs link inside; only the hash function can reproduce it.
-import { hashOf } from "../../src/setup/skills.ts";
 import { DOCS, isGone, readJson, runOn, setUpAt, skillText } from "./machine.ts";
+
+const entriesUnder = async (dir: string, below = ""): Promise<string[]> => {
+  const entries = await readdir(join(dir, below), { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(below, entry.name);
+      return entry.isDirectory() ? [path, ...(await entriesUnder(dir, path))] : [path];
+    }),
+  );
+  return nested.flat();
+};
+
+const entryHashText = async (dir: string, path: string): Promise<(string | Buffer)[]> => {
+  const full = join(dir, path);
+  const stats = await lstat(full);
+  if (stats.isSymbolicLink()) return [`l\0${path}\0${await readlink(full)}\0`];
+  if (stats.isFile()) return [`f\0${path}\0${stats.size}\0`, await readFile(full)];
+  return [`${stats.isDirectory() ? "d" : "o"}\0${path}\0`];
+};
+
+const hashAsSkillsJsonRecordsIt = async (dir: string): Promise<string> => {
+  const hash = createHash("sha256");
+  for (const path of (await entriesUnder(dir)).toSorted()) {
+    for (const part of await entryHashText(dir, path)) hash.update(part);
+  }
+  return hash.digest("hex");
+};
 
 const SkillsRecordShape = z.object({
   version: z.string(),
@@ -32,7 +67,10 @@ test("update replaces a copy an older setup placed with a docs link, as its own,
   const tracker = record.skills.tracker;
   const recorded = {
     ...record,
-    skills: { ...record.skills, tracker: { ...tracker, hash: await hashOf(copy) } },
+    skills: {
+      ...record.skills,
+      tracker: { ...tracker, hash: await hashAsSkillsJsonRecordsIt(copy) },
+    },
   };
   await writeFile(m.recordPath, JSON.stringify(recorded));
   m.release("2.0.0", TWO_SKILLS);

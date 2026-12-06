@@ -27,15 +27,8 @@ import {
   type StoredRecord,
   writeRecord,
 } from "./record.ts";
-import {
-  type Claim,
-  hashOf,
-  linkPathsOf,
-  linksTo,
-  type SkillPlace,
-  type Standing,
-  standingIfThere,
-} from "./skills.ts";
+import { linkPathsOf, type SkillPlace } from "./skill-places.ts";
+import { type Claim, hashOf, linksTo, type Standing, standingIfThere } from "./skill-standing.ts";
 import { followedAt, presentAt } from "./what-is-at.ts";
 
 export interface AdoptedPlace extends SkillPlace {
