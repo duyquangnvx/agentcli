@@ -1,33 +1,57 @@
-import { CliError, type Clock } from "../index.ts";
-import type { Account } from "./account.ts";
-import { checkRefresh, type Grant, type ProviderCall, type Refresh } from "./grant.ts";
-import type { AccountWriter, SignInExpiry, StoredSet, TokenStore } from "./store.ts";
+import { z } from "zod";
 
-/** How close to `expiresAt` a stored access token is refreshed before it is sent. */
-const REFRESH_MARGIN_S = 60;
-const MS_PER_S = 1000;
+import {
+  type CliError,
+  type CliErrorOptions,
+  type Command,
+  defineResource,
+  type Requiring,
+  type Resource,
+  type ResourceContext,
+} from "../index.ts";
+import { agreeing, joinedNames } from "../internal/sentence.ts";
+import {
+  type Account,
+  accountsDetails,
+  ambiguous,
+  NAME_AN_ACCOUNT,
+  notFound,
+  signedInAs,
+} from "./account.ts";
+import { storedAuth } from "./auth-stored.ts";
+import { ACCOUNT_ERRORS, AUTH_ERRORS, type AuthErrors } from "./errors.ts";
+import { providerCall, SCOPE_TOKEN } from "./grant.ts";
+import { logoutLineOf } from "./logout.ts";
+import type { serverFlag } from "./server-flag.ts";
+import type { ServerPicker, SigningInEnv, SigningInServer } from "./server-picked.ts";
+import {
+  decideSignIn,
+  type EnvToken,
+  NO_TOKEN,
+  readSignIns,
+  type Refused,
+  type TokenVariable,
+} from "./signed-in.ts";
+import type { StoreEnv } from "./store-place.ts";
+import { openStore, type StoreCall, storeCall } from "./store.ts";
 
-export type SignIn =
-  | { readonly kind: "signed-in" }
-  | { readonly kind: "expired"; readonly at: number };
+const ScopeRequirement: z.ZodObject<{ scope: z.ZodArray<z.ZodString> }> = z.object({
+  scope: z
+    .array(z.string().regex(SCOPE_TOKEN, "a scope-token is one or more of RFC 6749's NQCHAR"))
+    .min(1, "name at least one scope-token")
+    .refine((tokens) => new Set(tokens).size === tokens.length, "name each scope-token once"),
+});
 
-const SIGNED_IN: SignIn = { kind: "signed-in" };
+type ScopeRequirement = typeof ScopeRequirement;
 
-const hasExpired = (expiresAt: number | undefined, now: number): boolean =>
-  expiresAt !== undefined && now >= expiresAt;
+const missingScope = (needed: readonly string[], granted: readonly string[]): readonly string[] =>
+  needed.filter((token) => !granted.includes(token));
 
-export const signInOf = ({ expiresAt, refreshable }: SignInExpiry, now: number): SignIn =>
-  expiresAt !== undefined && !refreshable && hasExpired(expiresAt, now)
-    ? { kind: "expired", at: expiresAt }
-    : SIGNED_IN;
-
-// The kernel refuses a POST from plan before sending it: plan may only read (ADR 0001), so a refresh asked for there changes nothing.
-const refusedInPlan = (error: unknown): boolean =>
-  error instanceof CliError && error.code === "UNSAFE_METHOD_IN_PLAN";
+const scopeTokens = (scope: string): string[] => scope.split(" ");
 
 /** What `ctx.auth` holds on a command that uses `auth`: its tokens, the values of `oauth()`'s `env` that picked the server, so the command calls that server's API too, and the Account the stored token signs in as on a CLI that signs in as several. */
 export interface Auth<V = unknown> {
-  /** A fresh access token to send, refreshed once within `REFRESH_MARGIN_S` of expiry; inside `plan`, which may only read, the token as it is. */
+  /** A fresh access token to send, refreshed once within a minute of expiry; inside `plan`, which may only read, the token as it is. */
   token(): Promise<string>;
   /** The error to throw when the API answered 401 to `token`, the one `token()` returned for that request: `TOKEN_REJECTED` once a fresh set is stored, else `AUTH_REQUIRED`. */
   rejected(token: string): Promise<CliError>;
@@ -35,133 +59,235 @@ export interface Auth<V = unknown> {
   readonly account?: Account | undefined;
 }
 
-/** The sign-in failures `auth` raises besides its store's, each made by the Resource's `fail` captured in `create`. */
-interface AuthFailures {
-  readonly signedOut: () => CliError;
-  readonly signInAgain: () => CliError;
-  readonly rejected: () => CliError;
+export type AuthResource<V> = Resource<
+  Auth<V>,
+  StoreEnv & V,
+  AuthErrors,
+  { account?: string | undefined; server?: string | undefined }
+> &
+  Requiring<ScopeRequirement>;
+
+export interface AuthResourceOptions<V, F, T> extends Pick<
+  ServerPicker<V, F, T>,
+  "server" | "envToken"
+> {
+  readonly restated: ReturnType<typeof serverFlag>;
+  readonly login: Command;
+  readonly logout: Command;
+  readonly accounts: boolean;
+  readonly scopeHint?: ((missing: readonly string[]) => string) | undefined;
 }
 
-export interface StoredAuth {
-  readonly tokens: Pick<Auth, "token" | "rejected">;
-  readonly scope: string | undefined;
-}
+const AccountFlag = z.object({
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The Account to act as, by the key or label status lists; required on a command that changes data, and when several are signed in",
+    ),
+});
 
-export interface StoredAuthOptions<F, T> {
-  readonly store: TokenStore<F, T, AccountWriter<T>>;
-  readonly grant: Grant<F, T>;
-  readonly call: ProviderCall;
-  readonly clock: Clock;
-  readonly fail: AuthFailures;
-}
+/** The `auth` Resource: the token a command sends, from the sign-in `decideSignIn` picks, refused when it was not granted the scope the command requires. */
+export function authResource<E extends z.ZodObject, G extends z.ZodObject, F, T>({
+  server,
+  envToken,
+  restated,
+  login,
+  logout,
+  accounts,
+  scopeHint,
+}: AuthResourceOptions<SigningInEnv<E, G>, F, T>): AuthResource<SigningInEnv<E, G>> {
+  const signInHint = (
+    ctx: Pick<ResourceContext, "commandLine">,
+    found: EnvToken,
+    before?: string,
+  ): string =>
+    [
+      before,
+      found.kind === "ignored"
+        ? `${found.variable} in ${found.envFile} was ignored because ${joinedNames(found.by)} ${agreeing(found.by, "is", "are")} set in the environment; set ${found.variable} in the environment too, or sign in.`
+        : undefined,
+      found.kind === "absent"
+        ? `Run: ${ctx.commandLine(login, {})}, or set ${found.variable}.`
+        : `Run: ${ctx.commandLine(login, {})}`,
+    ]
+      .filter((part) => part !== undefined)
+      .join(" ");
 
-/** `auth` for the Token Set in the store: refreshed under the lock, after reading it again, whenever it nears expiry. */
-export async function storedAuth<F, T>({
-  store,
-  grant,
-  call,
-  clock,
-  fail,
-}: StoredAuthOptions<F, T>): Promise<StoredAuth> {
-  const checkedGrant = checkRefresh(grant, call, clock);
-  type Stored = StoredSet<T>;
-  type Writer = AccountWriter<T>;
-  // A token that lives less than twice the margin is refreshed halfway, not on every call.
-  const marginOf = ({ expiresAt, issuedAt }: Stored & { expiresAt: number }): number =>
-    issuedAt === undefined
-      ? REFRESH_MARGIN_S * MS_PER_S
-      : Math.min(REFRESH_MARGIN_S * MS_PER_S, (expiresAt - issuedAt) / 2);
-  const nearExpiry = (set: Stored): boolean =>
-    set.expiresAt !== undefined &&
-    clock.now() >= set.expiresAt - marginOf({ ...set, expiresAt: set.expiresAt });
+  const authErrors: AuthErrors & Partial<typeof ACCOUNT_ERRORS> = accounts
+    ? { ...AUTH_ERRORS, ...ACCOUNT_ERRORS }
+    : AUTH_ERRORS;
 
-  /** Clears the set, so that the `login` the error names starts a new flow. */
-  const signOut = async (writer: Writer): Promise<CliError> => {
-    await writer.clearTokens();
-    return fail.signInAgain();
+  type AuthContext = ResourceContext<
+    typeof authErrors,
+    unknown,
+    unknown,
+    z.output<ScopeRequirement>
+  > & {
+    readonly server: SigningInServer<SigningInEnv<E, G>, F, T>;
+    readonly envToken: EnvToken;
   };
 
-  /** For `token()`, which may run inside a dry run's plan: it never clears the store, and leaves that to the next call's `create`. */
-  const keepStore = async (): Promise<CliError> => fail.signInAgain();
+  interface Picked {
+    readonly ctx: AuthContext;
+    readonly call: StoreCall;
+    readonly offered: EnvToken;
+  }
 
-  const refreshingOf = async (stored: Stored): Promise<Refresh<T> | undefined | null> => {
-    if (!checkedGrant.refreshes || stored.refreshToken === undefined) return undefined;
-    const completed = await store.complete(stored);
-    if (completed.kind === "unreachable") throw completed.error;
-    if (completed.kind === "missing") return null;
-    return checkedGrant.refresher(completed.set);
-  };
-
-  /** Under the lock: a new set from `refresh`, stored; `end` is the failure for a refresh token the provider no longer takes. */
-  const refreshed = async (
-    refresh: Refresh<T>,
-    afterRejection: boolean,
-    writer: Writer,
-    end: (writer: Writer) => Promise<CliError>,
-  ): Promise<Stored> => {
-    const answer = await refresh(afterRejection);
-    if (answer.kind === "invalid-grant") throw await end(writer);
-    return writer.writeTokens(answer.set);
-  };
-
-  /** Under the lock: `stored` refreshed, or as it is inside plan, which sends the token it has. */
-  const renewed = async (
-    stored: Stored,
-    refreshing: Refresh<T>,
-    writer: Writer,
-    end: (writer: Writer) => Promise<CliError>,
-  ): Promise<Stored> => {
-    try {
-      return await refreshed(refreshing, false, writer, end);
-    } catch (error) {
-      if (refusedInPlan(error)) return stored;
-      throw error;
+  const refused = ({ ctx, offered }: Picked, decision: Refused): CliError => {
+    const { url } = ctx.server;
+    switch (decision.kind) {
+      case "account-with-token": {
+        const { variable } = decision;
+        return ctx.fail(
+          "ACCOUNT_WITH_TOKEN",
+          `--account names an Account, but ${variable} is set, and its token decides the Account.`,
+          { hint: `Drop --account to act as ${variable}'s token, or unset ${variable}.` },
+        );
+      }
+      case "signed-out": {
+        const as = decision.named === undefined ? "" : ` as ${decision.named}`;
+        return ctx.fail("AUTH_REQUIRED", `Not signed in to ${url}${as}.`, {
+          hint: signInHint(ctx, offered),
+        });
+      }
+      case "unreadable":
+        return decision.error;
+      case "account-required": {
+        const listed = signedInAs(decision.signedIn, url);
+        return ctx.fail(
+          "ACCOUNT_REQUIRED",
+          decision.acting === "read"
+            ? `This call reads as one Account, named with --account, since several are signed in; ${listed}.`
+            : `This call changes an Account's data, so it names that Account with --account; ${listed}.`,
+          { hint: NAME_AN_ACCOUNT, details: accountsDetails(decision.signedIn) },
+        );
+      }
+      case "account-ambiguous": {
+        const { message, ...options } = ambiguous(decision.named, url, decision.candidates);
+        return ctx.fail("ACCOUNT_AMBIGUOUS", message, options);
+      }
+      case "account-not-found": {
+        const { message, hint, details } = notFound(decision.named, url, decision.signedIn);
+        return ctx.fail("ACCOUNT_NOT_FOUND", message, {
+          hint: signInHint(ctx, offered, hint),
+          details,
+        });
+      }
     }
   };
 
-  /** Under the lock, after reading the set again: one that is not near expiry, refreshed when it must be. */
-  const fresh = (end: (writer: Writer) => Promise<CliError>): Promise<Stored> =>
-    store.locked(async (writer) => {
-      const stored = await store.tokens();
-      if (stored === null) throw fail.signedOut();
-      if (!nearExpiry(stored)) return stored;
-      const refreshing = await refreshingOf(stored);
-      if (refreshing === null) throw await end(writer);
-      if (refreshing !== undefined) return renewed(stored, refreshing, writer, end);
-      if (hasExpired(stored.expiresAt, clock.now())) throw await end(writer);
-      return stored;
-    });
+  const fromTokenVariable = (
+    ctx: AuthContext,
+    { variable, token }: TokenVariable,
+  ): Auth<SigningInEnv<E, G>> => ({
+    env: ctx.server.env,
+    token: async () => token,
+    rejected: async (_token) =>
+      ctx.fail(
+        "AUTH_REQUIRED",
+        `The API rejected the token in ${variable}, used for ${ctx.server.url}.`,
+        { hint: `Set ${variable} to a token the API accepts, or unset it and sign in.` },
+      ),
+  });
 
-  const first = await store.tokens();
-  if (first === null) throw fail.signedOut();
-  let current = nearExpiry(first) ? await fresh(signOut) : first;
-  // The set each token this call handed out came from, so a rejection is judged against that set, not whichever is current.
-  const setOf = new Map<string, string>();
-  const tokens: StoredAuth["tokens"] = {
-    token: async () => {
-      if (nearExpiry(current)) current = await fresh(keepStore);
-      setOf.set(current.accessToken, current.id);
-      return current.accessToken;
-    },
-    rejected: async (token) => {
-      const sentFrom = setOf.get(token);
-      if (sentFrom === undefined) {
-        throw new Error(
-          "rejected() was given a token that ctx.auth.token() did not return in this call.",
-        );
-      }
-      return store.locked(async (writer) => {
-        const stored = await store.tokens();
-        if (stored === null) return fail.signedOut();
-        if (stored.id !== sentFrom) return fail.rejected();
-        // A token rejected right after a refresh for a rejection is revoked or never valid; another refresh would loop.
-        if (stored.afterRejection) return signOut(writer);
-        const refreshing = await refreshingOf(stored);
-        if (refreshing === undefined || refreshing === null) return signOut(writer);
-        current = await refreshed(refreshing, true, writer, signOut);
-        return fail.rejected();
-      });
-    },
+  const fromStore = async (
+    { ctx, call, offered }: Picked,
+    account: Account | undefined,
+  ): Promise<Auth<SigningInEnv<E, G>>> => {
+    const picked = ctx.server;
+    const signInHere = (): CliErrorOptions => ({ hint: signInHint(ctx, offered) });
+    const as = account === undefined ? "" : ` as ${account.key}`;
+    const store = openStore(picked.store, call, account);
+    const { tokens, scope } = await storedAuth({
+      store,
+      grant: picked.grant,
+      call: providerCall(
+        ctx.fetch,
+        (message, options) => ctx.fail("AUTH_PROVIDER_INVALID", message, options),
+        () => store.damaged(),
+      ),
+      clock: ctx.clock,
+      fail: {
+        signedOut: () =>
+          ctx.fail("AUTH_REQUIRED", `Not signed in to ${picked.url}${as}.`, signInHere()),
+        signInAgain: () =>
+          ctx.fail(
+            "AUTH_REQUIRED",
+            `The stored sign-in to ${picked.url}${as} can no longer be used.`,
+            signInHere(),
+          ),
+        rejected: () =>
+          ctx.fail("TOKEN_REJECTED", "The API rejected the access token; a fresh one is stored.", {
+            hint: "Re-run the same call.",
+          }),
+      },
+    });
+    const needed = ctx.requires?.scope ?? [];
+    const granted = scope === undefined ? undefined : scopeTokens(scope);
+    const missing = granted === undefined ? [] : missingScope(needed, granted);
+    if (missing.length > 0) {
+      throw ctx.fail(
+        "SCOPE_NOT_GRANTED",
+        `The sign-in to ${picked.url}${as} was not granted the scope ${missing.join(" ")}, which this command needs.`,
+        {
+          hint:
+            scopeHint?.(missing) ??
+            `Run: ${ctx.commandLine(login, {})}, and approve the scope ${missing.join(" ")}.`,
+          details: {
+            needed,
+            missing,
+            granted,
+            ...(account === undefined ? {} : { account: account.key }),
+          },
+        },
+      );
+    }
+    return { ...tokens, env: picked.env, ...(account === undefined ? {} : { account }) };
   };
-  return { tokens, scope: current.scope };
+
+  const authAs = async (
+    ctx: AuthContext,
+    named: string | undefined,
+  ): Promise<Auth<SigningInEnv<E, G>>> => {
+    const call = storeCall(ctx, {
+      command: "auth",
+      fail: ctx.fail,
+      logoutLine: logoutLineOf(logout, ctx),
+    });
+    const offered = named !== undefined && ctx.envToken.kind === "absent" ? NO_TOKEN : ctx.envToken;
+    const picked: Picked = { ctx, call, offered };
+    const decision = decideSignIn(await readSignIns(ctx.server.store, call, ctx.envToken), {
+      named,
+      acting: ctx.effect === "read" ? "read" : "change",
+    });
+    switch (decision.kind) {
+      case "token-variable":
+        return fromTokenVariable(ctx, decision);
+      case "token-set":
+        return fromStore(picked, undefined);
+      case "account":
+        return fromStore(picked, decision.account);
+      default:
+        throw refused(picked, decision);
+    }
+  };
+  const uses = { restated, server, envToken };
+  return accounts
+    ? defineResource({
+        input: AccountFlag,
+        requiredOn: { account: ["write", "destructive"] },
+        requires: ScopeRequirement,
+        uses,
+        errors: authErrors,
+        create: (ctx) => authAs(ctx, ctx.input.account),
+      })
+    : defineResource({
+        input: z.object({}),
+        requires: ScopeRequirement,
+        uses,
+        errors: authErrors,
+        create: (ctx) => authAs(ctx, undefined),
+      });
 }

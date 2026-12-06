@@ -230,11 +230,9 @@ export const storeCall = (
   errors,
 });
 
-/** What `locked` hands its work on any store: clearing, each answering the path an entry that was not a regular file was moved aside to, if any. `clearTokens` removes `tokens.json` before the refresh token's item, and logs an item the credential store could not remove. */
+/** What `locked` hands its work on any store: `clearTokens` removes `tokens.json` before the refresh token's item, logs an item the credential store could not remove, and answers the path `tokens.json` was moved aside to when it was not a regular file, if any. */
 export interface ClearingWriter {
   clearTokens(): Promise<string | null>;
-  clearDevice(): Promise<string | null>;
-  clearLoopback(): Promise<string | null>;
 }
 
 /** What `locked` hands its work on an Account's store opened with its label: `writeTokens` keeps a new refresh token in its home before `tokens.json` is written, so a process killed between the two never loses it, and answers the set as stored. */
@@ -244,7 +242,7 @@ export interface AccountWriter<T> extends ClearingWriter {
 
 /**
  * What `locked` hands its work on a Server's store. `writeTokens` stores the Server's Token Set or, given `account`, which a CLI with Accounts must give and no other may, that Account's,
- * taking the Account's lock while this one is held and waiting for it as this one's wait did, so the locks are always taken in that order. `flows` writes the Server's pending flows.
+ * taking the Account's lock while this one is held and waiting for it as this one's wait did, so the locks are always taken in that order. `flows` writes and clears the Server's pending flows, each clear answering the path its file was moved aside to when it was not a regular file, if any.
  */
 export interface ServerWriter<F, T> extends ClearingWriter {
   writeTokens(set: TokenSet<T>, account?: Account): Promise<StoredSet<T>>;
@@ -304,10 +302,9 @@ export interface TokenStore<F, T, W> {
   repair(): Promise<string[]>;
 }
 
-/** A Server's store, whose `flows` reads its pending flows, `device.json` and `loopback.json`, one of each per Server whether or not it has Accounts, and which on a CLI with Accounts lists them: `accounts` fails as unreadable when a Token Set is damaged, where `listAccounts` answers `damaged`. */
+/** A Server's store, whose `flows` reads its pending flows, `device.json` and `loopback.json`, one of each per Server whether or not it has Accounts, and which on a CLI with Accounts lists them: `listAccounts` answers `damaged` when a Token Set is damaged. */
 export interface ServerStore<F, T> extends TokenStore<F, T, ServerWriter<F, T>> {
   readonly flows: FlowReader<F>;
-  accounts(): Promise<readonly StoredAccount[]>;
   listAccounts(): Promise<AccountsRead>;
 }
 
@@ -383,11 +380,7 @@ interface FolderWriter<F, T> extends ClearingWriter, FlowWriter<F> {
 
 type WriterShape<F, T, W> = (folder: FolderWriter<F, T>, lockSignal: AbortSignal) => W;
 
-const clearing = <F, T>({
-  clearTokens,
-  clearDevice,
-  clearLoopback,
-}: FolderWriter<F, T>): ClearingWriter => ({ clearTokens, clearDevice, clearLoopback });
+const clearing = <F, T>({ clearTokens }: FolderWriter<F, T>): ClearingWriter => ({ clearTokens });
 
 function folderStore<F, T, W>(
   place: StorePlace<F, T>,
@@ -613,11 +606,6 @@ function serverStore<F, T>(place: StorePlace<F, T>, call: StoreCall): ServerStor
     ...store,
     flows,
     listAccounts,
-    accounts: async () => {
-      const read = await listAccounts();
-      if (read.kind === "damaged") throw store.damaged();
-      return read.accounts;
-    },
   };
 }
 

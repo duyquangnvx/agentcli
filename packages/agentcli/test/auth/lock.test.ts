@@ -525,7 +525,7 @@ test("a writer kept past its locked work refuses to write or clear", async () =>
   const kept = await store.locked(async (writer) => writer);
   const set = { accessToken: "a-1", id: "set-1", afterRejection: false, data: PROD_ENDPOINTS };
   await expect(kept.writeTokens(set)).rejects.toThrow(/lock/);
-  await expect(kept.clearDevice()).rejects.toThrow(/lock/);
+  await expect(kept.flows.clearDevice()).rejects.toThrow(/lock/);
   expect(await store.tokens()).toBeNull();
 });
 
