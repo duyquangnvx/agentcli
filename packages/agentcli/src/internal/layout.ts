@@ -59,7 +59,11 @@ function breaks(plain: string, width: number | undefined): (readonly [number, nu
   return [...lines, [start, plain.length]];
 }
 
-function styled(spans: readonly Span[], [from, to]: readonly [number, number], color: boolean) {
+function styled(
+  spans: readonly Span[],
+  [from, to]: readonly [number, number],
+  color: boolean,
+): string {
   let at = 0;
   let out = "";
   for (const span of spans) {
@@ -75,7 +79,13 @@ function styled(spans: readonly Span[], [from, to]: readonly [number, number], c
   return out;
 }
 
-function wrapped(text: Text, width: number | undefined, color: boolean, first = 0, hang = first) {
+function wrapped(
+  text: Text,
+  width: number | undefined,
+  color: boolean,
+  first = 0,
+  hang = first,
+): string[] {
   const spans = spansOf(text);
   const fits = width === undefined ? undefined : Math.max(width - hang, 1);
   return breaks(plainOf(text), fits).map(

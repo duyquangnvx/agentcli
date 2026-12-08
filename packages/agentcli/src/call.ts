@@ -198,7 +198,7 @@ async function answer(
     dryRun: (read.ok ? read.parsed.switches : read.switchesSoFar).has("dryRun"),
   });
   try {
-    const topic = helpTopicOf(host.surroundings.argv, catalog.commands);
+    const topic = helpTopicOf(host.surroundings.argv, catalog.commands, cli.name);
     if (topic) {
       return {
         outcome: { kind: "help", text: topicHelp(topic, catalog.tree.commands, host.layout) },

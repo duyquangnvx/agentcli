@@ -51,7 +51,9 @@ test("command help shows usage, flags with their type and default, and examples 
   expect(r.stdout).toMatch(
     /Examples:\n {2}todo add 'Buy milk'\n {2}# Urgent, with two tags\n {2}todo add 'File taxes' --priority high --tags money --tags q4\n/,
   );
-  expect(r.stdout).toMatch(/Run "todo --help" for the output format and exit codes\.$/);
+  expect(r.stdout).toMatch(
+    /Run "todo help output" for the output format and "todo help errors" for exit codes\.$/,
+  );
 });
 
 test("root help lists each command by its Summary, and only its own help shows the description", async () => {
@@ -130,7 +132,7 @@ test("command help leaves optional flags unmarked and says once, under Flags, ho
       "  --assignees <string>...  Who to assign",
       "  --note <string>          A note",
       "  --meta <key=value>...    Extra fields",
-      "  --labels and --assignees take several values: repeat it (--labels a --labels b), separate them with commas (--labels a,b), or pass a JSON array for an item holding a comma (--labels '[\"a,b\"]'); put -- before a word that is a positional.",
+      "  --labels and --assignees each take several values: repeat it (--labels a --labels b), separate them with commas (--labels a,b), or pass a JSON array for an item holding a comma (--labels '[\"a,b\"]'); put -- before a word that is a positional.",
       "  --meta takes several pairs: repeat it (--meta a=1 --meta b=2) or pass a JSON object; each value is taken whole, commas included.",
       "",
     ].join("\n"),
@@ -138,7 +140,7 @@ test("command help leaves optional flags unmarked and says once, under Flags, ho
   expect(help).not.toContain("(optional)");
 });
 
-test("command help lists its own Error Codes and folds those of its resources into one line naming the Help Topic", async () => {
+test("command help lists its own Error Codes and folds those of all its resources into one line naming the Help Topic", async () => {
   const api = defineResource({
     errors: {
       UNAUTHORIZED: { exit: "permission", description: "The API refused the credentials." },
@@ -146,10 +148,14 @@ test("command help lists its own Error Codes and folds those of its resources in
     },
     create: () => ({}),
   });
+  const session = defineResource({
+    errors: { SIGNED_OUT: { exit: "permission", description: "Sign in first." } },
+    create: () => ({}),
+  });
   const pull = defineCommand({
     summary: "Pull.",
     input: z.object({}),
-    uses: { api },
+    uses: { api, session },
     errors: { EMPTY: { exit: "notFound", description: "Nothing to pull." } },
     run: () => null,
   });
@@ -161,7 +167,7 @@ test("command help lists its own Error Codes and folds those of its resources in
     [
       "Errors:",
       "  EMPTY  3  Nothing to pull.",
-      '  From api: UNAUTHORIZED, FORBIDDEN; run "s help errors" for what they mean.',
+      '  Also: UNAUTHORIZED, FORBIDDEN (from api), SIGNED_OUT (from session); run "s help errors" for what they mean.',
       "",
     ].join("\n"),
   );
@@ -440,6 +446,20 @@ test("help output prints the output contract: streams, Framework Lines, quoting,
   );
   expect(topic).toMatch(/0 ok, 1 failure, 2 usage, 3 not found, 4 retryable, 5 permission/);
   expect(topic).not.toMatch(/"ok"/);
+});
+
+test("help <topic> takes no other words, and says so", async () => {
+  for (const argv of [
+    ["help", "output", "--json"],
+    ["help", "errors", "extra"],
+  ]) {
+    const r = await cli.run(argv);
+    expect(r.exitCode).toBe(2);
+    expect(r.error).toMatchObject({
+      code: "UNEXPECTED_ARGUMENT",
+      message: `"todo help ${argv[1]}" takes no other words, got: ${argv[2]}`,
+    });
+  }
 });
 
 test("help errors lists the exit codes, the framework's Error Codes, and each resource's under its name", async () => {

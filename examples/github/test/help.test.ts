@@ -42,7 +42,7 @@ test("a command's help gives its Summary then its description, and folds the API
     /^Usage: gh-agent api get <path> \[flags\]\n\nGET a path on GitHub's REST API, for a read no command covers\.\nSend a GET to a path on GitHub's REST API/,
   );
   expect(help).toMatch(
-    /\n {2}From github: [A-Z_, ]+; run "gh-agent help errors" for what they mean\.\n/,
+    /\n {2}Also: [A-Z_, ]+ \(from github\.auth\), [A-Z_, ]+ \(from github\); run "gh-agent help errors" for what they mean\.\n/,
   );
 });
 
@@ -55,7 +55,13 @@ test("help output and help errors print the Help Topics", async () => {
 
 test("on a TTY help wraps at the terminal's width, but for a word too long to break, and piped it keeps each row whole", async () => {
   const narrow = { isTTY: true, columns: 60, env: { NO_COLOR: "1" } };
-  for (const argv of [[], ["api", "get", "--help"], ["help", "output"], ["help", "errors"]]) {
+  for (const argv of [
+    [],
+    ["auth"],
+    ["api", "get", "--help"],
+    ["help", "output"],
+    ["help", "errors"],
+  ]) {
     const lines = (await stdoutOf(argv, narrow)).split("\n");
     const unbroken = (line: string) => !line.trim().includes(" ");
     expect(lines.filter((line) => line.length > 60 && !unbroken(line))).toEqual([]);

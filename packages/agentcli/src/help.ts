@@ -7,7 +7,7 @@ import type { CompiledEnv } from "./env.ts";
 import { type ErrorCodes, ExitCode, FRAMEWORK_ERRORS } from "./errors.ts";
 import { severalPairs, severalValues } from "./field-words.ts";
 import { GLOBAL_FLAGS, type GlobalName } from "./global-flags.ts";
-import type { HelpTopic } from "./help-topic.ts";
+import { HELP_TOPICS, type HelpTopic } from "./help-topic.ts";
 import { type Block, type Layout, layout, type Section, type Text } from "./internal/layout.ts";
 import type { RequirementFields } from "./internal/requirement-fields.ts";
 import { agreeing, joinedNames } from "./internal/sentence.ts";
@@ -152,7 +152,7 @@ function outputSections(
   commands: readonly Compiled[],
 ): Section[] {
   if (helpAlias) return [[{ kind: "text", text: outputGist(cliName) }]];
-  return (["output", "errors"] as const).flatMap((topic) => topicSections(topic, commands));
+  return HELP_TOPICS.flatMap((topic) => topicSections(topic, commands));
 }
 
 /** A Help Topic, about the CLI whose commands are `commands`. */
@@ -208,7 +208,8 @@ function severalNotes(fields: readonly FieldSpec[]): string[] {
     ways.set(key, { ...known, flags: [...known.flags, field.flag] });
   }
   return [...ways.values()].map(
-    ({ way, flags }) => `${joinedNames(flags)} ${agreeing(flags, "takes", "take")} several ${way}.`,
+    ({ way, flags }) =>
+      `${joinedNames(flags)} ${agreeing(flags, "takes", "each take")} several ${way}.`,
   );
 }
 
@@ -225,21 +226,18 @@ function flagsSection(command: Compiled): Section {
 
 function errorsSection(cli: HelpMeta, command: Compiled): Section {
   if (!cli.helpAlias) return titled("Errors", errorRows(command.errors));
-  const fromResources = new Map<string, string[]>();
-  for (const { name, resource } of command.resources) {
-    fromResources.set(name, Object.keys(resource.errors ?? {}));
-  }
-  const resourceCodes = new Set([...fromResources.values()].flat());
-  const own = Object.fromEntries(
-    Object.entries(command.errors).filter(([code]) => !resourceCodes.has(code)),
+  const fromResources = command.resources
+    .map(({ name, resource }) => ({ name, codes: Object.keys(resource.errors ?? {}) }))
+    .filter(({ codes }) => codes.length);
+  const resourceCodes = new Set(fromResources.flatMap(({ codes }) => codes));
+  const rows = errorRows(
+    Object.fromEntries(Object.entries(command.errors).filter(([code]) => !resourceCodes.has(code))),
   );
-  const folded = [...fromResources]
-    .filter(([, codes]) => codes.length)
-    .map(
-      ([name, codes]) =>
-        `From ${name}: ${codes.join(", ")}; run "${cli.name} help errors" for what they mean.`,
-    );
-  const rows = errorRows(own);
+  const folded = fromResources.length
+    ? [
+        `Also: ${fromResources.map(({ name, codes }) => `${codes.join(", ")} (from ${name})`).join(", ")}; run "${cli.name} help errors" for what they mean.`,
+      ]
+    : [];
   if (!rows.length && !folded.length) return [];
   return [
     { kind: "heading", text: "Errors:" },
@@ -345,7 +343,13 @@ export function commandHelp(cli: HelpMeta, command: Compiled, how: Layout): stri
       errorsSection(cli, command),
       examplesSection(cli, command),
       titled("Also", command.globals.filter((name) => name !== "help").map(globalRow)),
-      [text(`Run "${cli.name} --help" for the output format and exit codes.`)],
+      [
+        text(
+          cli.helpAlias
+            ? `Run "${cli.name} help output" for the output format and "${cli.name} help errors" for exit codes.`
+            : `Run "${cli.name} --help" for the output format and exit codes.`,
+        ),
+      ],
     ],
     how,
   );

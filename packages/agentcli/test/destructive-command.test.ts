@@ -249,7 +249,7 @@ test("help names --confirm of an array Target without dots, with the forms that 
     /^ {2}--confirm <ids> +The Target repeated.*\(required without --dry-run\)$/m,
   );
   expect(help).toMatch(
-    /^ {2}--ids and --confirm take several values: repeat it \(--ids a --ids b\)/m,
+    /^ {2}--ids and --confirm each take several values: repeat it \(--ids a --ids b\)/m,
   );
 });
 

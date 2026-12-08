@@ -155,7 +155,7 @@ test("help names a record flag by its pairs, and says each value is taken whole"
   const r = await cli.run(["configure", "--help"]);
   expect(r.stdout).toMatch(/--set <key=value>\.\.\. +Settings to change\n/);
   expect(r.stdout).toContain(
-    "  --set, --limits, --ratios, --flags and --level take several pairs: repeat it (--set a=1 --set b=2) or pass a JSON object; each value is taken whole, commas included.\n",
+    "  --set, --limits, --ratios, --flags and --level each take several pairs: repeat it (--set a=1 --set b=2) or pass a JSON object; each value is taken whole, commas included.\n",
   );
   expect(r.stdout).toMatch(/--nested <object> +Nested\n/);
 });
