@@ -24,7 +24,7 @@ const api = defineResource({
 });
 
 const me = defineCommand({
-  description: "Show who is signed in.",
+  summary: "Show who is signed in.",
   input: z.object({}),
   uses: { api },
   examples: [{ input: {} }],

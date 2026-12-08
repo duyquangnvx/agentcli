@@ -11,7 +11,7 @@ import { createCli, defineCommand } from "../src/index.ts";
 const RUNS = 100;
 
 const peek = defineCommand({
-  description: "Show what an opened file would be sent as.",
+  summary: "Show what an opened file would be sent as.",
   input: z.object({ path: z.string().describe("Path to the file") }),
   positionals: ["path"],
   examples: [{ input: { path: "cat.jpg" } }],

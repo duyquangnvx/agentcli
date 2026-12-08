@@ -30,7 +30,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     slow: defineCommand({
-      description: "Answer after a while, deaf to signals.",
+      summary: "Answer after a while, deaf to signals.",
       input: z.object({}),
       output: z.string(),
       uses: { conn },

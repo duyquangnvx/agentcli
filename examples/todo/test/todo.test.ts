@@ -76,7 +76,7 @@ test("--schema publishes show's NOT_FOUND with exit code 3", async () => {
 
 test("TODO_FILE is a declared variable: help lists it, and the env file can set it", async () => {
   expect((await cli.run(["list", "--help"])).stdout).toMatch(
-    /Environment:\n {2}TODO_FILE {12}Path to the JSON store \(default: "\.todos\.json"\)\n {2}AGENTCLI_OUTPUT_DIR {2}Folder to write Output Files into, instead of \.<bin>\/output\/ in the working folder; a relative one counts from the working folder \(optional\)\n/,
+    /Environment:\n {2}TODO_FILE {12}Path to the JSON store \(default: "\.todos\.json"\)\n {2}AGENTCLI_OUTPUT_DIR {2}Folder to write Output Files into, instead of \.<bin>\/output\/ in the working folder; a relative one counts from the working folder\n/,
   );
   const envFile = join(await tempDir("todo-"), ".env");
   await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);

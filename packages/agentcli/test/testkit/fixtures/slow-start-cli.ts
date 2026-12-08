@@ -13,7 +13,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     quick: defineCommand({
-      description: "Answer at once, after a slow start.",
+      summary: "Answer at once, after a slow start.",
       input: z.object({}),
       output: z.string(),
       run: () => "done",

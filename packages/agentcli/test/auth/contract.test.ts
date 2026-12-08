@@ -33,7 +33,7 @@ const cliWith = (
     identify,
   });
   const usesAuth = defineCommand({
-    description: "Show the token.",
+    summary: "Show the token.",
     input: z.object({}),
     uses: { auth },
     run: async (_input, ctx) => ctx.auth.token(),

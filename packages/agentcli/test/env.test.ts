@@ -6,7 +6,7 @@ import { createCli, defineCommand, defineResource } from "../src/index.ts";
 let runs = 0;
 
 const deploy = defineCommand({
-  description: "Deploy the app.",
+  summary: "Deploy the app.",
   input: z.object({}),
   env: z.object({
     API_URL: z.url().describe("Base URL of the API"),
@@ -55,7 +55,7 @@ test("a malformed value fails exit 2 ENV_INVALID naming the variable but never i
 
 test("a refinement across variables names each one set, and its message never reaches output", async () => {
   const pair = defineCommand({
-    description: "Use a pair.",
+    summary: "Use a pair.",
     input: z.object({}),
     env: z
       .object({ A: z.string().describe("First"), B: z.string().describe("Second") })
@@ -84,7 +84,7 @@ test("ctx.env holds only the declared variables, coerced, with defaults for unse
 
 test("the environment is checked after the input", async () => {
   const strict = defineCommand({
-    description: "Need both.",
+    summary: "Need both.",
     input: z.object({ id: z.number().describe("Id") }),
     env: z.object({ TOKEN: z.string().describe("Token") }),
     examples: [{ input: { id: 1 } }],
@@ -112,7 +112,7 @@ test("--help, --schema and --version succeed with an empty environment", async (
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("ctx.env is typed from the declaration, and has no index signature without one", () => {
   defineCommand({
-    description: "Typed.",
+    summary: "Typed.",
     input: z.object({}),
     env: z.object({
       PORT: z.coerce.number().describe("Port"),
@@ -128,7 +128,7 @@ test("ctx.env is typed from the declaration, and has no index signature without 
     },
   });
   defineCommand({
-    description: "Untyped.",
+    summary: "Untyped.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: (_input, ctx) => {
@@ -141,16 +141,16 @@ test("ctx.env is typed from the declaration, and has no index signature without 
 
 test("command help lists each variable with its description and whether it is needed", async () => {
   expect((await cli.run(["deploy", "--help"])).stdout).toMatch(
-    /Environment:\n {2}API_URL {4}Base URL of the API \(required\)\n {2}API_TOKEN {2}Token for the API \(required\)\n {2}RETRIES {4}How often to retry \(default: 3\)\n {2}REGION {5}Region to deploy to \(optional\)\n/,
+    /Environment:\n {2}API_URL {4}Base URL of the API \(required\)\n {2}API_TOKEN {2}Token for the API \(required\)\n {2}RETRIES {4}How often to retry \(default: 3\)\n {2}REGION {5}Region to deploy to\n/,
   );
   expect((await cli.run(["deploy", "--help"], { envFile: "/cfg/x/.env" })).stdout).toMatch(
-    /\(optional\)\n {2}Also read from \/cfg\/x\/\.env; the environment wins\.\n/,
+    /Region to deploy to\n {2}Also read from \/cfg\/x\/\.env; the environment wins\.\n/,
   );
 });
 
-test("root help lists every variable once, naming the commands that require or read it", async () => {
+test("root help lists every variable once, required when every command needs it, else saying some do", async () => {
   const status = defineCommand({
-    description: "Show status.",
+    summary: "Show status.",
     input: z.object({}),
     env: z.object({ API_URL: z.url().optional().describe("Base URL of the API") }),
     examples: [{ input: {} }],
@@ -159,17 +159,22 @@ test("root help lists every variable once, naming the commands that require or r
   const both = createCli({ name: "x", version: "1.0.0", commands: { deploy, ops: { status } } });
   const help = (await both.run([], { envFile: "/cfg/x/.env" })).stdout;
   expect(help).toMatch(
-    /Environment:\n {2}API_URL {4}Base URL of the API \(required by deploy; read by ops status\)\n {2}API_TOKEN {2}Token for the API \(required by deploy\)\n/,
+    /Environment:\n {2}API_URL {4}Base URL of the API \(required by some commands\)\n {2}API_TOKEN {2}Token for the API \(required by some commands\)\n/,
   );
   expect(help).toMatch(/Also read from \/cfg\/x\/\.env; the environment wins\./);
+  expect(help).not.toMatch(/required by deploy|read by/);
   expect((await both.run(["ops", "--help"])).stdout).toMatch(
-    /Environment:\n {2}API_URL {2}Base URL of the API \(read by ops status\)/,
+    /Environment:\n {2}API_URL {2}Base URL of the API\n/,
+  );
+  const alone = createCli({ name: "x", version: "1.0.0", commands: { deploy } });
+  expect((await alone.run([])).stdout).toMatch(
+    /Environment:\n {2}API_URL {4}Base URL of the API \(required\)\n/,
   );
 });
 
 test("a command without env has no Environment section", async () => {
   const bare = defineCommand({
-    description: "Bare.",
+    summary: "Bare.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => null,
@@ -215,7 +220,7 @@ const runWithEnv = (env: z.ZodObject, values: Readonly<Record<string, string>>) 
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Read env.",
+        summary: "Read env.",
         input: z.object({}),
         env,
         examples: [{ input: {} }],
@@ -276,7 +281,7 @@ test("--schema lists a variable as required when one declaration that joins the 
     create: (ctx) => ctx.env.HOST,
   });
   const connect = defineCommand({
-    description: "Connect.",
+    summary: "Connect.",
     input: z.object({}),
     env: z.object({ HOST: z.string().describe("Host name") }),
     uses: { host: optionalHost },

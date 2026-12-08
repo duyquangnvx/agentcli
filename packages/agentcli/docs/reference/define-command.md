@@ -16,7 +16,7 @@ import { defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 export const greet = defineCommand({
-  description: "Greet someone by name.",
+  summary: "Greet someone by name.",
   input: z.object({
     name: z.string().describe("Who to greet"),
     loud: z.boolean().default(false).describe("Shout the greeting"),
@@ -46,7 +46,8 @@ Piped, `acme greet Ada --loud` prints `{"greeting":"HELLO, ADA!"}` and exits 0. 
 
 ## Fields every command has
 
-- **`description`** (required): one line that says what the command does and when to use it. It appears in help and in `--schema`.
+- **`summary`** (required): the command's Summary, one line of at most 80 characters that says what it does. Root and group help list each command by it, and `--schema` carries it.
+- **`description`**: optional. The rest of what the command does and when to use it, shown in the command's own help after the Summary, and in `--schema`.
 - **`input`** (required): a `z.object`. Each key becomes a `--kebab-case` flag. Every field needs `.describe()`, which becomes the flag's help text, and every key must be camelCase. Use `z.object({})` for a command that takes no input. A rule across fields, from `.refine()`, `.superRefine()` or `.check()` on the object, runs on every call and fails `INVALID_INPUT` with its message.
 - **`positionals`**: input keys that may also be passed by position, in order. A required positional cannot come after an optional one, and an array positional must be last.
 - **`output`**: a zod schema the result is checked against. A result that fails it, or that JSON cannot hold, fails the call as `OUTPUT_INVALID` (exit 1). Every kind except a plain read and a write job requires it. `--fields` uses it to know which paths can be selected.
@@ -100,7 +101,7 @@ const load = async (path: string) =>
   z.array(Note).parse(JSON.parse(await readFile(path, "utf8").catch(() => "[]")));
 
 export const remove = defineCommand({
-  description: "Remove a note by its id.",
+  summary: "Remove a note by its id.",
   input: z.object({ id: z.number().int().describe("The note's id, from `notes list`") }),
   output: Note,
   positionals: ["id"],
@@ -146,7 +147,7 @@ A `write` or `destructive` command that is not a job and changes several things 
 ```ts
 // Illustrative: `api` is a Resource of the CLI's own, an API Client.
 export const set = defineCommand({
-  description: "Set translations, 50 keys a request.",
+  summary: "Set translations, 50 keys a request.",
   input: z.object({ values: z.record(z.string(), z.string()).describe("Key to text") }),
   output: z.object({ written: z.number() }),
   applied: z.object({ written: z.array(z.string()).describe("The keys already set") }),
@@ -187,7 +188,7 @@ import { z } from "zod";
 const ALL = Array.from({ length: 120 }, (_, i) => ({ id: i + 1 }));
 
 export const items = defineCommand({
-  description: "List items, oldest first.",
+  summary: "List items, oldest first.",
   input: z.object({}),
   output: z.array(z.object({ id: z.number() })),
   list: { limit: 50 },
@@ -225,7 +226,7 @@ import { defineCommand, outputFile } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 export const chart = defineCommand({
-  description: "Draw a chart of the week's sales as an SVG file.",
+  summary: "Draw a chart of the week's sales as an SVG file.",
   input: z.object({ title: z.string().describe("The chart's title") }),
   output: z.object({ chart: outputFile }),
   savesFiles: true,
@@ -269,7 +270,7 @@ const API = "https://deploy.example.com/v1";
 const Deploy = z.object({ id: z.string(), state: z.enum(["running", "live", "failed"]) });
 
 export const status = defineCommand({
-  description: "Show a deploy's state, waiting until it is live or failed.",
+  summary: "Show a deploy's state, waiting until it is live or failed.",
   input: z.object({ id: z.string().describe("The deploy id, from `acme deploy`") }),
   output: Deploy,
   positionals: ["id"],
@@ -278,7 +279,7 @@ export const status = defineCommand({
 });
 
 export const deploy = defineCommand({
-  description: "Deploy a version to an environment and wait until it is live.",
+  summary: "Deploy a version to an environment and wait until it is live.",
   input: z.object({
     env: z.enum(["staging", "production"]).describe("The environment to deploy to"),
     release: z.string().describe("The release to deploy, such as 1.4.0"),
@@ -391,7 +392,7 @@ import { z } from "zod";
 const Weather = z.object({ city: z.string(), tempC: z.number() });
 
 export const current = defineCommand({
-  description: "Show the current temperature in a city.",
+  summary: "Show the current temperature in a city.",
   input: z.object({ city: z.string().describe("The city's name") }),
   output: Weather,
   env: z.object({ WEATHER_API_KEY: z.string().describe("API key for api.weather.example") }),

@@ -358,7 +358,7 @@ test("withHeaders: true returns the parsed body as data beside the answer's head
   );
   const acme = apiOn();
   const pages = defineCommand({
-    description: "GET /items twice, with and without its headers.",
+    summary: "GET /items twice, with and without its headers.",
     input: z.object({}),
     output: z.object({ first: Items, link: z.string().nullable(), second: Items }),
     uses: { acme },

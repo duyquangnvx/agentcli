@@ -42,7 +42,7 @@ const { login, logout, status, auth } = acmeAuth;
 const UNAUTHORIZED = 401;
 
 const read = defineCommand({
-  description: "Read from the fake API as an Account.",
+  summary: "Read from the fake API as an Account.",
   input: z.object({}),
   output: z.object({ token: z.string(), account: z.string().optional() }),
   uses: { auth },
@@ -55,7 +55,7 @@ const read = defineCommand({
 });
 
 export const write = defineCommand({
-  description: "Change something as an Account.",
+  summary: "Change something as an Account.",
   input: z.object({}),
   output: z.object({ account: z.string().optional() }),
   effect: "write",
@@ -65,7 +65,7 @@ export const write = defineCommand({
 });
 
 const remove = defineCommand({
-  description: "Remove a video of an Account.",
+  summary: "Remove a video of an Account.",
   input: z.object({ video: z.string().describe("The video to remove") }),
   output: z.object({ account: z.string().optional(), removed: z.string() }),
   effect: "destructive",
@@ -76,7 +76,7 @@ const remove = defineCommand({
 });
 
 const upload = defineCommand({
-  description: "Upload a video as an Account.",
+  summary: "Upload a video as an Account.",
   input: z.object({}),
   uses: { auth },
   requires: [auth.requiring({ scope: ["upload"] })],

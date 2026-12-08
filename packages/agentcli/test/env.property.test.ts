@@ -12,7 +12,7 @@ const RUNS = 300;
 const MIN_TOKEN_LENGTH = 40;
 
 const deploy = defineCommand({
-  description: "Deploy the app.",
+  summary: "Deploy the app.",
   input: z.object({}),
   env: z
     .object({
@@ -97,7 +97,7 @@ const originCli = createCli({
   version: "1.0.0",
   commands: {
     origins: defineCommand({
-      description: "Say where each variable comes from and what it holds.",
+      summary: "Say where each variable comes from and what it holds.",
       input: z.object({}),
       uses: {
         origins: defineResource({

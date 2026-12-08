@@ -28,7 +28,7 @@ const { login, logout, status, auth } = oauth({
 });
 
 const whereami = defineCommand({
-  description: "Return the values of oauth()'s env that ctx.auth carries.",
+  summary: "Return the values of oauth()'s env that ctx.auth carries.",
   input: z.object({}),
   uses: { auth },
   run: (_input, ctx) => ({

@@ -12,7 +12,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     slow: defineCommand({
-      description: "Answer after a while, or a while after SIGTERM.",
+      summary: "Answer after a while, or a while after SIGTERM.",
       input: z.object({}),
       output: z.string(),
       run: async () => {

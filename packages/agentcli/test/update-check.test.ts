@@ -11,7 +11,7 @@ import type { CliInfo } from "../src/package.ts";
 import { latestForVersion } from "../src/update-check.ts";
 
 const check = defineCommand({
-  description: "Find the latest version.",
+  summary: "Find the latest version.",
   input: z.object({}),
   run: () => ({ latest: null, global: false }),
 });

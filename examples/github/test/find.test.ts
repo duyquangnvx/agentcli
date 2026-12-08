@@ -10,7 +10,7 @@ const OK = 200;
 const Repo = z.object({ full_name: z.string() });
 
 const repo = defineCommand({
-  description: "Show a repository that may not exist, through the GitHub API client's find.",
+  summary: "Show a repository that may not exist, through the GitHub API client's find.",
   input: z.object({}),
   output: z.object({ repo: Repo.nullable() }),
   uses: { github },

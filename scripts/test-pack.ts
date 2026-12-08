@@ -108,13 +108,13 @@ const SMALL_CLI = `import { createCli, defineCommand } from "@duyquangnvx/agentc
 import { z } from "zod";
 
 const greet = defineCommand({
-  description: "Greet someone.",
+  summary: "Greet someone.",
   input: z.object({ name: z.string().describe("Who to greet") }),
   positionals: ["name"],
   examples: [{ input: { name: "Ada" } }],
   run: ({ name }) => ({ greeting: \`Hello, \${name}\` }),
 });
-const ping = defineCommand({ description: "Answer pong.", input: z.object({}), run: () => "pong" });
+const ping = defineCommand({ summary: "Answer pong.", input: z.object({}), run: () => "pong" });
 
 await createCli({ name: "small", version: "1.0.0", commands: { greet, ping } }).main();
 `;
@@ -158,7 +158,7 @@ const { login, logout, status, auth } = oauth({
   tokenEnv: "ACME_TOKEN",
 });
 const whoami = defineCommand({
-  description: "Show the token's length.",
+  summary: "Show the token's length.",
   input: z.object({}),
   uses: { auth },
   run: async (_input, ctx) => ({ length: (await ctx.auth.token()).length }),
@@ -197,7 +197,7 @@ const api = defineResource({
     }),
 });
 const get = defineCommand({
-  description: "GET a path.",
+  summary: "GET a path.",
   input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
   positionals: ["path"],
   uses: { api },

@@ -14,7 +14,7 @@ const API_ORIGIN = "https://api.github.com";
 const REFUSED = ["OFF_ORIGIN", "INVALID_INPUT", "INVALID"];
 
 const show = defineCommand({
-  description: "GET a path as given, to hand the GitHub API client a path no schema checked.",
+  summary: "GET a path as given, to hand the GitHub API client a path no schema checked.",
   input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("Any path") }),
   output: z.unknown(),
   positionals: ["path"],

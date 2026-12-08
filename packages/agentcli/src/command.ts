@@ -188,8 +188,9 @@ interface BaseDef<
   U extends Uses,
   X extends z.ZodObject = I,
 > {
-  /** One line: what the command does and when to use it. */
-  readonly description: string;
+  /** One line of at most 80 characters, shown wherever commands are listed. */
+  readonly summary: string;
+  readonly description?: string;
   /** Every key becomes a `--kebab-case` flag. `.describe()` each field. */
   readonly input: I;
   /** When set, the result is checked against it. */

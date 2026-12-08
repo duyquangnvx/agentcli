@@ -48,7 +48,7 @@ const servers = acmeAuth(false);
 
 const meCommand = (auth: typeof servers.auth) =>
   defineCommand({
-    description: "Read the caller's profile from the API.",
+    summary: "Read the caller's profile from the API.",
     input: z.object({}),
     output: z.object({ ok: z.boolean() }),
     uses: { auth },

@@ -97,6 +97,7 @@ export function loginCommand<F, T>({
   };
 
   return defineCommand({
+    summary: "Sign in at the provider, in a browser or with a code.",
     description:
       "Sign in at the provider: the first call returns where the Operator signs in, a code to enter or a URL to open in a browser, and the call its next names waits for them to finish.",
     effect: "write",

@@ -10,7 +10,7 @@ const failingWith = (error: unknown, errors: ErrorCodes = {}) =>
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Fail.",
+        summary: "Fail.",
         input: z.object({}),
         errors,
         examples: [{ input: {} }],
@@ -54,7 +54,7 @@ const lookUp = (id: number) => {
 test("a CliError from a shared helper takes its Exit Class from the running command", async () => {
   const command = (errors: ErrorCodes) =>
     defineCommand({
-      description: "Show one.",
+      summary: "Show one.",
       input: z.object({}),
       errors,
       examples: [{ input: {} }],
@@ -130,7 +130,7 @@ test("a failure leaves stdout empty and ends stderr with the Error Line it retur
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("ctx.fail takes only the codes the command declares", () => {
   defineCommand({
-    description: "Fail.",
+    summary: "Fail.",
     input: z.object({}),
     errors: { GONE: { exit: "notFound", description: "Gone." } },
     examples: [{ input: {} }],
@@ -141,7 +141,7 @@ test("ctx.fail takes only the codes the command declares", () => {
     },
   });
   defineCommand({
-    description: "Fail.",
+    summary: "Fail.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: (_input, ctx) => {
@@ -154,7 +154,7 @@ test("ctx.fail takes only the codes the command declares", () => {
 test("an error code's exit must be an Exit Class other than ok", () => {
   const failing = (errors: ErrorCodes) =>
     defineCommand({
-      description: "Fail.",
+      summary: "Fail.",
       input: z.object({}),
       errors,
       examples: [{ input: {} }],
@@ -200,7 +200,7 @@ test("a declared usage code thrown from render with no hint gets the command's u
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         output: z.null(),
         errors: declared("usage"),

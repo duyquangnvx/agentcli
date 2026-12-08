@@ -32,20 +32,20 @@ import { cli } from "./cli.ts";
 await cli.main();
 ```
 
-`acme deploy status d-42` calls `status`. `acme --help` lists the commands, and `acme deploy --help` lists the group.
+`acme deploy status d-42` calls `status`. `acme --help` lists every command by its Summary, the one-word ones first and then each group's under the group's name, and `acme deploy --help` lists the group's the same way; [ADR 0055](../../../../docs/adr/0055-help-lists-every-command-by-its-summary-and-wraps-only-on-a-tty.md) says why. On a terminal, help wraps at the terminal's width, at most 100 columns, with bold names and dim types and defaults; `NO_COLOR` turns the styling off and `FORCE_COLOR` turns it on when piped. Piped, help is plain and each row stays one line.
 
 ## Config
 
 - **`name`**: the command a caller types. It starts every rendered Command Line and names the [config folder](#the-config-folder).
-- **`commands`**: the Command Tree, a nested object of commands from [`defineCommand`](define-command.md). Every key is a command or group name, and each must be one lowercase kebab-case word. `help <command>` works like `<command> --help` unless the tree has its own `help` command.
-- **`description`**: optional. One line, shown after the name and version in root help and in `--schema`.
+- **`commands`**: the Command Tree, a nested object of commands from [`defineCommand`](define-command.md). Every key is a command or group name, and each must be one lowercase kebab-case word. `help <command>` works like `<command> --help` unless the tree has its own `help` command. `output` and `errors` cannot name a top-level command or group, since `help output` and `help errors` open the Help Topics: the full [Contract](contract.md) of a call's output, and every exit code and Error Code, the framework's and each Resource's. A CLI with its own `help` command prints both topics in its root help instead.
+- **`description`**: optional. One line of at most 80 characters, shown after the name and version in root help and in `--schema`.
 - **`onRunEnd`**: optional. Called once at the end of every run; see [Recording runs](#recording-runs).
 - **`registry`**: optional. The registry the CLI installs from, when it differs from `publishConfig.registry`, such as a mirror. Commands read it as `ctx.cli.registry`, which falls back to `publishConfig.registry`, then to `null` for the registry npm is configured with. [`setup` and `update`](setup.md) install from it, and the [`CLI_TOO_OLD`](define-command.md#ctxfetch) hint passes it to `npx`.
 - **`version`** or **`packageFrom`**, exactly one of the two:
   - `version: "1.2.0"` sets the version directly.
   - `packageFrom: import.meta.url` reads `version` from the nearest `package.json` at or above that file, as Node finds a module's package, along with `publishConfig.registry` and the docs folder and changelog it declares. The same line works wherever the file sits, in source or in a bundle. It also takes an absolute path to a file or folder, as a test does for a scratch package; a relative path or a URL other than `file:` is an issue. A CLI that uses [`/setup`](setup.md) needs `packageFrom`.
 
-`createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`. A command whose definition cannot be compiled, as with a misplaced `target`, has its examples checked only once that is fixed, since they are checked against the input it is called with.
+`createCli` throws one `Error` that lists every issue it finds, under `Invalid command definitions:` and `Invalid package.json:`, so you can fix them all in one pass. It reports, among other things: a command without a `summary`, or one longer than 80 characters or on more than one line; a field or variable without `.describe()`; a name that is not camelCase, UPPER_SNAKE_CASE or kebab-case as required; a field that collides with a global flag; an Error Code the framework already uses, or one code declared with two Exit Classes; an example whose input does not survive its Command Line; and a misplaced `target`, `job` or `list`. A command whose definition cannot be compiled, as with a misplaced `target`, has its examples checked only once that is fixed, since they are checked against the input it is called with.
 
 ## The docs folder
 
@@ -87,6 +87,7 @@ Put the CLI's workflows and what to do on each error in `README.md`, and referen
 | `envFile` | unset | A path to an env file to read under `env`. When unset, no file is read, and hints do not name one. |
 | `stdin` | unset | What `--input -` reads. When unset, `--input -` fails as `STDIN_IS_TTY`. |
 | `isTTY` | `false` | `true` produces the text a person sees instead of JSON. |
+| `columns` | unset, 80 | The terminal's width, which help wraps at under `isTTY: true`, at most 100. |
 | `fetch` | global `fetch` | What `ctx.fetch` sends with. Pass a function to fake the server. |
 | `resources` | `[]` | `[replace(resource, fake)]` swaps Resources for fakes. See [defineResource](define-resource.md#replace-in-tests). |
 | `clock` | the system clock | `{ now(), sleep(ms, signal) }`. A fake clock makes a Job Command's wait finish instantly. |
@@ -166,7 +167,7 @@ import { ConfigDirEnv, configDir, defineCommand } from "@duyquangnvx/agentcli";
 import { z } from "zod";
 
 export const where = defineCommand({
-  description: "Print the folder this CLI keeps its files in.",
+  summary: "Print the folder this CLI keeps its files in.",
   input: z.object({}),
   output: z.string(),
   env: ConfigDirEnv,

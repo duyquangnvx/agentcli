@@ -10,7 +10,7 @@ const User = z.object({
 });
 
 export const whoami = defineCommand({
-  description: "Show the GitHub account gh-agent is signed in as.",
+  summary: "Show the GitHub account gh-agent is signed in as.",
   input: z.object({}),
   output: User,
   uses: { github },

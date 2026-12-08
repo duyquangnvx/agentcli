@@ -32,7 +32,7 @@ export const namedCli = (serverName: (env: { [SERVER_ENV]: ServerName }) => stri
     commands: {
       auth: { login, logout, status },
       change: defineCommand({
-        description: "Change something.",
+        summary: "Change something.",
         input: z.object({}),
         output: z.object({ planned: z.boolean() }),
         effect: "write",

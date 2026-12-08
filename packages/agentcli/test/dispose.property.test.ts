@@ -89,7 +89,7 @@ test("for any uses DAG, a dispose starts only after every resource using it has 
         version: "1.0.0",
         commands: {
           go: defineCommand({
-            description: "Go.",
+            summary: "Go.",
             input: z.object({}),
             uses: Object.fromEntries(resources.map((resource, index) => [`r${index}`, resource])),
             examples: [{ input: {} }],

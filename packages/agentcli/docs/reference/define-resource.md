@@ -37,7 +37,7 @@ export const db = defineResource({
 });
 
 export const count = defineCommand({
-  description: "Count the notes.",
+  summary: "Count the notes.",
   input: z.object({}),
   output: z.object({ count: z.number() }),
   uses: { db },

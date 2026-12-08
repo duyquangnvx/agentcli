@@ -37,7 +37,7 @@ test("main writes the data to process stdout and exits 0", async () => {
     version: "1.0.0",
     commands: {
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => ({ id: 1 }),
@@ -57,7 +57,7 @@ test("main writes a failure to process stderr and sets its exit code", async () 
     version: "1.0.0",
     commands: {
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
@@ -80,7 +80,7 @@ test("a log written after the call ended never follows the Error Line", async ()
     version: "1.0.0",
     commands: {
       race: defineCommand({
-        description: "Fail while another task still runs.",
+        summary: "Fail while another task still runs.",
         input: z.object({}),
         errors: { FAILED: { exit: "failure", description: "A task failed." } },
         examples: [{ input: {} }],
@@ -110,7 +110,7 @@ test("main writes the next line, after the logs, before the data", async () => {
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({}),
         output: z.array(z.number()),
         list: { limit: 1 },
@@ -143,7 +143,7 @@ test("main installs its signal handlers for the call and removes them after", as
     version: "1.0.0",
     commands: {
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => {

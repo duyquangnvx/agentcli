@@ -332,7 +332,7 @@ test(
     vi.stubEnv("npm_config_cache", join(root, "npm-cache"));
     const printArgs = "console.log(JSON.stringify(process.argv.slice(1)))";
     const args = defineCommand({
-      description: "Print the arguments a command run by npm exec gets.",
+      summary: "Print the arguments a command run by npm exec gets.",
       input: z.object({}),
       uses: { npm },
       run: async (_input, ctx) => {

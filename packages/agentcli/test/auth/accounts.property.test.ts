@@ -32,14 +32,14 @@ const cli = createCli({
   commands: {
     auth: { login, logout, status },
     read: defineCommand({
-      description: "Read as the Account auth acts as.",
+      summary: "Read as the Account auth acts as.",
       input: z.object({}),
       output: ActingAs,
       uses: { auth },
       run: (_input, ctx) => ({ account: ctx.auth.account?.key }),
     }),
     write: defineCommand({
-      description: "Change data as the Account auth acts as.",
+      summary: "Change data as the Account auth acts as.",
       input: z.object({}),
       output: ActingAs,
       effect: "write",

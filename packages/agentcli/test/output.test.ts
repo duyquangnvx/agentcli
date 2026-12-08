@@ -5,7 +5,7 @@ import { CliError, createCli, defineCommand } from "../src/index.ts";
 
 const returning = (value: unknown) =>
   defineCommand({
-    description: "Return a value.",
+    summary: "Return a value.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => value,
@@ -67,7 +67,7 @@ test("a FormData in the data prints as its parts in order, a file part as its na
 test("ctx.log writes to stderr, and a log before a failure precedes the Error Line", async () => {
   const cli = cliOf({
     go: defineCommand({
-      description: "Log, then fail.",
+      summary: "Log, then fail.",
       input: z.object({ fail: z.boolean().default(false).describe("Fail after logging") }),
       errors: { NOPE: { exit: "failure", description: "It said no." } },
       examples: [{ input: {} }],
@@ -88,7 +88,7 @@ test("ctx.log writes to stderr, and a log before a failure precedes the Error Li
 });
 
 const added = defineCommand({
-  description: "Add a todo.",
+  summary: "Add a todo.",
   input: z.object({ title: z.string().describe("Title") }),
   output: z.object({ id: z.number(), title: z.string() }),
   positionals: ["title"],
@@ -144,7 +144,7 @@ test("--json as the value of a flag does not switch a TTY to JSON", async () => 
 
 test("data that fails the output schema exits 1 as OUTPUT_INVALID", async () => {
   const broken = defineCommand({
-    description: "Return the wrong shape.",
+    summary: "Return the wrong shape.",
     input: z.object({}),
     output: z.object({ id: z.number() }),
     examples: [{ input: {} }],
@@ -157,7 +157,7 @@ test("data that fails the output schema exits 1 as OUTPUT_INVALID", async () => 
 
 test("a render that throws on a TTY exits 1 as INTERNAL", async () => {
   const shown = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => ({}),
@@ -240,7 +240,7 @@ test.each([
   async (_, details) => {
     const cli = cliOf({
       go: defineCommand({
-        description: "Fail with odd details.",
+        summary: "Fail with odd details.",
         input: z.object({}),
         errors: { ODD: { exit: "notFound", description: "Odd." } },
         examples: [{ input: {} }],
@@ -265,7 +265,7 @@ test.each([
 
 test("a declared code thrown from render keeps its Exit Class", async () => {
   const shown = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     errors: { GONE: { exit: "notFound", description: "Gone." } },
     examples: [{ input: {} }],

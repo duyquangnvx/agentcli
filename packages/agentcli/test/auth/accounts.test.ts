@@ -39,7 +39,7 @@ const handingBack = createCli({
     auth: { login: acmeAuth.login, logout: acmeAuth.logout, status: acmeAuth.status },
     write,
     finish: defineCommand({
-      description: "Hand back the write call as the Account this call acts as.",
+      summary: "Hand back the write call as the Account this call acts as.",
       input: z.object({}),
       output: z.object({ finish: z.string() }),
       uses: { auth: acmeAuth.auth },
@@ -556,8 +556,10 @@ test("a read's --schema and help keep --server and --account optional", async ()
   const schema = (await accountsCli.run(["read", "--schema"])).data;
   expect(schema).not.toHaveProperty("input.required");
   const help = (await accountsCli.run(["read", "--help"])).stdout;
-  expect(help).toMatch(/--server <string> .*\(optional\)/);
-  expect(help).toMatch(/--account <string> .*\(optional\)/);
+  expect(help).toMatch(/--server <string> /);
+  expect(help).not.toMatch(/--server <string> .*\(required/);
+  expect(help).toMatch(/--account <string> /);
+  expect(help).not.toMatch(/--account <string> .*\(required/);
 });
 
 test("logout's --schema lists --account under required, and help prints it required", async () => {

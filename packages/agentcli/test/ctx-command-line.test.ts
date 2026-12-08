@@ -16,7 +16,7 @@ const account = defineResource({
 });
 
 const thumbnail = defineCommand({
-  description: "Set a Video's thumbnail.",
+  summary: "Set a Video's thumbnail.",
   input: z.object({
     id: z.string().describe("The Video"),
     image: z.string().describe("The image file"),
@@ -42,7 +42,7 @@ const finishing = (finish: {
       video: {
         thumbnail: { set: thumbnail },
         upload: defineCommand({
-          description: "Upload.",
+          summary: "Upload.",
           input: z.object({}),
           errors: { UNFINISHED: { exit: "failure", description: "A step failed." } },
           examples: [{ input: {} }],
@@ -79,7 +79,7 @@ test("ctx.commandLine writes a positional that starts with a dash as its flag", 
 test("ctx.commandLine takes the input of a Resource reached through another Resource", async () => {
   const session = defineResource({ uses: { account }, create: (ctx) => ctx.account });
   const publish = defineCommand({
-    description: "Publish a Video.",
+    summary: "Publish a Video.",
     input: z.object({ id: z.string().describe("The Video") }),
     output: z.null(),
     effect: "write",
@@ -95,7 +95,7 @@ test("ctx.commandLine takes the input of a Resource reached through another Reso
 });
 
 const listing = defineCommand({
-  description: "List todos.",
+  summary: "List todos.",
   input: z.object({
     all: z.boolean().default(false).describe("Include done ones"),
     tag: z.string().optional().describe("Only this tag"),
@@ -111,7 +111,7 @@ const failing = (commands: CommandTree, line: (ctx: Pick<Context, "commandLine">
     commands: {
       ...commands,
       go: defineCommand({
-        description: "Fail.",
+        summary: "Fail.",
         input: z.object({}),
         errors: { GONE: { exit: "notFound", description: "Gone." } },
         examples: [{ input: {} }],
@@ -158,7 +158,7 @@ test("ctx.commandLine refuses at compile time an input that is not the named com
 
 test("ctx.commandLine of an input that does not survive its Command Line fails as OUTPUT_INVALID naming why", async () => {
   const moded = defineCommand({
-    description: "Set a mode.",
+    summary: "Set a mode.",
     input: z.object({ mode: z.enum(["fast", "slow"]).nullable().optional().describe("Mode") }),
     examples: [{ input: {} }],
     run: () => null,
@@ -178,7 +178,7 @@ test("ctx.commandLine of an input that does not survive its Command Line fails a
 
 test("ctx.commandLine of an input that cannot be rendered fails as OUTPUT_INVALID", async () => {
   const filtered = defineCommand({
-    description: "Filter items.",
+    summary: "Filter items.",
     input: z.object({ where: z.record(z.string(), z.unknown()).optional().describe("Filter") }),
     examples: [{ input: {} }],
     run: () => null,

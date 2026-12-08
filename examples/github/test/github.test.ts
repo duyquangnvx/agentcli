@@ -7,6 +7,7 @@ import { fakeGitHub, PERSONAL_ACCESS_TOKEN } from "./fake-github.ts";
 import { OFF_ORIGIN_PATHS } from "./off-origin.ts";
 
 const comment = defineCommand({
+  summary: "Comment on an issue, through the GitHub API client.",
   description:
     "Comment on an issue, to send a query and a JSON body through the GitHub API client.",
   effect: "write",
@@ -25,7 +26,7 @@ const comment = defineCommand({
 });
 
 const show = defineCommand({
-  description: "GET a path as given, to hand the GitHub API client a path no schema checked.",
+  summary: "GET a path as given, to hand the GitHub API client a path no schema checked.",
   input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("Any path") }),
   output: z.unknown(),
   positionals: ["path"],

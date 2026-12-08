@@ -24,7 +24,7 @@ const PAGE = 3;
 
 function itemsCli(total: number, calls: { limit: number; cursor?: string | undefined }[] = []) {
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.object({ id: z.number(), name: z.string() })),
     list: { limit: PAGE },
@@ -122,7 +122,7 @@ const flaky = (failAt: string | undefined) =>
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({}),
         output: z.array(z.object({ id: z.number() })),
         list: { limit: 2 },
@@ -166,7 +166,7 @@ test("a page that returns the cursor it was called with stops the export as OUTP
   const cwd = await scratch();
   const calls: (string | undefined)[] = [];
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 2 },
@@ -195,7 +195,7 @@ test("a page that returns the cursor it was called with stops the export as OUTP
 test("empty pages that move the cursor on keep the export going", async () => {
   const cwd = await scratch();
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 2 },
@@ -217,7 +217,7 @@ test("empty pages that move the cursor on keep the export going", async () => {
 test("a page that crashes fails INTERNAL with how far the export got and no resume line", async () => {
   const cwd = await scratch();
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 2 },
@@ -347,7 +347,7 @@ test.each([
 test("a List Command that declares savesFiles takes --output-dir without --export", async () => {
   const cwd = await scratch();
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: PAGE },
@@ -363,7 +363,7 @@ test("a List Command that declares savesFiles takes --output-dir without --expor
 
 test("createCli rejects a List Command's example that gives outputDir without export", () => {
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: PAGE },
@@ -397,7 +397,7 @@ test("help and --schema list --export, --output-dir and AGENTCLI_OUTPUT_DIR on e
 test("a List Command may not declare export or outputDir in its input", () => {
   for (const key of ["export", "outputDir"]) {
     const items = defineCommand({
-      description: "List items.",
+      summary: "List items.",
       input: z.object({ [key]: z.string().optional().describe("Mine") }),
       output: z.array(z.number()),
       list: { limit: PAGE },
@@ -416,7 +416,7 @@ const cancelling = (cancel: AbortController, abortAt: string) =>
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({}),
         output: z.array(z.number()),
         list: { limit: 2 },
@@ -471,7 +471,7 @@ test("a disk write that fails half way through a page keeps only whole pages, ea
 test("--export prints its count and file on a TTY, not the command's text", async () => {
   const cwd = await scratch();
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: PAGE },

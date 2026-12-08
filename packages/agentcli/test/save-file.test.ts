@@ -20,7 +20,7 @@ const scratch = (): Promise<string> => tempDir("agentcli-save-");
 const Rendered = z.object({ note: outputFile });
 
 const render = defineCommand({
-  description: "Render a note.",
+  summary: "Render a note.",
   input: z.object({ text: z.string().describe("The note's text") }),
   output: Rendered,
   savesFiles: true,
@@ -99,7 +99,7 @@ test("AGENTCLI_OUTPUT_DIR is also read from the env file, under the environment"
 
 test("a command that saves files and declares AGENTCLI_OUTPUT_DIR with another schema is a createCli issue", () => {
   const clash = defineCommand({
-    description: "Clash.",
+    summary: "Clash.",
     input: z.object({}),
     env: z.object({ AGENTCLI_OUTPUT_DIR: z.string().describe("Mine, required") }),
     savesFiles: true,
@@ -132,7 +132,7 @@ test("help and --schema list --output-dir and AGENTCLI_OUTPUT_DIR", async () => 
 
 test("a command that does not declare savesFiles has no --output-dir and no AGENTCLI_OUTPUT_DIR", async () => {
   const plain = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     run: () => null,
   });
@@ -147,7 +147,7 @@ test("a command that does not declare savesFiles has no --output-dir and no AGEN
 test("ctx has saveFile only when the command declares savesFiles, and a cast past that fails INTERNAL", async () => {
   const cwd = await scratch();
   const sneaky = defineCommand({
-    description: "Save without declaring it.",
+    summary: "Save without declaring it.",
     input: z.object({}),
     async run(_input, ctx) {
       // @ts-expect-error a command without savesFiles has no saveFile
@@ -169,7 +169,7 @@ test("ctx has saveFile only when the command declares savesFiles, and a cast pas
 test("a List Command that saves files has both page and saveFile on ctx", async () => {
   const cwd = await scratch();
   const pages = defineCommand({
-    description: "Save each item.",
+    summary: "Save each item.",
     input: z.object({}),
     output: z.array(outputFile),
     list: { limit: 1 },
@@ -184,7 +184,7 @@ test("a List Command that saves files has both page and saveFile on ctx", async 
 
 test("--schema publishes each outputFile as a $ref to the OutputFile definition, a described or nullable one included", async () => {
   const many = defineCommand({
-    description: "Save several.",
+    summary: "Save several.",
     input: z.object({}),
     output: z.object({
       main: outputFile.describe("The main file"),
@@ -220,7 +220,7 @@ test.each([
   [
     "output",
     defineCommand({
-      description: "Clash.",
+      summary: "Clash.",
       input: z.object({}),
       output: z.object({ file: lookalike() }),
       run: refused,
@@ -229,7 +229,7 @@ test.each([
   [
     "output beside outputFile",
     defineCommand({
-      description: "Clash.",
+      summary: "Clash.",
       input: z.object({}),
       output: z.object({ file: outputFile, other: lookalike() }),
       run: refused,
@@ -238,7 +238,7 @@ test.each([
   [
     "input",
     defineCommand({
-      description: "Clash.",
+      summary: "Clash.",
       input: z.object({ spec: z.json().meta({ id: "OutputFile" }) }),
       run: refused,
     }),
@@ -246,7 +246,7 @@ test.each([
   [
     "env",
     defineCommand({
-      description: "Clash.",
+      summary: "Clash.",
       input: z.object({}),
       env: z.object({ SPEC: z.string().meta({ id: "OutputFile" }) }),
       run: refused,
@@ -260,7 +260,7 @@ test.each([
 
 test("an input field named outputDir on a command that saves files is a createCli issue", () => {
   const clash = defineCommand({
-    description: "Clash.",
+    summary: "Clash.",
     input: z.object({ outputDir: z.string().describe("Mine") }),
     savesFiles: true,
     run: () => null,
@@ -278,7 +278,7 @@ const exportOf = (data: () => SaveData, options?: SaveFileOptions) =>
     version: "1.0.0",
     commands: {
       export: defineCommand({
-        description: "Export.",
+        summary: "Export.",
         input: z.object({}),
         output: Exported,
         savesFiles: true,
@@ -409,7 +409,7 @@ const renderAndUpload = (onPlan: () => void) =>
     version: "1.0.0",
     commands: {
       render: defineCommand({
-        description: "Render and upload.",
+        summary: "Render and upload.",
         input: z.object({}),
         output: Exported,
         effect: "write",
@@ -463,7 +463,7 @@ testWithFileModes("an Output File is 0600 and the folders made for it 0700", asy
 });
 
 const reportStatus = defineCommand({
-  description: "Show a report, saving it once it is ready.",
+  summary: "Show a report, saving it once it is ready.",
   input: z.object({ id: z.string().describe("The report's id") }),
   output: z.object({ id: z.string(), outputDir: z.string().optional() }),
   savesFiles: true,
@@ -474,7 +474,7 @@ const reportStatus = defineCommand({
 
 test("an input field named outputDir on a write job whose status command saves files is a createCli issue", () => {
   const start = defineCommand({
-    description: "Start a report.",
+    summary: "Start a report.",
     input: z.object({ outputDir: z.string().describe("Mine") }),
     effect: "write",
     job: { resume: reportStatus },
@@ -492,7 +492,7 @@ test("an input field named outputDir on a write job whose status command saves f
 
 test("a status command's run gets no outputDir, whether called itself or through the write job that resumes it", async () => {
   const start = defineCommand({
-    description: "Start a report.",
+    summary: "Start a report.",
     input: z.object({}),
     effect: "write",
     job: { resume: reportStatus },
@@ -515,7 +515,7 @@ test("a status command's run gets no outputDir, whether called itself or through
 
 test("an input field named outputDir on a List Command that saves files is one createCli issue", () => {
   const items = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({ outputDir: z.string().optional().describe("Mine") }),
     output: z.array(z.number()),
     list: { limit: 10 },

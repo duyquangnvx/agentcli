@@ -9,6 +9,7 @@ import { type Compiled, type CompiledTree, entriesOf } from "./compile.ts";
 import { envOf } from "./env.ts";
 import { CANCELLED, FRAMEWORK_ERRORS } from "./errors.ts";
 import { GLOBAL_FLAGS } from "./global-flags.ts";
+import { isHelpTopic } from "./help-topic.ts";
 import { joinedNames } from "./internal/sentence.ts";
 import {
   dereferenced,
@@ -78,12 +79,12 @@ function acceptsStrings(schema: z.ZodType): boolean {
 
 type Checkable = Pick<
   Compiled,
-  "path" | "description" | "fields" | "listedEnv" | "errors" | "positionals"
+  "path" | "summary" | "fields" | "listedEnv" | "errors" | "positionals"
 >;
 
 const uncompiledOf = (definition: Command, path: readonly string[]): Checkable => ({
   path,
-  description: definition.description,
+  summary: definition.summary,
   fields: fieldsFrom(definition.input).map((field) => ({
     ...field,
     shownRequired: field.required,
@@ -155,18 +156,42 @@ function nameIssues(commands: readonly Checkable[]): string[] {
   const paths = new Map<string, string>();
   for (const { path } of commands) {
     path.forEach((name, index) => {
+      const at = path.slice(0, index + 1).join(" ");
       if (!COMMAND_WORD.test(name)) {
-        const at = path.slice(0, index + 1).join(" ");
         paths.set(at, `${at}: Name "${name}" is not a lowercase kebab-case word.`);
+      } else if (index === 0 && isHelpTopic(name)) {
+        paths.set(at, `${at}: Name "${name}" is a Help Topic's; name the command something else.`);
       }
     });
   }
   return [...paths.values()];
 }
 
+const SUMMARY_MAX = 80;
+
+function oneLineIssue(text: string, named: string): string | undefined {
+  if (/[\r\n]/.test(text)) return `${named} spans more than one line`;
+  if (text.length > SUMMARY_MAX) return `${named} is ${text.length} characters`;
+  return undefined;
+}
+
+function summaryIssues(summary: string | undefined): string[] {
+  if (!summary?.trim()) return ["Command has no summary."];
+  const issue = oneLineIssue(summary, "Summary");
+  return issue
+    ? [`${issue}; keep it to one line of at most ${SUMMARY_MAX}, and put the rest in description.`]
+    : [];
+}
+
+export function cliDescriptionIssues(description: string | undefined): string[] {
+  const issue =
+    description === undefined ? undefined : oneLineIssue(description, "The CLI's description");
+  return issue ? [`${issue}; keep it to one line of at most ${SUMMARY_MAX}.`] : [];
+}
+
 function definitionIssues(command: Checkable, examples: readonly string[]): string[] {
   return [
-    ...(command.description?.trim() ? [] : ["Command has no description."]),
+    ...summaryIssues(command.summary),
     ...fieldIssues(command.fields),
     ...envIssues(command),
     ...errorCodeIssues(command),

@@ -97,7 +97,7 @@ export const cliOn = (
 ) => {
   const api = apiOn(options);
   const get = defineCommand({
-    description: "GET a path on Acme's API.",
+    summary: "GET a path on Acme's API.",
     input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
     positionals: ["path"],
     output: z.unknown(),
@@ -105,7 +105,7 @@ export const cliOn = (
     run: ({ path }, ctx) => ctx.api.request({ output: z.unknown(), ...call, path }),
   });
   const find = defineCommand({
-    description: "GET a path on Acme's API that may not exist.",
+    summary: "GET a path on Acme's API that may not exist.",
     input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),
     positionals: ["path"],
     output: z.object({ found: z.boolean(), body: z.unknown().optional() }),

@@ -33,7 +33,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     list: defineCommand({
-      description: "List many items.",
+      summary: "List many items.",
       input: z.object({}),
       output: z.array(z.string()),
       list: { limit: 2 },
@@ -44,7 +44,7 @@ const cli = createCli({
       },
     }),
     show: defineCommand({
-      description: "Show an item that does not exist.",
+      summary: "Show an item that does not exist.",
       input: z.object({}),
       errors: { NOT_FOUND: { exit: "notFound", description: "No such item." } },
       examples: [{ input: {} }],
@@ -53,7 +53,7 @@ const cli = createCli({
       },
     }),
     flood: defineCommand({
-      description: "Log more than a pipe holds, then return data.",
+      summary: "Log more than a pipe holds, then return data.",
       input: z.object({}),
       examples: [{ input: {} }],
       run: (_input, ctx) => {
@@ -62,26 +62,26 @@ const cli = createCli({
       },
     }),
     spill: defineCommand({
-      description: "Return more data than a pipe holds.",
+      summary: "Return more data than a pipe holds.",
       input: z.object({}),
       examples: [{ input: {} }],
       run: () => "-".repeat(FLOOD),
     }),
     linger: defineCommand({
-      description: "Return data, with a resource whose dispose never ends.",
+      summary: "Return data, with a resource whose dispose never ends.",
       input: z.object({}),
       uses: { leaky },
       examples: [{ input: {} }],
       run: () => "done",
     }),
     echo: defineCommand({
-      description: "Echo the input.",
+      summary: "Echo the input.",
       input: z.object({ text: z.string().describe("Text to echo") }),
       examples: [{ input: { text: "hi" } }],
       run: (input) => input.text,
     }),
     pending: defineCommand({
-      description: "A job that never finishes.",
+      summary: "A job that never finishes.",
       input: z.object({}),
       output: z.object({ state: z.string() }),
       job: { done: (status) => status.state === "done" },
@@ -93,14 +93,14 @@ const cli = createCli({
       },
     }),
     "config-dir": defineCommand({
-      description: "Show the config folder.",
+      summary: "Show the config folder.",
       input: z.object({}),
       env: ConfigDirEnv,
       examples: [{ input: {} }],
       run: (_input, ctx) => configDir(ctx.cli, ctx.env),
     }),
     "ready-env": defineCommand({
-      description: "Log whether AGENTCLI_READY_SOCKET is set, then wait.",
+      summary: "Log whether AGENTCLI_READY_SOCKET is set, then wait.",
       input: z.object({}),
       examples: [{ input: {} }],
       run: (_input, ctx) => {
@@ -109,7 +109,7 @@ const cli = createCli({
       },
     }),
     wait: defineCommand({
-      description: "Wait, ignoring the signal.",
+      summary: "Wait, ignoring the signal.",
       input: z.object({}),
       uses: { conn },
       examples: [{ input: {} }],

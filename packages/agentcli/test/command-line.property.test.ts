@@ -24,7 +24,7 @@ const fields = z.object({
 });
 
 const save = defineCommand({
-  description: "Save.",
+  summary: "Save.",
   input: fields,
   output: z.record(z.string(), z.unknown()),
   positionals: ["title", "tags"],

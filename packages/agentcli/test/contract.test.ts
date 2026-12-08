@@ -9,7 +9,7 @@ import { codesOf, contractCodes, contractGlobalFlags, contractRows } from "./con
 
 const README = fileURLToPath(new URL("../README.md", import.meta.url));
 
-const ping = defineCommand({ description: "Answer pong.", input: z.object({}), run: () => "pong" });
+const ping = defineCommand({ summary: "Answer pong.", input: z.object({}), run: () => "pong" });
 const cli = createCli({ name: "acme", version: "1.0.0", commands: { ping } });
 
 test("the contract's code table gives the framework exactly the codes and Exit Classes --schema publishes", async () => {

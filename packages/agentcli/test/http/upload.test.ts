@@ -171,7 +171,7 @@ test("a 303 to an idempotent POST of a FormData follows as a GET with no body an
 const uploading = (origin: string) => {
   const api = apiOn({ baseUrl: origin });
   const upload = defineCommand({
-    description: "Upload a note's attachment to Acme.",
+    summary: "Upload a note's attachment to Acme.",
     effect: "write",
     target: "path",
     input: z.object({ path: z.templateLiteral(["/", z.string()]).describe("The path") }),

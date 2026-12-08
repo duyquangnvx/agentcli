@@ -13,7 +13,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     list: defineCommand({
-      description: "List todos.",
+      summary: "List todos.",
       input: z.object({}),
       output: z.array(Todo),
       examples: [{ input: {} }],
@@ -24,7 +24,7 @@ const cli = createCli({
       render: (items) => items.map((t) => t.title).join("\n"),
     }),
     show: defineCommand({
-      description: "Show a todo.",
+      summary: "Show a todo.",
       input: z.object({}),
       output: Todo,
       examples: [{ input: {} }],
@@ -59,14 +59,14 @@ test("--fields leaves paths under an open part of the output schema unchecked an
     version: "1.0.0",
     commands: {
       union: defineCommand({
-        description: "Union.",
+        summary: "Union.",
         input: z.object({}),
         output: z.union([z.object({ a: z.number() }), z.record(z.string(), z.number())]),
         examples: [{ input: {} }],
         run: () => ({ b: 1, c: 2 }),
       }),
       loose: defineCommand({
-        description: "Loose.",
+        summary: "Loose.",
         input: z.object({}),
         output: z.looseObject({ a: z.object({ x: z.number() }) }),
         examples: [{ input: {} }],
@@ -96,7 +96,7 @@ test("--fields accepts a path any branch of a union takes, merged at every depth
     version: "1.0.0",
     commands: {
       get: defineCommand({
-        description: "Union of nested objects.",
+        summary: "Union of nested objects.",
         input: z.object({}),
         output: z.union([
           z.object({ data: z.object({ id: z.number() }) }),
@@ -118,7 +118,7 @@ test("--fields checks the items of a tuple as it does an array's", async () => {
     version: "1.0.0",
     commands: {
       pair: defineCommand({
-        description: "A tuple.",
+        summary: "A tuple.",
         input: z.object({}),
         output: z.tuple([z.object({ id: z.number() })]),
         examples: [{ input: {} }],

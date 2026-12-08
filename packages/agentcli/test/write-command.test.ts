@@ -13,7 +13,7 @@ const Note = z.object({ id: z.number(), title: z.string() });
 function notes() {
   const saved: z.infer<typeof Note>[] = [];
   const add = defineCommand({
-    description: "Add a note.",
+    summary: "Add a note.",
     input: z.object({
       title: z.string().describe("What the note says"),
       pinned: z.boolean().default(false).describe("Keep it on top"),
@@ -98,7 +98,7 @@ test("a dry run whose call no shell argument can carry fails as INVALID_INPUT be
     version: "1.0.0",
     commands: {
       add: defineCommand({
-        description: "Add a note.",
+        summary: "Add a note.",
         input: z.object({ title: z.string().describe("What the note says") }),
         output: z.null(),
         effect: "write",
@@ -129,7 +129,7 @@ const reader = createCli({
   version: "1.0.0",
   commands: {
     show: defineCommand({
-      description: "Show a note.",
+      summary: "Show a note.",
       input: z.object({ id: z.number().describe("Note id") }),
       positionals: ["id"],
       examples: [{ input: { id: 1 } }],
@@ -137,7 +137,7 @@ const reader = createCli({
     }),
     notes: {
       show: defineCommand({
-        description: "Show a note.",
+        summary: "Show a note.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => null,
@@ -177,7 +177,7 @@ const finishing = createCli({
   version: "1.0.0",
   commands: {
     done: defineCommand({
-      description: "Finish a note.",
+      summary: "Finish a note.",
       input: z.object({ id: z.number().describe("Note id") }),
       output: z.null(),
       positionals: ["id"],
@@ -215,9 +215,9 @@ test("help offers --dry-run only on a write command, and --schema names the effe
   expect((await reader.run(["show", "--schema"])).data).toMatchObject({ effect: "read" });
 });
 
-test("root help states what a dry run writes", async () => {
+test("help output states what a dry run writes", async () => {
   const { cli } = notes();
-  expect((await cli.run([])).stdout).toMatch(
+  expect((await cli.run(["help", "output"])).stdout).toMatch(
     /A --dry-run prints what would change and writes \{"dryRun":\{"command"\}\}, the call that makes the change, as the last line of stderr\./,
   );
 });
@@ -227,7 +227,7 @@ const invalid = (...lines: string[]) =>
 
 test("createCli reports a write command without output, or with run instead of plan and apply", () => {
   let ran = false;
-  const base = { description: "x", input: z.object({}), examples: [{ input: {} }] } as const;
+  const base = { summary: "x", input: z.object({}), examples: [{ input: {} }] } as const;
   // A JavaScript author, whom the types would stop, as the @ts-expect-error lines show.
   const commands = {
     // @ts-expect-error a write command declares output
@@ -261,13 +261,13 @@ test("the effect decides whether a command has run or plan and apply, and plan's
   const output = z.number();
 
   // @ts-expect-error a write command does not define run
-  defineCommand({ description: "x", input, output, examples, effect: "write", run: () => 1 });
+  defineCommand({ summary: "x", input, output, examples, effect: "write", run: () => 1 });
   // @ts-expect-error a write command needs apply as well as plan
-  defineCommand({ description: "x", input, output, examples, effect: "write", plan: () => 1 });
+  defineCommand({ summary: "x", input, output, examples, effect: "write", plan: () => 1 });
   // @ts-expect-error a read command has no plan
-  defineCommand({ description: "x", input, examples, run: () => 1, plan: () => 1 });
+  defineCommand({ summary: "x", input, examples, run: () => 1, plan: () => 1 });
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output,
     examples,
@@ -277,7 +277,7 @@ test("the effect decides whether a command has run or plan and apply, and plan's
     apply: (changes: { m: string }) => changes.m.length,
   });
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output,
     examples,
@@ -287,7 +287,7 @@ test("the effect decides whether a command has run or plan and apply, and plan's
     apply: () => "one",
   });
   const write = defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output,
     examples,
@@ -313,7 +313,7 @@ const posting = (input: z.ZodObject) =>
     version: "1.0.0",
     commands: {
       post: defineCommand({
-        description: "Post.",
+        summary: "Post.",
         input,
         output: z.null(),
         effect: "write",
@@ -348,7 +348,7 @@ test("a NUL inside an object field is JSON-escaped in its word, so the dry run h
 
 test("apply may not declare a narrower parameter than plan returns", () => {
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.number(),
     examples: [{ input: {} }],

@@ -21,14 +21,14 @@ test("create reads the Requirement the command states, through a Resource in bet
     version: "1.0.0",
     commands: {
       strict: defineCommand({
-        description: "Strict.",
+        summary: "Strict.",
         input: z.object({}),
         uses: { client },
         requires: [used.requiring({ level: ["high", "low"] })],
         run: () => ({}),
       }),
       loose: defineCommand({
-        description: "Loose.",
+        summary: "Loose.",
         input: z.object({}),
         uses: { gate: used },
         run: () => ({}),
@@ -48,7 +48,7 @@ test("createCli refuses a Requirement on a Resource the command does not use, a 
   const other = gate([]);
   const command = (requires: Parameters<typeof defineCommand>[0]["requires"]) =>
     defineCommand({
-      description: "Go.",
+      summary: "Go.",
       input: z.object({}),
       uses: { gate: used },
       requires,
@@ -76,7 +76,7 @@ test("createCli refuses two Resources' Requirements naming the same field, and a
   expect(
     cliWith(
       defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         uses: { first, second },
         requires: [first.requiring({ level: ["a"] }), second.requiring({ level: ["b"] })],
@@ -87,7 +87,7 @@ test("createCli refuses two Resources' Requirements naming the same field, and a
   expect(
     cliWith(
       defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         uses: { loose },
         run: () => ({}),
@@ -109,13 +109,13 @@ test("help shows each required field under the description, and --schema the fie
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Go somewhere.",
+        summary: "Go somewhere.",
         input: z.object({}),
         uses: { gate: used, mode },
         requires: [used.requiring({ level: ["high", "low"] }), mode.requiring({ mode: "write" })],
         run: () => ({}),
       }),
-      stay: defineCommand({ description: "Stay.", input: z.object({}), run: () => ({}) }),
+      stay: defineCommand({ summary: "Stay.", input: z.object({}), run: () => ({}) }),
     },
   });
   const help = (await cli.run(["go", "--help"])).stdout;
@@ -131,7 +131,7 @@ test("a write job states a Requirement on a Resource only its status command use
   const seen: unknown[] = [];
   const used = gate(seen);
   const check = defineCommand({
-    description: "Check a job.",
+    summary: "Check a job.",
     input: z.object({ id: z.string().describe("Job id") }),
     output: z.object({ done: z.boolean() }),
     uses: { gate: used },
@@ -139,7 +139,7 @@ test("a write job states a Requirement on a Resource only its status command use
     run: () => ({ done: true }),
   });
   const start = defineCommand({
-    description: "Start a job.",
+    summary: "Start a job.",
     input: z.object({}),
     effect: "write",
     requires: [used.requiring({ level: ["high"] })],

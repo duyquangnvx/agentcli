@@ -119,6 +119,7 @@ const SetUp = Installed.extend({
 
 function setupCommand({ links }: SetupOptions): Command {
   return defineCommand({
+    summary: "Install the latest version of this CLI and sync its Skills.",
     description:
       "Install the latest version of this CLI globally, from its registry, and sync the Skills it declares.",
     effect: "write",
@@ -205,7 +206,7 @@ const runningOrRegistrySkills =
   });
 
 const updateCheckCommand = defineCommand({
-  description: "Find the registry's latest version for --version, as an Update Check.",
+  summary: "Find the registry's latest version for --version, as an Update Check.",
   input: z.object({}),
   output: UpdateCheckFound,
   uses: { npm },
@@ -236,7 +237,7 @@ const updateCache = defineResource({
 
 function updateCommand({ links }: SetupOptions): Command & UpdateCheckMarked<Command> {
   const update = defineCommand({
-    description: "Upgrade this global install to its latest version.",
+    summary: "Upgrade this global install to its latest version.",
     effect: "write",
     input: z.object({}),
     output: Updated,

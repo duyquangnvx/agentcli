@@ -15,7 +15,7 @@ const cliRequiring = (scope: string[]) =>
     commands: {
       auth: { login },
       whoami: defineCommand({
-        description: "Show the account, needing a scope.",
+        summary: "Show the account, needing a scope.",
         input: z.object({}),
         output: User,
         uses: { github },

@@ -14,7 +14,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     whoami: defineCommand({
-      description: "Name the signed-in user.",
+      summary: "Name the signed-in user.",
       input: z.object({}),
       output: z.string(),
       uses: { session },

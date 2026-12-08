@@ -9,7 +9,7 @@ const echo = <I extends z.ZodObject>(
   example: z.input<I> = {} as z.input<I>,
 ) =>
   defineCommand({
-    description: "Return the input it was called with.",
+    summary: "Return the input it was called with.",
     input,
     positionals,
     examples: [{ input: example }],
@@ -310,7 +310,7 @@ test("a switch followed by true or false fails, naming the switch's forms, and r
     version: "1.0.0",
     commands: {
       list: defineCommand({
-        description: "Count calls.",
+        summary: "Count calls.",
         input: z.object({ all: z.boolean().default(false).describe("All") }),
         examples: [{ input: {} }],
         run: () => ++runs,
@@ -387,7 +387,7 @@ test("a scalar positional keeps its commas", async () => {
 
 test("an array positional of comma-separated keys dry-runs as one word per key", async () => {
   const bulkUpdate = defineCommand({
-    description: "Update several issues.",
+    summary: "Update several issues.",
     input: z.object({
       keys: z.array(z.string()).describe("Issue keys"),
       status: z.string().describe("New status"),
@@ -473,7 +473,7 @@ const roundTripping = (
 ) =>
   examplesOf({
     go: defineCommand({
-      description: "Go.",
+      summary: "Go.",
       input,
       positionals,
       examples: [{ input: example }],

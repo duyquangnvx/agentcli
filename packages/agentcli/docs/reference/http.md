@@ -47,7 +47,7 @@ import { acme } from "./acme.ts";
 const Project = z.object({ id: z.number(), name: z.string() });
 
 export const projectShow = defineCommand({
-  description: "Show a project.",
+  summary: "Show a project.",
   input: z.object({ id: z.number().describe("The project's id") }),
   output: Project,
   uses: { acme },
@@ -185,7 +185,7 @@ A Passthrough Command sends a request the caller writes and returns the body, fo
 
 ```ts
 export const apiGet = defineCommand({
-  description: "Send a GET to a path on Acme's API and return the response body.",
+  summary: "Send a GET to a path on Acme's API and return the response body.",
   input: z.object({ path: acmePath }),
   positionals: ["path"],
   output: z.unknown(),

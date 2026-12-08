@@ -7,7 +7,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     notes: defineCommand({
-      description: "List notes carrying a tag.",
+      summary: "List notes carrying a tag.",
       input: z.object({ tag: z.string().describe("The tag") }),
       output: z.array(z.string()),
       list: { limit: 50 },
@@ -16,7 +16,7 @@ const cli = createCli({
         limit < 2 ? ctx.page([tag], "it's next") : [tag, `${tag} too`],
     }),
     forget: defineCommand({
-      description: "Forget a note.",
+      summary: "Forget a note.",
       input: z.object({ name: z.string().describe("The note") }),
       output: z.string(),
       positionals: ["name"],

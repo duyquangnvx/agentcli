@@ -23,7 +23,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     save: defineCommand({
-      description: "Save text.",
+      summary: "Save text.",
       input: z.object({ text: z.string().describe("What to save") }),
       output: Saved,
       savesFiles: true,

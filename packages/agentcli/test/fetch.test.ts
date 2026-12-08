@@ -12,7 +12,7 @@ import { type Handler, listening, withServer } from "./local-server.ts";
 const URL_BASE = "https://api.example.com";
 
 const get = defineCommand({
-  description: "Fetch a resource.",
+  summary: "Fetch a resource.",
   input: z.object({ path: z.string().describe("Path to fetch") }),
   positionals: ["path"],
   examples: [{ input: { path: "/me" } }],
@@ -25,7 +25,7 @@ const get = defineCommand({
 const DEADLINE_MS = 50;
 
 const send = defineCommand({
-  description: "Send a request with any method.",
+  summary: "Send a request with any method.",
   input: z.object({
     method: z.string().describe("HTTP method"),
     path: z.string().describe("Path to send to"),
@@ -200,7 +200,7 @@ const sendTo = createCli({
   version: "1.0.0",
   commands: {
     send: defineCommand({
-      description: "Send a request to a URL and read its body.",
+      summary: "Send a request to a URL and read its body.",
       input: z.object({
         method: z.string().describe("HTTP method"),
         url: z.string().describe("Where to send it"),
@@ -283,7 +283,7 @@ test("each request is sent exactly once", async () => {
 test("the thrown error keeps the underlying error as its cause", async () => {
   const seen: unknown[] = [];
   const catching = defineCommand({
-    description: "Report the cause.",
+    summary: "Report the cause.",
     input: z.object({}),
     examples: [{ input: {} }],
     async run(_input, ctx) {
@@ -306,7 +306,7 @@ const publishing = (planMethod: string, planInit: FetchInit = {}) =>
     version: "1.0.0",
     commands: {
       publish: defineCommand({
-        description: "Publish a post.",
+        summary: "Publish a post.",
         input: z.object({}),
         output: z.null(),
         effect: "write",
@@ -361,7 +361,7 @@ test("plan sends a method read as GET once and POST after as the GET it checked"
     version: "1.0.0",
     commands: {
       publish: defineCommand({
-        description: "Publish a post.",
+        summary: "Publish a post.",
         input: z.object({}),
         output: z.null(),
         effect: "write",
@@ -395,7 +395,7 @@ test("a ctx.fetch kept from plan POSTs when apply calls it, as apply's phase all
     version: "1.0.0",
     commands: {
       publish: defineCommand({
-        description: "Publish a post.",
+        summary: "Publish a post.",
         input: z.object({}),
         output: z.null(),
         effect: "write",
@@ -487,7 +487,7 @@ const shiftingCli = (init: () => FetchInit) =>
     version: "1.0.0",
     commands: {
       send: defineCommand({
-        description: "Send a request whose init changes as it is read.",
+        summary: "Send a request whose init changes as it is read.",
         input: z.object({ url: z.string().describe("Where to send it") }),
         positionals: ["url"],
         examples: [{ input: { url: "http://localhost/" } }],
@@ -694,7 +694,7 @@ const AGENTCLI_VERSION = z
   .parse(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))).version;
 
 const withHeaders = defineCommand({
-  description: "Send a GET with the given headers and return the User-Agent the server saw.",
+  summary: "Send a GET with the given headers and return the User-Agent the server saw.",
   input: z.object({
     url: z.string().describe("Where to send it"),
     userAgent: z.string().optional().describe("A User-Agent to set"),
@@ -744,7 +744,7 @@ test("a CLI version that is not an RFC 9110 token leaves the CLI out of the User
 });
 
 const withToken = defineCommand({
-  description: "Send a GET with a bearer token.",
+  summary: "Send a GET with a bearer token.",
   input: z.object({ url: z.string().describe("Where to send it") }),
   positionals: ["url"],
   examples: [{ input: { url: "http://localhost/" } }],

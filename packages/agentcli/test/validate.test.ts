@@ -11,7 +11,7 @@ const invalid = (...lines: string[]) =>
 
 test("createCli lists every issue across nested commands at once", () => {
   const create = defineCommand({
-    description: " ",
+    summary: " ",
     input: z.object({
       tags: z.array(z.string()).describe("Tags"),
       json: z.string().optional(),
@@ -22,7 +22,7 @@ test("createCli lists every issue across nested commands at once", () => {
   });
   expect(creatingCliWith({ issue: { create } })).toThrow(
     invalid(
-      "issue create: Command has no description.",
+      "issue create: Command has no summary.",
       'issue create: Input field "json" has no .describe().',
       'issue create: Input field "json" collides with the global --json flag.',
       'issue create: Array positional "tags" must be last.',
@@ -32,9 +32,33 @@ test("createCli lists every issue across nested commands at once", () => {
   );
 });
 
+test("a Summary over 80 characters or on more than one line fails createCli", () => {
+  const command = (summary: string) =>
+    defineCommand({ summary, input: z.object({}), run: () => null });
+  expect(creatingCliWith({ fits: command("x".repeat(80)) })).not.toThrow();
+  expect(
+    creatingCliWith({
+      long: command("x".repeat(81)),
+      split: command("Sync todos.\nThen report."),
+    }),
+  ).toThrow(
+    invalid(
+      "long: Summary is 81 characters; keep it to one line of at most 80, and put the rest in description.",
+      "split: Summary spans more than one line; keep it to one line of at most 80, and put the rest in description.",
+    ),
+  );
+});
+
+test("a CLI description over 80 characters or on more than one line fails createCli", () => {
+  const ping = defineCommand({ summary: "Ping.", input: z.object({}), run: () => null });
+  expect(() =>
+    createCli({ name: "x", version: "1.0.0", description: "y".repeat(81), commands: { ping } }),
+  ).toThrow(invalid("The CLI's description is 81 characters; keep it to one line of at most 80."));
+});
+
 test("an optional positional before a required one, and a repeated positional, fail createCli", () => {
   const tag = defineCommand({
-    description: "Tag.",
+    summary: "Tag.",
     input: z.object({
       label: z.string().optional().describe("Label"),
       id: z.string().describe("Id"),
@@ -53,7 +77,7 @@ test("an optional positional before a required one, and a repeated positional, f
 
 test("a field whose flag is another boolean's negation fails createCli", () => {
   const sync = defineCommand({
-    description: "Sync.",
+    summary: "Sync.",
     input: z.object({
       cache: z.boolean().default(true).describe("Use the cache"),
       noCache: z.string().optional().describe("Something else"),
@@ -68,7 +92,7 @@ test("a field whose flag is another boolean's negation fails createCli", () => {
 
 test("input fields named like credentials fail createCli; cursors and token limits do not", () => {
   const login = defineCommand({
-    description: "Log in.",
+    summary: "Log in.",
     input: z.object({
       password: z.string().describe("Password"),
       clientSecret: z.string().describe("Secret"),
@@ -98,7 +122,7 @@ test("input fields named like credentials fail createCli; cursors and token limi
 
 test("an example whose Command Line does not parse back to valid input fails createCli", () => {
   const at = defineCommand({
-    description: "Schedule.",
+    summary: "Schedule.",
     input: z.object({ when: z.date().describe("When to run") }),
     examples: [{ input: { when: new Date(0) } }],
     run: () => null,
@@ -112,7 +136,7 @@ test("an example whose Command Line does not parse back to valid input fails cre
 
 test("an error code that is not UPPER_SNAKE, or has no description, fails createCli", () => {
   const sloppy = defineCommand({
-    description: "Fail.",
+    summary: "Fail.",
     input: z.object({}),
     errors: {
       notFound: { exit: "notFound", description: "Missing." },
@@ -131,7 +155,7 @@ test("an error code that is not UPPER_SNAKE, or has no description, fails create
 
 test("a command that declares a framework code fails createCli", () => {
   const clash = defineCommand({
-    description: "Fail.",
+    summary: "Fail.",
     input: z.object({}),
     errors: {
       INTERNAL: { exit: "failure", description: "Crashed." },
@@ -149,9 +173,9 @@ test("a command that declares a framework code fails createCli", () => {
 });
 
 test("a command without examples passes createCli", () => {
-  const ping = defineCommand({ description: "Ping.", input: z.object({}), run: () => null });
+  const ping = defineCommand({ summary: "Ping.", input: z.object({}), run: () => null });
   const none = defineCommand({
-    description: "None.",
+    summary: "None.",
     input: z.object({}),
     examples: [],
     run: () => null,
@@ -162,12 +186,12 @@ test("a command without examples passes createCli", () => {
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("examples are optional, and each one given is typed against the input", () => {
   const input = z.object({ id: z.number().describe("Id") });
-  defineCommand({ description: "x", input, run: () => 1 });
-  defineCommand({ description: "x", input, examples: [], run: () => 1 });
+  defineCommand({ summary: "x", input, run: () => 1 });
+  defineCommand({ summary: "x", input, examples: [], run: () => 1 });
   // @ts-expect-error an example's input must fit the input schema
-  defineCommand({ description: "x", input, examples: [{ input: { id: "1" } }], run: () => 1 });
+  defineCommand({ summary: "x", input, examples: [{ input: { id: "1" } }], run: () => 1 });
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     // @ts-expect-error a positional must be an input field
     positionals: ["nope"],
@@ -178,7 +202,7 @@ test("examples are optional, and each one given is typed against the input", () 
 
 test("a command or group name that is not a lowercase kebab-case word fails createCli", () => {
   const command = defineCommand({
-    description: "Go.",
+    summary: "Go.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => null,
@@ -194,7 +218,7 @@ test("a command or group name that is not a lowercase kebab-case word fails crea
 
 test("an input field that is not camelCase fails createCli, so no two fields share a flag", () => {
   const go = defineCommand({
-    description: "Go.",
+    summary: "Go.",
     input: z.object({
       fooBar: z.string().optional().describe("One"),
       "foo-bar": z.string().optional().describe("Two"),
@@ -218,7 +242,7 @@ test.each([
   "an example holding %s in an unknown field fails createCli, since it comes back changed",
   (_, meta) => {
     const go = defineCommand({
-      description: "Go.",
+      summary: "Go.",
       input: z.object({ meta: z.unknown().optional().describe("Anything") }),
       examples: [{ input: { meta } }],
       run: () => null,
@@ -231,7 +255,7 @@ test.each([true, false])(
   "an example holding %s in an unknown field survives its Command Line",
   (meta) => {
     const go = defineCommand({
-      description: "Go.",
+      summary: "Go.",
       input: z.object({ meta: z.unknown().optional().describe("Anything") }),
       examples: [{ input: { meta } }],
       run: () => null,
@@ -254,7 +278,7 @@ test("a command tree accepts only commands whose input is a Zod object", () => {
 
 const withEnv = (env: z.ZodObject) =>
   defineCommand({
-    description: "Read env.",
+    summary: "Read env.",
     input: z.object({}),
     env,
     examples: [{ input: {} }],
@@ -352,7 +376,7 @@ test.each([
   ["catchall", z.object({ id: z.string().describe("Id") }).catchall(z.string())],
 ])("an input that accepts unknown keys, by %s, fails createCli", (_, input) => {
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input,
     examples: [{ input: { id: "a" } }],
     run: () => null,
@@ -366,7 +390,7 @@ test.each([
 
 test("a strict input object passes createCli", () => {
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.strictObject({ id: z.string().describe("Id") }),
     examples: [{ input: { id: "a" } }],
     run: () => null,
@@ -376,7 +400,7 @@ test("a strict input object passes createCli", () => {
 
 test("a command that fails to compile still has its definition's other issues listed", () => {
   const show = defineCommand({
-    description: "",
+    summary: "",
     input: z.looseObject({ id: z.string() }),
     env: z.object({ apiHost: z.string().describe("Host") }),
     errors: { notFound: { exit: "notFound", description: "Missing." } },
@@ -387,7 +411,7 @@ test("a command that fails to compile still has its definition's other issues li
     invalid(
       "Show: Input accepts keys it does not declare, which have no flag; use z.object() or z.strictObject().",
       'Show: Name "Show" is not a lowercase kebab-case word.',
-      "Show: Command has no description.",
+      "Show: Command has no summary.",
       'Show: Input field "id" has no .describe().',
       'Show: Env variable "apiHost" is not UPPER_SNAKE_CASE.',
       'Show: Error code "notFound" is not UPPER_SNAKE_CASE.',
@@ -398,7 +422,7 @@ test("a command that fails to compile still has its definition's other issues li
 
 test("an env variable redeclared after a command that fails to compile is blamed on the later command", () => {
   const command = (input: z.ZodObject, env: z.ZodObject) =>
-    defineCommand({ description: "Go.", input, env, run: () => null });
+    defineCommand({ summary: "Go.", input, env, run: () => null });
   const commands = {
     first: command(z.looseObject({}), z.object({ HOST: z.string().describe("Host") })),
     second: command(z.object({}), z.object({ HOST: z.url().describe("Host") })),

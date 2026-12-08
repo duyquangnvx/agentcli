@@ -8,7 +8,7 @@ import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const add = defineCommand({
-  description: "Add a todo.",
+  summary: "Add a todo.",
   input: z.object({
     title: z.string().describe("What to do"),
     priority: z.enum(["low", "medium", "high"]).default("medium").describe("Urgency"),

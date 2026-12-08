@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const configure = defineCommand({
-  description: "Return the settings it was called with.",
+  summary: "Return the settings it was called with.",
   input: z.object({
     set: z.record(z.string(), z.string()).optional().describe("Settings to change"),
     limits: z.record(z.string(), z.int()).optional().describe("Limits"),
@@ -153,15 +153,16 @@ test.each([
 
 test("help names a record flag by its pairs, and says each value is taken whole", async () => {
   const r = await cli.run(["configure", "--help"]);
-  expect(r.stdout).toMatch(
-    /--set <key=value>\.\.\. +Settings to change \(optional\); takes several pairs: repeat it \(--set a=1 --set b=2\) or pass a JSON object; each value is taken whole, commas included\n/,
+  expect(r.stdout).toMatch(/--set <key=value>\.\.\. +Settings to change\n/);
+  expect(r.stdout).toContain(
+    "  --set, --limits, --ratios, --flags and --level take several pairs: repeat it (--set a=1 --set b=2) or pass a JSON object; each value is taken whole, commas included.\n",
   );
-  expect(r.stdout).toMatch(/--nested <object> +Nested \(optional\)\n/);
+  expect(r.stdout).toMatch(/--nested <object> +Nested\n/);
 });
 
 test("createCli refuses a record field as a positional, since one word holds only one pair", () => {
   const labels = defineCommand({
-    description: "Label.",
+    summary: "Label.",
     input: z.object({ labels: z.record(z.string(), z.string()).describe("Labels") }),
     positionals: ["labels"],
     examples: [{ input: { labels: { a: "1" } } }],

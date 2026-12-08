@@ -39,13 +39,13 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     post: defineCommand({
-      description: "Post.",
+      summary: "Post.",
       input: withRules(z.object(postFields)),
       uses: { tenant },
       run: (input, ctx) => ({ input, tenant: ctx.tenant.name }),
     }),
     replace: defineCommand({
-      description: "Replace a post.",
+      summary: "Replace a post.",
       input: withRules(z.object({ ...postFields, id: z.string().describe("Post id") })),
       output: z.object({ replaced: z.string() }),
       effect: "destructive",
@@ -54,14 +54,14 @@ const cli = createCli({
       apply: ({ id }) => ({ replaced: id }),
     }),
     poll: defineCommand({
-      description: "Poll a post.",
+      summary: "Poll a post.",
       input: withRules(z.object(postFields)),
       output: z.object({ done: z.boolean() }),
       job: { done: (status) => status.done },
       run: () => ({ done: true }),
     }),
     posts: defineCommand({
-      description: "List posts.",
+      summary: "List posts.",
       input: withRules(z.object(postFields)),
       output: z.array(z.object({ id: z.number() })),
       list: { limit: 5 },
@@ -143,7 +143,7 @@ const span = defineResource({
 });
 
 const windowStatus = defineCommand({
-  description: "Check a window's tally.",
+  summary: "Check a window's tally.",
   input: z.object({}),
   output: z.object({ done: z.boolean() }),
   job: { done: (status) => status.done },
@@ -156,13 +156,13 @@ const windowed = createCli({
   version: "1.0.0",
   commands: {
     report: defineCommand({
-      description: "Report on a window.",
+      summary: "Report on a window.",
       input: z.object({}),
       uses: { timeWindow },
       run: (_input, ctx) => ctx.timeWindow,
     }),
     tally: defineCommand({
-      description: "Tally a window.",
+      summary: "Tally a window.",
       input: z.object({}),
       output: z.object({ done: z.boolean() }),
       job: { done: (status) => status.done },
@@ -170,7 +170,7 @@ const windowed = createCli({
       run: () => ({ done: true }),
     }),
     events: defineCommand({
-      description: "List a window's events.",
+      summary: "List a window's events.",
       input: z.object({}),
       output: z.array(z.object({ id: z.number() })),
       list: { limit: 5 },
@@ -178,13 +178,13 @@ const windowed = createCli({
       run: () => [{ id: 1 }],
     }),
     share: defineCommand({
-      description: "Share a post over a window.",
+      summary: "Share a post over a window.",
       input: withRules(z.object(postFields)),
       uses: { timeWindow },
       run: (input, ctx) => ({ input, timeWindow: ctx.timeWindow }),
     }),
     start: defineCommand({
-      description: "Start a tally whose status command reads a window.",
+      summary: "Start a tally whose status command reads a window.",
       input: z.object({}),
       effect: "write",
       job: { resume: windowStatus },
@@ -193,7 +193,7 @@ const windowed = createCli({
     }),
     status: windowStatus,
     spanned: defineCommand({
-      description: "Report on a window through another Resource.",
+      summary: "Report on a window through another Resource.",
       input: z.object({}),
       uses: { span },
       run: (_input, ctx) => ctx.span,

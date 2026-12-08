@@ -312,7 +312,7 @@ function lateAfterAbort(
 }
 
 export const run = defineCommand({
-  description: "Run Claude Code headless on the eval tasks and write a report.",
+  summary: "Run Claude Code headless on the eval tasks and write a report.",
   input: z.object({
     suite: z
       .string()

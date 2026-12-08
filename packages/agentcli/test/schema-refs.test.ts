@@ -21,7 +21,7 @@ function validatorInDocumentAt(document: unknown, pointer: string) {
 }
 
 const raw = defineCommand({
-  description: "Print any JSON.",
+  summary: "Print any JSON.",
   input: z.object({}),
   output: z.json(),
   examples: [{ input: {} }],
@@ -40,7 +40,7 @@ const node: z.ZodType<Node> = z.object({
 });
 
 const plant = defineCommand({
-  description: "Plant a tree.",
+  summary: "Plant a tree.",
   input: z.object({ tree: node.describe("The tree to plant") }),
   examples: [{ input: { tree: { name: "root", children: [] } } }],
   run: ({ tree }) => tree,
@@ -49,7 +49,7 @@ const plant = defineCommand({
 const port = z.coerce.number().int().min(1).meta({ id: "Port", description: "A TCP port" });
 
 const sync = defineCommand({
-  description: "Sync with a server.",
+  summary: "Sync with a server.",
   input: z.object({}),
   env: z.object({ PORT: port }),
   examples: [{ input: {} }],
@@ -114,7 +114,7 @@ test.each([
   ["anything", z.unknown().meta({ id: "Anything", description: "Any value" })],
 ])("createCli accepts an env variable whose $ref admits %s", async (_, variable) => {
   const connect = defineCommand({
-    description: "Connect to a host.",
+    summary: "Connect to a host.",
     input: z.object({}),
     env: z.object({ HOST: variable }),
     examples: [{ input: {} }],
@@ -127,7 +127,7 @@ test.each([
 
 test("createCli refuses an env variable whose $ref rejects every string", () => {
   const wait = defineCommand({
-    description: "Wait a while.",
+    summary: "Wait a while.",
     input: z.object({}),
     env: z.object({ DELAY: z.number().meta({ id: "Delay", description: "Seconds to wait" }) }),
     examples: [{ input: {} }],
@@ -140,20 +140,20 @@ test("createCli refuses an env variable whose $ref rejects every string", () => 
 
 test("<command> --help shows the description of an input field written through a $ref", async () => {
   const ping = defineCommand({
-    description: "Ping a host.",
+    summary: "Ping a host.",
     input: z.object({ host, mirror: host.describe("A mirror to ping as well") }),
     examples: [{ input: { host: "example.com", mirror: "example.org" } }],
     run: (input) => input,
   });
   const app = createCli({ name: "x", version: "1.2.3", commands: { ping } });
-  const r = await app.run(["ping", "--help"], { isTTY: true });
+  const r = await app.run(["ping", "--help"], { isTTY: true, env: { NO_COLOR: "1" } });
   expect(r.stdout).toMatch(/--host <string>\s+A host name/);
   expect(r.stdout).toMatch(/--mirror <string>\s+A mirror to ping as well/);
 });
 
 test("a number flag written through a $ref parses its value as a number", async () => {
   const repeat = defineCommand({
-    description: "Repeat n times.",
+    summary: "Repeat n times.",
     input: z.object({ n: z.number().meta({ id: "Count", description: "How many times" }) }),
     examples: [{ input: { n: 2 } }],
     run: ({ n }) => n,
@@ -167,7 +167,7 @@ const server = z.object({ name: z.string(), port: z.number() }).meta({ id: "Serv
 
 test("--fields rejects a path that an output written through a $ref rules out", async () => {
   const show = defineCommand({
-    description: "Show the server.",
+    summary: "Show the server.",
     input: z.object({}),
     output: server,
     examples: [{ input: {} }],
@@ -195,7 +195,7 @@ test.each([
   "--fields selects within a recursive %s output and rejects a path it rules out",
   async (_, tree) => {
     const grow = defineCommand({
-      description: "Grow a tree.",
+      summary: "Grow a tree.",
       input: z.object({}),
       output: tree,
       examples: [{ input: {} }],
@@ -228,7 +228,7 @@ test.each([
   ],
 ])("createCli throws naming a $ref in an %s that does not resolve", (_, schemas, reader) => {
   const page = defineCommand({
-    description: "Load a page.",
+    summary: "Load a page.",
     ...schemas,
     examples: [{ input: {} }],
     run: () => ({ url: "https://example.com" }),

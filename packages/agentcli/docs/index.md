@@ -50,7 +50,7 @@ async function load(path: string): Promise<Note[]> {
 }
 
 const add = defineCommand({
-  description: "Add a note and return it with its new id.",
+  summary: "Add a note and return it with its new id.",
   input: z.object({ text: z.string().min(1).describe("The note's text") }),
   output: Note,
   positionals: ["text"],
@@ -69,7 +69,7 @@ const add = defineCommand({
 });
 
 const list = defineCommand({
-  description: "List every note.",
+  summary: "List every note.",
   input: z.object({}),
   output: z.array(Note),
   env: storeEnv,
