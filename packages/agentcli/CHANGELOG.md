@@ -2,6 +2,12 @@
 
 What changed in each release of `@duyquangnvx/agentcli`, newest first. Changesets writes each section on release from the Changesets merged since the last one, under `### Minor Changes` and `### Patch Changes`. A breaking change is written as the [workflows Conventions](https://github.com/duyquangnvx/workflows#conventions) say. Sections up to 0.17.0 were written by hand, under `### Added`, `### Changed`, `### Fixed` and `### Removed`.
 
+## 0.20.0
+
+### Minor Changes
+
+- [#123](https://github.com/duyquangnvx/agentcli/pull/123) [`80f0676`](https://github.com/duyquangnvx/agentcli/commit/80f0676fd28cb3ca6303856e17016c51f989c6d0) Thanks [@duyquangnvx](https://github.com/duyquangnvx)! - **Breaking:** every command declares a `summary`, one line of at most 80 characters, and `description` becomes optional; `createCli` fails a command with no `summary`, or with one that is longer or spans lines, and a CLI `description` over 80 characters. Help is shorter: root and group help list each command on one line by its Summary, the one-word ones first and then each group's under its name; a command's help gives its Summary, then its description. Root help states the output and exit codes in two lines, and `help output` and `help errors` print the full Contract and every Error Code, so `output` and `errors` can no longer name a top-level command or group. A command's help drops `(optional)`, says once under Flags how the flags that take several values take them, and folds its Resources' Error Codes into one line. On a terminal, help wraps at its width, at most 100 columns, with bold names and dim types and defaults; `NO_COLOR` turns the styling off and `FORCE_COLOR` on. Piped, help stays plain, with each row on one line. `cli.run` takes `columns`, and `--schema` gives each command's `summary`. To upgrade, rename each command's one-line `description` to `summary`, and for a longer one add a `summary` above it. See the [defineCommand reference](https://github.com/duyquangnvx/agentcli/blob/main/packages/agentcli/docs/reference/define-command.md#fields-every-command-has).
+
 ## 0.19.2
 
 ### Patch Changes
