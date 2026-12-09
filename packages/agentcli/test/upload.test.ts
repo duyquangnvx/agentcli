@@ -12,7 +12,7 @@ import { testDenyingByMode } from "./platform.ts";
 const DEADLINE_MS = 50;
 
 const upload = defineCommand({
-  description: "Upload a photo.",
+  summary: "Upload a photo.",
   input: z.object({ photo: z.string().describe("Path to the photo") }),
   output: z.number(),
   positionals: ["photo"],
@@ -137,7 +137,7 @@ test("a real fetch sends an opened file with a Content-Length, not chunked", asy
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
 
   const send = defineCommand({
-    description: "Upload a photo to a URL.",
+    summary: "Upload a photo to a URL.",
     input: z.object({
       photo: z.string().describe("Path to the photo"),
       url: z.string().describe("Where to send it"),
@@ -194,7 +194,7 @@ test("a relative path prints as the absolute, native path it resolves to in the 
 });
 
 const shown = defineCommand({
-  description: "Show an opened file nested, in a FormData, rebuilt, or in an error's details.",
+  summary: "Show an opened file nested, in a FormData, rebuilt, or in an error's details.",
   input: z.object({
     photo: z.string().describe("Path to the photo"),
     fail: z.boolean().default(false).describe("Fail with the file in the details"),

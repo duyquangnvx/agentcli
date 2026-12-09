@@ -13,7 +13,7 @@ import {
 function notes() {
   const saved = [1, 2, 3];
   const remove = defineCommand({
-    description: "Remove a note.",
+    summary: "Remove a note.",
     input: z.object({ id: z.number().int().describe("Note id") }),
     output: z.object({ removed: z.number() }),
     positionals: ["id"],
@@ -128,7 +128,7 @@ test("--confirm is compared before the environment is read", async () => {
     version: "1.0.0",
     commands: {
       drop: defineCommand({
-        description: "Drop a table.",
+        summary: "Drop a table.",
         input: z.object({ table: z.string().describe("Table name") }),
         output: z.null(),
         positionals: ["table"],
@@ -164,14 +164,14 @@ test("--confirm on a read or write command is an unknown flag", async () => {
     version: "1.0.0",
     commands: {
       show: defineCommand({
-        description: "Show a note.",
+        summary: "Show a note.",
         input: z.object({ id: z.number().describe("Note id") }),
         positionals: ["id"],
         examples: [{ input: { id: 1 } }],
         run: ({ id }) => ({ id }),
       }),
       rename: defineCommand({
-        description: "Rename a note.",
+        summary: "Rename a note.",
         input: z.object({ id: z.number().describe("Note id") }),
         output: z.null(),
         positionals: ["id"],
@@ -195,7 +195,7 @@ function bulk() {
     version: "1.0.0",
     commands: {
       remove: defineCommand({
-        description: "Remove notes.",
+        summary: "Remove notes.",
         input: z.object({ ids: z.array(z.number()).min(1).describe("Note ids") }),
         output: z.array(z.number()),
         positionals: ["ids"],
@@ -246,7 +246,10 @@ test("help names --confirm of an array Target without dots, with the forms that 
   const help = (await bulk().cli.run(["remove", "--help"])).stdout;
   expect(help).toMatch(/^Usage: x remove <ids\.\.\.> \[flags\]$/m);
   expect(help).toMatch(
-    /^ {2}--confirm <ids> +The Target repeated.*\(required without --dry-run\); takes several values: repeat it \(--confirm a --confirm b\)/m,
+    /^ {2}--confirm <ids> +The Target repeated.*\(required without --dry-run\)$/m,
+  );
+  expect(help).toMatch(
+    /^ {2}--ids and --confirm each take several values: repeat it \(--ids a --ids b\)/m,
   );
 });
 
@@ -278,7 +281,7 @@ test("ctx.commandLine naming a destructive command hands back its dry run, never
     commands: {
       remove,
       archive: defineCommand({
-        description: "Archive a note.",
+        summary: "Archive a note.",
         input: z.object({ id: z.number().int().describe("Note id") }),
         positionals: ["id"],
         errors: { TOO_BIG: { exit: "failure", description: "Too big to archive." } },
@@ -321,7 +324,7 @@ const invalid = (...lines: string[]) =>
 
 test("createCli reports a Target that a caller could not restate on every call", () => {
   const changes = {
-    description: "x",
+    summary: "x",
     output: z.null(),
     effect: "destructive",
     examples: [{ input: {} }],
@@ -348,7 +351,7 @@ test("createCli reports a Target that a caller could not restate on every call",
       target: "t",
     }),
     reads: untyped({
-      description: "x",
+      summary: "x",
       input: field(z.string()),
       target: "t",
       examples: [{ input: { t: "a" } }],
@@ -382,7 +385,7 @@ test("target is a required, non-null input field: required on destructive, optio
   });
   const examples = [{ input: { id: 1, tag: null } }] as const;
   const changes = {
-    description: "x",
+    summary: "x",
     input,
     output: z.null(),
     examples,
@@ -404,9 +407,9 @@ test("target is a required, non-null input field: required on destructive, optio
   // @ts-expect-error a write command's target is an input field too
   defineCommand({ ...changes, effect: "write", target: "gone" });
   // @ts-expect-error a read command has no target
-  defineCommand({ description: "x", input, examples, target: "id", run: () => null });
+  defineCommand({ summary: "x", input, examples, target: "id", run: () => null });
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output: z.array(z.number()),
     list: { limit: 5 },
@@ -421,7 +424,7 @@ test("target is a required, non-null input field: required on destructive, optio
 
 test("a destructive command's examples take no confirm", () => {
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({ id: z.number().describe("id") }),
     output: z.null(),
     effect: "destructive",
@@ -439,7 +442,7 @@ test("a read or write command may have an input field of its own named confirm",
     version: "1.0.0",
     commands: {
       echo: defineCommand({
-        description: "Echo.",
+        summary: "Echo.",
         input: z.object({ confirm: z.string().describe("Text") }),
         examples: [{ input: { confirm: "a" } }],
         run: ({ confirm }) => confirm,
@@ -454,7 +457,7 @@ test("createCli rejects a positional naming a field the framework adds", () => {
   const untyped = (definition: object) => defineCommand(definition as never);
   const commands = {
     remove: untyped({
-      description: "x",
+      summary: "x",
       input: z.object({ id: z.number().describe("id") }),
       output: z.null(),
       positionals: ["id", "confirm"],
@@ -465,7 +468,7 @@ test("createCli rejects a positional naming a field the framework adds", () => {
       apply: () => null,
     }),
     list: untyped({
-      description: "x",
+      summary: "x",
       input: z.object({}),
       output: z.array(z.number()),
       positionals: ["limit"],
@@ -501,7 +504,7 @@ test("an effect widened to write or destructive cannot skip the target", () => {
   const effect: ChangeEffect = Math.random() < 0.5 ? "write" : "destructive";
   // @ts-expect-error a value that may be destructive needs its target
   const typed: WriteDef<typeof input, typeof output, ErrorCodes, z.ZodObject, object> = {
-    description: "x",
+    summary: "x",
     input,
     output,
     effect: "destructive",
@@ -511,7 +514,7 @@ test("an effect widened to write or destructive cannot skip the target", () => {
   };
   // @ts-expect-error an effect that may be destructive needs its target
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output,
     effect,
@@ -520,7 +523,7 @@ test("an effect widened to write or destructive cannot skip the target", () => {
     apply: () => null,
   });
   defineCommand({
-    description: "x",
+    summary: "x",
     input,
     output,
     effect,
@@ -536,7 +539,7 @@ test("an effect widened to write or destructive cannot skip the target", () => {
 function switches() {
   const set: boolean[] = [];
   const toggle = defineCommand({
-    description: "Turn publishing on or off.",
+    summary: "Turn publishing on or off.",
     input: z.object({ enabled: z.boolean().describe("Publish or not") }),
     output: z.object({ enabled: z.boolean() }),
     effect: "destructive",

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { findErrors, findTodo, load, save, storeEnv, Todo } from "../store.ts";
 
 export const remove = defineCommand({
-  description: "Remove a todo by its id.",
+  summary: "Remove a todo by its id.",
   input: z.object({
     id: z.number().int().describe("Todo id, from `todo list`"),
   }),

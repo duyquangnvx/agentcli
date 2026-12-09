@@ -10,7 +10,7 @@ const read = async (file: string): Promise<string[]> =>
   Notes.parse(JSON.parse(await readFile(file, "utf8")));
 
 const list = defineCommand({
-  description: "List every note.",
+  summary: "List every note.",
   input: z.object({}),
   output: Notes,
   env,
@@ -18,7 +18,7 @@ const list = defineCommand({
 });
 
 const add = defineCommand({
-  description: "Add a note and return every note.",
+  summary: "Add a note and return every note.",
   input: z.object({ text: z.string().min(1).describe("What the note says") }),
   output: Notes,
   env,

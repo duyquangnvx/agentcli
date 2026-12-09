@@ -4,7 +4,7 @@ import { z } from "zod";
 import { load, save, storeEnv, Todo } from "../store.ts";
 
 export const add = defineCommand({
-  description: "Create a todo and return it with its new id.",
+  summary: "Create a todo and return it with its new id.",
   input: z.object({
     title: z.string().min(1).describe("What needs doing"),
     priority: Todo.shape.priority.default("medium").describe("Urgency"),

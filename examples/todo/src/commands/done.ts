@@ -4,7 +4,7 @@ import { z } from "zod";
 import { findErrors, findTodo, load, save, storeEnv, Todo } from "../store.ts";
 
 export const done = defineCommand({
-  description: "Mark a todo as completed.",
+  summary: "Mark a todo as completed.",
   input: z.object({
     id: z.number().int().describe("Todo id, from `todo list`"),
   }),

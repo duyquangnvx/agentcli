@@ -146,6 +146,9 @@ export function statusCommand<V, F, T>({
   accounts,
 }: StatusOptions<V, F, T>): Command {
   return defineCommand({
+    summary: accounts
+      ? "List the Accounts signed in, without calling the provider."
+      : "Say whether this CLI is signed in, without calling the provider.",
     description: accounts
       ? "List every Account signed in to the server the environment picks, or say the token comes from the environment, without calling the provider."
       : "Say whether this CLI is signed in to the server the environment picks, and whether its token comes from the environment or the store, without calling the provider.",

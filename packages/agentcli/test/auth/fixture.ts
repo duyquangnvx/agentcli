@@ -197,7 +197,7 @@ const wait = async (seconds: number, ctx: { clock: Clock; signal: AbortSignal })
 };
 
 const token = defineCommand({
-  description: "Return the token the command would send.",
+  summary: "Return the token the command would send.",
   input: z.object({
     reject: z.boolean().default(false).describe("Act as if the API answered 401"),
     rejectToken: z.string().optional().describe("The token to say the API rejected"),
@@ -222,7 +222,7 @@ const send = async (ctx: { auth: Auth; fetch: CtxFetch }, method = "GET"): Promi
 };
 
 const api = defineCommand({
-  description: "Read from the fake API with the Operator's token.",
+  summary: "Read from the fake API with the Operator's token.",
   input: z.object({ waitS }),
   output: z.object({ ok: z.boolean() }),
   uses: { auth },
@@ -234,6 +234,7 @@ const api = defineCommand({
 });
 
 const twice = defineCommand({
+  summary: "Send two requests at once with one token.",
   description:
     "Send two requests at once with one token, and say what rejected() gave for each 401.",
   input: z.object({}),
@@ -253,7 +254,7 @@ const twice = defineCommand({
 });
 
 const update = defineCommand({
-  description: "Write to the fake API with the Operator's token; plan reads it first.",
+  summary: "Write to the fake API with the Operator's token; plan reads it first.",
   input: z.object({
     planWaitS: z.number().default(0).describe("Fake-clock seconds plan waits first"),
     waitS,
@@ -277,7 +278,7 @@ const update = defineCommand({
 export const plans: number[] = [];
 
 const change = defineCommand({
-  description: "Change something with the Operator's token.",
+  summary: "Change something with the Operator's token.",
   input: z.object({}),
   output: z.object({ planned: z.boolean() }),
   effect: "write",
@@ -290,7 +291,7 @@ const change = defineCommand({
 });
 
 const erase = defineCommand({
-  description: "Erase something with the Operator's token.",
+  summary: "Erase something with the Operator's token.",
   input: z.object({ id: z.string().describe("The thing to erase") }),
   output: z.object({ erased: z.boolean() }),
   effect: "destructive",

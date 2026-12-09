@@ -7,6 +7,7 @@ import { envSource } from "./env.ts";
 import { type CliError, classify, type WayBack } from "./errors.ts";
 import { createFetch } from "./fetch.ts";
 import type { SwitchName } from "./global-flags.ts";
+import { helpTopicOf } from "./help-topic.ts";
 import {
   type CliDescription,
   commandHelp,
@@ -14,8 +15,10 @@ import {
   describeGroup,
   type GroupMeta,
   groupHelp,
+  topicHelp,
   usageHint,
 } from "./help.ts";
+import type { Layout } from "./internal/layout.ts";
 import type { CallSurroundings, Relaunch } from "./internal/surroundings.ts";
 import { type LatestKnown, type UpdateCache, updateCacheOf } from "./internal/update-check.ts";
 import { invoke, type Reply, type Runtime } from "./invoke.ts";
@@ -37,6 +40,7 @@ export interface Host extends Pick<
   "log" | "readStdin" | "env" | "envFile" | "signal" | "replaced" | "clock" | "waitClock" | "cwd"
 > {
   readonly isTTY: boolean;
+  readonly columns: number | undefined;
   readonly relaunch: Relaunch | undefined;
   readonly home: string | undefined;
   readonly sendWith: (log: (message: string) => void) => typeof fetch;
@@ -75,6 +79,7 @@ interface CallHost
     Omit<Runtime, "cli" | "compiledOf" | "started" | "applied" | "deadline">,
     Pick<Host, "failedBeforeCall"> {
   readonly deadline: CallDeadline;
+  readonly layout: Layout;
 }
 
 interface CallRecord extends Reply {
@@ -155,7 +160,9 @@ async function groupReply(
     helpAlias: hasHelpAlias(catalog.commands),
     envFile: host.envFile,
   };
-  return { outcome: { kind: "help", text: groupHelp(meta, path, under(catalog, path)) } };
+  return {
+    outcome: { kind: "help", text: groupHelp(meta, path, under(catalog, path), host.layout) },
+  };
 }
 
 function commandReply(
@@ -163,12 +170,16 @@ function commandReply(
   command: Compiled,
   switches: ReadonlySet<SwitchName>,
   envFile: string | undefined,
+  how: Layout,
+  helpAlias: boolean,
 ): Reply | undefined {
   if (switches.has("schema")) {
     return { outcome: { kind: "done", data: describeCommand(cli, command) } };
   }
   if (switches.has("help")) {
-    return { outcome: { kind: "help", text: commandHelp({ ...cli, envFile }, command) } };
+    return {
+      outcome: { kind: "help", text: commandHelp({ ...cli, envFile, helpAlias }, command, how) },
+    };
   }
   return undefined;
 }
@@ -187,13 +198,26 @@ async function answer(
     dryRun: (read.ok ? read.parsed.switches : read.switchesSoFar).has("dryRun"),
   });
   try {
+    const topic = helpTopicOf(host.surroundings.argv, catalog.commands, cli.name);
+    if (topic) {
+      return {
+        outcome: { kind: "help", text: topicHelp(topic, catalog.tree.commands, host.layout) },
+      };
+    }
     if (!read.ok) throw read.failure;
     const { parsed } = read;
     const switches = words.helpAlias
       ? new Set<SwitchName>([...parsed.switches, "help"])
       : parsed.switches;
     if (!command) return await groupReply(catalog, path, switches, host);
-    const reply = commandReply(cli, command, switches, host.envFile);
+    const reply = commandReply(
+      cli,
+      command,
+      switches,
+      host.envFile,
+      host.layout,
+      hasHelpAlias(catalog.commands),
+    );
     if (reply) return reply;
     return await invoke(command, parsed, labelOf(cli, path), {
       ...host,
@@ -235,6 +259,18 @@ async function recordOf(words: Words, catalog: Catalog, host: CallHost): Promise
   }
 }
 
+const MAX_HELP_COLUMNS = 100;
+const DEFAULT_COLUMNS = 80;
+
+const isSet = (value: string | undefined): boolean => value !== undefined && value !== "";
+
+function layoutFor({ isTTY, columns, env }: Host): Layout {
+  return {
+    columns: isTTY ? Math.min(columns ?? DEFAULT_COLUMNS, MAX_HELP_COLUMNS) : undefined,
+    color: !isSet(env.NO_COLOR) && (isTTY || isSet(env.FORCE_COLOR)),
+  };
+}
+
 function callHostOf(
   host: Host,
   argv: readonly string[],
@@ -251,6 +287,7 @@ function callHostOf(
     ...host,
     fetch: host.sendWith(host.log),
     deadline: watchDeadline(host.signal, host.waitClock),
+    layout: layoutFor(host),
     surroundings,
   };
 }

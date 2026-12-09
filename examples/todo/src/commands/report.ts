@@ -4,7 +4,7 @@ import { z } from "zod";
 import { load, storeEnv } from "../store.ts";
 
 export const report = defineCommand({
-  description: "Write every todo as a Markdown checklist into an Output File and print its path.",
+  summary: "Write every todo as a Markdown checklist into an Output File and print its path.",
   input: z.object({}),
   output: z.object({ report: outputFile, todos: z.number().int() }),
   env: storeEnv,

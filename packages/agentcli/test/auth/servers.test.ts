@@ -171,7 +171,7 @@ const splitCli = createCli({
     login: split.login,
     logout: split.logout,
     token: defineCommand({
-      description: "Return the token.",
+      summary: "Return the token.",
       input: z.object({}),
       uses: { auth: split.auth },
       run: async (_input, ctx) => ({ token: await ctx.auth.token() }),

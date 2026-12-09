@@ -22,7 +22,7 @@ import { type CliInfo, type CliPackage, readPackage } from "./package.ts";
 import { fetchThroughEnvProxy } from "./proxy.ts";
 import type { Replacement } from "./resource.ts";
 import type { OnRunEnd } from "./run-end.ts";
-import { commandIssues } from "./validate.ts";
+import { cliDescriptionIssues, commandIssues } from "./validate.ts";
 
 /** A CLI's version, given as is, or read with its docs folder from the nearest `package.json` above `packageFrom`, usually `import.meta.url`. */
 export type CliConfig = {
@@ -40,6 +40,7 @@ export type CliConfig = {
 export interface RunOptions {
   /** Text for a person instead of JSON, as when stdout is a terminal. Default false. */
   readonly isTTY?: boolean;
+  readonly columns?: number;
   /** What `--input -` reads, as piped stdin. Unset, stdin is a terminal and `--input -` fails. */
   readonly stdin?: string;
   /** The process environment the call sees. Default empty. */
@@ -106,7 +107,11 @@ const stdinOf = (stdin: string | undefined): ReadStdin =>
 export function createCli(config: CliConfig): Cli {
   const known = knownPackage(config);
   const tree = compileTree(config.commands);
-  const issues = [...tree.issues, ...commandIssues(config.commands, tree)];
+  const issues = [
+    ...cliDescriptionIssues(config.description),
+    ...tree.issues,
+    ...commandIssues(config.commands, tree),
+  ];
   if (issues.length > 0 || known.kind === "invalid") {
     throw new Error(
       [
@@ -135,6 +140,7 @@ export function createCli(config: CliConfig): Cli {
       const cwd = options.cwd ?? process.cwd();
       const { stdout, stderr, ...ended } = await caller.call(argv, {
         isTTY: options.isTTY ?? false,
+        columns: options.columns,
         relaunch: undefined,
         home: homeFolder(env, cwd),
         readStdin: stdinOf(options.stdin),
@@ -181,6 +187,7 @@ export function createCli(config: CliConfig): Cli {
       try {
         const host: Host = {
           isTTY: isatty(process.stdout.fd),
+          columns: process.stdout.columns,
           relaunch: relaunchOf(process.argv[1]),
           home: env.HOME,
           readStdin: process.stdin.isTTY ? undefined : () => text(process.stdin),

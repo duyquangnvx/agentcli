@@ -41,7 +41,7 @@ test("a command that uses a resource gets it on ctx, created before run and disp
     version: "1.0.0",
     commands: {
       rows: defineCommand({
-        description: "Read rows.",
+        summary: "Read rows.",
         input: z.object({}),
         uses: { db },
         examples: [{ input: {} }],
@@ -73,7 +73,7 @@ const dbWith = (events: string[], create: () => Db = () => ({ query: (sql) => [s
 
 const rowsUsing = (db: ReturnType<typeof dbWith>, run: (db: Db) => unknown = (d) => d.query("q")) =>
   defineCommand({
-    description: "Read rows.",
+    summary: "Read rows.",
     input: z.object({}),
     uses: { db },
     examples: [{ input: {} }],
@@ -84,7 +84,7 @@ const rowsUsing = (db: ReturnType<typeof dbWith>, run: (db: Db) => unknown = (d)
 test("ctx carries only the resources a command lists, typed from create", () => {
   const db = dbWith([]);
   defineCommand({
-    description: "Typed.",
+    summary: "Typed.",
     input: z.object({}),
     uses: { db },
     examples: [{ input: {} }],
@@ -97,7 +97,7 @@ test("ctx carries only the resources a command lists, typed from create", () => 
     },
   });
   defineCommand({
-    description: "Without uses.",
+    summary: "Without uses.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: (_input, ctx) => {
@@ -122,7 +122,7 @@ test("the reserved uses keys are exactly the fields of the Contexts a command re
 test("a uses key naming a Context field is a type error and a createCli issue", () => {
   const db = dbWith([]);
   const command = defineCommand({
-    description: "Clash.",
+    summary: "Clash.",
     input: z.object({}),
     // @ts-expect-error env is the Context's own field
     uses: { env: db },
@@ -146,7 +146,7 @@ test("without the resource's variable, the call fails MISSING_ENV before create;
     commands: {
       rows: rowsUsing(db),
       ping: defineCommand({
-        description: "Ping.",
+        summary: "Ping.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => "pong",
@@ -181,7 +181,7 @@ test("a code the resource declares keeps its Exit Class, thrown from create's fa
     },
   });
   const fromCreate = defineCommand({
-    description: "Use it.",
+    summary: "Use it.",
     input: z.object({}),
     uses: { failing },
     examples: [{ input: {} }],
@@ -218,7 +218,7 @@ test("a resource's client that POSTs in plan fails UNSAFE_METHOD_IN_PLAN, and PO
   };
   const commandPosting = (phase: "plan" | "apply") =>
     defineCommand({
-      description: "Post.",
+      summary: "Post.",
       input: z.object({}),
       output: z.number(),
       effect: "write",
@@ -272,7 +272,7 @@ test("dispose runs after a dry run", async () => {
     version: "1.0.0",
     commands: {
       wipe: defineCommand({
-        description: "Wipe rows.",
+        summary: "Wipe rows.",
         input: z.object({}),
         output: z.null(),
         effect: "write",
@@ -299,7 +299,7 @@ test("a dispose that throws leaves exit 0 and the data, and is logged before not
     version: "1.0.0",
     commands: {
       rows: defineCommand({
-        description: "Read rows.",
+        summary: "Read rows.",
         input: z.object({}),
         uses: { db },
         examples: [{ input: {} }],
@@ -332,7 +332,7 @@ test("a dispose past its grace leaves exit 0 and the data, is logged, and sees i
       version: "1.0.0",
       commands: {
         rows: defineCommand({
-          description: "Read rows.",
+          summary: "Read rows.",
           input: z.object({}),
           uses: { db },
           examples: [{ input: {} }],
@@ -410,7 +410,7 @@ test("a command using repo and the db repo uses gets one db, created first and d
     version: "1.0.0",
     commands: {
       both: defineCommand({
-        description: "Use both.",
+        summary: "Use both.",
         input: z.object({}),
         uses: { repo, db },
         examples: [{ input: {} }],
@@ -443,7 +443,7 @@ test("a throwing repo create disposes db and fails with repo's error, even when 
     version: "1.0.0",
     commands: {
       find: defineCommand({
-        description: "Find.",
+        summary: "Find.",
         input: z.object({}),
         uses: { repo },
         examples: [{ input: {} }],
@@ -467,7 +467,7 @@ test("a command using only repo needs db's variable and lists db's Error Codes",
     version: "1.0.0",
     commands: {
       find: defineCommand({
-        description: "Find.",
+        summary: "Find.",
         input: z.object({}),
         uses: { repo },
         examples: [{ input: {} }],
@@ -489,7 +489,7 @@ test("replacing repo creates no db and needs no DB_URL", async () => {
     version: "1.0.0",
     commands: {
       find: defineCommand({
-        description: "Find.",
+        summary: "Find.",
         input: z.object({}),
         uses: { repo },
         examples: [{ input: {} }],
@@ -504,7 +504,7 @@ test("replacing repo creates no db and needs no DB_URL", async () => {
 
 const usingBoth = (a: Resource, b: Resource) =>
   defineCommand({
-    description: "Use both.",
+    summary: "Use both.",
     input: z.object({}),
     uses: { a, b },
     examples: [{ input: {} }],
@@ -612,7 +612,7 @@ test("a POST from create still goes out on a dry run, as a token refresh does", 
     version: "1.0.0",
     commands: {
       put: defineCommand({
-        description: "Put.",
+        summary: "Put.",
         input: z.object({}),
         output: z.null(),
         effect: "write",
@@ -629,7 +629,7 @@ test("a POST from create still goes out on a dry run, as a token refresh does", 
 
 test("a resource's ctx.commandLine renders that command by its real path", async () => {
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({ scope: z.string().optional().describe("What to ask for") }),
     output: z.null(),
     effect: "write",
@@ -646,7 +646,7 @@ test("a resource's ctx.commandLine renders that command by its real path", async
     },
   });
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     uses: { auth },
     examples: [{ input: {} }],
@@ -664,7 +664,7 @@ test("a resource's ctx.commandLine renders that command by its real path", async
 
 test("a resource's ctx.commandLine naming a command outside the CLI fails as OUTPUT_INVALID", async () => {
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => null,
@@ -678,7 +678,7 @@ test("a resource's ctx.commandLine naming a command outside the CLI fails as OUT
     },
   });
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     uses: { auth },
     examples: [{ input: {} }],
@@ -693,7 +693,7 @@ test("a resource's ctx.commandLine naming a command outside the CLI fails as OUT
 test("a resource's create gets ctx.cli, the CLI's name and version, as a command does", async () => {
   const folder = defineResource({ create: (ctx) => `${ctx.cli.name}@${ctx.cli.version}` });
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     uses: { folder },
     run: (_input, ctx) => ctx.folder,
@@ -711,7 +711,7 @@ test("a dry run or a read job whose call no shell argument can carry fails befor
     version: "1.0.0",
     commands: {
       add: defineCommand({
-        description: "Add.",
+        summary: "Add.",
         input,
         output: z.null(),
         effect: "write",
@@ -721,7 +721,7 @@ test("a dry run or a read job whose call no shell argument can carry fails befor
         apply: () => null,
       }),
       poll: defineCommand({
-        description: "Poll.",
+        summary: "Poll.",
         input,
         output: z.string(),
         uses: { db },

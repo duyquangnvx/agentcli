@@ -9,7 +9,7 @@ import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const about = defineCommand({
-  description: "Show what the CLI knows about itself.",
+  summary: "Show what the CLI knows about itself.",
   input: z.object({}),
   examples: [{ input: {} }],
   run: (_input, ctx) => ctx.cli,
@@ -390,7 +390,7 @@ test.each([
 test("command issues and package.json issues are reported together", async () => {
   const dir = await packageWith({ manifest: { version: "1.0.0", agentcli: { docs: "docs" } } });
   const bare = defineCommand({
-    description: "",
+    summary: "",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => null,
@@ -400,7 +400,7 @@ test("command issues and package.json issues are reported together", async () =>
     new Error(
       [
         "Invalid command definitions:",
-        "  bare: Command has no description.",
+        "  bare: Command has no summary.",
         "Invalid package.json:",
         `  Docs folder "docs" does not exist.`,
       ].join("\n"),

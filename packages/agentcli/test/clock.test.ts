@@ -20,7 +20,7 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
     },
   });
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     uses: { stamp },
     run: (_input, ctx) => {
@@ -29,7 +29,7 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
     },
   });
   const add = defineCommand({
-    description: "Add.",
+    summary: "Add.",
     input: z.object({}),
     output: z.null(),
     effect: "write",
@@ -53,7 +53,7 @@ test("ctx.clock in run, plan, apply and a resource's create is the clock cli.run
 test("without a clock, ctx.clock.now() is milliseconds since the Unix epoch", async () => {
   let now = 0;
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     run: (_input, ctx) => {
       now = ctx.clock.now();
@@ -70,7 +70,7 @@ test("without a clock, ctx.clock.now() is milliseconds since the Unix epoch", as
 test("a Job Command's wait still sleeps and checks again on the system clock", async () => {
   let checks = 0;
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     output: z.enum(["running", "done"]),
     job: { done: (state) => state === "done" },
@@ -89,7 +89,7 @@ test("a Job Command's wait still sleeps and checks again on the system clock", a
 test("createCli rejects a uses key named clock", () => {
   const stamp = defineResource({ create: () => null });
   const show = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     // @ts-expect-error clock is the Context's own field
     uses: { clock: stamp },
@@ -111,7 +111,7 @@ afterEach(() => {
 test("on the system clock, a wall clock set back during a check does not stretch the wait", async () => {
   let checks = 0;
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({}),
     output: z.literal("running"),
     job: { done: () => false },

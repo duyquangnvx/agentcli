@@ -14,7 +14,7 @@ const RETRY_AT = "2026-10-21T07:28:00.000Z";
 const Applied = z.object({ written: z.array(z.string()) });
 
 const set = defineCommand({
-  description: "Set translations in batches.",
+  summary: "Set translations in batches.",
   input: z.object({ batches: z.array(z.array(z.string())).describe("The keys, in batches") }),
   output: z.object({ written: z.number() }),
   applied: Applied,
@@ -66,7 +66,7 @@ function batched(
   reported: (step: number) => unknown = (step) => ({ written: [`k${step}`] }),
 ) {
   const write = defineCommand({
-    description: "Write two batches.",
+    summary: "Write two batches.",
     input: z.object({}),
     output: SHORT,
     applied: Applied,
@@ -150,7 +150,7 @@ const unserialisable = createCli({
   version: "1.0.0",
   commands: {
     unserialisable: defineCommand({
-      description: "Write once.",
+      summary: "Write once.",
       input: z.object({}),
       output: SHORT,
       applied: z.custom<{ toJSON(): never }>(),
@@ -186,7 +186,7 @@ test("on a TTY, an applied value JSON cannot hold is left out with a stderr line
 
 test("a failure after apply returned carries no applied, since the changes are done", async () => {
   const wrong = defineCommand({
-    description: "Write once.",
+    summary: "Write once.",
     input: z.object({}),
     output: SHORT,
     applied: Applied,
@@ -205,7 +205,7 @@ test("a failure after apply returned carries no applied, since the changes are d
 
 test("a destructive command that crashes after a report carries applied", async () => {
   const wipe = defineCommand({
-    description: "Wipe the keys of a project.",
+    summary: "Wipe the keys of a project.",
     input: z.object({ project: z.string().describe("Project") }),
     output: SHORT,
     applied: Applied,
@@ -234,7 +234,7 @@ test("a person on a TTY reads applied under the error", async () => {
 
 test("a write that returns ctx.again carries no applied", async () => {
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({}),
     output: SHORT,
     applied: Applied,
@@ -259,7 +259,7 @@ function hangsAfterReport(
     reached = resolve;
   });
   const hang = defineCommand({
-    description: "Write, then hang.",
+    summary: "Write, then hang.",
     input: z.object({}),
     output: SHORT,
     applied: Applied,
@@ -333,7 +333,7 @@ test("--schema publishes the applied schema beside output", async () => {
 
 test("--schema of a command without applied has none", async () => {
   const plain = defineCommand({
-    description: "Write once.",
+    summary: "Write once.",
     input: z.object({}),
     output: SHORT,
     effect: "write",
@@ -356,7 +356,7 @@ test("help says a failure part-way carries applied", async () => {
 
 test("only apply of a change that declares applied has ctx.applied, typed by the schema, as the @ts-expect-error lines assert", () => {
   const plain = defineCommand({
-    description: "Write once.",
+    summary: "Write once.",
     input: z.object({}),
     output: SHORT,
     effect: "write",
@@ -368,7 +368,7 @@ test("only apply of a change that declares applied has ctx.applied, typed by the
     },
   });
   const typed = defineCommand({
-    description: "Write once.",
+    summary: "Write once.",
     input: z.object({}),
     output: SHORT,
     applied: Applied,
@@ -391,7 +391,7 @@ test("only apply of a change that declares applied has ctx.applied, typed by the
 
 test("createCli reports applied on a read command or a write job, which the types already refuse", () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     job: { done: () => true },
@@ -400,14 +400,14 @@ test("createCli reports applied on a read command or a write job, which the type
   const commands = {
     status,
     read: defineCommand({
-      description: "Read.",
+      summary: "Read.",
       input: z.object({}),
       // @ts-expect-error a read command declares no applied
       applied: Applied,
       run: () => null,
     }),
     job: defineCommand({
-      description: "Start.",
+      summary: "Start.",
       input: z.object({}),
       effect: "write",
       job: { resume: status },

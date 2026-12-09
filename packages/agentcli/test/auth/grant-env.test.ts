@@ -16,7 +16,7 @@ const prodGrant = () =>
 
 const change = (auth: OAuth["auth"]) =>
   defineCommand({
-    description: "Change something.",
+    summary: "Change something.",
     input: z.object({}),
     output: z.object({ planned: z.boolean() }),
     effect: "write",

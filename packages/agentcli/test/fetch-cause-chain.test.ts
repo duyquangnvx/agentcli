@@ -5,7 +5,7 @@ import { CliError, createCli, defineCommand } from "../src/index.ts";
 import { urlOf } from "./fetch-input.ts";
 
 const send = defineCommand({
-  description: "Send a request with any method.",
+  summary: "Send a request with any method.",
   input: z.object({ method: z.string().describe("HTTP method") }),
   positionals: ["method"],
   examples: [{ input: { method: "POST" } }],
@@ -55,7 +55,7 @@ test("a cause chain that loops on itself fails as a lost connection", async () =
 const SECRET = "s3cret";
 
 const query = defineCommand({
-  description: "GET a URL whose query carries a token.",
+  summary: "GET a URL whose query carries a token.",
   input: z.object({}),
   examples: [{ input: {} }],
   async run(_input, ctx) {

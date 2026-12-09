@@ -110,6 +110,7 @@ function renderProbe(meta: ProbeMeta, bare: Fact, piped: Fact): string {
 const problemOf = (read: Read): CallProblem | "ok" => (read.kind === "fact" ? "ok" : read.kind);
 
 export const probe = defineCommand({
+  summary: "Record whether a Bash command's stderr and exit code reach Claude Code.",
   description:
     "Run Claude Code headless once to record whether a Bash command's stderr and exit code reach the agent, bare and piped into head.",
   input: z.object({

@@ -76,7 +76,7 @@ test("--schema publishes show's NOT_FOUND with exit code 3", async () => {
 
 test("TODO_FILE is a declared variable: help lists it, and the env file can set it", async () => {
   expect((await cli.run(["list", "--help"])).stdout).toMatch(
-    /Environment:\n {2}TODO_FILE {12}Path to the JSON store \(default: "\.todos\.json"\)\n {2}AGENTCLI_OUTPUT_DIR {2}Folder to write Output Files into, instead of \.<bin>\/output\/ in the working folder; a relative one counts from the working folder \(optional\)\n/,
+    /Environment:\n {2}TODO_FILE {12}Path to the JSON store \(default: "\.todos\.json"\)\n {2}AGENTCLI_OUTPUT_DIR {2}Folder to write Output Files into, instead of \.<bin>\/output\/ in the working folder; a relative one counts from the working folder\n/,
   );
   const envFile = join(await tempDir("todo-"), ".env");
   await writeFile(envFile, `TODO_FILE=${env.TODO_FILE}\n`);
@@ -235,4 +235,23 @@ test("list --export writes every todo as one JSONL line into .todo/output/", asy
   expect(await readFile(file.path, "utf8")).toBe(
     '{"id":1,"title":"Buy milk"}\n{"id":2,"title":"File taxes"}\n',
   );
+});
+
+test("help lists each command by its Summary, and help output and help errors print the Help Topics", async () => {
+  const root = (await cli.run(["--help"])).stdout;
+  expect(root).toContain("Commands:\n  add     Create a todo and return it with its new id.\n");
+  expect(root).toContain('Run "todo help output" for the full contract');
+  expect((await cli.run(["help", "output"])).stdout).toMatch(/^Output: piped or with --json/);
+  expect((await cli.run(["help", "errors"])).stdout).toMatch(/^Exit codes:\n {2}0 {2}ok\n/);
+});
+
+test("on a TTY help wraps at the terminal's width, but for a word too long to break; piped, each row stays whole", async () => {
+  const narrow = { isTTY: true, columns: 70, env: { ...env, NO_COLOR: "1" } };
+  for (const argv of [["--help"], ["add", "--help"], ["help", "output"], ["help", "errors"]]) {
+    const lines = (await todo.run(argv, narrow)).stdout.split("\n");
+    expect(lines.filter((line) => line.length > 70 && line.trim().includes(" "))).toEqual([]);
+  }
+  expect(
+    (await todo.run(["help", "output"], { env, columns: 70 })).stdout.split("\n"),
+  ).toHaveLength(1);
 });

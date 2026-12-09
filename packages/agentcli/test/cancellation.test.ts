@@ -33,7 +33,7 @@ function hanging() {
 }
 
 const send = defineCommand({
-  description: "Send a request.",
+  summary: "Send a request.",
   input: z.object({ method: z.string().describe("HTTP method") }),
   positionals: ["method"],
   examples: [{ input: { method: "GET" } }],
@@ -78,7 +78,7 @@ function stuck(events: string[]) {
     version: "1.0.0",
     commands: {
       wait: defineCommand({
-        description: "Wait forever.",
+        summary: "Wait forever.",
         input: z.object({}),
         uses: { conn },
         examples: [{ input: {} }],
@@ -140,7 +140,7 @@ test("a signal during the first of two creates starts no second create and dispo
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Use both.",
+        summary: "Use both.",
         input: z.object({}),
         uses: { first, second },
         examples: [{ input: {} }],
@@ -169,7 +169,7 @@ test("a call cancelled before it starts creates nothing and runs nothing", async
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         uses: { conn },
         examples: [{ input: {} }],
@@ -192,7 +192,7 @@ test("a command that ends on its own within the grace keeps its outcome", async 
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Stop when told.",
+        summary: "Stop when told.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: (_input, ctx) => {
@@ -233,7 +233,7 @@ test("a create that settles after the dispose grace is disposed all the same, an
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         uses: { slow },
         examples: [{ input: {} }],
@@ -270,7 +270,7 @@ function heldPlan(events: string[]) {
     },
   });
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     job: { done: () => true },
@@ -287,7 +287,7 @@ function heldPlan(events: string[]) {
     });
   };
   const save = defineCommand({
-    description: "Save.",
+    summary: "Save.",
     input: z.object({}),
     effect: "write",
     output: z.null(),
@@ -300,7 +300,7 @@ function heldPlan(events: string[]) {
     },
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -364,7 +364,7 @@ test("a signal while a dry run's Command Line is checked creates no resource and
     },
   });
   const save = defineCommand({
-    description: "Save.",
+    summary: "Save.",
     input: z.object({
       name: z
         .string()
@@ -419,7 +419,7 @@ function stuckUsing(uses: Record<string, Resource>) {
     version: "1.0.0",
     commands: {
       wait: defineCommand({
-        description: "Wait forever.",
+        summary: "Wait forever.",
         input: z.object({}),
         uses,
         examples: [{ input: {} }],
@@ -528,7 +528,7 @@ function findWith(repo: Resource) {
     version: "1.0.0",
     commands: {
       find: defineCommand({
-        description: "Find.",
+        summary: "Find.",
         input: z.object({}),
         uses: { repo },
         examples: [{ input: {} }],
@@ -603,7 +603,7 @@ test("a create still running at the grace, of a resource with no dispose, is not
     version: "1.0.0",
     commands: {
       go: defineCommand({
-        description: "Go.",
+        summary: "Go.",
         input: z.object({}),
         uses: { conn },
         examples: [{ input: {} }],

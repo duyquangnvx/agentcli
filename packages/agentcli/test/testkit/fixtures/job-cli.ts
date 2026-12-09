@@ -5,7 +5,7 @@ import { createCli, defineCommand } from "../../../src/index.ts";
 const Deploy = z.object({ id: z.string(), state: z.enum(["running", "succeeded"]) });
 
 const status = defineCommand({
-  description: "Show a deploy, waiting until it finishes.",
+  summary: "Show a deploy, waiting until it finishes.",
   input: z.object({ id: z.string().describe("The deploy's id") }),
   output: Deploy,
   positionals: ["id"],
@@ -15,7 +15,7 @@ const status = defineCommand({
 });
 
 const start = defineCommand({
-  description: "Start a deploy and wait until it finishes.",
+  summary: "Start a deploy and wait until it finishes.",
   input: z.object({ app: z.string().describe("The app to deploy") }),
   effect: "write",
   positionals: ["app"],

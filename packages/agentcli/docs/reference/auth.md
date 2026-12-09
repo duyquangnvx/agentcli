@@ -39,7 +39,7 @@ import { auth } from "./github.ts";
 const User = z.object({ login: z.string().describe("The username") });
 
 export const whoami = defineCommand({
-  description: "Show the account this CLI is signed in as.",
+  summary: "Show the account this CLI is signed in as.",
   input: z.object({}),
   output: User,
   uses: { auth },
@@ -268,7 +268,7 @@ A command states the scope-tokens its call needs with `auth.requiring`, whether 
 
 ```ts
 export const upload = defineCommand({
-  description: "Upload a video.",
+  summary: "Upload a video.",
   input: z.object({}),
   uses: { youtube },
   requires: [signIn.auth.requiring({ scope: ["https://www.googleapis.com/auth/youtube.upload"] })],

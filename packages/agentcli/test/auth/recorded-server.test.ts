@@ -39,7 +39,7 @@ const plain = createCli({
   commands: {
     auth: { login, logout, status },
     token: defineCommand({
-      description: "Return the token a command would send.",
+      summary: "Return the token a command would send.",
       input: z.object({}),
       uses: { auth },
       run: async (_input, ctx) => ({ token: await ctx.auth.token() }),

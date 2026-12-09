@@ -24,7 +24,7 @@ test("for any relative HOME and working folder, the config folder and the Update
     commands: {
       ...globalSetup(),
       where: defineCommand({
-        description: "Show the config folder.",
+        summary: "Show the config folder.",
         input: z.object({}),
         env: ConfigDirEnv,
         examples: [{ input: {} }],

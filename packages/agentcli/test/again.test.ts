@@ -11,7 +11,7 @@ const Sign = z.object({ state: z.enum(["pending", "done"]), code: z.string() });
 function signIn() {
   let calls = 0;
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({
       scope: z.string().describe("What to ask for"),
       label: z.string().optional().describe("A name for the session"),
@@ -63,7 +63,7 @@ test("running the next a ctx.again result names repeats the call, which then end
 
 test("the data of ctx.again is checked against output, and a mismatch fails OUTPUT_INVALID", async () => {
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({}),
     output: Sign,
     effect: "write",
@@ -88,7 +88,7 @@ test("on a TTY a ctx.again result ends with waiting: and the command", async () 
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("again is only on apply of a write command that is not a job", () => {
   const read = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     run: (_input, ctx) => {
@@ -98,7 +98,7 @@ test("again is only on apply of a write command that is not a job", () => {
     },
   });
   defineCommand({
-    description: "Delete.",
+    summary: "Delete.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.null(),
     effect: "destructive",
@@ -111,7 +111,7 @@ test("again is only on apply of a write command that is not a job", () => {
     },
   });
   defineCommand({
-    description: "Add.",
+    summary: "Add.",
     input: z.object({}),
     output: z.null(),
     effect: "write",
@@ -123,14 +123,14 @@ test("again is only on apply of a write command that is not a job", () => {
     apply: () => null,
   });
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     job: { done: () => true },
     run: () => "done",
   });
   defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -144,8 +144,8 @@ test("again is only on apply of a write command that is not a job", () => {
   expect(read.kind).toBe("command");
 });
 
-test("root help's output contract says next may repeat a write still waiting", async () => {
-  const help = (await signIn().run(["--help"])).stdout;
+test("help output says next may repeat a write still waiting", async () => {
+  const help = (await signIn().run(["help", "output"])).stdout;
   expect(help).toContain(
     'A list with more items, a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}',
   );
@@ -157,7 +157,7 @@ const Boxed = z.object({ data: z.unknown() });
 test("only an Again the call's own ctx.again made continues the call: others are plain data", async () => {
   let saved: unknown;
   const save = defineCommand({
-    description: "Save.",
+    summary: "Save.",
     input: z.object({}),
     output: Boxed,
     effect: "write",
@@ -169,7 +169,7 @@ test("only an Again the call's own ctx.again made continues the call: others are
     },
   });
   const forged = defineCommand({
-    description: "Forge.",
+    summary: "Forge.",
     input: z.object({}),
     output: Boxed,
     effect: "write",
@@ -180,7 +180,7 @@ test("only an Again the call's own ctx.again made continues the call: others are
     },
   });
   const plain = defineCommand({
-    description: "Plain.",
+    summary: "Plain.",
     input: z.object({}),
     output: Boxed,
     effect: "write",
@@ -188,7 +188,7 @@ test("only an Again the call's own ctx.again made continues the call: others are
     apply: () => ({ data: "plain" }),
   });
   const remove = defineCommand({
-    description: "Remove.",
+    summary: "Remove.",
     input: z.object({ id: z.string().describe("Id") }),
     output: Boxed,
     effect: "destructive",
@@ -197,7 +197,7 @@ test("only an Again the call's own ctx.again made continues the call: others are
     apply: () => saved as z.input<typeof Boxed>,
   });
   const reused = defineCommand({
-    description: "Reuse.",
+    summary: "Reuse.",
     input: z.object({}),
     output: Boxed,
     effect: "write",
@@ -253,7 +253,7 @@ test("a dry run of a write that would return ctx.again calls only plan and hands
 test("an apply that returns ctx.again within the grace after a signal keeps its outcome, next included", async () => {
   const cancel = new AbortController();
   const login = defineCommand({
-    description: "Sign in.",
+    summary: "Sign in.",
     input: z.object({}),
     output: Sign,
     effect: "write",

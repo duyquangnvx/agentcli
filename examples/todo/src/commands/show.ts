@@ -4,7 +4,7 @@ import { z } from "zod";
 import { findErrors, findTodo, storeEnv, Todo } from "../store.ts";
 
 export const show = defineCommand({
-  description: "Show one todo by its id.",
+  summary: "Show one todo by its id.",
   input: z.object({
     id: z.number().int().describe("Todo id, from `todo list`"),
   }),

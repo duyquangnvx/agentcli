@@ -31,7 +31,7 @@ function startsJob<O extends z.ZodType>(parts: {
   readonly render?: (data: z.output<O>) => string;
 }) {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: parts.output,
     errors: { BUSY: { exit: "retryable", description: "Busy." } },
@@ -41,7 +41,7 @@ function startsJob<O extends z.ZodType>(parts: {
     ...(parts.render ? { render: parts.render } : {}),
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -151,7 +151,7 @@ test("a write job's status run never sees wait", async () => {
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("only ctx.resume makes what a write job's apply returns", () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     job: { done: () => true },
@@ -159,7 +159,7 @@ test("only ctx.resume makes what a write job's apply returns", () => {
     run: () => "done",
   });
   const base = {
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     examples: [{ input: {} }],
@@ -174,7 +174,7 @@ test("only ctx.resume makes what a write job's apply returns", () => {
 
 test("a status call apply resumes with that its command rejects fails as OUTPUT_INVALID", async () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().min(2).describe("Id") }),
     output: z.string(),
     job: { done: () => true },
@@ -182,7 +182,7 @@ test("a status call apply resumes with that its command rejects fails as OUTPUT_
     run: () => "done",
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -207,7 +207,7 @@ test("an apply that starts the job after a signal runs no check and ends with th
   const cancel = new AbortController();
   const checks: string[] = [];
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     job: { done: () => true },
@@ -218,7 +218,7 @@ test("an apply that starts the job after a signal runs no check and ends with th
     },
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -238,7 +238,7 @@ test("an apply that starts the job after a signal runs no check and ends with th
 
 test("a status input that throws on the resumed input still leads back to the job", async () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({
       id: z
         .string()
@@ -254,7 +254,7 @@ test("a status input that throws on the resumed input still leads back to the jo
     run: () => "done",
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },
@@ -280,7 +280,7 @@ test.each([1, 2, 3, 4, 5])(
     let applied = false;
     let parses = 0;
     const status = defineCommand({
-      description: "Show.",
+      summary: "Show.",
       input: z.object({
         id: z
           .string()
@@ -299,7 +299,7 @@ test.each([1, 2, 3, 4, 5])(
       },
     });
     const start = defineCommand({
-      description: "Start.",
+      summary: "Start.",
       input: z.object({}),
       effect: "write",
       job: { resume: status },
@@ -320,7 +320,7 @@ test.each([1, 2, 3, 4, 5])(
 
 test("a status command rejecting ctx.resume's input fails with the way back as its hint and no usage line", async () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: z.string(),
     errors: { UNKNOWN_ID: { exit: "usage", description: "No job has that id." } },
@@ -331,7 +331,7 @@ test("a status command rejecting ctx.resume's input fails with the way back as i
     },
   });
   const start = defineCommand({
-    description: "Start.",
+    summary: "Start.",
     input: z.object({}),
     effect: "write",
     job: { resume: status },

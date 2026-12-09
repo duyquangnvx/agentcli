@@ -32,7 +32,7 @@ const time = manualClock(1000);
 const commands = {
   todo: {
     add: defineCommand({
-      description: "Add a todo.",
+      summary: "Add a todo.",
       input: z.object({ title: z.string().describe("Title") }),
       errors: { CONFLICT: { exit: "failure", description: "The title is taken." } },
       examples: [{ input: { title: "milk" } }],
@@ -43,7 +43,7 @@ const commands = {
       },
     }),
     clear: defineCommand({
-      description: "Clear every todo.",
+      summary: "Clear every todo.",
       input: z.object({}),
       output: z.null(),
       effect: "write",
@@ -385,7 +385,7 @@ const stuckCli = (resource: ReturnType<typeof defineResource>, onRunEnd: OnRunEn
     version: "1.2.3",
     commands: {
       wait: defineCommand({
-        description: "Wait for ever.",
+        summary: "Wait for ever.",
         input: z.object({}),
         uses: { resource },
         examples: [{ input: {} }],
@@ -578,7 +578,7 @@ test("a run that keeps its own outcome after a signal leaves the hook only what 
     version: "1.2.3",
     commands: {
       slow: defineCommand({
-        description: "Finish a while after a signal.",
+        summary: "Finish a while after a signal.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () =>
@@ -635,7 +635,7 @@ test("a CLI without a hook adds no abort listener of its own: only the call's ca
     version: "1.2.3",
     commands: {
       look: defineCommand({
-        description: "Count the listeners.",
+        summary: "Count the listeners.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => {
@@ -660,7 +660,7 @@ const microtasksUntilTheCommandRuns = async (resourceCount: number): Promise<num
       version: "1.2.3",
       commands: {
         get: defineCommand({
-          description: "Get one.",
+          summary: "Get one.",
           input: z.object({}),
           uses,
           examples: [{ input: {} }],
@@ -740,7 +740,7 @@ const createCliUsing = (create: () => unknown) =>
     version: "1.2.3",
     commands: {
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         uses: { made: defineResource({ create }) },
         examples: [{ input: {} }],

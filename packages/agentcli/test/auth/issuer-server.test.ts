@@ -40,13 +40,13 @@ const cli = createCli({
   commands: {
     auth: { login, logout, status },
     token: defineCommand({
-      description: "Return the token the command would send.",
+      summary: "Return the token the command would send.",
       input: z.object({}),
       uses: { auth },
       run: async (_input, ctx) => ({ token: await ctx.auth.token() }),
     }),
     change: defineCommand({
-      description: "Change something on the Server.",
+      summary: "Change something on the Server.",
       effect: "write",
       input: z.object({}),
       output: z.object({ changed: z.boolean() }),

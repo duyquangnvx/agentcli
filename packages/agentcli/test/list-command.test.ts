@@ -5,7 +5,7 @@ import { BUG_HINT } from "../src/errors.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const items = defineCommand({
-  description: "List items.",
+  summary: "List items.",
   input: z.object({ tag: z.string().optional().describe("Only items with this tag") }),
   output: z.array(z.unknown()),
   list: { limit: 5 },
@@ -47,7 +47,7 @@ const listing = (limit: number, returned: number) =>
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({}),
         output: z.array(z.number()),
         list: { limit },
@@ -76,7 +76,7 @@ const paged = createCli({
   version: "1.0.0",
   commands: {
     items: defineCommand({
-      description: "List items.",
+      summary: "List items.",
       input: z.object({ tag: z.string().optional().describe("Only items with this tag") }),
       output: z.array(z.object({ id: z.number(), name: z.string() })),
       list: { limit: 2 },
@@ -120,7 +120,7 @@ test("next spells the input as it was given, not as the input schema transformed
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({ q: z.string().transform(Number).describe("A number, as text") }),
         output: z.array(z.number()),
         list: { limit: 2 },
@@ -160,7 +160,7 @@ test("a cursor that starts with a dash still continues the call", async () => {
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input: z.object({ q: z.string().optional().describe("Query") }),
         output: z.array(z.unknown()),
         list: { limit: 2 },
@@ -181,7 +181,7 @@ const invalid = (...lines: string[]) =>
 // The @ts-expect-error lines are assertions too: typecheck fails if one stops being an error.
 test("only a read command with an array output may be a List Command", () => {
   const writes = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 5 },
@@ -191,7 +191,7 @@ test("only a read command with an array output may be a List Command", () => {
     run: () => [],
   });
   const object = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.object({}),
     // @ts-expect-error a List Command's output is an array
@@ -210,7 +210,7 @@ test("only a read command with an array output may be a List Command", () => {
 test("a List Command's own input may not declare limit or cursor", () => {
   const define = (shape: z.ZodRawShape) =>
     defineCommand({
-      description: "x",
+      summary: "x",
       input: z.object(shape),
       output: z.array(z.number()),
       list: { limit: 5 },
@@ -237,7 +237,7 @@ test("a List Command's own input may not declare limit or cursor", () => {
 test("a declared limit must be an integer of at least 1", () => {
   const define = (limit: number) =>
     defineCommand({
-      description: "x",
+      summary: "x",
       input: z.object({}),
       output: z.array(z.number()),
       list: { limit },
@@ -253,7 +253,7 @@ test("a declared limit must be an integer of at least 1", () => {
 
 test("a command that does not compile is reported with the other commands' issues", () => {
   const bad = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 0 },
@@ -261,7 +261,7 @@ test("a command that does not compile is reported with the other commands' issue
     run: () => [],
   });
   const blank = defineCommand({
-    description: " ",
+    summary: " ",
     input: z.object({}),
     examples: [{ input: {} }],
     run: () => null,
@@ -269,14 +269,14 @@ test("a command that does not compile is reported with the other commands' issue
   expect(() => createCli({ name: "x", version: "1.0.0", commands: { bad, blank } })).toThrow(
     invalid(
       "bad: list.limit must be an integer of at least 1, got 0.",
-      "blank: Command has no description.",
+      "blank: Command has no summary.",
     ),
   );
 });
 
 test("an example with limit 0 is a createCli issue", () => {
   const zero = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 5 },
@@ -294,7 +294,7 @@ test("help shows --limit with its default and --cursor, each described", async (
     /\n {2}--limit <integer> +The maximum number of items to return; under --export, the total to write, 10000 by default \(default: 5\)\n/,
   );
   expect(help).toMatch(
-    /\n {2}--cursor <string> +Where to continue, taken from a previous call's next\.cursor \(optional\)\n/,
+    /\n {2}--cursor <string> +Where to continue, taken from a previous call's next\.cursor\n/,
   );
 });
 
@@ -321,7 +321,7 @@ test("--schema marks only List Commands", async () => {
     commands: {
       items,
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => null,
@@ -337,7 +337,7 @@ test("--schema marks only List Commands", async () => {
 
 test("a List Command's examples may set limit and cursor, and help shows them", async () => {
   const many = defineCommand({
-    description: "List items.",
+    summary: "List items.",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 50 },
@@ -361,7 +361,7 @@ test("--max and its synonyms on a List Command hint --limit", async () => {
 
 test("ctx.page exists only on a List Command", () => {
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.array(z.number()),
     examples: [{ input: {} }],
@@ -372,7 +372,7 @@ test("ctx.page exists only on a List Command", () => {
 
 test("a command without list may not set limit in an example", () => {
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     // @ts-expect-error limit is not an input of a command without list
     examples: [{ input: { limit: 10 } }],
@@ -383,7 +383,7 @@ test("a command without list may not set limit in an example", () => {
 test("a List Command's example type keeps the input's catchall", () => {
   const example = { q: "x", extra: 42 };
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({ q: z.string().describe("q") }).catchall(z.string()),
     output: z.array(z.number()),
     list: { limit: 5 },
@@ -395,7 +395,7 @@ test("a List Command's example type keeps the input's catchall", () => {
 
 test("ctx.page takes items of the output's type", () => {
   defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({}),
     output: z.array(z.number()),
     list: { limit: 5 },
@@ -412,7 +412,7 @@ test("ctx.commandLine may name a List Command", async () => {
     commands: {
       items,
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
@@ -431,7 +431,7 @@ const pagedWith = (cursor: unknown, input: z.ZodObject = z.object({})) =>
     version: "1.0.0",
     commands: {
       items: defineCommand({
-        description: "List items.",
+        summary: "List items.",
         input,
         output: z.array(z.number()),
         list: { limit: 2 },
@@ -480,7 +480,7 @@ test("a cursor holding a NUL character fails as OUTPUT_INVALID, since no shell a
 
 test("an example holding a NUL character is a createCli issue", () => {
   const nul = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({ q: z.string().describe("Query") }),
     examples: [{ input: { q: "a\u0000b" } }],
     run: () => null,
@@ -497,7 +497,7 @@ test("ctx.commandLine of an input holding a NUL character fails the call as OUTP
     commands: {
       items,
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
@@ -535,7 +535,7 @@ test("a cursor holding a lone surrogate fails as OUTPUT_INVALID, since no shell 
 
 test("an example holding a lone surrogate is a createCli issue", () => {
   const lone = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({ q: z.string().describe("Query") }),
     examples: [{ input: { q: LONE_SURROGATE } }],
     run: () => null,
@@ -552,7 +552,7 @@ test("ctx.commandLine of an input holding a lone surrogate fails the call as OUT
     commands: {
       items,
       get: defineCommand({
-        description: "Get one.",
+        summary: "Get one.",
         input: z.object({}),
         errors: { GONE: { exit: "notFound", description: "It is gone." } },
         examples: [{ input: {} }],
@@ -569,7 +569,7 @@ test("ctx.commandLine of an input holding a lone surrogate fails the call as OUT
 
 test("an example whose object field holds a NUL renders it JSON-escaped and is valid", () => {
   const escaped = defineCommand({
-    description: "x",
+    summary: "x",
     input: z.object({ body: z.object({ text: z.string() }).describe("Body") }),
     examples: [{ input: { body: { text: "a\u0000b" } } }],
     run: () => null,
@@ -580,7 +580,7 @@ test("an example whose object field holds a NUL renders it JSON-escaped and is v
 test("next keeps every flag the caller gave, a value equal to a default included", async () => {
   let thisYear = 2026;
   const byYear = defineCommand({
-    description: "List items of a year.",
+    summary: "List items of a year.",
     input: z.object({
       year: z
         .number()

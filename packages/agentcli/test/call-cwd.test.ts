@@ -8,7 +8,7 @@ import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const inspect = defineCommand({
-  description: "Open a file and say what it is.",
+  summary: "Open a file and say what it is.",
   input: z.object({ file: z.string().describe("Path to the file") }),
   positionals: ["file"],
   run: async ({ file }, ctx) => {

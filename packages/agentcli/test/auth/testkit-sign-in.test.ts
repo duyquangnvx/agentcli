@@ -58,7 +58,7 @@ const { login, logout, status, auth } = oauth({
 });
 
 const whoami = defineCommand({
-  description: "Say which Account and token the call signs in with.",
+  summary: "Say which Account and token the call signs in with.",
   input: z.object({}),
   output: z.object({ account: z.string().optional(), token: z.string() }),
   uses: { auth },

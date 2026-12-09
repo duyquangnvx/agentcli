@@ -133,7 +133,8 @@ export interface CompiledResource {
 
 export interface Compiled {
   readonly path: readonly string[];
-  readonly description: string;
+  readonly summary: string;
+  readonly description: string | undefined;
   readonly effect: Effect;
   /** The input field naming what a write or destructive command changes; `--confirm` repeats it on a destructive one. */
   readonly target: string | undefined;
@@ -572,6 +573,7 @@ function compile(
     ok: true,
     compiled: {
       path,
+      summary: definition.summary,
       description: definition.description,
       effect,
       target: definition.target,

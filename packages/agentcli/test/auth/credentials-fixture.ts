@@ -27,7 +27,7 @@ const UNAUTHORIZED = 401;
 const commandsOf = (signIn: ReturnType<typeof oauth>) => {
   const { login, logout, status, auth } = signIn;
   const api = defineCommand({
-    description: "Read from the fake API with the Operator's token.",
+    summary: "Read from the fake API with the Operator's token.",
     input: z.object({ reject: z.boolean().default(false).describe("Act as if the API said 401") }),
     output: z.object({ token: z.string() }),
     uses: { auth },

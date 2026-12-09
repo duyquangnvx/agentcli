@@ -17,14 +17,14 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     whoami: defineCommand({
-      description: "Show the token's region.",
+      summary: "Show the token's region.",
       input: z.object({}),
       env: Env,
       examples: [{ input: {} }],
       run: (_input, ctx) => ctx.env,
     }),
     ping: defineCommand({
-      description: "Reads no environment.",
+      summary: "Reads no environment.",
       input: z.object({}),
       examples: [{ input: {} }],
       run: () => "pong",
@@ -139,7 +139,7 @@ const where = createCli({
   version: "1.0.0",
   commands: {
     where: defineCommand({
-      description: "Show the config folder.",
+      summary: "Show the config folder.",
       input: z.object({}),
       env: ConfigDirEnv,
       examples: [{ input: {} }],
@@ -192,7 +192,7 @@ const originsCli = createCli({
   version: "1.0.0",
   commands: {
     origins: defineCommand({
-      description: "Say where each variable comes from.",
+      summary: "Say where each variable comes from.",
       input: z.object({}),
       uses: { origins },
       examples: [{ input: {} }],
@@ -261,7 +261,7 @@ test("envFrom throws on a variable the resource does not declare", async () => {
     version: "1.0.0",
     commands: {
       peek: defineCommand({
-        description: "Peek at an undeclared variable.",
+        summary: "Peek at an undeclared variable.",
         input: z.object({}),
         uses: { peeking },
         examples: [{ input: {} }],

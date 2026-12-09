@@ -21,13 +21,13 @@ test("a resource's input joins each command using it as flags; create gets its v
     version: "1.0.0",
     commands: {
       show: defineCommand({
-        description: "Show.",
+        summary: "Show.",
         input: z.object({ id: z.string().describe("Id") }),
         uses: { tenant: used },
         run: (input, ctx) => ({ input, tenant: ctx.tenant.name }),
       }),
       add: defineCommand({
-        description: "Add.",
+        summary: "Add.",
         input: z.object({}),
         output: z.object({ tenant: z.string() }),
         effect: "write",
@@ -56,7 +56,7 @@ test("a resource's input joins each command using it as flags; create gets its v
 test("a write job's call that checks on its job carries the resource's flags the status command takes", async () => {
   const used = tenant([]);
   const check = defineCommand({
-    description: "Check a job.",
+    summary: "Check a job.",
     input: z.object({ id: z.string().describe("Job id") }),
     output: z.object({ done: z.boolean(), tenant: z.string() }),
     uses: { tenant: used },
@@ -67,7 +67,7 @@ test("a write job's call that checks on its job carries the resource's flags the
     }),
   });
   const start = defineCommand({
-    description: "Start a job.",
+    summary: "Start a job.",
     input: z.object({}),
     effect: "write",
     uses: { tenant: used },
@@ -93,13 +93,13 @@ test("a resource's input key that a command's own input or another resource also
       version: "1.0.0",
       commands: {
         own: defineCommand({
-          description: "Own.",
+          summary: "Own.",
           input: z.object({ tenant: z.string().describe("Mine") }),
           uses: { tenant: used },
           run: () => null,
         }),
         both: defineCommand({
-          description: "Both.",
+          summary: "Both.",
           input: z.object({}),
           uses: { tenant: used, other },
           run: () => null,
@@ -123,13 +123,13 @@ const tenantCli = (tenant: typeof requiredTenant) =>
     version: "1.0.0",
     commands: {
       show: defineCommand({
-        description: "Show.",
+        summary: "Show.",
         input: z.object({}),
         uses: { tenant },
         run: (_input, ctx) => ({ tenant: ctx.tenant.name }),
       }),
       add: defineCommand({
-        description: "Add.",
+        summary: "Add.",
         input: z.object({}),
         output: z.object({ tenant: z.string() }),
         effect: "write",
@@ -150,7 +150,7 @@ test("a requiredOn field is shown required in help and --schema on the effects i
   );
   expect((await cli.run(["show", "--schema"])).data).not.toHaveProperty("input.required");
   expect((await cli.run(["show", "--help"])).stdout).toMatch(
-    /--tenant <string> +The tenant to act as \(optional\)/,
+    /--tenant <string> +The tenant to act as\n/,
   );
 });
 
@@ -170,7 +170,7 @@ test("a requiredOn field is shown required through a resource in between", async
     version: "1.0.0",
     commands: {
       add: defineCommand({
-        description: "Add.",
+        summary: "Add.",
         input: z.object({}),
         output: z.object({ tenant: z.string() }),
         effect: "write",
@@ -197,7 +197,7 @@ test("a requiredOn field whose schema is not optional is a createCli issue", () 
       version: "1.0.0",
       commands: {
         show: defineCommand({
-          description: "Show.",
+          summary: "Show.",
           input: z.object({}),
           uses: { strict },
           run: () => null,
@@ -225,7 +225,7 @@ test("requiredOn takes only the resource's own input fields, each with effects",
 });
 
 const adding = {
-  description: "Add.",
+  summary: "Add.",
   input: z.object({ name: z.string().optional().describe("Name") }),
   output: z.object({}),
   effect: "write",

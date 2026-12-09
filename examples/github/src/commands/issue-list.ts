@@ -65,6 +65,7 @@ const Issue = z.object({
 });
 
 export const issueList = defineCommand({
+  summary: "List a repository's issues, newest first.",
   description:
     "List a repository's issues, newest first, with their summary fields; GitHub lists pull requests among them.",
   input: z.object({

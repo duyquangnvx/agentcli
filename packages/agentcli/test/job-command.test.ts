@@ -69,7 +69,7 @@ function deploys() {
   });
 
   const status = defineCommand({
-    description: "Show a deploy, waiting until it finishes.",
+    summary: "Show a deploy, waiting until it finishes.",
     input: z.object({ id: z.string().describe("The deploy's id") }),
     output: Deploy,
     positionals: ["id"],
@@ -85,7 +85,7 @@ function deploys() {
   });
 
   const create = defineCommand({
-    description: "Deploy an app, waiting until the deploy finishes.",
+    summary: "Deploy an app, waiting until the deploy finishes.",
     input: z.object({ app: z.string().describe("The app to deploy") }),
     effect: "write",
     positionals: ["app"],
@@ -235,7 +235,7 @@ test("run never sees wait", async () => {
     version: "1.0.0",
     commands: {
       poll: defineCommand({
-        description: "Poll.",
+        summary: "Poll.",
         input: z.object({ id: z.string().describe("Id") }),
         output: z.string(),
         job: { done: () => true },
@@ -264,8 +264,8 @@ test("on a TTY a job still running prints its rendered status and still running:
   expect(r.stderr).toBe("still running: x deploy status d1");
 });
 
-test("root help's output contract names the job form of next", async () => {
-  const help = (await deploys().cli.run(["--help"])).stdout;
+test("help output names the job form of next", async () => {
+  const help = (await deploys().cli.run(["help", "output"])).stdout;
   expect(help).toContain(
     'a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}',
   );
@@ -448,19 +448,19 @@ test("createCli reports a job that does not fit its command, and a resume that i
   const untyped = (definition: object) => defineCommand(definition as never);
   const input = z.object({ id: z.string().describe("id") });
   const examples = [{ input: { id: "a" } }];
-  const plain = untyped({ description: "x", input, output: z.string(), examples, run: () => "" });
+  const plain = untyped({ summary: "x", input, output: z.string(), examples, run: () => "" });
   const outside = untyped({
-    description: "x",
+    summary: "x",
     input,
     output: z.string(),
     job: { done: () => true },
     examples,
     run: () => "",
   });
-  const write = { description: "x", input, effect: "write", examples, plan: () => ({}) };
+  const write = { summary: "x", input, effect: "write", examples, plan: () => ({}) };
   const commands = {
     listed: untyped({
-      description: "x",
+      summary: "x",
       input: z.object({}),
       output: z.array(z.string()),
       list: { limit: 5 },
@@ -468,10 +468,10 @@ test("createCli reports a job that does not fit its command, and a resume that i
       examples: [{ input: {} }],
       run: () => [],
     }),
-    resumes: untyped({ description: "x", input, job: { resume: plain }, examples, run: () => "" }),
-    blind: untyped({ description: "x", input, job: { done: () => true }, examples, run: () => "" }),
+    resumes: untyped({ summary: "x", input, job: { resume: plain }, examples, run: () => "" }),
+    blind: untyped({ summary: "x", input, job: { done: () => true }, examples, run: () => "" }),
     waits: untyped({
-      description: "x",
+      summary: "x",
       input: z.object({ wait: z.number().describe("w") }),
       output: z.string(),
       job: { done: () => true },
@@ -514,7 +514,7 @@ test("a destructive write job needs --confirm, and its dry run hands back the ca
   const { fetch, requests } = server(["succeeded"]);
   const { cli } = deploys();
   const status = defineCommand({
-    description: "Show a rollback.",
+    summary: "Show a rollback.",
     input: z.object({ id: z.string().describe("The deploy's id") }),
     output: Deploy,
     job: { done: (deploy) => deploy.state !== "running" },
@@ -523,7 +523,7 @@ test("a destructive write job needs --confirm, and its dry run hands back the ca
       Deploy.parse(await (await ctx.fetch(`${API}/deploys/${id}`)).json()),
   });
   const rollback = defineCommand({
-    description: "Roll a deploy back.",
+    summary: "Roll a deploy back.",
     input: z.object({ id: z.string().describe("The deploy to roll back") }),
     effect: "destructive",
     target: "id",
@@ -551,7 +551,7 @@ test("a destructive write job needs --confirm, and its dry run hands back the ca
 // The @ts-expect-error lines are the assertions: typecheck fails if one stops being an error.
 test("ctx.resume is typed by the status command's input, exists only on a write job's apply, which must return it", () => {
   const status = defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: Deploy,
     job: { done: (deploy) => deploy.state !== "running" },
@@ -559,7 +559,7 @@ test("ctx.resume is typed by the status command's input, exists only on a write 
     run: ({ id }) => ({ id, state: "running" as const }),
   });
   const base = {
-    description: "Start.",
+    summary: "Start.",
     input: z.object({ app: z.string().describe("App") }),
     effect: "write",
     examples: [{ input: { app: "web" } }],
@@ -622,7 +622,7 @@ test("ctx.resume is typed by the status command's input, exists only on a write 
     apply: (_changes, ctx) => ctx.resume({ app: "web" }),
   });
   defineCommand({
-    description: "Show.",
+    summary: "Show.",
     input: z.object({ id: z.string().describe("Id") }),
     output: Deploy,
     // @ts-expect-error done takes the output's type

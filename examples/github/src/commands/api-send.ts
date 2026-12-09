@@ -17,6 +17,7 @@ const Answer = z.unknown().describe("GitHub's response body, or null when it is 
 
 const send = (method: Exclude<Method, "GET" | "DELETE">) =>
   defineCommand({
+    summary: `Send a ${method} to a path on GitHub's REST API.`,
     description: `Send a ${method}, with a JSON body when given, to a path on GitHub's REST API and return the response body.`,
     effect: "write",
     target: "path",
@@ -33,7 +34,7 @@ export const patch = send("PATCH");
 export const put = send("PUT");
 
 export const remove = defineCommand({
-  description: "Send a DELETE to a path on GitHub's REST API and return the response body.",
+  summary: "Send a DELETE to a path on GitHub's REST API and return the response body.",
   effect: "destructive",
   target: "path",
   input: z.object({ path: githubPath }),

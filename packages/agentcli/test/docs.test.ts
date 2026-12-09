@@ -8,14 +8,14 @@ import { tempDir } from "../../../scripts/temp-dir.ts";
 import { createCli, defineCommand } from "../src/index.ts";
 
 const ping = defineCommand({
-  description: "Answer pong.",
+  summary: "Answer pong.",
   input: z.object({}),
   examples: [{ input: {} }],
   run: () => "pong",
 });
 
 const status = defineCommand({
-  description: "Show the status.",
+  summary: "Show the status.",
   input: z.object({}),
   examples: [{ input: {} }],
   run: () => "ok",

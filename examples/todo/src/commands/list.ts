@@ -4,7 +4,7 @@ import { z } from "zod";
 import { load, storeEnv, Todo } from "../store.ts";
 
 export const list = defineCommand({
-  description: "List todos, open ones only unless --all is set.",
+  summary: "List todos, open ones only unless --all is set.",
   input: z.object({
     all: z.boolean().default(false).describe("Include completed todos"),
     tag: z.string().optional().describe("Only todos carrying this tag"),

@@ -48,6 +48,14 @@ _Avoid_: async command, background task
 The behaviour every agentcli CLI promises its callers: its streams, Framework Lines, Exit Classes, global flags and Command Line grammar. It is versioned by semver and checked by the testkit.
 _Avoid_: spec, protocol
 
+**Help Topic**:
+A page of help about the whole CLI rather than one command, such as its output Contract or its shared Error Codes, opened with `<cli> help <topic>`. The framework provides every Help Topic; a CLI adds none.
+_Avoid_: guide, man page
+
+**Summary**:
+The one line that says what a command does, shown wherever commands are listed. The command's description says the rest, in its own help.
+_Avoid_: short help, about, title
+
 **Cancel Grace**:
 The time, counted from SIGINT or SIGTERM, a call has to end with its own outcome, before its Resources are disposed and it exits 130 or 143.
 _Avoid_: timeout, shutdown grace

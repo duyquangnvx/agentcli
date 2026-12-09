@@ -63,7 +63,7 @@ const where = createCli({
   version: "1.0.0",
   commands: {
     where: defineCommand({
-      description: "Show the config folder.",
+      summary: "Show the config folder.",
       input: z.object({}),
       env: ConfigDirEnv,
       examples: [{ input: {} }],

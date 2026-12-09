@@ -23,7 +23,7 @@ const bodies = {
 };
 
 const upload = defineCommand({
-  description: "POST a stream body, marked idempotent.",
+  summary: "POST a stream body, marked idempotent.",
   input: z.object({
     url: z.string().describe("Where to send it"),
     kind: z.enum(["readable", "iterable", "callable"]).describe("How the body streams"),

@@ -7,7 +7,7 @@ const cli = createCli({
   version: "1.0.0",
   commands: {
     get: defineCommand({
-      description: "GET a URL and print its status and body.",
+      summary: "GET a URL and print its status and body.",
       input: z.object({ url: z.string().describe("Where to send it") }),
       positionals: ["url"],
       examples: [{ input: { url: "https://localhost/" } }],

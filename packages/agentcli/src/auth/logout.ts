@@ -235,6 +235,9 @@ export function logoutCommand<F, T>({ server, accounts }: LogoutOptions<F, T>): 
   };
 
   return defineCommand({
+    summary: accounts
+      ? "Sign out one Account and clear its stored sign-in."
+      : "Sign out and clear the stored sign-in.",
     description: accounts
       ? "Sign out one Account: ask the provider to revoke its stored token when it supports revocation, then clear its stored sign-in."
       : "Sign out: ask the provider to revoke the stored token when it supports revocation, then clear the stored sign-in and any pending flow.",

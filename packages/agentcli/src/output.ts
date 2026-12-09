@@ -17,7 +17,19 @@ import { kebab } from "./schema.ts";
 
 const MS_PER_SECOND = 1000;
 
-/** What every call prints, stated once in root help. */
+export const exitClassWords = (name: string): string => kebab(name).replace(/-/g, " ");
+
+const EXIT_CODES = Object.entries(ExitCode)
+  .map(([name, code]) => `${code} ${exitClassWords(name)}`)
+  .join(", ");
+
+/** What root help says every call prints, in two lines: the gist of `OUTPUT_CONTRACT` and where the rest is. */
+export const outputGist = (cliName: string): string =>
+  "Output: JSON on stdout when piped or with --json; errors, next pages and dry runs end stderr as one JSON line. " +
+  `Exit codes: ${EXIT_CODES}.\n` +
+  `Run "${cliName} help output" for the full contract and "${cliName} help errors" for every error code.`;
+
+/** What every call prints, the `output` Help Topic. */
 export const OUTPUT_CONTRACT: string =
   "Output: piped or with --json, a success prints its data as one JSON value on stdout, null when there is none. " +
   'A list with more items, a job still running when its wait ends, or a write still waiting also writes {"next":{"command","cursor"?}}, ' +
@@ -34,9 +46,7 @@ export const OUTPUT_CONTRACT: string =
   `or else exits ${SIGNAL_EXIT.SIGINT} or ${SIGNAL_EXIT.SIGTERM} with no last line, ` +
   "unless it had started a job or reported what it changed: then the last line is a CANCELLED Error Line, " +
   "whose hint names the call that checks on the job, or which carries applied. " +
-  `Exit codes: ${Object.entries(ExitCode)
-    .map(([name, code]) => `${code} ${kebab(name).replace(/-/g, " ")}`)
-    .join(", ")}.`;
+  `Exit codes: ${EXIT_CODES}.`;
 
 const CONTINUED_TEXT: Readonly<Record<Continued["by"], string>> = {
   page: "more",

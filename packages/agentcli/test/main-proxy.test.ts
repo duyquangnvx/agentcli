@@ -45,7 +45,7 @@ test("the older-Node proxy warning of a request sent after the call ended never 
     version: "1.0.0",
     commands: {
       race: defineCommand({
-        description: "Fail while a request is still to be sent.",
+        summary: "Fail while a request is still to be sent.",
         input: z.object({}),
         errors: { FAILED: { exit: "failure", description: "A task failed." } },
         examples: [{ input: {} }],
@@ -73,7 +73,7 @@ test("the older-Node proxy warning of onRunEnd's first request goes to stderr th
     version: "1.0.0",
     commands: {
       get: defineCommand({
-        description: "Get one without a request.",
+        summary: "Get one without a request.",
         input: z.object({}),
         examples: [{ input: {} }],
         run: () => ({ id: 1 }),

@@ -39,14 +39,14 @@ const acmeWith = (scopeHint?: (missing: readonly string[]) => string) => {
   });
   const planned: string[] = [];
   const read = defineCommand({
-    description: "Read.",
+    summary: "Read.",
     input: z.object({}),
     uses: { auth },
     requires: [auth.requiring({ scope: ["read"] })],
     run: () => ({ ran: true }),
   });
   const change = defineCommand({
-    description: "Change.",
+    summary: "Change.",
     input: z.object({}),
     output: z.object({ ran: z.boolean() }),
     effect: "write",
@@ -186,7 +186,7 @@ test("createCli refuses a scope Requirement that is empty, names a token twice, 
       version: "1.0.0",
       commands: {
         go: defineCommand({
-          description: "Go.",
+          summary: "Go.",
           input: z.object({}),
           uses: { auth },
           requires: [auth.requiring({ scope })],
